@@ -1,4 +1,4 @@
-# 잠수크래프트 — 전체 정리 (2026-11-27 기준)
+# 잠수크래프트 — 전체 정리 (2026-11-28 기준)
 
 이 문서는 지금까지 만든 것을 한 번에 훑어볼 수 있게 정리한 것입니다. Claude Code 가 작업할 때 읽는 자세한 메모는 저장소 맨 위의 **`CLAUDE.md`** 입니다
 (CLI 에서 이 저장소 폴더를 열면 자동으로 읽습니다).
@@ -10,7 +10,7 @@
 | 기본 브랜치 | `main` — 여기에 올리면 자동으로 빌드·릴리스됩니다 |
 | 이번 세션 작업 브랜치 | `claude/sharp-mayer-fqughq` (내용은 main 과 같음) |
 | 릴리스(다운로드) | https://github.com/lhj080902/jamsuham/releases — `jamsuham.apk`(앱), `jamsu-cloud.zip`(클라우드 서버) |
-| 지금 버전 | 앱·클라우드 **v2.1.1** (빌드 #74), PC 모드 FastPack **0.3.0** (v2.1.0 = 빌드 #73: 클라우드 접속용 서버 / v2.1.1: `jamsu-cloud.zip` 안에 설치 안내 `README.txt`·클로드 질문지 `ASK-CLAUDE.txt`) |
+| 지금 버전 | 앱·클라우드 **v2.3.1** (빌드 #77), PC 모드 FastPack **0.3.0** (v2.1.0 = 빌드 #73: 클라우드 접속용 서버 / v2.1.1 = #74: `jamsu-cloud.zip` 안에 설치 안내 `README.txt`·클로드 질문지 `ASK-CLAUDE.txt` / v2.2.0 = #75: 인벤토리에서 아이템 버리기 / v2.3.0 = #76: 체험 서버·이용 약관·차단/신고·버리기 잠금 / v2.3.1 = #77: 문의·신고 메일 주소 변경). Play 에는 아직 v2.2.0 만 올라가 있음(내부 테스트) |
 | 패키지 이름 | `kr.jamsuham.app` (앱 이름은 "잠수크래프트", 코드 안 이름은 jamsuham 그대로) |
 | 연락 이메일(공개용) | jamsucraft@naver.com (문의·신고 전용, 2026-11-28 변경) |
 
@@ -68,13 +68,15 @@ Azure 앱 이름 Jamsucraft, 테넌트 `befd22ca-7836-40d4-9a88-440c1d6ad0d4` (�
 ## 5. 남은 일
 - (사용자) 위 3번의 직접 확인 4가지
 - (사용자) 클라우드 서버 공개: HTTPS(Cloudflare 터널 또는 Caddy) → 저장소 변수 `CLOUD_URL` 등록 → 유료로 받기 전에 개인정보처리방침의 운영자·서버 위치 채우기
-- (사용자) v2.1.0 을 `main` 에 합쳐 올리기, 접속용 서버를 실제 다른 컴퓨터에 띄워 확인 (`docs/CLOUD.md` 16번: 본 서버 `workerPort` → `data/worker.key` → 접속용 서버 `worker.properties`)
+- (사용자) 접속용 서버를 실제 다른 컴퓨터에 띄워 확인 (`docs/CLOUD.md` 16번: 본 서버 `workerPort` → `data/worker.key` → 접속용 서버 `worker.properties`)
 - 클라우드: 앱의 클라우드 화면에 이동 붙이기(서버 쪽은 준비됨), 지도, 아이템 사용, 웹의 칭호 그림, 앱이 꺼져 있을 때 사망·메뉴 알림, 결제 연동, 운영자용 관리 화면, 도스온라인 운영진에게 보낼 공유 IP 허용 요청 글
 - FastPack: 게임 안 설정 창(Mod Menu), 로그를 나만 보이는 채팅으로, PC 접속 전에 클라우드에 물어보기
 - 접속자 전체 목록 버튼 (도스온라인의 `/list`·`/glist` 결과 형식이 필요)
 - Play 출시: 그래픽 1024×500, 스크린샷, 테스터 12명 14일, 앱 콘텐츠 신고, 개발자 계정 본인 인증 (`docs/PLAYSTORE_PLAN.md`, `docs/store-listing.md`)
-  - (사용자, v2.3.0 을 올린 뒤) Play Console 의 로그인 세부정보 "기타 정보"를 체험 방법이 든 새 영어 글로 바꾸기, 콘텐츠 등급 설문의 차단·신고 항목을 "예"로, 데이터 보안 저장 (`docs/store-listing.md` 2번)
+  - (사용자, v2.3.1 = 빌드 #77 의 Play 판 AAB 를 올린 뒤) Play Console 의 로그인 세부정보 "기타 정보"를 체험 방법이 든 새 영어 글로 바꾸기, 콘텐츠 등급 설문의 차단·신고 항목을 "예"로, 데이터 보안 저장 (`docs/store-listing.md` 2번)
   - (사용자) 실제 폰에서 체험 서버 → 알림 → 화면 끄기 → 끊기 한 번, 이용 약관 초안(`app/src/main/assets/legal/terms.md`) 읽어 보기
+  - (사용자) Play Console 의 연락처 이메일을 jamsucraft@naver.com 으로, 스크린샷을 새 그림(`docs/store/screenshots/`)으로. 심사 안내 글에 넣을 공개 서버 주소와 시연 영상 주소 정하기
+  - 자세한 순서와 아직 확인하지 않은 것(약관 초안, 신고 메일 보관 기간, 데이터 보안 답), 미뤄 둔 작은 것은 `CLAUDE.md` 의 "다음 세션에서 이어서 할 일" 첫 항목
 - 나중: iOS, 후원·Play 결제
 
 ## 6. CLI 에서 이어서 하기
