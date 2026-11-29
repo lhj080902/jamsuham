@@ -173,6 +173,14 @@ class AfkSession(
         connection?.setStick(east, south)
     }
 
+    /** 웅크리기 켜기·끄기. 풀려는데 머리 위가 막혀 있으면 켜진 채로 남는다 → 실제 상태는 [sneaking] 으로 본다 */
+    fun setSneak(on: Boolean) {
+        connection?.sneakWanted = on
+    }
+
+    /** 지금 웅크리는 중인지 (접속이 끊기거나 죽으면 꺼진다) */
+    val sneaking: Boolean get() = connection?.sneakWanted ?: false
+
     /** 열린 메뉴의 칸 클릭 (왼쪽 클릭) */
     fun clickMenu(slot: Int): Boolean = connection?.clickMenuSlot(slot) ?: false
 

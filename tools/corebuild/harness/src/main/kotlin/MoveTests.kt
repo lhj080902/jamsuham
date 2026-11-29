@@ -1,6 +1,9 @@
+import kr.jamsuham.core.*
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
 import kr.jamsuham.core.world.World
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** 시험이 쓰는 블록 상태 번호 (tools/gen-shapes.js 가 만든 shape-states.properties) */
 fun shapeStates(): Map<String, Int> {
@@ -113,6 +116,82 @@ fun shapesTest(): Boolean {
     w.setBlock(2, 64, 12, 40000)
     c.check("모르는 상태는 한 칸 블록", w.collides(2.5, 64.0, 12.5) && kotlin.math.abs(landing(2.5, 12.5) - 65.0) < 1e-6)
     c.check("청크가 없는 곳은 벽", w.collides(-5.5, 64.0, 5.5))
+    return c.done()
+}
+
+private class Lines : SessionListener {
+    val got = CopyOnWriteArrayList<String>()
+    @Volatile var state: SessionState? = null
+    override fun onLine(line: LogLine) { got += line.text.plain }
+    override fun onStatus(status: SessionStatus) { state = status.state }
+    fun has(text: String) = got.any { it.contains(text) }
+}
+
+private fun moveSession(port: String, listener: SessionListener) = AfkSession(File("$TMP/data"),
+    SessionConfig("127.0.0.1:$port", walkOnJoin = false), { JoinCredentials.offline("Tester") }, listener, log = CoreLog { _, _, _ -> }, dns = null)
+
+/**
+ * 넉백(`harness knock <포트>`, 시험 서버 장면 `knock` 1.21.4): 서버가 보낸 속도대로 밀려나는지.
+ * 서버가 차례마다 채팅으로 알리고("KNOCK …") 여기서 그 뒤의 위치를 잰다. 처음 자리는 (10.5, 64, -3.5).
+ */
+fun knockTest(port: String): Boolean {
+    val c = Checks("knock")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    fun x() = s.liveConnection?.currentX ?: Double.NaN
+    fun y() = s.liveConnection?.currentY ?: Double.NaN
+    fun z() = s.liveConnection?.currentZ ?: Double.NaN
+    fun mark(name: String) = waitFor(25_000) { l.has("KNOCK $name") }
+    fun still(x0: Double, z0: Double) = kotlin.math.abs(x() - x0) < 0.01 && kotlin.math.abs(z() - z0) < 0.01 && y() == 64.0
+
+    c.check("청크가 옴", mark("chunks") && waitFor(5_000) { s.liveConnection?.canWalk == true })
+    Thread.sleep(1200)
+    c.check("청크보다 먼저 온 속도는 버림 (x ${x()}, z ${z()})", l.has("KNOCK early") && still(10.5, -3.5))
+    mark("other"); Thread.sleep(800)
+    c.check("남의 속도로는 안 움직임", still(10.5, -3.5))
+    mark("self"); Thread.sleep(2000)
+    c.between("내 속도: 동쪽으로 밀려남", x() - 10.5, 1.5, 2.5)
+    c.check("내 속도: 땅에 다시 섬, 옆으로는 그대로 (y ${y()}, z ${z()})", y() == 64.0 && kotlin.math.abs(z() + 3.5) < 0.01)
+    val x1 = x()
+    mark("empty"); Thread.sleep(1000)
+    c.check("넉백 없는 폭발: 안 움직이고 접속 유지", still(x1, -3.5) && l.state == SessionState.ONLINE)
+    mark("boom"); Thread.sleep(2000)
+    c.between("폭발 넉백: 남쪽으로 밀려남", z() + 3.5, 1.5, 3.0)
+    c.check("폭발 넉백: 땅에 다시 섬 (y ${y()})", y() == 64.0 && kotlin.math.abs(x() - x1) < 0.01)
+    mark("tp"); Thread.sleep(1500)
+    c.between("텔레포트에 실린 속도: 그 자리에서 동쪽으로 미끄러짐", x() - 10.5, 0.7, 1.1)
+    c.check("텔레포트: 높이·옆은 그 자리 (y ${y()}, z ${z()})", y() == 64.0 && kotlin.math.abs(z() + 3.5) < 0.01)
+    c.check("끝까지 접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    return c.done()
+}
+
+/**
+ * 웅크리기(`harness sneak <포트>`, 시험 서버 장면 `sneak` — 모든 버전): 켜고 끄는 것이 서버에 그대로 전해지는지.
+ * 서버가 받은 웅크림을 채팅("SNEAK on"/"SNEAK off")으로 돌려준다. 청크를 보내지 않는 서버라 걸을 수 없는 상태에서의 확인이기도 하다.
+ */
+fun sneakTest(port: String): Boolean {
+    val c = Checks("sneak")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(15_000) { l.has("READY") })
+    Thread.sleep(300)
+    c.check("처음에는 꺼짐", !s.sneaking)
+    s.setSneak(true)
+    c.check("켜면 서버가 웅크림을 받음", waitFor(5_000) { l.has("SNEAK on") })
+    c.check("켜진 상태로 보임", s.sneaking)
+    s.setSneak(true) // 같은 값을 또 넣어도 다시 보내지 않는다
+    Thread.sleep(1500)
+    s.setSneak(false)
+    c.check("끄면 서버가 풀림을 받음", waitFor(5_000) { l.has("SNEAK off") })
+    c.check("꺼진 상태로 보임", !s.sneaking)
+    Thread.sleep(1500)
+    val echo = l.got.filter { it.contains("SNEAK") }
+    c.check("한 번씩, 순서대로 ($echo)", echo.size == 2 && echo[0].contains("SNEAK on") && echo[1].contains("SNEAK off"))
+    c.check("접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
     return c.done()
 }
 

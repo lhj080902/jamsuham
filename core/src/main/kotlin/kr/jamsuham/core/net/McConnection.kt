@@ -606,6 +606,27 @@ class McConnection(
                 send(PlayOut.PONG) { it.writeInt(v) }
             }
             PlayIn.PLAYER_POSITION -> teleport(buf)
+            PlayIn.SET_ENTITY_MOTION -> {
+                // 서버가 정해 준 속도 (피격 넉백·밀치기·튕겨 내기). 내 것만 받는다. 단위는 1/8000 칸/틱
+                try {
+                    if (buf.readVarInt() == selfEntityId) {
+                        body.knock(buf.readShort() / 8000.0, buf.readShort() / 8000.0, buf.readShort() / 8000.0)
+                        wakeTicks()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            PlayIn.EXPLODE -> {
+                // 폭발: 위치 뒤에 플레이어 넉백이 들어 있을 수 있다 (있으면 지금 속도에 더한다). 뒤쪽의 파티클·소리는 읽지 않는다
+                try {
+                    buf.skipBytes(24)
+                    if (buf.readBoolean()) {
+                        body.push(buf.readDouble(), buf.readDouble(), buf.readDouble())
+                        wakeTicks()
+                    }
+                } catch (_: Exception) {
+                }
+            }
             PlayIn.DISCONNECT -> kick(ChatText.fromTag(buf.readAnonymousTag()))
             PlayIn.SYSTEM_CHAT -> {
                 val content = ChatText.fromTag(buf.readAnonymousTag())
@@ -626,7 +647,12 @@ class McConnection(
                 val food = buf.readVarInt()
                 val saturation = buf.readFloat().let { if (it.isFinite()) it else 0f }
                 publishVitals(vitals.copy(health = health, food = food, saturation = saturation))
-                if (health <= 0f) scheduleRespawn() else respawnPending = false
+                if (health <= 0f) {
+                    sneakWanted = false
+                    scheduleRespawn()
+                } else {
+                    respawnPending = false
+                }
             }
             PlayIn.UPDATE_ATTRIBUTES -> readAttributes(buf)
             PlayIn.SET_ENTITY_DATA -> readEntityData(buf)
@@ -1082,7 +1108,9 @@ class McConnection(
         val nx = buf.readDouble()
         val ny = buf.readDouble()
         val nz = buf.readDouble()
-        buf.skipBytes(24) // 속도 dx, dy, dz
+        val dx = buf.readDouble()
+        val dy = buf.readDouble()
+        val dz = buf.readDouble()
         val nyaw = buf.readFloat()
         val npitch = buf.readFloat()
         val flags = buf.readInt()
@@ -1092,7 +1120,12 @@ class McConnection(
         yaw = if (flags and 0x08 != 0) yaw + nyaw else nyaw
         pitch = if (flags and 0x10 != 0) pitch + npitch else npitch
         hasPosition = true
+        // 텔레포트에 실린 속도: 상대 플래그(0x20·0x40·0x80)가 있으면 지금 속도에 더하고, 없으면 그 값으로 바꾼다 (보통 0 = 멈춤)
+        val nvx = if (flags and 0x20 != 0) body.vx + dx else dx
+        val nvy = if (flags and 0x40 != 0) body.vy + dy else dy
+        val nvz = if (flags and 0x80 != 0) body.vz + dz else dz
         body.stop()
+        body.knock(nvx, nvy, nvz)
         send(PlayOut.ACCEPT_TELEPORTATION) { it.writeVarInt(teleportId) }
         send(PlayOut.MOVE_PLAYER_POS_ROT) {
             it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
@@ -1160,6 +1193,17 @@ class McConnection(
             if (wake) wakeTicks()
         }
 
+    /**
+     * 웅크리기를 켤지 (화면에서 아무 스레드나 불러도 된다). 다음 틱에 실제 상태에 맞추고 서버에 알린다.
+     * 풀려는데 머리 위가 막혀 있으면(선 키 1.8칸이 안 들어감) 다시 true 로 돌아온다.
+     */
+    @Volatile var sneakWanted = false
+        set(value) {
+            val wake = field != value
+            field = value
+            if (wake) wakeTicks()
+        }
+
     @Volatile private var stickX = 0f
     @Volatile private var stickZ = 0f
 
@@ -1216,6 +1260,7 @@ class McConnection(
         }
         val wantsJump = input and 16 != 0
         val moving = dx != 0.0 || dz != 0.0
+        applySneak(moving, wantsJump)
         val physics = (moving || wantsJump || body.active) && Collision.loaded &&
             world.isLoaded(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt())
         if (!physics) {
@@ -1241,6 +1286,28 @@ class McConnection(
             it.writeByte(if (body.onGround) 0x01 else 0x00)
         }
         return true
+    }
+
+    /**
+     * 웅크리기 요청([sneakWanted])을 실제 상태에 맞추고 서버에 알린다 (걸을 수 없는 상태에서도 된다).
+     * 풀려는데 머리 위가 막혀 있으면 켜진 채로 두고 요청을 되돌린다 — 화면의 버튼이 실제 상태를 보여 주도록.
+     */
+    private fun applySneak(moving: Boolean, jumping: Boolean) {
+        val want = sneakWanted
+        if (want == body.sneaking) return
+        if (!want && canWalk && !body.canStand()) {
+            sneakWanted = true
+            return
+        }
+        body.sneaking = want
+        // 1.21.4 클라이언트는 둘 다 보낸다: 지금 누르고 있는 입력(shift 0x20, 앞으로 0x01, 점프 0x10) + 웅크리기 시작(0)/끝(1).
+        // 서버 버전에 따라 어느 쪽을 쓰는지가 달라서(1.21.6 부터는 입력 쪽) ViaVersion 이 맞는 것으로 바꿔 보낸다
+        send(PlayOut.PLAYER_INPUT) { it.writeByte((if (want) 0x20 else 0) or (if (moving) 0x01 else 0) or (if (jumping) 0x10 else 0)) }
+        send(PlayOut.PLAYER_COMMAND) {
+            it.writeVarInt(selfEntityId)
+            it.writeVarInt(if (want) 0 else 1)
+            it.writeVarInt(0)
+        }
     }
 
     private fun scheduleRespawn() {
@@ -1562,6 +1629,8 @@ internal object PlayIn {
     const val RESOURCE_PACK_PUSH = 0x4B
     const val RESPAWN = 0x4C
     const val SET_HEALTH = 0x62
+    const val SET_ENTITY_MOTION = 0x5F
+    const val EXPLODE = 0x21
     const val SET_ENTITY_DATA = 0x5D
     const val UPDATE_ATTRIBUTES = 0x7C
     const val SET_HELD_SLOT = 0x63
@@ -1588,6 +1657,8 @@ internal object PlayOut {
     const val KEEP_ALIVE = 0x1A
     const val MOVE_PLAYER_POS = 0x1C
     const val MOVE_PLAYER_POS_ROT = 0x1D
+    const val PLAYER_COMMAND = 0x28
+    const val PLAYER_INPUT = 0x29
     const val PLAYER_LOADED = 0x2A
     const val PONG = 0x2B
     const val RESOURCE_PACK = 0x2F

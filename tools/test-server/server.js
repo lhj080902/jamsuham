@@ -70,6 +70,40 @@ server.on('playerJoin', (client) => {
     client.on('position_look', (d) => log('pos', d.x.toFixed(2), d.y.toFixed(2), d.z.toFixed(2)))
     return
   }
+  if (scenario === 'knock') {
+    // 넉백 시험 (1.21.4 전용): 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 든 텔레포트.
+    // 차례마다 채팅으로 알린다 (앱 하네스 `knock` 이 그때의 위치를 잰다). 받은 위치는 로그로
+    const velocity = (id, x, y, z) => client.write('entity_velocity', { entityId: id, velocity: { x, y, z } })
+    const at = (ms, fn) => setTimeout(() => safe(fn), ms)
+    client.on('position', (d) => log('pos', d.x.toFixed(2), d.y.toFixed(2), d.z.toFixed(2)))
+    client.on('position_look', (d) => log('pos', d.x.toFixed(2), d.y.toFixed(2), d.z.toFixed(2)))
+    at(500, () => { velocity(client.id, 3200, 2886, 0); sendChat(client, 'KNOCK early') })
+    at(1500, () => { sendFlatChunks(client); sendChat(client, 'KNOCK chunks') })
+    at(3500, () => { velocity(client.id + 7, 8000, 0, 0); sendChat(client, 'KNOCK other') })
+    at(5000, () => { velocity(client.id, 3200, 2886, 0); sendChat(client, 'KNOCK self') }) // 0.4, 0.3608, 0 = 보통의 피격 넉백
+    at(8000, () => { sendExplosion(client, null); sendChat(client, 'KNOCK empty') })
+    at(9500, () => { sendExplosion(client, [0, 0.3, 0.5]); sendChat(client, 'KNOCK boom') })
+    at(12500, () => {
+      client.write('position', { teleportId: tp++, x: 10.5, y: 64, z: -3.5, dx: 0.4, dy: 0, dz: 0, yaw: 90, pitch: 0, flags: {} })
+      sendChat(client, 'KNOCK tp')
+    })
+    return
+  }
+  if (scenario === 'sneak') {
+    // 웅크리기 시험 (모든 버전): 웅크림이 바뀌면 채팅으로 돌려준다.
+    // 1.21.6(프로토콜 771)부터는 플레이어 입력의 shift 로, 그 전에는 엔티티 동작 0(시작)/1(끝)로 온다
+    const byInput = client.protocolVersion >= 771
+    let sneaking = false
+    const set = (on) => { if (on !== sneaking) { sneaking = on; safe(() => sendChat(client, on ? 'SNEAK on' : 'SNEAK off')) } }
+    setTimeout(() => safe(() => sendChat(client, 'READY')), 800)
+    client.on('entity_action', (d) => {
+      if (byInput) return
+      if (d.actionId === 0 || d.actionId === 'start_sneaking') set(true)
+      if (d.actionId === 1 || d.actionId === 'stop_sneaking') set(false)
+    })
+    client.on('player_input', (d) => { if (byInput) set(!!(d.inputs && d.inputs.shift)) })
+    return
+  }
   if (scenario === 'showcase') {
     // 스토어 스크린샷용 장면 (showcase.js, 1.21.4 전용)
     require('./showcase')({ mcData, nbt, text, sendChat, sendPosition, varint, safe, log })(client)
@@ -215,6 +249,15 @@ function sendFlatChunks (client) {
     client.write('map_chunk', { x: cx, z: cz, heightmaps: { type: 'compound', name: '', value: {} }, chunkData: buf, blockEntities: [],
       skyLightMask: [], blockLightMask: [], emptySkyLightMask: [], emptyBlockLightMask: [], skyLight: [], blockLight: [] })
   }
+}
+
+// 폭발 (1.21.4): 위치 + 플레이어 넉백(없을 수 있음) + 파티클 + 소리. 파티클을 라이브러리로 쓰기 번거로워 바이트로 만든다
+function sendExplosion (client, knock) {
+  const f64 = (v) => { const b = Buffer.alloc(8); b.writeDoubleBE(v); return [...b] }
+  const bytes = [...varint(0x21), ...f64(10.5), ...f64(64), ...f64(-3.5)]
+  if (knock) bytes.push(1, ...knock.flatMap(f64)); else bytes.push(0)
+  bytes.push(...varint(mcData.particlesByName.explosion.id), ...varint(1)) // 추가 값이 없는 파티클, 소리 = 등록 번호 0
+  client.writeRaw(Buffer.from(bytes))
 }
 
 let tp = 1
