@@ -27,8 +27,12 @@
   - `world/Body.kt` 내 몸의 위치·속도와 한 틱 (v2.4.0, 서버 없이 시험할 수 있게 연결에서 떼어 냄). 실제 게임 값: 입력으로 가속(땅 0.098 / 공중 0.0196) → 속도만큼 이동 → 마찰(땅 0.546 / 공중 0.91).
     그래서 걷기는 틱당 0.2158칸까지 짧게 가속·감속하고, 서버가 준 속도대로 밀려난다 (`knock` = 엔티티 속도 0x5F·텔레포트 0x42 에 실린 속도, `push` = 폭발 0x21 의 넉백. 축마다 ±3.9, 숫자가 아니면 무시).
     빠른 속도로 얇은 문·유리판·천장을 건너뛰지 않게 0.25칸(위로는 0.5칸)씩 나눠 옮긴다 — **실제 게임보다 더 잘 지나가게 만들지 말 것**(서버가 되돌리고 핵으로 보임).
+    올라서기(0.6칸)는 한 틱에 한 번뿐(빠르게 밀려도 계단 여러 단을 한꺼번에 오르지 않음). 이미 몸과 겹쳐 있는 상자(문간에 서 있는데 닫힌 문)는 옆 이동을 막지 않는다
+    (`World.blocksMove` — 실제 게임과 서버가 이동을 받아 주는 규칙이 그렇다. 안 그러면 갇혀서 못 움직임. 청크가 없는 곳은 겹쳐 있어도 막는다).
     웅크리기(`sneaking`): 키 1.5, 가속 ×0.3, 땅에서는 발밑 0.6칸 안에 바닥이 없는 쪽으로 안 감. `McConnection` 은 패킷과 틱 예약만 맡는다: 발밑 청크가 없을 때 받은 속도는 버리고,
-    웅크리기는 플레이어 입력 0x29(shift)와 엔티티 동작 0x28 을 함께 보낸다(1.21.6+ 서버에는 입력만, 그 전 서버에는 동작만 ViaVersion 이 넘김), 풀려는데 머리 위가 막혀 있으면 켜진 채로 두고 죽으면 끈다.
+    웅크리기는 플레이어 입력 0x29(shift)와 엔티티 동작 0x28 을 함께 보낸다(1.21.6+ 서버에는 입력만, 그 전 서버에는 동작만 ViaVersion 이 넘김), 풀려는데 머리 위가 막혀 있으면 켜진 채로 두고 죽으면(막힌 자리여도) 끈다.
+    서버에 마지막으로 알린 웅크림은 `sneakTold` — 로그인을 다시 받거나(프록시가 다른 서버로 옮김) 리스폰하면 꺼서 다음 틱에 다시 알린다.
+    내 속도·폭발 패킷은 틱이 쉬고 있을 때만 깨운다(`wakeIfIdle`) — 올 때마다 틱을 당기면 초당 20번보다 많이 움직여 서버에 핵처럼 보인다.
     없는 것: 물·용암·사다리 오르기·거미줄·얼음, 다른 엔티티와 몸이 부딪혀 밀리는 것, 달리기, 클라우드 웹·앱 클라우드 화면의 웅크리기
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36
   - `SessionHub` 서버별 세션 상태(메인 스레드 콜백), `AfkService` 포그라운드 서비스(알림, 화면 꺼져도 유지)
@@ -144,14 +148,14 @@
 - `tools/test-server/server.js <버전> <포트>` — node-minecraft-protocol 가짜 서버 (`npm install` 후).
   리소스팩 요청, 강제 텔레포트, 상자 메뉴(13번 칸 = 적용), 인벤토리, 1.21.6+ 대화창 등을 보낸다.
   주의: 대화창(show_dialog)은 node 쪽 라이브러리가 첫 바이트를 가끔 쓰레기 값으로 보내 가끔 실패한다(앱 문제 아님)
-  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인)
+  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인), `sneakroof`(1.21.4: 머리 위 1.5칸에 천장이 있는 땅, 채팅 "relogin" = 로그인 패킷을 다시 보냄·"die" = 체력 0 → `harness sneakroof`)
 - core 는 JVM 에서 `AfkSession(...)` 을 직접 만들어 테스트 서버에 붙여 보는 식으로 검증해 왔다
 - 클라우드(Claude Code 웹) 환경은 dl.google.com 이 막혀 안드로이드 플러그인을 못 받는다 → 루트 빌드 대신 **`tools/corebuild/`**
   (core 만 include 한 별도 Gradle 설정)을 쓴다. app 코드는 Maven Central 의 `org.robolectric:android-all:16-robolectric-13921718`(API 36)
   을 compileOnly 로 두고 Kotlin 컴파일만 확인 (APK 빌드는 GitHub Actions)
   - 앱 컴파일 확인: `./gradlew -p tools/corebuild :appcheck:compileKotlin -Pflavor=github` (그리고 `-Pflavor=play`). 출력이 없으면 성공
   - 시험 프로그램: `./gradlew -p tools/corebuild :harness:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`
-    모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 43: 걷기·넉백·뚫지 않음·웅크리기), knock(11), sneak(8) …
+    모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 52: 걷기·문·넉백·뚫지 않음·웅크리기), knock(12), sneak(8), sneakroof(9) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
 - 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준)
@@ -169,10 +173,13 @@
 ## 다음 세션에서 이어서 할 일 (2026-11-29 기준, 앱 v2.4.0 = 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
 - **v2.4.0 이동을 실제 게임처럼 (2026-11-29, 출시 전에 사용자가 요청한 세 가지)**: 열린 문으로 못 나가던 것(블록별 충돌 상자), 맞아도 안 밀리던 것(넉백), 웅크리기 버튼.
   설계 `docs/superpowers/specs/2026-11-29-movement-fidelity-design.md`, 계획 `docs/superpowers/plans/2026-11-29-movement-fidelity.md`. 브랜치 `movement-fidelity`.
-  PC 시험(shapes 42·physics 43·knock 11·sneak 8 × 5개 버전·기존 걷기·버리기·체험, 클라우드 38·웹 23)과 에뮬레이터 눌러 보기(지도 탭의 웅크리기 켜기·끄기)로 확인.
+  PC 시험(shapes 42·physics 52·knock 12·sneak 8 × 5개 버전·sneakroof 9·기존 걷기·버리기·체험, 클라우드 38·웹 23)과 에뮬레이터 눌러 보기(지도 탭의 웅크리기 켜기·끄기)로 확인.
   **실제 서버·실제 폰에서는 못 봄 → 사용자가 한 번씩**: 열린 문 지나가기, 맞아서 밀려나기(밀치기 인챈트 포함), 웅크리기(서버에서 웅크린 것으로 보이는지·모서리에서 안 떨어지는지), 서버가 자꾸 제자리로 되돌리지 않는지.
   Play 에 올릴 AAB 는 **이 버전의 빌드**로 (v2.3.1 = 빌드 #77 것은 올리지 않는다). 지도 탭 화면이 바뀌었으니 스토어 스크린샷도 다시 찍어야 한다(`screenshots.yml`).
   알아 둘 것: 접속 때의 한두 걸음은 북쪽이 막혀 있으면 남쪽으로만 1칸쯤 가고 끝난다(예전부터 그랬음, 안 고침)
+  - **v2.4.0 검토에서 미뤄 둔 작은 것** (급하지 않음, 정식 출시 뒤 하나씩): 옆으로 막히면 벽에 딱 붙지 않고 조금 앞(걷기 0.1칸 미만, 넉백 최대 0.25칸)에서 멈춤 ·
+    점프를 누른 채 위로 밀리면 솟는 속도가 0.42 로 덮임(실제 게임은 큰 쪽) · 공중으로 텔레포트되거나 발밑 블록이 사라지면 입력이 있을 때까지 떠 있음(예전부터 — 서버가 "비행"으로 킥할 수 있음) ·
+    텔레포트의 상대 속도 플래그(0x20·0x40·0x80)와 울타리 위에 내려서기는 시험이 없음(손으로는 확인) · `knock` 시험은 1.21.4 서버만 · 열린 문은 몸이 지나갈 틈이 0.2칸뿐이라(실제 게임과 같음) 벽을 타고 비스듬히 밀어야 잘 들어감
 - **Play 심사 제출 (2026-11-28 새벽 기준, 위 v2.4.0 을 낸 뒤 이어서)**: 앱은 v2.3.1 = 빌드 #77 까지 릴리스됨 (v2.3.0 = 빌드 #76). Play 에는 아직 v2.2.0(빌드 #75, 내부 테스트)만 올라가 있다.
   먼저 사용자에게 Play Console 을 어디까지 했는지 묻고 이어 간다
   - **사용자가 할 일**: ① Play 판 AAB 올리기 (**v2.4.0 빌드**의 `jamsuham-play-aab` 아티팩트로. 사용자 PC 의 `Downloads\jamsuham-v2.3.1-play\` 에 받아 둔 빌드 #77 은 옛것) ② 스토어 설정 → 연락처 이메일(테스트 트랙의 의견 주소도)을 jamsucraft@naver.com 으로

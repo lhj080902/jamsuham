@@ -594,6 +594,7 @@ class McConnection(
                     joined = true
                     events.onJoined()
                 }
+                sneakTold = false // 프록시가 다른 서버로 옮긴 것일 수 있다 — 새 서버는 웅크림을 모르므로 다음 틱에 다시 알린다
                 needPlayerLoaded = true
                 startPositionReminder()
             }
@@ -611,7 +612,7 @@ class McConnection(
                 try {
                     if (buf.readVarInt() == selfEntityId) {
                         body.knock(buf.readShort() / 8000.0, buf.readShort() / 8000.0, buf.readShort() / 8000.0)
-                        wakeTicks()
+                        wakeIfIdle()
                     }
                 } catch (_: Exception) {
                 }
@@ -622,7 +623,7 @@ class McConnection(
                     buf.skipBytes(24)
                     if (buf.readBoolean()) {
                         body.push(buf.readDouble(), buf.readDouble(), buf.readDouble())
-                        wakeTicks()
+                        wakeIfIdle()
                     }
                 } catch (_: Exception) {
                 }
@@ -648,7 +649,9 @@ class McConnection(
                 val saturation = buf.readFloat().let { if (it.isFinite()) it else 0f }
                 publishVitals(vitals.copy(health = health, food = food, saturation = saturation))
                 if (health <= 0f) {
+                    // 죽으면 웅크리기가 꺼진다. 머리 위가 막힌 자리여도 꺼진다 (다음 틱에 서버에 알림)
                     sneakWanted = false
+                    body.sneaking = false
                     scheduleRespawn()
                 } else {
                     respawnPending = false
@@ -678,6 +681,7 @@ class McConnection(
                 if (vitalsKnown && vitals.absorption > 0f) publishVitals(vitals.copy(absorption = 0f))
                 if (menuId > 0) clearMenu()
                 body.stop()
+                sneakTold = false // 리스폰하면 서버 쪽은 새 캐릭터다 — 웅크린 채라면 다시 알린다
                 needPlayerLoaded = true
                 respawnPending = false
             }
@@ -1169,8 +1173,22 @@ class McConnection(
                     log.w("이동 처리 오류", t)
                 }
             }
-            if (state == State.PLAY) scheduleTick(if (active) TICK_MS else IDLE_TICK_MS)
+            if (state == State.PLAY) {
+                fastTick = active
+                scheduleTick(if (active) TICK_MS else IDLE_TICK_MS)
+            }
         }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** 지금 50ms 틱이 돌고 있는지 (이벤트 루프에서만 읽고 쓴다) */
+    private var fastTick = false
+
+    /**
+     * 서버가 준 속도처럼 "쉬고 있으면 바로 움직여야 하는 것"에 쓴다 (이벤트 루프에서만).
+     * 이미 50ms 틱이 도는 중에 다음 틱을 또 당기면 초당 20틱을 넘어서, 서버에는 빠르게 움직이는 핵처럼 보인다.
+     */
+    private fun wakeIfIdle() {
+        if (!fastTick) wakeTicks()
     }
 
     /** 이동 버튼·텔레포트처럼 바로 움직여야 할 때 느린 틱에서 깨운다 (아무 스레드에서나) */
@@ -1288,18 +1306,22 @@ class McConnection(
         return true
     }
 
+    /** 서버에 마지막으로 알린 웅크림 (이벤트 루프에서만) */
+    private var sneakTold = false
+
     /**
      * 웅크리기 요청([sneakWanted])을 실제 상태에 맞추고 서버에 알린다 (걸을 수 없는 상태에서도 된다).
      * 풀려는데 머리 위가 막혀 있으면 켜진 채로 두고 요청을 되돌린다 — 화면의 버튼이 실제 상태를 보여 주도록.
      */
     private fun applySneak(moving: Boolean, jumping: Boolean) {
-        val want = sneakWanted
-        if (want == body.sneaking) return
-        if (!want && canWalk && !body.canStand()) {
-            sneakWanted = true
-            return
+        val asked = sneakWanted
+        if (asked != body.sneaking) {
+            if (!asked && canWalk && !body.canStand()) sneakWanted = true else body.sneaking = asked
         }
-        body.sneaking = want
+        // 서버에는 마지막으로 알린 것과 달라졌을 때만 보낸다 (서버가 바뀌거나 리스폰하면 sneakTold 가 꺼져서 다시 알리게 된다)
+        val want = body.sneaking
+        if (want == sneakTold) return
+        sneakTold = want
         // 1.21.4 클라이언트는 둘 다 보낸다: 지금 누르고 있는 입력(shift 0x20, 앞으로 0x01, 점프 0x10) + 웅크리기 시작(0)/끝(1).
         // 서버 버전에 따라 어느 쪽을 쓰는지가 달라서(1.21.6 부터는 입력 쪽) ViaVersion 이 맞는 것으로 바꿔 보낸다
         send(PlayOut.PLAYER_INPUT) { it.writeByte((if (want) 0x20 else 0) or (if (moving) 0x01 else 0) or (if (jumping) 0x10 else 0)) }

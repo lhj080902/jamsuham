@@ -34,6 +34,9 @@ class Body(private val world: World) {
 
     val height: Double get() = if (sneaking) SNEAK_HEIGHT else World.HEIGHT
 
+    /** 이번 틱에 이미 올라섰는지 — 올라서기(0.6칸)는 실제 게임처럼 한 틱에 한 번뿐이다 */
+    private var stepped = false
+
     /** 다음에도 빠른 틱(50ms)이 필요한지: 공중이거나 속도가 남아 있음 */
     val active: Boolean get() = !onGround || vx != 0.0 || vz != 0.0 || vy > 0.0
 
@@ -74,6 +77,7 @@ class Body(private val world: World) {
             onGround = false
         }
 
+        stepped = false
         if (!slide(vx, true, grounded)) vx = 0.0
         if (!slide(vz, false, grounded)) vz = 0.0
 
@@ -119,6 +123,7 @@ class Body(private val world: World) {
     /**
      * 한 축으로 [d]칸 옮긴다. 끝까지 갔으면 true, 막혔으면 false.
      * 빠른 속도(넉백)로 얇은 문·유리판을 건너뛰지 않게 [MAX_SLIDE]칸 이하로 나눠 옮긴다.
+     * 이미 몸과 겹쳐 있는 상자(몸 위로 닫힌 문)는 막는 것으로 치지 않는다 ([World.blocksMove]).
      */
     private fun slide(d: Double, alongX: Boolean, grounded: Boolean): Boolean {
         if (d == 0.0) return true
@@ -127,13 +132,14 @@ class Body(private val world: World) {
         for (i in 0 until steps) {
             val nx = if (alongX) x + part else x
             val nz = if (alongX) z else z + part
-            if (!world.collides(nx, y, nz, height)) {
+            if (!world.blocksMove(x, z, nx, y, nz, height)) {
                 // 웅크린 채 땅에 있으면 발밑 0.6칸 안에 바닥이 없는 곳으로는 가지 않는다 (위로 튕겨 오르는 중에는 예외)
                 if (sneaking && grounded && vy <= 0.0 && world.dropDistance(nx, y, nz, STEP, height) >= STEP) return false
                 x = nx
                 z = nz
-            } else if (grounded && !world.collides(x, y + STEP, z, height) && !world.collides(nx, y + STEP, nz, height)) {
-                // 막혔지만 0.6칸까지는 자동으로 올라선다 (계단, 반 블록)
+            } else if (grounded && !stepped && !world.collides(x, y + STEP, z, height) && !world.collides(nx, y + STEP, nz, height)) {
+                // 막혔지만 0.6칸까지는 자동으로 올라선다 (계단, 반 블록). 빠르게 밀려도 한 틱에 여러 단을 오르지 않는다
+                stepped = true
                 val drop = world.dropDistance(nx, y + STEP, nz, STEP, height)
                 x = nx
                 z = nz

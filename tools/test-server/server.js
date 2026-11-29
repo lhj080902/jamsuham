@@ -87,6 +87,32 @@ server.on('playerJoin', (client) => {
       client.write('position', { teleportId: tp++, x: 10.5, y: 64, z: -3.5, dx: 0.4, dy: 0, dz: 0, yaw: 90, pitch: 0, flags: {} })
       sendChat(client, 'KNOCK tp')
     })
+    // 속도를 아주 자주 보내도(10ms 마다 1초) 앱이 초당 20번보다 빨리 움직이면 안 된다 → 그동안 받은 위치 수를 알린다
+    at(15000, () => {
+      let moves = 0
+      const count = () => moves++
+      client.on('position', count); client.on('position_look', count)
+      let sent = 0
+      const burst = setInterval(() => safe(() => { if (++sent > 100) clearInterval(burst); else velocity(client.id, 400, 0, 0) }), 10)
+      setTimeout(() => safe(() => { clearInterval(burst); sendChat(client, `KNOCK rate ${moves}`) }), 1200)
+    })
+    return
+  }
+  if (scenario === 'sneakroof') {
+    // 웅크림이 서버와 어긋나지 않는지 (1.21.4 전용): 머리 위 1.5칸에 천장이 있는 땅 — 서서는 못 있고 웅크려야 들어가는 높이.
+    // 채팅 "relogin" = 프록시가 다른 서버로 옮긴 것처럼 로그인 패킷을 다시 보냄 (새 서버는 웅크림을 모른다), "die" = 체력 0
+    let sneaking = false
+    const set = (on) => { if (on !== sneaking) { sneaking = on; safe(() => sendChat(client, on ? 'SNEAK on' : 'SNEAK off')) } }
+    client.on('entity_action', (d) => {
+      if (d.actionId === 0 || d.actionId === 'start_sneaking') set(true)
+      if (d.actionId === 1 || d.actionId === 'stop_sneaking') set(false)
+    })
+    client.on('chat_message', (d) => {
+      if (d.message === 'relogin') safe(() => { sneaking = false; sendLogin(client); sendPosition(client, 10.5, 64, -3.5); sendChat(client, 'RELOGIN') })
+      if (d.message === 'die') safe(() => { client.write('update_health', { health: 0, food: 20, foodSaturation: 5 }); sendChat(client, 'DIED') })
+    })
+    safe(() => sendFlatChunks(client, true))
+    setTimeout(() => safe(() => sendChat(client, 'READY')), 800)
     return
   }
   if (scenario === 'sneak') {
@@ -240,10 +266,17 @@ function sendLogin (client) {
 
 function varint (v) { const b = []; do { let x = v & 0x7f; v >>>= 7; if (v) x |= 0x80; b.push(x) } while (v); return b }
 /** 1.21.4 청크: 구역 24개, 아래 8개(y -64~63)는 돌(1번), 나머지는 공기. 팔레트 한 가지 값 형식 */
-function sendFlatChunks (client) {
+function sendFlatChunks (client, ceiling) {
   const sec = (block) => [...(block ? [0x10, 0x00] : [0, 0]), 0, ...varint(block), 0, 0, ...varint(0), 0]
+  // 천장: y 65 한 층이 윗 반 블록(아랫면 65.5 → 땅과의 틈 1.5칸). 팔레트 2개(공기, 반 블록)·칸마다 4비트, 한 줄(x 16칸)이 long 하나
+  const roof = () => {
+    const out = [0x01, 0x00, 4, ...varint(2), ...varint(0), ...varint(mcData.blocksByName.stone_slab.minStateId + 1), ...varint(256)]
+    for (let row = 0; row < 256; row++) for (let b = 0; b < 8; b++) out.push(row >= 16 && row < 32 ? 0x11 : 0)
+    out.push(0, ...varint(0), 0)
+    return out
+  }
   const data = []
-  for (let i = 0; i < 24; i++) data.push(...sec(i < 8 ? 1 : 0))
+  for (let i = 0; i < 24; i++) data.push(...(ceiling && i === 8 ? roof() : sec(i < 8 ? 1 : 0)))
   const buf = Buffer.from(data)
   for (let cx = -2; cx <= 2; cx++) for (let cz = -2; cz <= 2; cz++) {
     client.write('map_chunk', { x: cx, z: cz, heightmaps: { type: 'compound', name: '', value: {} }, chunkData: buf, blockEntities: [],

@@ -160,7 +160,24 @@ class World {
      * 블록마다 실제 게임의 충돌 모양으로 본다 (열린 문은 얇은 판, 계단은 두 단, 울타리는 1.5칸 기둥 …).
      * 청크가 아직 없는 곳은 벽으로 본다 (모르는 곳으로는 움직이지 않음).
      */
-    fun collides(x: Double, y: Double, z: Double, height: Double = HEIGHT): Boolean {
+    fun collides(x: Double, y: Double, z: Double, height: Double = HEIGHT): Boolean = hits(x, y, z, height, Double.NaN, Double.NaN)
+
+    /**
+     * (fromX, fromZ) 에서 (x, z) 로 옆으로 옮기면 막히는지 (높이 y 는 그대로). 옮긴 자리에서 몸과 겹치는 상자가 있으면 막힌 것이지만,
+     * 옮기기 전에 이미 몸과 겹쳐 있던 상자는 세지 않는다 — 실제 게임이 그렇고, 서버가 이동을 받아 주는 규칙도 그렇다.
+     * (문간에 서 있는데 문이 닫히면 판이 몸과 겹친다. 그것까지 막힌 것으로 치면 어느 쪽으로도 못 움직인다.)
+     * 청크가 없는 곳은 겹쳐 있었더라도 막는다.
+     */
+    fun blocksMove(fromX: Double, fromZ: Double, x: Double, y: Double, z: Double, height: Double = HEIGHT): Boolean =
+        hits(x, y, z, height, fromX, fromZ)
+
+    /** [collides]·[blocksMove] 의 본체. fromX 가 숫자가 아니면 옮기기 전 자리를 따지지 않는다 */
+    private fun hits(x: Double, y: Double, z: Double, height: Double, fromX: Double, fromZ: Double): Boolean {
+        val moved = !fromX.isNaN()
+        val fx0 = fromX - HALF + EPS
+        val fx1 = fromX + HALF - EPS
+        val fz0 = fromZ - HALF + EPS
+        val fz1 = fromZ + HALF - EPS
         val ax0 = x - HALF + EPS
         val ax1 = x + HALF - EPS
         val ay0 = y + EPS
@@ -171,11 +188,16 @@ class World {
         for (bx in floor(ax0 - ABOVE_CELL).toInt()..floor(ax1 + BELOW_CELL).toInt())
             for (bz in floor(az0 - ABOVE_CELL).toInt()..floor(az1 + BELOW_CELL).toInt())
                 for (by in floor(ay0 - ABOVE_CELL).toInt()..floor(ay1 + BELOW_CELL).toInt()) {
-                    val b = Collision.boxes(stateAt(bx, by, bz))
+                    val state = stateAt(bx, by, bz)
+                    val b = Collision.boxes(state)
                     var i = 0
                     while (i < b.size) {
                         if (bx + b[i] < ax1 && bx + b[i + 3] > ax0 && by + b[i + 1] < ay1 && by + b[i + 4] > ay0 &&
-                            bz + b[i + 2] < az1 && bz + b[i + 5] > az0) return true
+                            bz + b[i + 2] < az1 && bz + b[i + 5] > az0) {
+                            // 옮기기 전에도 겹쳐 있던 상자는 넘어간다 (높이는 그대로라 옆 두 축만 본다). 청크가 없는 곳(음수)은 언제나 막는다
+                            if (!moved || state < 0 ||
+                                !(bx + b[i] < fx1 && bx + b[i + 3] > fx0 && bz + b[i + 2] < fz1 && bz + b[i + 5] > fz0)) return true
+                        }
                         i += 6
                     }
                 }

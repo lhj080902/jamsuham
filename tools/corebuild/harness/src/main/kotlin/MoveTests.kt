@@ -162,7 +162,40 @@ fun knockTest(port: String): Boolean {
     mark("tp"); Thread.sleep(1500)
     c.between("텔레포트에 실린 속도: 그 자리에서 동쪽으로 미끄러짐", x() - 10.5, 0.7, 1.1)
     c.check("텔레포트: 높이·옆은 그 자리 (y ${y()}, z ${z()})", y() == 64.0 && kotlin.math.abs(z() + 3.5) < 0.01)
+    // 속도를 10ms 마다 받아도 초당 20틱(위치도 그만큼)을 넘기지 않는다 — 넘으면 서버에는 빠르게 움직이는 핵처럼 보인다
+    waitFor(10_000) { l.has("KNOCK rate") }
+    val rate = l.got.lastOrNull { it.contains("KNOCK rate") }?.substringAfter("KNOCK rate")?.trim()?.toIntOrNull() ?: -1
+    c.between("속도를 아주 자주 받아도 1.2초 동안 보낸 위치는 초당 20번꼴", rate.toDouble(), 15.0, 40.0)
     c.check("끝까지 접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    return c.done()
+}
+
+/**
+ * 웅크림이 서버와 어긋나지 않는지(`harness sneakroof <포트>`, 시험 서버 장면 `sneakroof` 1.21.4): 머리 위 1.5칸에 천장이 있는 땅.
+ * 풀려 해도 못 푸는 자리에서 버튼이 실제 상태를 보여 주는지, 서버가 바뀌면(로그인을 다시 받음) 다시 알리는지, 죽으면 꺼지는지.
+ */
+fun sneakRoofTest(port: String): Boolean {
+    val c = Checks("sneakroof")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    fun count(text: String) = l.got.count { it.contains(text) }
+    c.check("접속·청크", waitFor(15_000) { l.has("READY") } && waitFor(5_000) { s.liveConnection?.canWalk == true })
+    s.setSneak(true)
+    c.check("켜면 서버가 웅크림을 받음", waitFor(5_000) { l.has("SNEAK on") } && s.sneaking)
+    s.setSneak(false)
+    Thread.sleep(1500)
+    c.check("낮은 천장 아래에서는 풀리지 않음 (서버에도 풀림을 안 보냄)", s.sneaking && !l.has("SNEAK off"))
+    s.sendChat("relogin")
+    c.check("서버가 로그인을 다시 보냄", waitFor(5_000) { l.has("RELOGIN") })
+    c.check("서버가 바뀌면 웅크림을 다시 알림", waitFor(5_000) { count("SNEAK on") == 2 } && s.sneaking)
+    s.sendChat("die")
+    c.check("죽음", waitFor(5_000) { l.has("DIED") })
+    c.check("죽으면 낮은 천장 아래에서도 꺼짐", waitFor(5_000) { l.has("SNEAK off") } && !s.sneaking)
+    Thread.sleep(1200)
+    c.check("꺼진 채로 있음 (${l.got.filter { it.contains("SNEAK") }})", !s.sneaking && count("SNEAK off") == 1 && count("SNEAK on") == 2)
+    c.check("접속 유지", l.state == SessionState.ONLINE)
     s.stop(); Thread.sleep(500)
     return c.done()
 }
@@ -284,6 +317,11 @@ fun physicsTest(): Boolean {
         n = 0
         while (stairs.z > 7.6 && n++ < 60) stairs.tick(0.0, -1.0, false)
         c.near("계단: 걸어서 한 칸(두 단) 올라감", stairs.y, 65.0)
+        // 빠르게 밀려도 한 틱에 올라서는 것은 한 번(0.6칸 이하) — 실제 게임과 같다. 여러 단을 한꺼번에 오르면 서버에는 핵으로 보인다
+        val shoved = body(w, 12.5, 9.5)
+        shoved.knock(0.0, 0.0, -0.9); shoved.tick(0.0, 0.0, false)
+        c.near("계단 쪽으로 빠르게 밀려도 한 틱에 한 단만", shoved.y, 64.5)
+        c.check("계단: 둘째 단 앞에서 멈춤 (z ${f(shoved.z)})", shoved.z > 8.8 && shoved.vz == 0.0)
     }
 
     // ---- 문 (양옆은 돌 벽)
@@ -298,6 +336,34 @@ fun physicsTest(): Boolean {
         val open = body(w, 4.5, 8.5)
         open.run(30, az = -1.0)
         c.check("열린 문: 가운데로 걸어 지나감 (z ${f(open.z)})", open.z < 4.0 && open.y == 64.0)
+    }
+
+    // ---- 긴 벽 가운데의 열린 문: 조이스틱으로는 문 가운데를 정확히 못 맞추므로, 벽을 타고 비스듬히 밀어도 들어가야 한다
+    run {
+        fun wall(door: String) = flatWorld().also { w ->
+            for (x in 0..9) if (x != 4) for (y in 64..65) w.setBlock(x, y, 5, 1)
+            w.put(4, 64, 5, "door_${door}_lower"); w.put(4, 65, 5, "door_${door}_upper")
+        }
+        val west = body(wall("open"), 2.5, 6.5); west.run(60, ax = 1.0, az = -1.0)
+        c.check("열린 문: 서쪽에서 벽을 타고 비스듬히 밀면 들어감 (x ${f(west.x)}, z ${f(west.z)})", west.z < 5.0)
+        val east = body(wall("open"), 6.5, 6.5); east.run(60, ax = -1.0, az = -1.0)
+        c.check("열린 문: 동쪽에서 벽을 타고 비스듬히 밀면 들어감 (x ${f(east.x)}, z ${f(east.z)})", east.z < 5.0)
+
+        // 문간에 서 있는데 문이 닫혀 판(z 5.8125~6)이 몸과 겹친 경우: 실제 게임처럼 갇히지 않고 걸어 나온다
+        // (이미 몸과 겹친 상자는 막는 것으로 치지 않는다 — 서버가 이동을 받아 주는 규칙도 같다)
+        fun shut() = body(wall("closed"), 4.5, 5.7)
+        val north = shut(); north.run(40, az = -1.0)
+        c.check("몸 위로 닫힌 문: 북쪽으로 걸어 나옴 (z ${f(north.z)})", north.z < 5.0 && north.y == 64.0)
+        val south = shut(); south.run(40, az = 1.0)
+        c.check("몸 위로 닫힌 문: 남쪽으로도 걸어 나옴 (z ${f(south.z)})", south.z > 6.5 && south.y == 64.0)
+        north.settle(); north.run(40, az = 1.0)
+        c.between("몸 위로 닫힌 문: 나온 뒤에는 그 문이 다시 막음", north.z, 5.2, 5.5126)
+        // 겹친 상자만 봐준다: 그 뒤의 다른 블록과 청크가 없는 곳은 그대로 막는다
+        val stuck = flatWorld().also { w -> for (y in 64..65) { w.setBlock(8, y, 8, 1); w.setBlock(9, y, 8, 1) } }
+        val deep = body(stuck, 7.8, 8.5); deep.run(40, ax = 1.0)
+        c.between("블록에 묻힌 몸: 그 뒤의 다른 블록은 막음", deep.x, 7.8, 8.7001)
+        val border = body(flatWorld(), 0.2, 8.5); border.run(20, ax = -1.0)
+        c.check("청크가 없는 곳에 걸친 몸: 그쪽으로는 안 감 (x ${f(border.x)})", border.x == 0.2)
     }
 
     // ---- 넉백
