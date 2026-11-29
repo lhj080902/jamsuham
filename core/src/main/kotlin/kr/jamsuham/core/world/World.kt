@@ -58,16 +58,6 @@ class World {
         return sec[(((by - minY) and 15) shl 8) or ((bz and 15) shl 4) or (bx and 15)].toInt() and 0xFFFF
     }
 
-    /**
-     * 블록 충돌 높이 (블록 단위). 0 = 통과, 1 = 한 칸, 1.5 = 울타리.
-     * 청크가 아직 없으면 벽으로 본다 (모르는 곳으로는 움직이지 않음).
-     */
-    fun heightAt(bx: Int, by: Int, bz: Int): Double {
-        val s = stateAt(bx, by, bz)
-        if (s < 0) return 1.0
-        return Collision.height(s)
-    }
-
     fun setBlock(bx: Int, by: Int, bz: Int, state: Int) {
         val c = chunks[key(bx shr 4, bz shr 4)] ?: return
         val si = (by - minY) shr 4
@@ -165,67 +155,72 @@ class World {
 
     // ------------------------------------------------------------ 충돌
 
-    /** 발 위치(x, y, z)의 플레이어 상자(0.6 x 1.8)가 블록과 겹치는지 */
-    fun collides(x: Double, y: Double, z: Double): Boolean {
-        val x0 = floor(x - HALF + EPS).toInt()
-        val x1 = floor(x + HALF - EPS).toInt()
-        val z0 = floor(z - HALF + EPS).toInt()
-        val z1 = floor(z + HALF - EPS).toInt()
-        val y0 = floor(y + EPS).toInt() - 1 // 울타리(1.5칸)는 아래 칸에서 올라온다
-        val y1 = floor(y + HEIGHT - EPS).toInt()
-        for (bx in x0..x1) for (bz in z0..z1) for (by in y0..y1) {
-            val h = heightAt(bx, by, bz)
-            if (h <= 0.0) continue
-            val top = by + h
-            if (top > y + EPS && by < y + HEIGHT - EPS) return true
-        }
+    /**
+     * 발 위치(x, y, z)의 플레이어 상자(폭 0.6, 키 [height])가 블록의 충돌 상자와 겹치는지.
+     * 블록마다 실제 게임의 충돌 모양으로 본다 (열린 문은 얇은 판, 계단은 두 단, 울타리는 1.5칸 기둥 …).
+     * 청크가 아직 없는 곳은 벽으로 본다 (모르는 곳으로는 움직이지 않음).
+     */
+    fun collides(x: Double, y: Double, z: Double, height: Double = HEIGHT): Boolean {
+        val ax0 = x - HALF + EPS
+        val ax1 = x + HALF - EPS
+        val ay0 = y + EPS
+        val ay1 = y + height - EPS
+        val az0 = z - HALF + EPS
+        val az1 = z + HALF - EPS
+        // 상자는 자기 칸 밖으로 나올 수 있어서(울타리는 위로 0.5, 피스톤 팔은 옆·아래로 0.25) 그만큼 넓게 훑는다
+        for (bx in floor(ax0 - ABOVE_CELL).toInt()..floor(ax1 + BELOW_CELL).toInt())
+            for (bz in floor(az0 - ABOVE_CELL).toInt()..floor(az1 + BELOW_CELL).toInt())
+                for (by in floor(ay0 - ABOVE_CELL).toInt()..floor(ay1 + BELOW_CELL).toInt()) {
+                    val b = Collision.boxes(stateAt(bx, by, bz))
+                    var i = 0
+                    while (i < b.size) {
+                        if (bx + b[i] < ax1 && bx + b[i + 3] > ax0 && by + b[i + 1] < ay1 && by + b[i + 4] > ay0 &&
+                            bz + b[i + 2] < az1 && bz + b[i + 5] > az0) return true
+                        i += 6
+                    }
+                }
         return false
     }
 
-    /** 발 높이 [y] 바로 근처(±0.01)에 있는 블록 윗면 중 가장 높은 값 (없으면 null) */
-    private fun floorTop(x: Double, y: Double, z: Double): Double? {
-        val x0 = floor(x - HALF + EPS).toInt()
-        val x1 = floor(x + HALF - EPS).toInt()
-        val z0 = floor(z - HALF + EPS).toInt()
-        val z1 = floor(z + HALF - EPS).toInt()
-        var best: Double? = null
-        for (bx in x0..x1) for (bz in z0..z1) for (by in floor(y - 0.01).toInt() - 1..floor(y + 0.01).toInt()) {
-            val h = heightAt(bx, by, bz)
-            if (h <= 0.0) continue
-            val top = by + h
-            if (kotlin.math.abs(top - y) < 0.01 && (best == null || top > best)) best = top
-        }
-        return best
-    }
-
-    /** 발 아래로 얼마나 떨어질 수 있는지 (최대 maxDrop) */
-    fun dropDistance(x: Double, y: Double, z: Double, maxDrop: Double): Double {
-        var d = 0.0
-        val step = 0.05
-        while (d < maxDrop) {
-            val next = minOf(step, maxDrop - d)
-            if (collides(x, y - d - next, z)) {
-                // 정확한 바닥 높이로 맞춘다
-                var lo = d
-                var hi = d + next
-                repeat(8) {
-                    val mid = (lo + hi) / 2
-                    if (collides(x, y - mid, z)) hi = mid else lo = mid
+    /**
+     * 발 아래로 얼마나 떨어질 수 있는지 (최대 maxDrop): 발밑(0.6 x 0.6)이 내려가며 처음 닿는 상자 윗면까지의 거리.
+     * 닿는 것이 없으면 maxDrop, 몸(키 [height])이 이미 블록과 겹쳐 있으면 0.
+     * 조금씩 내려 보며 재지 않고 윗면 높이로 바로 계산한다 — 발이 블록 안에 0.0001칸이라도 묻히면
+     * 서버가 "블록에 낀 이동"으로 보고 제자리로 되돌려서(바들바들 떨림·점프해야만 이동) 정확한 윗면에 서야 한다.
+     */
+    fun dropDistance(x: Double, y: Double, z: Double, maxDrop: Double, height: Double = HEIGHT): Double {
+        val ax0 = x - HALF + EPS
+        val ax1 = x + HALF - EPS
+        val az0 = z - HALF + EPS
+        val az1 = z + HALF - EPS
+        var top = y - maxDrop // 내려설 높이 (닿는 것이 없으면 끝까지)
+        for (bx in floor(ax0 - ABOVE_CELL).toInt()..floor(ax1 + BELOW_CELL).toInt())
+            for (bz in floor(az0 - ABOVE_CELL).toInt()..floor(az1 + BELOW_CELL).toInt())
+                for (by in floor(y - maxDrop - ABOVE_CELL).toInt()..floor(y + height + BELOW_CELL).toInt()) {
+                    val b = Collision.boxes(stateAt(bx, by, bz))
+                    var i = 0
+                    while (i < b.size) {
+                        if (bx + b[i] < ax1 && bx + b[i + 3] > ax0 && bz + b[i + 2] < az1 && bz + b[i + 5] > az0) {
+                            val boxTop = by + b[i + 4]
+                            if (boxTop <= y + EPS) {
+                                if (boxTop > top) top = boxTop
+                            } else if (by + b[i + 1] < y + height - EPS) {
+                                return 0.0
+                            }
+                        }
+                        i += 6
+                    }
                 }
-                // 이분 탐색은 바닥보다 아주 조금(EPS 이하) 아래에서 멈춘다. 발이 블록 안에 0.0001칸 묻히면
-                // 서버가 "블록에 낀 이동"으로 보고 제자리로 되돌려서(바들바들 떨림·점프해야만 이동) 정확한 블록 윗면에 맞춘다
-                val top = floorTop(x, y - lo, z)
-                return if (top != null && top <= y + 1e-9) y - top else lo
-            }
-            d += next
-        }
-        return maxDrop
+        return (y - top).coerceIn(0.0, maxDrop)
     }
 
     companion object {
         const val HALF = 0.3
         const val HEIGHT = 1.8
         const val EPS = 1e-4
+        /** 충돌 상자가 자기 칸 위(뒤)로 / 아래(앞)로 나올 수 있는 최대 길이 (자료의 좌표는 -0.25 ~ 1.5) */
+        private const val ABOVE_CELL = 0.5
+        private const val BELOW_CELL = 0.25
         /** 세계 높이 최대 4064칸 = 254 섹션 */
         private const val MAX_SECTIONS = 256
 
@@ -237,21 +232,33 @@ class World {
     }
 }
 
-/** 블록 상태 id → 충돌 높이 (1.21.4 기준, resources 의 표) */
+/**
+ * 블록 상태 id → 충돌 상자들 (1.21.4 기준). 자료는 tools/gen-shapes.js 가 만든 resources 의 shapes-1.21.4.bin.
+ * 상자 하나에 숫자 6개(minX, minY, minZ, maxX, maxY, maxZ — 그 블록 칸 안의 좌표, 칸 밖으로 조금 나올 수 있음).
+ */
 object Collision {
-    private val table: ByteArray by lazy {
+    private val NONE = DoubleArray(0)
+    private val FULL = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+
+    private val table: Array<DoubleArray> by lazy {
         try {
-            Collision::class.java.getResourceAsStream("/jamsuham/collision-1.21.4.bin")!!.use { GZIPInputStream(it).readBytes() }
+            Collision::class.java.getResourceAsStream("/jamsuham/shapes-1.21.4.bin")!!.use { raw ->
+                val d = java.io.DataInputStream(GZIPInputStream(raw).buffered())
+                val states = d.readInt()
+                val shapes = Array(d.readInt()) { DoubleArray(d.readUnsignedByte() * 6) { d.readByte() / 32.0 } }
+                Array(states) { shapes[d.readUnsignedShort()] }
+            }
         } catch (t: Throwable) {
-            ByteArray(0)
+            emptyArray()
         }
     }
 
-    fun height(state: Int): Double {
-        if (state == 0) return 0.0
+    /** 공기·통과하는 블록은 빈 배열. 청크가 없는 곳(음수)과 표에 없는 번호는 한 칸 블록으로 본다. 돌려준 배열은 고치지 말 것 */
+    fun boxes(state: Int): DoubleArray {
+        if (state == 0) return NONE
         val t = table
-        if (state >= t.size) return 1.0
-        return (t[state].toInt() and 0xFF) / 16.0
+        if (state < 0 || state >= t.size) return FULL
+        return t[state]
     }
 
     val loaded: Boolean get() = table.isNotEmpty()

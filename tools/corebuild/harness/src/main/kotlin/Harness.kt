@@ -430,6 +430,7 @@ fun main(args: Array<String>) {
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
         "pingpong" -> ok = pingPongTest()
+        "shapes" -> ok = shapesTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)
