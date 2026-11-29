@@ -44,6 +44,9 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
     private var wps: List<Waypoint> = store.waypoints(serverId)
     val mapView = MinimapView()
     private val coords: TextView
+    private val sneakButton: Button
+    /** 웅크리기 버튼에 지금 보이는 상태 */
+    private var sneakShown = false
     private var mask = 0
 
     init {
@@ -66,19 +69,36 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         mapCard.addView(wpRow, ui.lp())
         addView(mapCard, ui.lp(Ui.MATCH, 0, 1f))
 
-        // 이동: 왼쪽 조이스틱(누른 채 끌면 그 방향으로 걷기, 위 = 북쪽) + 오른쪽 점프
+        // 이동: 왼쪽 조이스틱(누른 채 끌면 그 방향으로 걷기, 위 = 북쪽) + 오른쪽 점프, 그 아래 웅크리기
         val pad = ui.card().apply { setPadding(ui.dp(12) + ui.cardPad, ui.dp(10) + ui.cardPad, ui.dp(12) + ui.cardPad, ui.dp(10) + ui.cardPad) }
         val grid = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
         grid.addView(Joystick(), ui.lp(ui.dp(150), ui.dp(150)))
         val right = ui.vertical().apply { gravity = Gravity.CENTER }
         right.addView(JumpButton(), ui.lp(ui.dp(88), ui.dp(88)))
+        // 웅크리기는 누르고 있는 것이 아니라 눌러서 켜고 끈다 (한 손으로 조이스틱을 잡은 채로도 쓸 수 있게)
+        sneakButton = ui.button(tr("웅크리기", "Sneak"), "plain") {
+            SessionHub.setSneak(serverId, !sneakShown)
+            showSneak(SessionHub.sneaking(serverId))
+        }
+        right.addView(ui.fit(sneakButton), ui.lp(Ui.MATCH, ui.dp(40)).apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
         grid.addView(right, ui.lp(0, Ui.WRAP, 1f))
         pad.addView(grid)
-        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱(반 블록, 계단)은 자동으로 올라갑니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less (slabs, stairs) are climbed automatically. Use items in the Inventory tab.")))
+        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱(반 블록, 계단)은 자동으로 올라갑니다. 웅크리기를 켜면 천천히 걷고 모서리에서 떨어지지 않습니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less (slabs, stairs) are climbed automatically. With Sneak on you walk slowly and don't fall off edges. Use items in the Inventory tab.")))
         addView(pad, ui.lp().apply { topMargin = ui.dp(8) })
     }
 
-    /** 페이지를 벗어나거나 화면이 꺼질 때 멈춘다 */
+    /**
+     * 웅크리기 버튼을 실제 상태에 맞춘다: 꺼짐 = "웅크리기", 켜짐 = 강조색 "웅크리는 중".
+     * 죽거나 다시 접속하면 꺼지고, 머리 위가 막혀 있으면 끄려 해도 켜진 채라서 지도를 그릴 때마다 다시 본다.
+     */
+    private fun showSneak(on: Boolean) {
+        if (on == sneakShown) return
+        sneakShown = on
+        sneakButton.text = if (on) tr("웅크리는 중", "Sneaking") else tr("웅크리기", "Sneak")
+        ui.style(sneakButton, if (on) "primary" else "plain")
+    }
+
+    /** 페이지를 벗어나거나 화면이 꺼질 때 멈춘다 (웅크리기는 그대로 둔다 — 다른 탭으로 가도 유지) */
     fun stopMoving() {
         mask = 0
         SessionHub.setMovement(serverId, 0)
@@ -515,6 +535,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                     w / 2, h / 2, text,
                 )
                 coords.setTextIfChanged("")
+                showSneak(false)
                 postInvalidateDelayed(500)
                 return
             }
@@ -617,6 +638,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             val worldShort = worldName.removePrefix("minecraft:")
             coords.setTextIfChanged("X ${floor(px).toInt()}  Y ${floor(py).toInt()}  Z ${floor(pz).toInt()}\n" +
                 (if (worldShort.isNotBlank()) "$worldShort  ·  " else "") + tr("주변 ${world.players.size}명", "${world.players.size} nearby"))
+            showSneak(SessionHub.sneaking(serverId))
             postInvalidateDelayed(100)
         }
     }

@@ -428,6 +428,14 @@ object SessionHub {
         entries[serverId]?.session?.setStick(east, south)
     }
 
+    /** 웅크리기 켜기·끄기 (폰 잠수만) */
+    fun setSneak(serverId: String, on: Boolean) {
+        entries[serverId]?.session?.setSneak(on)
+    }
+
+    /** 지금 웅크리는 중인지. 죽거나 다시 접속하면 꺼지고, 머리 위가 막혀 있으면 끄려 해도 켜진 채다 */
+    fun sneaking(serverId: String): Boolean = entries[serverId]?.session?.sneaking ?: false
+
     /** 미니맵용: 지금 접속 중인 연결 (위치·주변 블록·다른 플레이어) */
     fun live(serverId: String): kr.jamsuham.core.net.McConnection? {
         val e = entries[serverId] ?: return null

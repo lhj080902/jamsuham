@@ -96,6 +96,11 @@ if service | grep -q "isForeground=true"; then note "isForeground=true 확인"; 
 shot "04-chat"
 tap "Map"; sleep 4
 shot "05-map"
+# 웅크리기 버튼: 누르면 켜지고("Sneaking") 다시 누르면 꺼진다
+tap "Sneak"; sleep 1
+shot "05b-sneak"
+tap "Sneaking"; sleep 1
+absent "Sneaking"
 tap "Inv"; sleep 2
 tap "Diamond Sword"; sleep 1
 tap "Lock"; sleep 1
