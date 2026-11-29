@@ -20,11 +20,20 @@
     `text/DeathMessages.kt` 사망 메시지(death.* 번역 키) → 누구·원인·무기. 체력은 SET_HEALTH + 속성 0x7C(max_health=18) + 엔티티 정보 0x5D(흡수=15번)
   - `pack/PackFonts.kt` 서버 리소스팩의 그림 글자(비트맵 글꼴)만 읽음: zip 끝 목록 + 글꼴 json + png 만 HTTP Range 로 골라 받고(안 되면 전체, 상한),
     pack.mcmeta 오버레이(팩 형식 46 이상용 폴더)도 겹쳐 읽음, json 은 너그럽게(BOM·주석) 읽음. files/packfonts/<sha1>-v6/ 에 캐시(그림 글자 0개면 저장 안 함). 보호된 팩 대응: 목록 위치를 자바처럼 계산·엉터리 크기 무시·망가진 PNG 는 `repairPng`. 묶어 받기(간격 64KB)+동시 6개. 배경 띠 건너뛰기: 뒤로 당기는 빈칸(space 공급자 음수 이동 `FontSet.spaces` 또는 **높이가 음수인 1×1 그림 글자** — 도스온라인 방식, U+F80x h-130 등)이 이어지면 그 합이 바로 앞 그림 폭의 절반 이상일 때 그 그림을 `Glyphs.backgroundMarks` 로 건너뜀(음수 높이 그림은 안 그림), 예비로 꽉 찬 5배 긴 띠만. 채팅 줄 길게 누르기 = 그림 글자 진단 창(복사). ChatText 는 전용 글꼴·개인 사용 영역 글자를 버리지 않고 `ChatSpan.glyphs`(+`font`)로 보관 → 앱 `Glyphs.kt` 가 ImageSpan 으로 그림
-  - `world/World.kt` 청크·충돌(이동 물리용), `BlockColors`(미니맵 색), 리소스 `core/src/main/resources/jamsuham/`
+  - `world/World.kt` 청크·충돌, `BlockColors`(미니맵 색), 리소스 `core/src/main/resources/jamsuham/`.
+    충돌은 **블록마다 실제 게임의 충돌 상자**(v2.4.0, `Collision.boxes`): 열린 문은 얇은 판, 계단은 두 단, 울타리는 1.5칸 기둥. 예전에는 블록을 "칸 전체를 채운 기둥"으로만 알아서 열린 문도 한 칸을 통째로 막았다.
+    자료 `shapes-1.21.4.bin` 은 `node tools/gen-shapes.js` 가 minecraft-data 에서 만든다 (시험이 쓰는 상태 번호 `shape-states.properties` 도 같이 나옴. 앱이 말하는 프로토콜을 올리면 스크립트의 VERSION 을 바꿔 다시 만든다).
+    그대로 둔 것: 청크가 없는 곳은 벽, 표에 없는 상태 번호는 한 칸 블록, 비계는 통과
+  - `world/Body.kt` 내 몸의 위치·속도와 한 틱 (v2.4.0, 서버 없이 시험할 수 있게 연결에서 떼어 냄). 실제 게임 값: 입력으로 가속(땅 0.098 / 공중 0.0196) → 속도만큼 이동 → 마찰(땅 0.546 / 공중 0.91).
+    그래서 걷기는 틱당 0.2158칸까지 짧게 가속·감속하고, 서버가 준 속도대로 밀려난다 (`knock` = 엔티티 속도 0x5F·텔레포트 0x42 에 실린 속도, `push` = 폭발 0x21 의 넉백. 축마다 ±3.9, 숫자가 아니면 무시).
+    빠른 속도로 얇은 문·유리판·천장을 건너뛰지 않게 0.25칸(위로는 0.5칸)씩 나눠 옮긴다 — **실제 게임보다 더 잘 지나가게 만들지 말 것**(서버가 되돌리고 핵으로 보임).
+    웅크리기(`sneaking`): 키 1.5, 가속 ×0.3, 땅에서는 발밑 0.6칸 안에 바닥이 없는 쪽으로 안 감. `McConnection` 은 패킷과 틱 예약만 맡는다: 발밑 청크가 없을 때 받은 속도는 버리고,
+    웅크리기는 플레이어 입력 0x29(shift)와 엔티티 동작 0x28 을 함께 보낸다(1.21.6+ 서버에는 입력만, 그 전 서버에는 동작만 ViaVersion 이 넘김), 풀려는데 머리 위가 막혀 있으면 켜진 채로 두고 죽으면 끈다.
+    없는 것: 물·용암·사다리 오르기·거미줄·얼음, 다른 엔티티와 몸이 부딪혀 밀리는 것, 달리기, 클라우드 웹·앱 클라우드 화면의 웅크리기
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36
   - `SessionHub` 서버별 세션 상태(메인 스레드 콜백), `AfkService` 포그라운드 서비스(알림, 화면 꺼져도 유지)
   - `MainActivity` 서버 목록(태블릿은 두 칸), `ChatPanel` 채팅/지도/인벤/접속자/상태 5페이지 + 사망 알림 줄 + 💾 채팅 기록 저장,
-    `StatusPanel`(체력·최대 체력·흡수·허기·데이터 사용량·리소스팩 그림 글자 상태(팩 주소·실패 이유)·마지막 사망), `ChatLog`(채팅을 files/chatlogs/<서버>/날짜.txt 로 30일 보관, SAF 로 .txt 내보내기), `MapPanel` 미니맵·이동·웨이포인트,
+    `StatusPanel`(체력·최대 체력·흡수·허기·데이터 사용량·리소스팩 그림 글자 상태(팩 주소·실패 이유)·마지막 사망), `ChatLog`(채팅을 files/chatlogs/<서버>/날짜.txt 로 30일 보관, SAF 로 .txt 내보내기), `MapPanel` 미니맵·이동(조이스틱·점프·눌러서 켜고 끄는 웅크리기 버튼)·웨이포인트,
     `InventoryPanel`(사용·버리기 — 버리기는 창 0 THROW 클릭, 서버 메뉴가 열려 있으면 거절), `PlayerPanel`, `ServerEditActivity`(서버별 설정·메뉴 자동 클릭 규칙), `LoginActivity`(MS 로그인 WebView),
     `Store`(서버·웨이포인트·기록, Gson+SharedPreferences),
     `SettingsActivity`(메인 ⚙ 설정: 계정 관리(`AccountsSection`, AccountsActivity 는 서버 설정의 계정 고르기용), 디자인 3종·밝기·언어·글자 크기, 채팅 글자 크기·시간·화면 켜 두기,
@@ -135,14 +144,14 @@
 - `tools/test-server/server.js <버전> <포트>` — node-minecraft-protocol 가짜 서버 (`npm install` 후).
   리소스팩 요청, 강제 텔레포트, 상자 메뉴(13번 칸 = 적용), 인벤토리, 1.21.6+ 대화창 등을 보낸다.
   주의: 대화창(show_dialog)은 node 쪽 라이브러리가 첫 바이트를 가끔 쓰레기 값으로 보내 가끔 실패한다(앱 문제 아님)
-  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인)
+  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인)
 - core 는 JVM 에서 `AfkSession(...)` 을 직접 만들어 테스트 서버에 붙여 보는 식으로 검증해 왔다
 - 클라우드(Claude Code 웹) 환경은 dl.google.com 이 막혀 안드로이드 플러그인을 못 받는다 → 루트 빌드 대신 **`tools/corebuild/`**
   (core 만 include 한 별도 Gradle 설정)을 쓴다. app 코드는 Maven Central 의 `org.robolectric:android-all:16-robolectric-13921718`(API 36)
   을 compileOnly 로 두고 Kotlin 컴파일만 확인 (APK 빌드는 GitHub Actions)
   - 앱 컴파일 확인: `./gradlew -p tools/corebuild :appcheck:compileKotlin -Pflavor=github` (그리고 `-Pflavor=play`). 출력이 없으면 성공
   - 시험 프로그램: `./gradlew -p tools/corebuild :harness:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`
-    모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong …
+    모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 43: 걷기·넉백·뚫지 않음·웅크리기), knock(11), sneak(8) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
 - 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준)
@@ -154,13 +163,19 @@
 ## 재접속 판단 규칙 (AfkSession)
 - 중복 로그인(다른 곳에서 같은 계정 접속, `duplicate_login`) → 멈춤 / 프록시 "already connected"(내 새 접속이 거절됨) → 기다렸다 재접속
 - 정품 인증 실패 킥 → 토큰 새로 받아 재시도, 3번 연속이면 멈춤 / 모장 429 → 60·120·300·600초 대기
-- 접속할 때마다(서버 설정 '들어가면 한두 걸음', 기본 켜짐) 발밑 청크가 오고 메뉴가 닫히면 북쪽 0.35초 → 남쪽 0.35초 걸어 제자리 (`scheduleJoinWalk`)
+- 접속할 때마다(서버 설정 '들어가면 한두 걸음', 기본 켜짐) 발밑 청크가 오고 메뉴가 닫히면 북쪽 0.4초 → 남쪽 0.4초(약 1.3칸) 걸어 제자리 (`scheduleJoinWalk`)
 - 일반 킥이 8번 넘게 이어지면 최소 3분 대기 (수백 번 로그인해 429 를 부르지 않도록). 연속 횟수는 1분 이상 버텨야 초기화
 
-## 다음 세션에서 이어서 할 일 (2026-11-28 기준, 앱 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
-- **Play 심사 제출 — 다음 세션은 여기서부터 (2026-11-28 새벽 기준)**: 앱은 v2.3.1 = 빌드 #77 까지 릴리스됨 (v2.3.0 = 빌드 #76). Play 에는 아직 v2.2.0(빌드 #75, 내부 테스트)만 올라가 있다.
+## 다음 세션에서 이어서 할 일 (2026-11-29 기준, 앱 v2.4.0 = 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+- **v2.4.0 이동을 실제 게임처럼 (2026-11-29, 출시 전에 사용자가 요청한 세 가지)**: 열린 문으로 못 나가던 것(블록별 충돌 상자), 맞아도 안 밀리던 것(넉백), 웅크리기 버튼.
+  설계 `docs/superpowers/specs/2026-11-29-movement-fidelity-design.md`, 계획 `docs/superpowers/plans/2026-11-29-movement-fidelity.md`. 브랜치 `movement-fidelity`.
+  PC 시험(shapes 42·physics 43·knock 11·sneak 8 × 5개 버전·기존 걷기·버리기·체험, 클라우드 38·웹 23)과 에뮬레이터 눌러 보기(지도 탭의 웅크리기 켜기·끄기)로 확인.
+  **실제 서버·실제 폰에서는 못 봄 → 사용자가 한 번씩**: 열린 문 지나가기, 맞아서 밀려나기(밀치기 인챈트 포함), 웅크리기(서버에서 웅크린 것으로 보이는지·모서리에서 안 떨어지는지), 서버가 자꾸 제자리로 되돌리지 않는지.
+  Play 에 올릴 AAB 는 **이 버전의 빌드**로 (v2.3.1 = 빌드 #77 것은 올리지 않는다). 지도 탭 화면이 바뀌었으니 스토어 스크린샷도 다시 찍어야 한다(`screenshots.yml`).
+  알아 둘 것: 접속 때의 한두 걸음은 북쪽이 막혀 있으면 남쪽으로만 1칸쯤 가고 끝난다(예전부터 그랬음, 안 고침)
+- **Play 심사 제출 (2026-11-28 새벽 기준, 위 v2.4.0 을 낸 뒤 이어서)**: 앱은 v2.3.1 = 빌드 #77 까지 릴리스됨 (v2.3.0 = 빌드 #76). Play 에는 아직 v2.2.0(빌드 #75, 내부 테스트)만 올라가 있다.
   먼저 사용자에게 Play Console 을 어디까지 했는지 묻고 이어 간다
-  - **사용자가 할 일**: ① Play 판 AAB 올리기 (빌드 #77 의 `jamsuham-play-aab` 아티팩트. 사용자 PC 의 `Downloads\jamsuham-v2.3.1-play\` 에 받아 둠) ② 스토어 설정 → 연락처 이메일(테스트 트랙의 의견 주소도)을 jamsucraft@naver.com 으로
+  - **사용자가 할 일**: ① Play 판 AAB 올리기 (**v2.4.0 빌드**의 `jamsuham-play-aab` 아티팩트로. 사용자 PC 의 `Downloads\jamsuham-v2.3.1-play\` 에 받아 둔 빌드 #77 은 옛것) ② 스토어 설정 → 연락처 이메일(테스트 트랙의 의견 주소도)을 jamsucraft@naver.com 으로
     ③ 로그인 세부정보 "기타 정보"를 체험 방법이 든 새 영어 글로 (`docs/store-listing.md` 의 "앱 액세스". 글자 수 제한을 확인하지 못해 긴 글·짧은 글 둘 다 있음) ④ 콘텐츠 등급 설문의 차단·신고 항목 "예" ⑤ 데이터 보안("수집 안 함") 저장
     ⑥ 스크린샷을 새 그림으로 (`docs/store/screenshots/` — v2.3.0 화면으로 다시 찍어 둠) ⑦ 실제 폰에서 체험 서버 → 알림 → 화면 끄기 → 끊기 한 번 ⑧ 새 메일함(jamsucraft@naver.com)이 받는지 확인 ⑨ 심사가 끝나면 마이크로소프트 2단계 인증 다시 켜기.
     사용자용 순서 안내는 사용자 PC 의 `Downloads\플레이콘솔_입력안내.txt`
