@@ -33,6 +33,7 @@ import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.text.DeathMessages
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.via.ViaSetup
+import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
 import kr.jamsuham.core.world.World
 import java.io.IOException
@@ -89,10 +90,16 @@ class McConnection(
     @Volatile private var closeReason: CloseReason? = null
     @Volatile private var joined = false
 
-    // 플레이 상태
-    private var x = 0.0
-    private var y = 0.0
-    private var z = 0.0
+    // 플레이 상태 (위치·속도·땅에 있는지는 body 가 들고 있다)
+    private var x: Double
+        get() = body.x
+        set(value) { body.x = value }
+    private var y: Double
+        get() = body.y
+        set(value) { body.y = value }
+    private var z: Double
+        get() = body.z
+        set(value) { body.z = value }
     private var yaw = 0f
     private var pitch = 0f
     private var hasPosition = false
@@ -134,6 +141,8 @@ class McConnection(
 
     /** 주변 블록과 다른 플레이어 위치 (이동·미니맵용) */
     val world = World()
+    /** 내 몸: 위치·속도와 한 틱의 움직임 (걷기·낙하·넉백) */
+    private val body = Body(world)
 
     /** 설정 단계에서 받은 차원 종류 목록 순서대로 각 차원의 아래 끝 높이 (접속·리스폰 패킷이 이 목록의 번호를 알려 준다) */
     private val dimensionMinY = ArrayList<Int?>()
@@ -642,7 +651,7 @@ class McConnection(
                 // 리스폰하면 새 캐릭터라 흡수 체력(노란 하트)은 0 에서 시작한다 (서버는 기본값 0 을 따로 보내지 않음)
                 if (vitalsKnown && vitals.absorption > 0f) publishVitals(vitals.copy(absorption = 0f))
                 if (menuId > 0) clearMenu()
-                vy = 0.0
+                body.stop()
                 needPlayerLoaded = true
                 respawnPending = false
             }
@@ -1083,7 +1092,7 @@ class McConnection(
         yaw = if (flags and 0x08 != 0) yaw + nyaw else nyaw
         pitch = if (flags and 0x10 != 0) pitch + npitch else npitch
         hasPosition = true
-        vy = 0.0
+        body.stop()
         send(PlayOut.ACCEPT_TELEPORTATION) { it.writeVarInt(teleportId) }
         send(PlayOut.MOVE_PLAYER_POS_ROT) {
             it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
@@ -1138,8 +1147,6 @@ class McConnection(
     }
 
     private var lastIdleSendMs = 0L
-    private var vy = 0.0
-    private var onGround = true
 
     /** 지금 걸을 수 있는지 (위치를 받았고, 발밑 청크와 블록 충돌 정보가 준비됨) */
     val canWalk: Boolean
@@ -1209,82 +1216,31 @@ class McConnection(
         }
         val wantsJump = input and 16 != 0
         val moving = dx != 0.0 || dz != 0.0
-        val physics = (moving || wantsJump || !onGround) && Collision.loaded &&
+        val physics = (moving || wantsJump || body.active) && Collision.loaded &&
             world.isLoaded(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt())
         if (!physics) {
+            // 걸을 수 없는 동안(발밑 청크가 아직 없음) 받은 속도는 버린다 — 청크가 온 뒤에 뒤늦게 날아가지 않게
+            body.stop()
             val now = System.currentTimeMillis()
             if (now - lastIdleSendMs >= IDLE_TICK_MS - 10) {
                 lastIdleSendMs = now
                 send(PlayOut.MOVE_PLAYER_POS) {
                     it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
-                    it.writeByte(if (onGround) 0x01 else 0x00)
+                    it.writeByte(if (body.onGround) 0x01 else 0x00)
                 }
             }
             return false
         }
         lastIdleSendMs = System.currentTimeMillis()
-        if (moving) {
-            val len = kotlin.math.sqrt(dx * dx + dz * dz)
-            dx = dx / len * WALK_SPEED
-            dz = dz / len * WALK_SPEED
-            // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X)
-            yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
-            moveAxis(dx, 0.0)
-            moveAxis(0.0, dz)
-        }
-        if (wantsJump && onGround) {
-            vy = 0.42
-            onGround = false
-        }
-        if (vy > 0) {
-            var up = vy
-            if (world.collides(x, y + up, z)) {
-                var lo = 0.0
-                var hi = up
-                repeat(10) { val mid = (lo + hi) / 2; if (world.collides(x, y + mid, z)) hi = mid else lo = mid }
-                up = lo
-                vy = 0.0
-            }
-            y += up
-            onGround = false
-        } else {
-            val fall = -vy
-            val probe = maxOf(fall, 0.001)
-            val d = world.dropDistance(x, y, z, probe)
-            if (d < probe - 1e-6) {
-                y -= d
-                onGround = true
-                vy = 0.0
-            } else {
-                y -= fall
-                onGround = false
-            }
-        }
-        if (!onGround) vy = (vy - 0.08) * 0.98
-        if (y < world.minY - 64) y = (world.minY - 64).toDouble() // 공허 아래로 끝없이 떨어지지 않게
+        // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X)
+        if (moving) yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
+        body.tick(dx, dz, wantsJump)
         send(PlayOut.MOVE_PLAYER_POS_ROT) {
             it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
             it.writeFloat(yaw); it.writeFloat(pitch)
-            it.writeByte(if (onGround) 0x01 else 0x00)
+            it.writeByte(if (body.onGround) 0x01 else 0x00)
         }
         return true
-    }
-
-    /** 한 축으로 움직이기. 막히면 0.6칸까지 자동으로 올라선다(계단, 반 블록) */
-    private fun moveAxis(mx: Double, mz: Double) {
-        val nx = x + mx
-        val nz = z + mz
-        if (!world.collides(nx, y, nz)) {
-            x = nx
-            z = nz
-            return
-        }
-        if (onGround && !world.collides(x, y + STEP, z) && !world.collides(nx, y + STEP, nz)) {
-            val drop = world.dropDistance(nx, y + STEP, nz, STEP)
-            x = nx
-            z = nz
-            y = y + STEP - drop
-        }
     }
 
     private fun scheduleRespawn() {
@@ -1451,8 +1407,6 @@ class McConnection(
         const val TICK_MS = 50L
         /** 땅에 가만히 서 있을 때 깨어나는 간격 = 위치를 다시 보내는 간격 */
         const val IDLE_TICK_MS = 1000L
-        const val WALK_SPEED = 0.2158 // 블록/틱 (초당 4.3칸, 바닐라 걷기)
-        const val STEP = 0.6
 
         /** 모든 연결이 같이 쓰는 Netty 스레드 */
         @Suppress("DEPRECATION")

@@ -193,7 +193,7 @@ class World {
         val ax1 = x + HALF - EPS
         val az0 = z - HALF + EPS
         val az1 = z + HALF - EPS
-        var top = y - maxDrop // 내려설 높이 (닿는 것이 없으면 끝까지)
+        var top = Double.NEGATIVE_INFINITY // 내려설 높이
         for (bx in floor(ax0 - ABOVE_CELL).toInt()..floor(ax1 + BELOW_CELL).toInt())
             for (bz in floor(az0 - ABOVE_CELL).toInt()..floor(az1 + BELOW_CELL).toInt())
                 for (by in floor(y - maxDrop - ABOVE_CELL).toInt()..floor(y + height + BELOW_CELL).toInt()) {
@@ -211,7 +211,8 @@ class World {
                         i += 6
                     }
                 }
-        return (y - top).coerceIn(0.0, maxDrop)
+        // 닿는 것이 없으면 정확히 maxDrop (y - (y - maxDrop) 처럼 계산하면 0.6 이 0.5999… 가 된다)
+        return if (y - top < maxDrop) maxOf(y - top, 0.0) else maxDrop
     }
 
     companion object {

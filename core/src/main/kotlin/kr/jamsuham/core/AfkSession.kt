@@ -51,8 +51,8 @@ data class SessionConfig(
  *  - 차단/화이트리스트 킥: 계속 두드리면 안 되므로 멈춘다.
  */
 private const val MENU_WAIT_MAX_MS = 120_000L
-/** 접속 걷기: 한쪽으로 걷는 시간 (초당 4.3칸이라 약 1.5칸) */
-private const val WALK_STEP_MS = 350L
+/** 접속 걷기: 한쪽으로 걷는 시간 (걷기 시작할 때 가속이 있어서 0.4초에 약 1.3칸) */
+private const val WALK_STEP_MS = 400L
 
 class AfkSession(
     private val dataDir: File,

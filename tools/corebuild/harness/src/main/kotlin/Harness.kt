@@ -102,14 +102,14 @@ fun main(args: Array<String>) {
         "stick" -> {
             val s = AfkSession(File("" + TMP + "/data"), SessionConfig("127.0.0.1:${args[1]}", walkOnJoin = false), { JoinCredentials.offline("Tester") }, rec, log = CoreLog { _, _, _ -> }, dns = null)
             s.start()
-            fun pos(n: String) = s.liveConnection?.let { c -> c.javaClass.getDeclaredField(n).apply { isAccessible = true }.getDouble(c) } ?: Double.NaN
+            fun pos(n: String) = s.liveConnection?.let { c -> if (n == "x") c.currentX else c.currentZ } ?: Double.NaN
             waitFor(15_000) { s.liveConnection?.canWalk == true }
             Thread.sleep(300)
             val x0 = pos("x"); val z0 = pos("z")
             s.setStick(0.7071f, -0.7071f) // 북동
             Thread.sleep(1000)
             s.setStick(0f, 0f)
-            Thread.sleep(300)
+            Thread.sleep(600) // 손을 떼도 0.35초쯤 미끄러진다 (실제 게임의 마찰)
             val x1 = pos("x"); val z1 = pos("z")
             Thread.sleep(500)
             val x2 = pos("x")
@@ -172,7 +172,7 @@ fun main(args: Array<String>) {
             val r2 = object : SessionListener { override fun onLine(line: LogLine) { lines += line.text.plain } }
             val s = AfkSession(File("" + TMP + "/data"), SessionConfig("127.0.0.1:${args[1]}"), { JoinCredentials.offline("Tester") }, r2, log = CoreLog { _, _, _ -> }, dns = null)
             s.start()
-            fun pos(n: String) = s.liveConnection?.let { c -> c.javaClass.getDeclaredField(n).apply { isAccessible = true }.getDouble(c) } ?: Double.NaN
+            fun pos(n: String) = s.liveConnection?.let { c -> if (n == "x") c.currentX else c.currentZ } ?: Double.NaN
             val zs = CopyOnWriteArrayList<Double>()
             val t0 = System.currentTimeMillis()
             while (System.currentTimeMillis() - t0 < 12_000 && lines.none { "걸음" in it }) { zs += pos("z"); Thread.sleep(50) }
@@ -431,6 +431,7 @@ fun main(args: Array<String>) {
         "lockkey" -> ok = lockKeyTest()
         "pingpong" -> ok = pingPongTest()
         "shapes" -> ok = shapesTest()
+        "physics" -> ok = physicsTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)

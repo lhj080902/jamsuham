@@ -1,3 +1,4 @@
+import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
 import kr.jamsuham.core.world.World
 
@@ -54,6 +55,7 @@ fun shapesTest(): Boolean {
     c.near("땅에 서 있으면 떨어질 거리 0", w.dropDistance(7.5, 64.0, 7.5, 0.001), 0.0)
     c.near("0.3 위에서는 0.3", w.dropDistance(7.5, 64.3, 7.5, 1.0), 0.3)
     c.near("닿는 바닥이 없으면 끝까지", w.dropDistance(7.5, 66.0, 7.5, 1.0), 1.0)
+    c.check("닿는 바닥이 없으면 정확히 그 값 (65.0 에서 0.6)", w.dropDistance(7.5, 65.0, 7.5, 0.6) == 0.6)
 
     // 통과하는 블록
     put(2, 64, 2, "sign"); put(2, 64, 4, "wall_sign"); put(4, 64, 2, "torch"); put(6, 64, 2, "wall_torch")
@@ -111,5 +113,205 @@ fun shapesTest(): Boolean {
     w.setBlock(2, 64, 12, 40000)
     c.check("모르는 상태는 한 칸 블록", w.collides(2.5, 64.0, 12.5) && kotlin.math.abs(landing(2.5, 12.5) - 65.0) < 1e-6)
     c.check("청크가 없는 곳은 벽", w.collides(-5.5, 64.0, 5.5))
+    return c.done()
+}
+
+/**
+ * 이동 물리(`harness physics`): 서버 없이 Body 만으로 걷기·멈춤·점프·올라서기·넉백·웅크리기를 본다.
+ * 값은 실제 게임(1.21.4)의 것: 가속 0.098, 마찰 0.546 → 걷기 틱당 0.2158칸.
+ */
+fun physicsTest(): Boolean {
+    val c = Checks("physics")
+    val st = shapeStates()
+    fun World.put(x: Int, y: Int, z: Int, name: String) = setBlock(x, y, z, st.getValue(name))
+    fun body(w: World, x: Double, z: Double, y: Double = 64.0) = Body(w).also { it.x = x; it.y = y; it.z = z }
+    fun Body.run(ticks: Int, ax: Double = 0.0, az: Double = 0.0, jump: Boolean = false) = repeat(ticks) { tick(ax, az, jump) }
+    /** 멈출 때까지 돌린 틱 수 (최대 [max]) */
+    fun Body.settle(max: Int = 60): Int { var n = 0; while (active && n < max) { tick(0.0, 0.0, false); n++ }; return n }
+    fun f(v: Double) = "%.3f".format(v)
+
+    // ---- 걷기
+    run {
+        val b = body(flatWorld(), 8.5, 12.5)
+        b.tick(0.0, -1.0, false)
+        c.near("걷기: 첫 틱 0.098", 12.5 - b.z, 0.098)
+        b.run(39, az = -1.0)
+        val z = b.z
+        b.tick(0.0, -1.0, false)
+        c.near("걷기: 40틱 뒤 틱당 0.2158", z - b.z, 0.2158, 0.001)
+        c.check("걷기: 땅에 그대로 서 있음", b.y == 64.0 && b.onGround)
+        // 멈춤
+        val z0 = b.z
+        val ticks = b.settle()
+        c.check("멈춤: 8틱 안에 멈춤 ($ticks)", ticks <= 8 && !b.active && b.vz == 0.0)
+        c.between("멈춤: 미끄러진 거리", z0 - b.z, 0.2, 0.3)
+        val zStop = b.z
+        b.run(5)
+        c.check("멈춤: 멈춘 뒤에는 안 움직임", b.z == zStop)
+    }
+    run {
+        val b = body(flatWorld(), 4.5, 12.5)
+        b.run(40, ax = 1.0, az = -1.0)
+        val x = b.x
+        val z = b.z
+        b.tick(1.0, -1.0, false)
+        c.near("걷기: 대각선도 같은 빠르기", kotlin.math.hypot(b.x - x, b.z - z), 0.2158, 0.001)
+        val b2 = body(flatWorld(), 4.5, 12.5)
+        b2.run(40, ax = 0.3)
+        val x2 = b2.x
+        b2.tick(0.3, 0.0, false)
+        c.near("걷기: 조이스틱을 조금만 기울여도 같은 빠르기", b2.x - x2, 0.2158, 0.001)
+    }
+    run {
+        // 접속 때의 한두 걸음: 북 0.35초(7틱) → 남 0.35초. 방향을 바꾼 직후에도 잠깐 더 가므로 가장 멀리 간 곳을 잰다
+        val b = body(flatWorld(), 8.5, 8.5)
+        var far = 0.0
+        repeat(7) { b.tick(0.0, -1.0, false); far = maxOf(far, 8.5 - b.z) }
+        repeat(7) { b.tick(0.0, 1.0, false); far = maxOf(far, 8.5 - b.z) }
+        b.settle()
+        c.check("접속 걸음: 1칸 넘게 갔다가 (${f(far)})", far > 1.0)
+        c.check("접속 걸음: 처음 자리 0.3 안으로 돌아옴 (${f(b.z - 8.5)})", kotlin.math.abs(b.z - 8.5) < 0.3)
+    }
+
+    // ---- 점프
+    run {
+        val b = body(flatWorld(), 8.5, 8.5)
+        b.tick(0.0, 0.0, true)
+        var top = b.y
+        var n = 0
+        while (!b.onGround && n++ < 40) { b.tick(0.0, 0.0, false); top = maxOf(top, b.y) }
+        c.between("점프: 가장 높은 곳", top - 64.0, 1.2, 1.3)
+        c.check("점프: 다시 64.0 에 정확히 섬", b.y == 64.0 && b.onGround)
+    }
+
+    // ---- 올라서기
+    run {
+        val w = flatWorld()
+        w.put(8, 64, 8, "slab"); w.setBlock(4, 64, 8, 1)
+        w.put(12, 64, 8, "stairs_north"); w.setBlock(12, 64, 7, 1)
+        val slab = body(w, 8.5, 10.5)
+        var n = 0
+        while (slab.z > 8.9 && n++ < 40) slab.tick(0.0, -1.0, false)
+        c.near("반 블록: 점프 없이 올라섬", slab.y, 64.5)
+        val block = body(w, 4.5, 10.5)
+        block.run(40, az = -1.0)
+        c.between("한 칸 블록: 막힘", block.z, 9.3, 9.45)
+        c.check("한 칸 블록: 막힌 축의 속도 0, 높이 그대로", block.vz == 0.0 && block.y == 64.0)
+        val hop = body(w, 4.5, 10.5)
+        n = 0
+        while (hop.z > 8.9 && n++ < 80) hop.tick(0.0, -1.0, true)
+        c.check("한 칸 블록: 점프하며 걸으면 올라감 (z ${f(hop.z)}, y ${f(hop.y)})", hop.z <= 8.9 && hop.y >= 65.0)
+        val stairs = body(w, 12.5, 10.5)
+        n = 0
+        while (stairs.z > 7.6 && n++ < 60) stairs.tick(0.0, -1.0, false)
+        c.near("계단: 걸어서 한 칸(두 단) 올라감", stairs.y, 65.0)
+    }
+
+    // ---- 문 (양옆은 돌 벽)
+    run {
+        val w = flatWorld()
+        for (y in 64..65) { w.setBlock(3, y, 5, 1); w.setBlock(5, y, 5, 1) }
+        w.put(4, 64, 5, "door_closed_lower"); w.put(4, 65, 5, "door_closed_upper")
+        val closed = body(w, 4.5, 8.5)
+        closed.run(40, az = -1.0)
+        c.between("닫힌 문: 판(z 6.0) 앞에서 멈춤", closed.z - 6.0, 0.3, 0.6)
+        w.put(4, 64, 5, "door_open_lower"); w.put(4, 65, 5, "door_open_upper")
+        val open = body(w, 4.5, 8.5)
+        open.run(30, az = -1.0)
+        c.check("열린 문: 가운데로 걸어 지나감 (z ${f(open.z)})", open.z < 4.0 && open.y == 64.0)
+    }
+
+    // ---- 넉백
+    run {
+        val b = body(flatWorld(), 4.5, 12.5)
+        b.knock(0.4, 0.3608, 0.0)
+        c.check("넉백: 속도가 있으면 빠른 틱이 필요", b.active)
+        val ticks = b.settle(40)
+        c.between("넉백: 밀려난 거리", b.x - 4.5, 1.5, 2.5)
+        c.check("넉백: 40틱 안에 64.0 에 서서 멈춤 ($ticks)", ticks < 40 && b.y == 64.0 && b.onGround && !b.active)
+        val p = body(flatWorld(), 4.5, 12.5)
+        p.knock(0.1, 0.0, 0.0); p.push(0.2, 0.0, 0.05)
+        c.check("폭발: 있던 속도에 더함", kotlin.math.abs(p.vx - 0.3) < 1e-9 && kotlin.math.abs(p.vz - 0.05) < 1e-9)
+        p.knock(0.0, 0.0, -0.2)
+        c.check("넉백: 속도를 바꿈(더하지 않음)", p.vx == 0.0 && p.vz == -0.2)
+        p.stop()
+        c.check("stop: 속도 0", p.vx == 0.0 && p.vy == 0.0 && p.vz == 0.0 && !p.active)
+    }
+
+    // ---- 빠른 넉백으로도 뚫지 않음
+    run {
+        val w = flatWorld()
+        w.put(8, 64, 8, "door_west_closed_lower"); w.put(8, 65, 8, "door_west_closed_upper") // 판 x 8.8125~9
+        w.put(8, 64, 12, "pane_ns"); w.put(8, 65, 12, "pane_ns") // 판 x 8.4375~8.5625
+        w.setBlock(8, 64, 4, 1); w.setBlock(8, 65, 4, 1) // 벽 x 8~9
+        w.put(12, 66, 12, "slab_top") // 머리 위의 얇은 천장 (y 66.5~67)
+        val door = body(w, 6.5, 8.5); door.knock(3.9, 0.0, 0.0); door.settle()
+        c.between("뚫지 않음: 닫힌 문", door.x, 8.2, 8.5126)
+        val pane = body(w, 6.5, 12.5); pane.knock(3.9, 0.0, 0.0); pane.settle()
+        c.between("뚫지 않음: 유리판", pane.x, 7.85, 8.1376)
+        val wall = body(w, 6.5, 4.5); wall.knock(3.9, 0.0, 0.0); wall.settle()
+        c.between("뚫지 않음: 한 칸 벽", wall.x, 7.4, 7.7001)
+        val up = body(w, 12.5, 12.5); up.knock(0.0, 3.9, 0.0)
+        var top = up.y
+        var n = 0
+        while (up.active && n++ < 60) { up.tick(0.0, 0.0, false); top = maxOf(top, up.y) }
+        c.between("뚫지 않음: 머리 위 천장 (머리가 66.5 를 못 넘음)", top + 1.8, 66.0, 66.5001)
+    }
+
+    // ---- 이상한 값
+    run {
+        val b = body(flatWorld(), 2.5, 2.5)
+        b.knock(Double.NaN, 0.0, 0.0); b.knock(0.0, Double.POSITIVE_INFINITY, 0.0); b.push(0.0, 0.0, Double.NaN)
+        b.run(3)
+        c.check("이상한 값: 숫자가 아니면 무시", !b.active && b.x == 2.5 && b.y == 64.0 && b.z == 2.5)
+        b.knock(100.0, 0.0, -100.0)
+        c.check("이상한 값: 축마다 ±3.9 로 자름", b.vx == 3.9 && b.vz == -3.9)
+        val far = body(flatWorld(), 2.5, 2.5)
+        far.knock(100.0, 0.0, 0.0); far.tick(0.0, 0.0, false)
+        c.between("이상한 값: 첫 틱 이동은 3.9 이하", far.x - 2.5, 3.5, 3.9000001)
+    }
+
+    // ---- 웅크리기
+    run {
+        val b = body(flatWorld(), 4.5, 12.5)
+        b.sneaking = true
+        b.run(40, ax = 1.0)
+        val x = b.x
+        b.tick(1.0, 0.0, false)
+        c.near("웅크리기: 틱당 0.0648", b.x - x, 0.0648, 0.001)
+        c.check("웅크리기: 키 1.5", b.height == 1.5 && body(flatWorld(), 1.5, 1.5).height == 1.8)
+
+        val w = flatWorld()
+        w.setBlock(4, 64, 8, 1) // 한 칸 높이 발판 (윗면 65, 동쪽 끝 x 5.0)
+        w.put(8, 64, 8, "slab") // 반 칸 발판 (윗면 64.5)
+        val edge = body(w, 4.5, 8.5, 65.0); edge.sneaking = true
+        edge.run(80, ax = 1.0)
+        c.between("웅크리기: 한 칸 높이 끝에서 멈춤", edge.x, 5.2, 5.3)
+        c.check("웅크리기: 끝에서 안 떨어짐", edge.y == 65.0 && edge.onGround)
+        val walk = body(w, 4.5, 8.5, 65.0)
+        walk.run(80, ax = 1.0)
+        c.check("웅크리지 않으면 떨어짐", walk.y == 64.0 && walk.x > 5.3)
+        val low = body(w, 8.5, 8.5, 64.5); low.sneaking = true
+        low.run(80, ax = 1.0)
+        c.check("웅크리기: 반 칸 높이는 내려감", low.y == 64.0 && low.x > 9.3)
+    }
+
+    // ---- 낮은 천장 (1.5칸 틈: 윗 반 블록의 아랫면 65.5)
+    run {
+        val w = flatWorld()
+        for (z in 6..8) w.put(12, 65, z, "slab_top")
+        val tall = body(w, 12.5, 10.5)
+        tall.run(40, az = -1.0)
+        c.between("낮은 천장: 서서는 못 들어감", tall.z, 9.3, 9.45)
+        val low = body(w, 12.5, 10.5); low.sneaking = true
+        c.check("낮은 천장: 바깥에서는 설 수 있음", low.canStand())
+        var n = 0
+        while (low.z > 7.6 && n++ < 120) low.tick(0.0, -1.0, false)
+        c.check("낮은 천장: 웅크리면 들어감 (z ${f(low.z)})", low.z <= 7.6 && low.y == 64.0)
+        c.check("낮은 천장: 그 안에서는 설 수 없음", !low.canStand())
+        // 웅크린 채 점프해도 공중에 멈추지 않고 다시 내려선다
+        low.tick(0.0, 0.0, true); low.settle()
+        c.check("낮은 천장: 점프해도 다시 64.0 에 섬", low.y == 64.0 && low.onGround)
+    }
     return c.done()
 }
