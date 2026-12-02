@@ -90,7 +90,9 @@ B) Real server with the test account above
 
 Note: Microsoft may ask for an extra verification code when this account signs in from a new device. This is Microsoft's automatic protection and we cannot turn it off. If that happens, please use the demo mode (A): it shows the same screens and features without signing in. Demo video of the real sign-in flow: <YouTube link>
 ```
-칸에 글자 수 제한이 있어 위 글이 다 들어가지 않으면 아래 짧은 글을 씁니다 (500자 이내):
+**이 칸은 500자까지만 들어간다 (2026-12-02 사용자가 Play Console 에서 확인) → 위 긴 글은 들어가지 않으므로 아래 짧은 글(451자)을 넣는다.**
+짧은 글에는 서버 주소·영상 링크 자리가 없고, 넣지 않아도 된다(체험 서버만으로 모든 화면을 볼 수 있음). 영상이 생기면 끝에 ` Video: https://youtu.be/…` 를 붙여도 500자 안이다(487자).
+위 긴 글은 참고용으로 남겨 둔다:
 ```
 No account needed: open the app > "Agree and start" (allow notifications) > "Try without signing in" > "Start". This demo server runs inside the app and shows every screen: Chat, Map (walk, jump, Sneak), Inv, Players (Block/Report), Status. "Disconnect" stops it. Real servers need the test account above ("Settings" > "Add account"); Microsoft may ask it for an email code on a new device, which we cannot turn off - please use the demo in that case.
 ```
