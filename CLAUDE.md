@@ -112,9 +112,11 @@
 - 체험 서버의 메뉴 항목 창에는 "자동 클릭 규칙" 버튼이 없다 (체험 서버 설정에는 규칙을 지우는 칸이 없으므로)
 - **Play 판에는 클라우드 잠수가 없다**: `Flavor.PLAY` 면 설정의 클라우드 카드·서버 설정의 클라우드 카드를 넣지 않고 `CloudHub.onForeground()` 를 부르지 않는다 (GitHub 판은 그대로). 그래서 Play 데이터 보안 신고는 "수집 안 함". 다시 넣으면 신고를 바꿔야 함 (`docs/store-listing.md`)
 - 시험: 서버 없이 `harness demo`(12: 핑·접속·장면·채팅 되돌림·메뉴·버리기·다시 켜기·언어·127.0.0.1 만)·`harness blockmatch`(26)·`harness lockkey`(15)·`harness pingpong`(13).
-  앱 화면은 `.github/workflows/smoke.yml` (직접 실행 또는 `play-review` 브랜치에 푸시) → `tools/screenshots/smoke.sh` 가 **스크린샷 모드가 꺼진** Play 판 디버그 빌드를 에뮬레이터에서 눌러 본다
-  (약관 거절·동의 → 체험 → 잠금 → 왕복형 이름이 움직이는지 → 차단 → 신고 → 체험 메뉴 → 화면 끄기 → 설정의 차단 해제 → 체험 서버 설정·삭제·다시 추가). 아티팩트 `smoke-shots` 의 그림과 `log.txt`.
-  끝에 `tools/screenshots/smoke-verdict.sh` 가 판정해서 못 누른 것(`찾지 못함`)·기대와 다른 것(`실패`)·앱 충돌이 있거나 `isForeground=true` 가 없으면 작업이 실패한다
+  앱 화면은 `.github/workflows/smoke.yml` (직접 실행 또는 `play-review` 브랜치에 푸시) → `tools/screenshots/smoke.sh` 가 **스크린샷 모드가 꺼진** Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드, v2.4.1~)를 에뮬레이터에서 눌러 본다
+  (업데이트: R8 을 거치지 않은 debug 빌드로 체험 서버·차단을 저장 → release 로 덮어 설치 → 그대로 보이는지 → 다시 처음 설치 상태로 → 약관 거절·동의 → 체험 → 잠금 → 왕복형 이름이 움직이는지 → 차단 → 신고 → 체험 메뉴 → 화면 끄기 → 설정의 차단 해제 → 체험 서버 설정·삭제·다시 추가). 아티팩트 `smoke-shots` 의 그림과 `log.txt`.
+  끝에 `tools/screenshots/smoke-verdict.sh` 가 판정해서 못 누른 것(`찾지 못함`)·기대와 다른 것(`실패`)·앱 충돌이 있거나 `isForeground=true` 가 없으면 작업이 실패한다.
+  같은 워크플로의 `versions` 작업(`tools/screenshots/smoke-versions.sh`, 아티팩트 `smoke-versions`)은 스크린샷 모드로 빌드한 release 를 PC 쪽 시험 서버(25565 = 1.8.8, 25567 = 26.1, `sneak` 장면)에 붙여
+  "서버에 들어갔습니다"와 서버 채팅 `READY` 가 보이는지 본다 — 체험 서버는 1.21.4 라 버전 변환을 타지 않아서 따로 본다
 
 ## PC 모드 (tools/fastpack-mod)
 - FastPack 0.3.0: ⓪ 게임을 다시 켜도 — `FastPackState` 가 마지막 서버 팩(UUID·경로·서버 주소)을 config/fastpack-lastpack.properties 에 저장,
@@ -136,6 +138,19 @@
   - 주(맨 앞): 엔진·구조 변경 / 부(가운데): 큰 기능·대규모 패치(수는 0) / 수(맨 뒤): 버그 수정·작은 변경
   - versionCode 는 GitHub Actions 실행 번호(자동). 릴리스 제목 "잠수함 vX.Y.Z (빌드 #N)" 에서 앱이 버전을 읽어 업데이트 배너에 표시
 - 서명: GitHub 판은 저장소의 `app/debug.keystore`(공개). Play 판 release 는 Secrets 업로드 키(`docs/RELEASE_KEY.md`), 없으면 디버그 키
+- **R8 (v2.4.1~)**: release 빌드(= Play 판 AAB)만 R8 로 안 쓰는 코드를 덜고 이름을 줄인다 (`isMinifyEnabled = true`, 규칙 `app/proguard-rules.pro`). GitHub 판은 debug 빌드라 R8 을 거치지 않는다
+  → **PC 시험(harness)과 GitHub 판으로는 R8 문제를 못 잡는다. R8 을 거친 것을 실제로 돌려 보는 것은 smoke.yml 뿐** — 규칙이나 라이브러리(ViaVersion·Netty·MinecraftAuth·Gson) 버전을 바꾸면 돌릴 것.
+  - 왜: Play Console 의 "DEX 코드 최적화가 기준점 미만" 경고. 2027년 2월부터 DEX 가 10MB 를 넘는 앱은 난독화·최적화·축소가 각각 25% 이상이어야 한다 (R8 을 꺼 둔 v2.4.0 은 DEX 13.7MB, 난독화 0%)
+  - 규칙: ViaVersion·Netty·MinecraftAuth(+lenni0451 commons)는 통째로 둔다. Netty 는 규칙 없이 돌리면 바로 죽는다(채널 클래스의 생성자 `NoSuchMethodException`, 누수 감지기의 메서드 이름 `Can't find 'toLeakAwareBuffer'`),
+    로그인은 자동 시험을 할 수 없어서 건드리지 않게 했다. Gson 으로 저장하는 클래스(`ServerEntry`·`Waypoint`·`Account`·`Blocked`·`CloudLink`·`PackFonts.CacheIndex`·`Glyph`)는 필드 이름·생성자를 둔다
+    — **Gson 으로 저장하는 클래스를 새로 만들면 규칙에 추가할 것** (안 하면 R8 이 필드 이름을 바꿔 업데이트한 사용자의 저장 내용이 안 읽힌다)
+  - 결과 (AAB 안 `BUNDLE-METADATA/com.android.tools/r8.json` 의 `stats`, Play 가 보여 주는 비율 = 100 − no…Percentage): DEX 13.7MB → 7.64MB, 난독화 13.5%·최적화 13.4%·축소 13.5%.
+    **비율은 25% 를 못 넘는다 — DEX 가 10MB 아래로 내려가 요건 대상에서 빠지는 것에 기대는 방식이다** (줄이고 남은 코드의 대부분이 통째로 둔 ViaVersion 이라서. Netty 까지 풀어도 20%)
+  - 2단계(안 했음, DEX 가 다시 10MB 에 가까워지거나 Play 가 계속 경고할 때): ViaVersion 도 R8 이 처리하게 하면 약 50%. 보호 없이 돌려도 PC 에서 5개 버전 접속은 되지만 ViaVersion 안에 든 Gson
+    (`com.viaversion.viaversion.libs.gson`, jar 의 gson.pro 는 옮기기 전 이름이라 안 맞음)의 `TypeToken` 오류가 로그에 난다 → 이름으로 찾는 곳을 모두 찾아 규칙을 좁혀야 하고, 시험이 못 밟는 변환 경로가 조용히 깨질 수 있다
+  - PC 에서 재 보는 법 (안드로이드 SDK 없이): AGP 의 `builder-8.13.2.jar`(Gradle 캐시)에 R8 8.13.19 가 들어 있다 → `R8Command` 에 `:appcheck` 가 만든 앱 클래스 + harness 설치 폴더의 라이브러리(구아바는 android 판) + `android.jar`(플랫폼 36 zip) 를 넣고
+    `setBuildMetadataConsumer` 로 `R8StatsMetadata` 를 읽으면 AAB 와 같은 숫자가 나온다. harness 를 클래스 파일 모드로 줄여 돌려 볼 수도 있는데, 그때는 `ArchiveConsumer(out, true)`(자료 파일 포함)로 쓰고
+    `io/netty/channel/ChannelHandlerMask$Skip.class` 를 원본으로 되돌려야 한다 (R8 의 클래스 파일 출력이 InnerClasses 를 public 으로 적어 JVM 이 프록시를 못 만듦 — DEX 와 무관)
 - 출시 문서: `docs/PLAYSTORE_PLAN.md`(전체 과정), `docs/store-listing.md`(Play Console 입력 초안), `app/src/main/assets/legal/privacy-policy.md`, 앱 "정보" 화면 `AppInfo.kt`
 - 로컬: `./gradlew :app:assembleGithubDebug` / `:app:bundlePlayRelease` (JDK 17, Android SDK 필요)
 - **스토어 스크린샷 (2026-11-27)**: `.github/workflows/screenshots.yml` (직접 실행 또는 `screenshots` 브랜치에 푸시) 가 에뮬레이터에서 찍는다 — 폰 1080×1920(pixel_2), 태블릿 2560×1600(Nexus 10, 아래 작업 표시줄 120px 을 잘라 2560×1480). 약 10분, 아티팩트 `store-screenshots-phone`·`-tablet`
@@ -170,7 +185,13 @@
 - 접속할 때마다(서버 설정 '들어가면 한두 걸음', 기본 켜짐) 발밑 청크가 오고 메뉴가 닫히면 북쪽 0.4초 → 남쪽 0.4초(약 1.3칸) 걸어 제자리 (`scheduleJoinWalk`)
 - 일반 킥이 8번 넘게 이어지면 최소 3분 대기 (수백 번 로그인해 429 를 부르지 않도록). 연속 횟수는 1분 이상 버텨야 초기화
 
-## 다음 세션에서 이어서 할 일 (2026-11-29 기준, 앱 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+## 다음 세션에서 이어서 할 일 (2026-12-03 기준, 앱 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+- **v2.4.1 Play 판에 R8 (2026-12-03)**: Play Console 이 "DEX 코드 최적화가 기준점 미만 — 난독화(0%), 해결 기한 2027년 2월" 을 띄워서 켰다 (자세한 것은 "빌드·배포"의 R8 항목). 2026-12-03 에 `main` 에 합쳐 릴리스함(사용자 승인). GitHub 판은 달라진 것이 없다.
+  확인한 것: R8 을 거친 release 빌드를 에뮬레이터에서 눌러 보기(예전 빌드가 저장한 체험 서버·차단 목록이 업데이트 뒤에도 그대로, 전체 흐름, 앱 충돌 0) + 1.8.8·26.1 시험 서버 접속(smoke.yml 의 `smoke`·`versions`),
+  AAB 의 맵핑에서 저장 모델 이름 보존, PC 에서 R8 을 거친 엔진으로 5개 버전(1.8.8·1.12.2·1.21.4·1.21.8·26.1) 접속·걷기·버리기·넉백·웅크리기.
+  **못 본 것 → 사용자가 한 번씩**: ① 새 AAB(v2.4.1 = 빌드 #80, 사용자 PC 의 `Downloads\jamsuham-v2.4.1-play\app-play-release.aab`)를 비공개 테스트에 올린 뒤 App Bundle 탐색기에서 경고가 사라졌는지
+  (비율은 13% 쯤으로 보일 것이다. DEX 가 10MB 아래라 대상에서 빠지는지가 관건 — 계속 경고하면 "빌드·배포"의 2단계가 필요)
+  ② 테스트 트랙으로 받은 앱에서 **마이크로소프트 로그인과 실제 서버 접속** (R8 을 거친 로그인은 자동으로 시험할 수 없다) ③ 이미 깔려 있던 앱을 업데이트한 뒤 서버 목록·계정이 그대로인지
 - **v2.4.0 이동을 실제 게임처럼 (2026-11-29, 출시 전에 사용자가 요청한 세 가지)**: 열린 문으로 못 나가던 것(블록별 충돌 상자), 맞아도 안 밀리던 것(넉백), 웅크리기 버튼.
   설계 `docs/superpowers/specs/2026-11-29-movement-fidelity-design.md`, 계획 `docs/superpowers/plans/2026-11-29-movement-fidelity.md`. 2026-11-29 에 `main` 에 합쳐 릴리스함(사용자 승인).
   PC 시험(shapes 42·physics 52·knock 12·sneak 8 × 5개 버전·sneakroof 9·기존 걷기·버리기·체험, 클라우드 38·웹 23)과 에뮬레이터 눌러 보기(지도 탭의 웅크리기 켜기·끄기)로 확인.
@@ -185,6 +206,8 @@
   - **2026-12-02: 사용자가 앱 콘텐츠 신고를 모두 채우고(로그인 세부정보 짧은 글, 포그라운드 서비스 신고 + 직접 찍은 영상, 광고 ID "아니요") 비공개 테스트 버전(v2.4.0 = 빌드 #78)을 검토에 보냄.**
     아래 "사용자가 할 일" 가운데 Play Console 입력은 끝난 것으로 본다. 다음: 심사 결과 기다리기(반려되면 반려 글부터) → 승인되면 테스터 탭의 참여 링크를 12명 이상에게 → 14일 연속 → 프로덕션 액세스 신청(`docs/PLAYSTORE_PLAN.md` 6단계).
     심사 중에는 심사용 계정 비밀번호·2단계 인증(꺼 둠)·유튜브 영상(일부 공개)을 그대로 둔다
+  - **2026-12-03: 비공개 테스트 심사 통과** (대시보드의 "비공개 테스트 버전 게시"에 체크). 참여를 선택한 테스터 4명 → 12명이 될 때까지 테스터 탭의 참여 링크를 돌린다 (목록에 넣은 구글 계정으로 로그인한 채 열어야 함), 그 뒤 14일 연속.
+    Play Console 은 참여 인원 수만 보여 주고 누구인지는 보여 주지 않는다. 다음에 올릴 AAB 는 v2.4.1 = 빌드 #80 (위 v2.4.1 항목)
   - **사용자가 할 일**: ① Play 판 AAB 올리기 (v2.4.0 = 빌드 #78 것을 사용자 PC 의 `Downloads\jamsuham-v2.4.0-play\app-play-release.aab` 에 받아 둠. `jamsuham-v2.3.1-play` 의 빌드 #77 은 옛것) ② 스토어 설정 → 연락처 이메일(테스트 트랙의 의견 주소도)을 jamsucraft@naver.com 으로
     ③ 로그인 세부정보 "기타 정보"를 체험 방법이 든 새 영어 글로 (`docs/store-listing.md` 의 "앱 액세스". 칸이 500자 제한이라 **짧은 글**을 넣는다 — 2026-12-02 사용자가 그렇게 넣음. 긴 글은 참고용) ④ 콘텐츠 등급 설문의 차단·신고 항목 "예" ⑤ 데이터 보안("수집 안 함") 저장
     ⑥ 스크린샷을 새 그림으로 (`docs/store/screenshots/` — v2.4.0 화면으로 다시 찍어 둠) ⑦ 실제 폰에서 체험 서버 → 알림 → 화면 끄기 → 끊기 한 번 ⑧ 새 메일함(jamsucraft@naver.com)이 받는지 확인 ⑨ 심사가 끝나면 마이크로소프트 2단계 인증 다시 켜기.

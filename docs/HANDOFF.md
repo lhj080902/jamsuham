@@ -10,7 +10,7 @@
 | 기본 브랜치 | `main` — 여기에 올리면 자동으로 빌드·릴리스됩니다 |
 | 이번 세션 작업 브랜치 | `claude/sharp-mayer-fqughq` (내용은 main 과 같음) |
 | 릴리스(다운로드) | https://github.com/lhj080902/jamsuham/releases — `jamsuham.apk`(앱), `jamsu-cloud.zip`(클라우드 서버) |
-| 지금 버전 | 앱·클라우드 **v2.4.0** (빌드 #78), PC 모드 FastPack **0.3.0** (v2.1.0 = 빌드 #73: 클라우드 접속용 서버 / v2.1.1 = #74: `jamsu-cloud.zip` 안에 설치 안내 `README.txt`·클로드 질문지 `ASK-CLAUDE.txt` / v2.2.0 = #75: 인벤토리에서 아이템 버리기 / v2.3.0 = #76: 체험 서버·이용 약관·차단/신고·버리기 잠금 / v2.3.1 = #77: 문의·신고 메일 주소 변경 / v2.4.0 = #78: 이동을 실제 게임처럼 — 열린 문 통과·넉백·웅크리기 버튼). Play 에는 아직 v2.2.0 만 올라가 있음(내부 테스트) |
+| 지금 버전 | 앱·클라우드 **v2.4.1** (빌드 #80), PC 모드 FastPack **0.3.0** (v2.1.0 = 빌드 #73: 클라우드 접속용 서버 / v2.1.1 = #74: `jamsu-cloud.zip` 안에 설치 안내 `README.txt`·클로드 질문지 `ASK-CLAUDE.txt` / v2.2.0 = #75: 인벤토리에서 아이템 버리기 / v2.3.0 = #76: 체험 서버·이용 약관·차단/신고·버리기 잠금 / v2.3.1 = #77: 문의·신고 메일 주소 변경 / v2.4.0 = #78: 이동을 실제 게임처럼 — 열린 문 통과·넉백·웅크리기 버튼 / v2.4.1 = #80: Play 판 AAB 에 R8(코드 축소·난독화)). Play 에는 v2.4.0(빌드 #78)이 비공개 테스트에 게시됨(2026-12-03 심사 통과, 참여 테스터 4명 — 12명·14일 필요) |
 | 패키지 이름 | `kr.jamsuham.app` (앱 이름은 "잠수크래프트", 코드 안 이름은 jamsuham 그대로) |
 | 연락 이메일(공개용) | jamsucraft@naver.com (문의·신고 전용, 2026-11-28 변경) |
 
@@ -35,6 +35,8 @@ Azure 앱 이름 Jamsucraft, 테넌트 `befd22ca-7836-40d4-9a88-440c1d6ad0d4` (�
   Play 판에는 클라우드 잠수를 넣지 않음 (GitHub 판에는 그대로). 설계 `docs/superpowers/specs/2026-11-27-play-review-readiness-design.md`
 - (v2.4.0) **이동을 실제 게임처럼**: 열린 문·다락문을 지나가고 계단을 걸어 오름(블록마다 실제 충돌 모양), 맞으면 밀려남(넉백·폭발), 지도 탭의 **웅크리기 버튼**(눌러서 켜고 끔, 천천히 걷고 모서리에서 안 떨어짐).
   걷기에 실제 게임과 같은 짧은 가속·감속이 생김. 설계 `docs/superpowers/specs/2026-11-29-movement-fidelity-design.md`. 실제 서버·실제 폰에서는 아직 확인하지 못함
+- (v2.4.1) **Play 판 AAB 에 R8**: Play Console 의 "DEX 코드 최적화가 기준점 미만" 경고(2027년 2월부터 DEX 10MB 초과 앱에 적용) 대응. DEX 13.7MB → 7.64MB. ViaVersion·Netty·로그인 라이브러리는 그대로 두므로
+  비율(약 13%)은 25% 를 못 넘고, DEX 가 10MB 아래라 대상에서 빠지는 방식이다. GitHub 판은 그대로. 규칙 `app/proguard-rules.pro`, 확인은 `.github/workflows/smoke.yml` (자세한 것은 `CLAUDE.md` "빌드·배포")
 - GitHub 판(앱 안 업데이트 있음) / Play 판(스토어용) 두 가지로 빌드
 
 ### 클라우드 잠수 (`cloud/`, v2.0.0~) — 설치·운영은 `docs/CLOUD.md`
