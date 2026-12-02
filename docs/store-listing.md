@@ -127,6 +127,22 @@ No account needed: open the app > "Agree and start" (allow notifications) > "Try
 사용자가 직접 "접속" 버튼을 눌러 마인크래프트 서버 잠수를 시작하면, 화면을 꺼도 서버 연결(keep-alive 응답)을 유지하기 위해 포그라운드 서비스를 실행합니다. 사용자가 잠수 중이던 상태에서 폰이 다시 켜지거나 앱이 업데이트된 경우에만(서버 설정에서 끌 수 있음) 같은 잠수를 이어서 시작합니다. 실행 중에는 항상 알림이 표시되며, 알림의 "끊기" 버튼이나 앱에서 언제든 멈출 수 있습니다. 연결을 끊으면 서비스도 바로 종료됩니다. 다른 서비스 유형(dataSync 등)은 시간 제한이 있어 몇 시간 동안 연결을 유지해야 하는 이 기능에 맞지 않습니다.
 ```
 - 시연 영상(유튜브 일부 공개 링크): ① 서버 접속 버튼 누르기 → ② 알림이 뜸 → ③ 화면 끄기 → ④ 다시 켜도 접속 유지 → ⑤ 알림의 끊기로 종료 (30초~1분)
+- **Play Console 에 실제로 넣는 영어 글 (2026-12-02, 비공개 테스트 버전을 만들 때 "포그라운드 서비스 권한을 사용하는지 알려 달라"는 오류가 떠서 준비함)**.
+  구글 도움말(answer/13392821)이 유형마다 요구하는 것은 네 가지: 기능 설명 · 시스템이 미루거나 끊었을 때 사용자에게 미치는 영향 · 영상 링크 · 사용 사례 고르기(목록에 없으면 직접 입력).
+  칸의 글자 수 제한은 도움말에 없어서 둘 다 500자 안으로 썼다(455자 · 364자). 사용 사례 글은 매니페스트의 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 값과 같게 둔다.
+  영상은 사용자가 실제 폰에서 체험 서버로 찍는다(앱 언어를 English 로 — 글의 버튼 이름과 맞춤). 찍는 순서·유튜브 올리기는 사용자 PC 의 `Downloads\플레이콘솔_입력안내.txt` 5번
+  - 기능 설명:
+```
+When the user taps "Start" on a server, the app runs a foreground service that keeps the Minecraft server connection open (answering keep-alive packets) while the screen is off. A notification is shown the whole time. The user can stop it at any time with "Disconnect" in the notification or in the app, and the service ends as soon as the connection closes. It restarts after a reboot or app update only if the user was connected and left that option on.
+```
+  - 사용자에게 미치는 영향:
+```
+If the service is deferred or interrupted, the app can no longer answer the server's keep-alive packets, so the server disconnects the player within about 30 seconds. The user is removed from the server they asked the app to stay connected to and has to reconnect by hand. The connection must stay open for hours, so time-limited types such as dataSync do not fit.
+```
+  - 사용 사례(직접 입력할 때):
+```
+Keeps a Minecraft AFK (idle) connection alive while the screen is off
+```
 
 **뉴스·금융·건강·정부·코로나 앱**: 해당 없음
 
