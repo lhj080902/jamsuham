@@ -79,7 +79,7 @@ A) Demo mode - no account needed (recommended for review)
 1. Open the app, read the Terms of Use and tap "Agree and start", then allow notifications.
 2. On the empty server list tap "Try without signing in". A "Demo server" is added. It is a practice server that runs inside the app.
 3. Tap "Start". A persistent notification appears and the connection is kept while the screen is off.
-4. All screens work: Chat (send a message, tap "[Open menu]"), Map, Inv (Use / Drop / Lock an item), Players (Block / Report next to each player), Status. Long-press a chat line to report or hide it or to block its sender.
+4. All screens work: Chat (send a message, tap "[Open menu]"), Map (joystick to walk, jump button, "Sneak" toggle), Inv (Use / Drop / Lock an item), Players (Block / Report next to each player), Status. Long-press a chat line to report or hide it or to block its sender.
 5. Tap "Disconnect" in the app or in the notification to stop.
 (If the server list is not empty: "Settings" > "Add demo server".)
 
@@ -92,8 +92,10 @@ Note: Microsoft may ask for an extra verification code when this account signs i
 ```
 칸에 글자 수 제한이 있어 위 글이 다 들어가지 않으면 아래 짧은 글을 씁니다 (500자 이내):
 ```
-No account needed: open the app > "Agree and start" (allow notifications) > "Try without signing in" > "Start". This demo server runs inside the app and shows every screen: Chat, Map, Inv, Players (Block/Report), Status. "Disconnect" stops it. Real servers need the test account above ("Settings" > "Add account"); Microsoft may ask it for an email code on a new device, which we cannot turn off - please use the demo in that case.
+No account needed: open the app > "Agree and start" (allow notifications) > "Try without signing in" > "Start". This demo server runs inside the app and shows every screen: Chat, Map (walk, jump, Sneak), Inv, Players (Block/Report), Status. "Disconnect" stops it. Real servers need the test account above ("Settings" > "Add account"); Microsoft may ask it for an email code on a new device, which we cannot turn off - please use the demo in that case.
 ```
+(2026-12-02, v2.4.0 기준으로 갱신: 긴 글·짧은 글 둘 다 지도 설명에 걷기·점프·웅크리기를 넣음. 나머지 문장은 v2.3.0 때와 같다. 사용자 PC 의 `Downloads\플레이콘솔_입력안내.txt` 도 같은 글)
+
 맨 아래 "전체 액세스 권한을 제공합니다" 체크: Play 판에는 유료 기능도 클라우드 잠수도 없으므로(v2.3.0 에서 숨김) 체크해도 사실과 맞습니다.
 
 **콘텐츠 등급(IARC)**: 앱 종류 "기타/유틸리티". 다른 사용자와 채팅할 수 있으므로 "사용자 간 상호작용(채팅)"에 **예**. 폭력·성적 콘텐츠·도박 등은 앱 자체에 없음.
