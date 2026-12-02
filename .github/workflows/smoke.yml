@@ -1,8 +1,9 @@
 name: Smoke test (emulator)
 
-# 배포판과 같은 설정의 Play 판 디버그 빌드(스크린샷 모드 아님)를 에뮬레이터에 깔고
-# 첫 실행 약관 → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 를 눌러 본다 (tools/screenshots/smoke.sh).
-# 릴리스와 무관. 결과(화면 그림 + log.txt)는 아티팩트 smoke-shots
+# Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드)를 에뮬레이터에 깔고 눌러 본다. 릴리스와 무관.
+#   smoke    : 업데이트(예전 빌드가 저장한 것 읽기) → 첫 실행 약관 → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 (tools/screenshots/smoke.sh). 아티팩트 smoke-shots
+#   versions : 다른 버전 시험 서버(1.8.8·26.1)에 접속 — 버전 변환이 R8 뒤에도 되는지 (tools/screenshots/smoke-versions.sh). 아티팩트 smoke-versions
+# R8 규칙(app/proguard-rules.pro)이나 라이브러리 버전을 바꾸면 돌려 볼 것
 on:
   workflow_dispatch:
   # play-review 브랜치에 올리면 바로 돈다 (main 에 올리지 않고 고쳐 가며 시험할 때)
@@ -26,10 +27,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK (Play 판 디버그)
+      # release = R8 을 거친 것(시험 대상), debug = R8 을 거치지 않은 것(업데이트 확인에서 "예전 빌드" 역할). 업로드 키가 없으므로 둘 다 디버그 키로 서명된다
+      - name: Build APK (Play 판 release + debug)
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :app:assemblePlayDebug
+          ./gradlew --no-daemon --stacktrace :app:assemblePlayRelease :app:assemblePlayDebug
 
       - name: Enable KVM
         run: |
@@ -53,3 +55,65 @@ jobs:
         with:
           name: smoke-shots
           path: shots/smoke/
+
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # 스크린샷 모드 = 시험 계정(비정품 이름 접속)과 시험 서버 3개(10.0.2.2:25565~7)가 들어간 빌드. 배포판에서는 항상 꺼져 있다
+      - name: Build APK (Play 판 release, 스크린샷 모드)
+        env:
+          JAMSUHAM_SCREENSHOTS: "true"
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:assemblePlayRelease
+
+      - name: Start test servers
+        working-directory: tools/test-server
+        run: |
+          npm install --no-audit --no-fund
+          nohup node server.js 1.8.8 25565 sneak > /tmp/srv1.log 2>&1 &
+          nohup node server.js 1.21.4 25566 sneak > /tmp/srv2.log 2>&1 &
+          nohup node server.js 26.1 25567 sneak > /tmp/srv3.log 2>&1 &
+          sleep 5
+          cat /tmp/srv1.log /tmp/srv2.log /tmp/srv3.log
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Versions
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tools/screenshots/smoke-versions.sh
+
+      - name: Server logs
+        if: always()
+        run: tail -n 40 /tmp/srv1.log /tmp/srv3.log || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-versions
+          path: shots/versions/

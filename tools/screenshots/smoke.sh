@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# 눌러 보기: 배포판과 같은 설정의 Play 판 디버그 빌드(스크린샷 모드 아님)를 에뮬레이터에 깔고
-# 첫 실행 약관 → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 를 순서대로 눌러 본다.
+# 눌러 보기: Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드. 스크린샷 모드 아님)를 에뮬레이터에 깔고
+# 업데이트(R8 을 거치지 않은 빌드가 저장한 것을 그대로 읽는지) → 첫 실행 약관 → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 를 순서대로 눌러 본다.
 # GitHub Actions(smoke.yml)의 에뮬레이터 안에서 돈다. 에뮬레이터 기본 언어가 영어라 영어 문구로 누른다.
 # 결과: shots/smoke/*.png, log.txt (화면마다 보인 글자·누른 것. 못 누른 것은 "찾지 못함: …", 기대와 다른 것은 "실패: …"), crash.txt (앱이 죽었으면 그 기록)
 # 끝에 smoke-verdict.sh 가 판정한다: 못 누른 것·실패·앱 충돌이 있거나 포그라운드 서비스가 아니면 이 스크립트도 실패로 끝난다
 set -u
 OUT=shots/smoke
 PKG=kr.jamsuham.app
-APK=app/build/outputs/apk/play/debug/app-play-debug.apk
+APK=app/build/outputs/apk/play/release/app-play-release.apk
+# R8 을 거치지 않은 빌드 (v2.4.0 까지의 배포판과 같은 모양). 업데이트 확인에만 쓴다
+OLD_APK=app/build/outputs/apk/play/debug/app-play-debug.apk
 # 안드로이드 기본 창(AlertDialog)의 버튼은 대문자로 바뀌어 보이므로 대소문자를 가리지 않는다
 export UI_NOCASE=1
 UI="python3 tools/screenshots/ui.py"
@@ -39,6 +41,10 @@ find_tap() {
 absent() {
   if $UI texts | grep -qi -- "$1"; then note "실패: 보이면 안 되는 글자가 보임 '$1'"; else note "없음 확인: $1"; fi
 }
+# 있어야 하는 글자가 화면에 없으면 실패로 적는다
+present() {
+  if $UI texts | grep -qi -- "$1"; then note "있음 확인: $1"; else note "실패: 보여야 하는 글자가 없음 '$1'"; fi
+}
 frames() { adb shell dumpsys gfxinfo $PKG 2>/dev/null | tr -d '\r' | grep -m1 "Total frames rendered" | tr -dc 0-9; }
 # 있으면 누르고 없으면 넘어간다 (기기에 따라 뜨기도 안 뜨기도 하는 창)
 maybe() {
@@ -59,8 +65,42 @@ service() { adb shell dumpsys activity services $PKG 2>/dev/null | tr -d '\r' | 
 
 adb root > /dev/null 2>&1; sleep 2; adb wait-for-device
 adb shell settings put secure show_ime_with_hard_keyboard 0
-adb install -r "$APK"
 adb logcat -c
+
+# ---------------------------------------------------------------- 0. 업데이트: 예전 빌드가 저장한 것을 R8 을 거친 빌드가 읽는지
+# (Gson 이 필드 이름 그대로 저장하므로 R8 이 이름을 바꾸면 서버 목록·차단 목록이 사라진다 — app/proguard-rules.pro)
+adb install -r "$OLD_APK"
+adb shell am start -W -n $PKG/.MainActivity > /dev/null
+sleep 6
+tap "Agree and start"
+sleep 3
+maybe "Allow"
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2> /dev/null
+sleep 2
+tap "Try without signing in"
+sleep 5
+tap "Start"
+sleep 18
+tap "^Players"; sleep 2
+tap "Block"; sleep 1
+taplast "Block"; sleep 2
+adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null
+sleep 3
+tap "Disconnect"
+sleep 3
+adb shell am force-stop $PKG
+adb install -r "$APK"
+adb shell am start -W -n $PKG/.MainActivity > /dev/null
+sleep 6
+shot "00-after-update"
+absent "Agree and start"
+present "Demo server"
+tap "⚙ Settings"; sleep 2
+find_tap "Unblock"; sleep 2
+shot "00b-settings-after-update"
+# 처음 설치한 상태로 되돌린다 (아래는 처음 실행부터)
+adb uninstall $PKG > /dev/null
+adb install -r "$APK"
 
 # ---------------------------------------------------------------- 1. 첫 실행: 이용 약관
 adb shell am start -W -n $PKG/.MainActivity > /dev/null

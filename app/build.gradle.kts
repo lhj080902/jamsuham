@@ -56,8 +56,10 @@ android {
 
     buildTypes {
         release {
-            // ViaVersion 은 리플렉션/리소스를 많이 써서 코드 축소를 끈다
-            isMinifyEnabled = false
+            // R8 로 안 쓰는 코드를 덜어 내고 이름을 줄인다 (Play 의 DEX 코드 최적화 요건, v2.4.1).
+            // ViaVersion·Netty·로그인 라이브러리처럼 이름으로 찾는 코드는 proguard-rules.pro 에서 그대로 둔다
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 업로드 키가 있으면 그걸로, 없으면 디버그 키로 (디버그 키로 서명한 AAB 는 Play 에 올릴 수 없음)
             signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
