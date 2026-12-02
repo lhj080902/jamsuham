@@ -131,6 +131,10 @@ No account needed: open the app > "Agree and start" (allow notifications) > "Try
   구글 도움말(answer/13392821)이 유형마다 요구하는 것은 네 가지: 기능 설명 · 시스템이 미루거나 끊었을 때 사용자에게 미치는 영향 · 영상 링크 · 사용 사례 고르기(목록에 없으면 직접 입력).
   칸의 글자 수 제한은 도움말에 없어서 둘 다 500자 안으로 썼다(455자 · 364자). 사용 사례 글은 매니페스트의 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 값과 같게 둔다.
   영상은 사용자가 실제 폰에서 체험 서버로 찍는다(앱 언어를 English 로 — 글의 버튼 이름과 맞춤). 찍는 순서·유튜브 올리기는 사용자 PC 의 `Downloads\플레이콘솔_입력안내.txt` 5번
+  - **실제 화면(2026-12-02 사용자 확인): "특수 용도" → "기타"를 고르면 칸은 "동영상 링크"와 "권한 사용 설명" 두 개뿐이다.** "권한 사용 설명"에는 아래 한 덩어리 글(479자, 기능 + 끊겼을 때 영향 + 다른 유형이 안 맞는 이유)을 넣는다. 그 아래의 나눠 쓴 글 세 개는 칸이 따로 나올 때를 위한 참고용:
+```
+When the user taps "Start" on a server, a foreground service keeps the Minecraft server connection open (answering keep-alive packets) while the screen is off. A notification is shown the whole time; "Disconnect" in the notification or in the app stops it at once. If the service is deferred or interrupted, the server drops the player within about 30 seconds and the user must reconnect by hand. The connection lasts for hours, so time-limited types such as dataSync do not fit.
+```
   - 기능 설명:
 ```
 When the user taps "Start" on a server, the app runs a foreground service that keeps the Minecraft server connection open (answering keep-alive packets) while the screen is off. A notification is shown the whole time. The user can stop it at any time with "Disconnect" in the notification or in the app, and the service ends as soon as the connection closes. It restarts after a reboot or app update only if the user was connected and left that option on.
