@@ -39,6 +39,14 @@ fun playUpdateTest(): Boolean {
     checks += "받다가 실패했을 때만 안내" to
         (UpdatePrompt.failedNow(Stage.DOWNLOADING, Stage.FAILED) && !UpdatePrompt.failedNow(Stage.NONE, Stage.FAILED) &&
             !UpdatePrompt.failedNow(Stage.FAILED, Stage.FAILED) && !UpdatePrompt.failedNow(Stage.DOWNLOADING, Stage.READY))
+    checks += "새 버전이 있고 유연 방식이 되면 받을 수 있다" to
+        (UpdatePrompt.available(offered = true, inProgress = false, flexibleAllowed = true) &&
+            !UpdatePrompt.available(offered = true, inProgress = false, flexibleAllowed = false) &&
+            !UpdatePrompt.available(offered = false, inProgress = false, flexibleAllowed = true))
+    checks += "이미 받는 중이면 새 버전이 있는 것으로 본다" to UpdatePrompt.available(offered = false, inProgress = true, flexibleAllowed = false)
+    checks += "받는 중에 다시 물은 뒤 실패해도 배너가 남는다" to
+        (d(info(available = UpdatePrompt.available(offered = false, inProgress = true, flexibleAllowed = false), status = 5), prompted = 81) ==
+            Decision(Banner.Available(81), false))
     for ((name, pass) in checks) if (!pass) println("  실패  $name")
     val passed = checks.count { it.second }
     println("RESULT playupdate $passed/${checks.size}")

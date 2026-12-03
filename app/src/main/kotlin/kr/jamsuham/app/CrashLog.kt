@@ -3,6 +3,7 @@ package kr.jamsuham.app
 import android.content.Context
 import android.os.Build
 import kr.jamsuham.core.CoreLog
+import kr.jamsuham.core.report.CrashStore
 import kr.jamsuham.core.report.ErrorReport
 import java.io.File
 import java.text.SimpleDateFormat
@@ -13,12 +14,13 @@ import java.util.Locale
  * 오류 내용을 **기기 안에** 모아 둔다 — 이용자가 "오류 보내기"([ErrorReports])로 보낼 수 있게.
  * 앱이 스스로 보내는 것은 없다 (개인정보처리방침 2-3).
  * - 앱이 갑자기 꺼질 때: 그 오류를 `files/errors/crash.txt` 에 쓴다 (마지막 하나만). 다음에 켜면 메인 화면 배너로 알린다.
+ *   [메일로 보내기]를 누르면 배너는 사라지지만 기록은 7일 동안 남는다 (메일 앱에서 취소해도 다시 보낼 수 있게 — [CrashStore]).
  * - 꺼지지 않은 오류: 경고·오류 기록과 화면에 나온 오류 줄(킥 사유 등)을 최근 것만 메모리에 둔다 (앱을 끄면 사라짐).
  * 무엇을 가리고 어떻게 자를지는 core 의 [ErrorReport] (PC 시험 `harness errorreport`).
  */
 object CrashLog {
     private val ring = ErrorReport.Ring(150, maxLine = 1200)
-    @Volatile private var file: File? = null
+    @Volatile private var store: CrashStore? = null
 
     // 꺼지는 순간에는 되도록 아무것도 새로 계산하지 않게, 빌드 정보는 미리 만들어 둔다.
     // 파일에 적어 두는 까닭: 업데이트한 뒤에 켜면 빌드 번호가 달라져, 줄인 이름(R8)을 풀 맵핑을 못 찾는다
@@ -34,7 +36,12 @@ object CrashLog {
     fun init(app: Context) {
         if (installed) return
         installed = true
-        file = File(File(app.filesDir, "errors"), "crash.txt")
+        store = CrashStore(File(app.filesDir, "errors")).also {
+            try {
+                it.purge()
+            } catch (_: Throwable) {
+            }
+        }
         build = try {
             "Build ${Updater.currentBuild(app)} (${Updater.versionLabel(app)}, ${flavor()})"
         } catch (_: Throwable) {
@@ -57,9 +64,8 @@ object CrashLog {
     }
 
     private fun write(thread: Thread, error: Throwable) {
-        val f = file ?: return
-        f.parentFile?.mkdirs()
-        f.writeText(
+        val s = store ?: return
+        s.write(
             build + "\n" +
                 "Time " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date()) + "\n" +
                 "Thread " + thread.name + "\n" +
@@ -91,30 +97,34 @@ object CrashLog {
         }
     }
 
-    /** 지난번에 앱이 갑자기 꺼진 기록이 남아 있는지 */
+    /** 지난번에 앱이 갑자기 꺼진 기록 가운데 아직 보내지 않은 것이 있는지 (메인 화면 배너) */
     fun hasCrash(): Boolean = try {
-        file?.let { it.isFile && it.length() > 0 } == true
+        store?.hasNew() == true
     } catch (_: Throwable) {
         false
     }
 
+    /** 보낼 꺼진 기록: 아직 보내지 않은 것, 없으면 보낸 지 7일이 안 된 것 */
     private fun crashText(): String? = try {
-        file?.takeIf { it.isFile }?.readText()?.take(64_000)?.takeIf { it.isNotBlank() }
+        store?.text()?.take(64_000)?.takeIf { it.isNotBlank() }
     } catch (_: Throwable) {
         null
     }
 
-    /** 꺼진 기록만 지운다 (보낸 뒤 — 메인 화면 배너가 사라진다) */
-    fun clearCrash() {
+    /** [메일로 보내기]를 눌렀다: 메인 화면 배너는 사라지고, 기록은 다시 보낼 수 있게 얼마 동안 남는다 */
+    fun markSent() {
         try {
-            file?.delete()
+            store?.markSent()
         } catch (_: Throwable) {
         }
     }
 
     /** 꺼진 기록과 최근 기록을 모두 지운다 */
     fun clear() {
-        clearCrash()
+        try {
+            store?.clear()
+        } catch (_: Throwable) {
+        }
         synchronized(lock) {
             ring.clear()
             lastKey = null
@@ -130,7 +140,7 @@ object CrashLog {
 
     /** 메일 제목 */
     fun subject(context: Context): String =
-        tr("[잠수크래프트] 오류 보내기 ", "[Jamsucraft] Error report ") + version(context) + if (hasCrash()) tr(" — 앱 꺼짐", " — crash") else ""
+        tr("[잠수크래프트] 오류 보내기 ", "[Jamsucraft] Error report ") + version(context) + if (crashText() != null) tr(" — 앱 꺼짐", " — crash") else ""
 
     private fun header(context: Context): String = listOf(
         tr("잠수크래프트 ", "Jamsucraft ") + version(context),

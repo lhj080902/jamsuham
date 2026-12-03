@@ -95,6 +95,7 @@ fun packLimitsTest(): Boolean {
         }
 
         // 6. 그림 글자 수
+        var keptInOrder = false
         attempt("그림 글자는 팩 전체에서 250,000개까지") {
             val entries = ArrayList<CraftEntry>()
             for (f in 0 until 4) {
@@ -103,9 +104,12 @@ fun packLimitsTest(): Boolean {
             }
             entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
             val set = load(craftZip(entries))
-            println("    글자 ${set.glyphCount}개")
+            println("    글자 ${set.glyphCount}개: " + set.fonts.entries.sortedBy { it.key }.joinToString { it.key + "=" + it.value.size })
+            keptInOrder = set.fonts["minecraft:big0"]?.size == 150_000 && set.fonts.keys.all { it <= "minecraft:big1" }
             set.glyphCount in 1..250_000 && set.report?.contains("그림 글자가 너무 많아") == true
         }
+        // 기본 글꼴 밖의 글꼴은 이름 순서로: 어느 글꼴이 잘릴지 팩을 만든 사람이 알 수 있게 (예전에는 내부 표의 순서라 종잡을 수 없었다)
+        checks += "글자 수 한도에 걸리면 이름이 앞선 글꼴부터 남긴다" to keptInOrder
 
         // 7. 서로 참조하는 글꼴로 일을 끝없이 시키기 (12갈래 x 8겹 = 4억 번)
         attempt("참조가 폭주해도 5초 안에 끝난다") {
@@ -204,6 +208,43 @@ fun packLimitsTest(): Boolean {
             println("    a=$a b=$b c=$c again=$again manyGlyphs=$manyGlyphs afterClear=$afterClear")
             a && b && !c && again && !manyGlyphs && afterClear
         }
+
+        // 13. Range 를 지원하지 않는 서버의 팩은 통째로 받아 자바 zip 으로 읽는다 — 그 길에서도 목록을 잘랐으면 알려야 한다
+        attempt("통째로 받은 zip 도 목록이 길면 알린다") {
+            val bos = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(bos).use { z ->
+                z.putNextEntry(java.util.zip.ZipEntry("assets/minecraft/font/default.json"))
+                z.write(fontJson(listOf(Provider("a.png", listOf(0xE000, 0xE001)))))
+                z.closeEntry()
+                z.putNextEntry(java.util.zip.ZipEntry("assets/minecraft/textures/font/a.png"))
+                z.write(realPng(16, 8))
+                z.closeEntry()
+                for (i in 0 until 200_010) {
+                    z.putNextEntry(java.util.zip.ZipEntry("f/%06d".format(i)))
+                    z.closeEntry()
+                }
+            }
+            server.body = bos.toByteArray()
+            server.ranges = false
+            val cache = File("" + TMP + "/packlimits-" + System.nanoTime())
+            try {
+                val set = PackFonts.load(server.url, null, cache, 100 * mb, quiet)
+                println("    통째로 받은 팩: 글자 ${set.glyphCount}개")
+                set.glyphCount == 2 && set.report?.contains("목록이 너무 길어") == true
+            } finally {
+                server.ranges = true
+                cache.deleteRecursively()
+            }
+        }
+
+        // 14. 앱은 풀어 둔 그림을 보관해 두고 다시 쓴다. 서로 다른 서버의 팩에 같은 경로의 그림이 있으면 남의 그림이 나오면 안 된다
+        attempt("서로 다른 팩의 같은 경로 그림은 보관 열쇠가 다르다") {
+            val a = PackFonts.FontSet(emptyMap(), mapOf("assets/x.png" to ByteArray(1)))
+            val b = PackFonts.FontSet(emptyMap(), mapOf("assets/x.png" to ByteArray(1)))
+            a.imageKey("assets/x.png") != b.imageKey("assets/x.png") &&
+                a.imageKey("assets/x.png") == a.imageKey("assets/x.png") &&
+                a.imageKey("assets/x.png") != a.imageKey("assets/y.png")
+        }
     } finally {
         server.stop()
     }
@@ -220,6 +261,8 @@ fun packLimitsTest(): Boolean {
 private class RangeServer {
     val served = AtomicLong()
     @Volatile var body = ByteArray(0)
+    /** false 면 Range 를 못 본 척하고 전체를 보낸다 (Range 를 지원하지 않는 서버) */
+    @Volatile var ranges = true
     private val pool = Executors.newFixedThreadPool(8)
     private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val url: String get() = "http://127.0.0.1:${http.address.port}/pack.zip"
@@ -228,7 +271,7 @@ private class RangeServer {
         http.createContext("/") { ex ->
             try {
                 val data = body
-                val range = ex.requestHeaders.getFirst("Range")
+                val range = if (ranges) ex.requestHeaders.getFirst("Range") else null
                 val m = range?.let { Regex("bytes=([0-9]+)-([0-9]+)").matchEntire(it) }
                 if (range == null) {
                     ex.sendResponseHeaders(200, data.size.toLong())

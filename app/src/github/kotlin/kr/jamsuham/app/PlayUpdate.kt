@@ -12,7 +12,8 @@ object PlayUpdate {
     @Suppress("UNUSED_PARAMETER")
     fun attach(activity: Activity, onInfo: (PlayUpdateInfo?) -> Unit) {}
 
-    fun detach() {}
+    @Suppress("UNUSED_PARAMETER")
+    fun detach(activity: Activity) {}
 
     @Suppress("UNUSED_PARAMETER")
     fun prompt(activity: Activity) {}

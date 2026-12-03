@@ -162,7 +162,8 @@ class StatusPanel(activity: Activity, private val ui: Ui) : LinearLayout(activit
             },
         )
         val diag = buildString {
-            if (Glyphs.broken.isNotEmpty()) append(tr("\n읽지 못한 그림 ${Glyphs.broken.size}개: ", "\n${Glyphs.broken.size} unreadable images: ") + Glyphs.broken.take(3).joinToString { it.substringAfterLast('/') })
+            val bad = Glyphs.brokenImages
+            if (bad.isNotEmpty()) append(tr("\n읽지 못한 그림 ${bad.size}개: ", "\n${bad.size} unreadable images: ") + bad.take(3).joinToString { it.substringAfterLast('/') })
             if (Glyphs.missing.isNotEmpty()) append(tr("\n팩에 없는 글자 ${Glyphs.missing.size}개: ", "\n${Glyphs.missing.size} glyphs missing from pack: ") + Glyphs.missing.take(4).joinToString())
         }
         packSub.setTextIfChanged(diag.trimStart() + (if (diag.isNotEmpty()) "\n" else "") +

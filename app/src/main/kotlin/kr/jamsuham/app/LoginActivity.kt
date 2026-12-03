@@ -37,6 +37,7 @@ class LoginActivity : Activity() {
         window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         ui = Ui(this)
         accounts = AccountStore(this)
+        openCount++
 
         val root = ui.vertical()
         val header = ui.horizontal()
@@ -57,8 +58,9 @@ class LoginActivity : Activity() {
         setupWindow(root, ui.p, 8)
         setContentView(root)
 
-        // 예전 로그인 흔적이 남아 있으면 다른 계정을 고를 수 없어서 지운다
-        CookieManager.getInstance().removeAllCookies(null)
+        // 예전 로그인 흔적이 남아 있으면 다른 계정을 고를 수 없어서 지운다.
+        // 닫힐 때도 지우지만, 앱이 강제로 꺼졌으면 그때는 못 지웠다 → 웹 저장소까지 여기서 한 번 더
+        clearWebLogin()
 
         web.settings.apply {
             javaScriptEnabled = true
@@ -145,7 +147,12 @@ class LoginActivity : Activity() {
     override fun onDestroy() {
         (web.parent as? android.view.ViewGroup)?.removeView(web)
         web.destroy()
-        clearWebLogin()
+        // 이 화면을 닫자마자 다시 열면 예전 화면의 종료 처리가 새 화면보다 늦게 올 수 있다 — 그때 지우면 하고 있던 로그인이 끊긴다.
+        // 열려 있는 로그인 화면이 없을 때만 지운다 (새 화면은 켤 때 이미 지웠고, 닫힐 때 다시 지운다)
+        if (--openCount <= 0) {
+            openCount = 0
+            clearWebLogin()
+        }
         super.onDestroy()
     }
 
@@ -165,5 +172,8 @@ class LoginActivity : Activity() {
 
     companion object {
         const val EXTRA_ACCOUNT_ID = "account_id"
+
+        /** 지금 열려 있는 로그인 화면 수 (메인 스레드에서만 바꾼다) */
+        private var openCount = 0
     }
 }

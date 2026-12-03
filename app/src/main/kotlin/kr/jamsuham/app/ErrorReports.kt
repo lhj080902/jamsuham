@@ -21,7 +21,10 @@ object ErrorReports {
     /** 화면에 보여 주는 길이 (아주 긴 글을 한 번에 그리면 창이 느려진다) */
     private const val SHOWN_CHARS = 20_000
 
-    /** [onChanged]: 꺼진 기록을 보냈거나 지웠을 때 (메인 화면이 배너를 다시 그린다) */
+    /**
+     * [onChanged]: 꺼진 기록을 보냈거나 지웠을 때 (메인 화면이 배너를 다시 그린다).
+     * 보낸 기록은 바로 지우지 않는다 — 메일 앱에서 취소했을 수도 있어서, 이 창을 다시 열면 얼마 동안은 다시 보낼 수 있다.
+     */
     fun show(activity: Activity, ui: Ui, onChanged: () -> Unit = {}) {
         val box = ui.vertical().apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4)) }
         box.addView(ui.hint(tr(
@@ -44,7 +47,7 @@ object ErrorReports {
                     title = tr("오류 보내기", "Send error report"),
                     copied = tr("메일 앱이 없어 오류 내용을 복사했습니다. 아래 주소로 보내 주세요:", "No mail app found, so the error report was copied. Please send it to:"),
                 )
-                CrashLog.clearCrash()
+                CrashLog.markSent()
                 onChanged()
             }
             .setNeutralButton(tr("복사", "Copy")) { _, _ ->

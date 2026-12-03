@@ -85,6 +85,59 @@ fun errorReportTest(): Boolean {
     checks += "머리말만으로 한도를 넘어도 한도 안" to (ErrorReport.compose("가".repeat(500), crash, recent, 200).length <= 200)
     checks += "오류만 길 때는 오류가 한도를 채운다" to (ErrorReport.compose(header, crash, emptyList(), 800).let { it.length in 600..800 })
 
+    // ------------------------------------------------------------ 원인이 여러 겹인 오류를 메일 길이에 실을 때
+    var layered: Throwable = java.io.IOException("맨안쪽원인표시 연결이 끊겼습니다")
+    for (i in 1..5) layered = IllegalStateException("겹 $i " + "가나다라".repeat(170), layered)
+    val deepCrash = "Build 84 (v2.5.0, Play)\nTime 2026-12-03 10:00:00 +0900\nThread main\n" + ErrorReport.describe(layered)
+    val deepRecent = (0 until 40).map { "12-03 10:00:%02d W 경고 ".format(it) + "x".repeat(80) }
+    val mail = ErrorReport.compose("잠수크래프트 v2.5.0", deepCrash, deepRecent, 6_000)
+    println("    여러 겹 오류 ${deepCrash.length}자 → 메일 ${mail.length}자, 맨 안쪽 ${mail.contains("맨안쪽원인표시")}, 머리 ${mail.contains("Build 84")}, 바깥 ${mail.contains("겹 5")}")
+    checks += "원인이 여러 겹이어도 메일 길이에 맨 안쪽 원인이 남는다" to
+        (deepCrash.length > 4_000 && mail.length <= 6_000 && mail.contains("맨안쪽원인표시") && mail.contains("Build 84") && mail.contains("겹 5"))
+    checks += "맨 안쪽 원인을 남겨도 최근 기록의 자리는 남는다" to mail.contains("12-03 10:00:39")
+
+    // ------------------------------------------------------------ 가리기: 이름이 조금 다른 것들
+    checks += "주소의 ?code= 값을 가린다" to
+        (s("https://login.example/cb?code=M.C507_abc-123&state=xy").let { !it.contains("M.C507_abc-123") && it.contains("state=xy") })
+    checks += "pass= · pwd: 의 값을 가린다" to
+        (s("pass=hunter2 끝") == "pass=**** 끝" && s("pwd: hunter2") == "pwd: ****" && !s("user_pass=hunter2").contains("hunter2"))
+    checks += "sessionid 의 값을 가린다" to
+        (s("sessionid=abc123 끝") == "sessionid=**** 끝" && !s("JSESSIONID=abc123").contains("abc123") && !s("session_id: abc123").contains("abc123"))
+    checks += "쿠키 줄은 둘째 쿠키부터도 가린다" to
+        (s("Cookie: a=1x; b=2y; c=3z\n다음 줄").let { !it.contains("2y") && !it.contains("3z") && it.endsWith("\n다음 줄") })
+    checks += "bypass·compass 는 비밀번호가 아니다" to (s("bypass=true compass: north") == "bypass=true compass: north")
+    checks += "오류 번호(code=404)는 그대로" to (s("HTTP error code=404") == "HTTP error code=404")
+
+    // ------------------------------------------------------------ 꺼진 기록을 두는 곳
+    val crashDir = java.io.File("" + TMP + "/crashstore-" + System.nanoTime())
+    var clock = 1_000_000_000_000L
+    val cs = kr.jamsuham.core.report.CrashStore(crashDir, keepSentMs = 1000L) { clock }
+    checks += "처음에는 꺼진 기록이 없다" to (!cs.hasNew() && cs.text() == null)
+    cs.write("첫 오류")
+    checks += "꺼진 기록을 적으면 새 기록으로 보인다" to (cs.hasNew() && cs.text() == "첫 오류")
+    cs.markSent()
+    checks += "보낸 뒤에는 알림은 없어도 다시 보낼 수 있게 남는다" to (!cs.hasNew() && cs.text() == "첫 오류")
+    cs.write("둘째 오류")
+    checks += "그 뒤에 또 꺼지면 새 기록이 먼저" to (cs.hasNew() && cs.text() == "둘째 오류")
+    cs.markSent()
+    clock += 999
+    val stillThere = cs.text() == "둘째 오류"
+    clock += 2
+    checks += "보낸 기록은 정한 기간이 지나면 사라진다" to (stillThere && cs.text() == null && !cs.hasNew())
+    cs.write("셋째 오류")
+    cs.markSent()
+    cs.clear()
+    checks += "지우면 보낸 기록도 없다" to (!cs.hasNew() && cs.text() == null)
+    cs.write("넷째 오류")
+    cs.clear()
+    checks += "지우면 새 기록도 없다" to (!cs.hasNew() && cs.text() == null)
+    cs.write("다섯째 오류")
+    cs.markSent()
+    clock += 1001
+    cs.purge()
+    checks += "앱을 켤 때 기한이 지난 보낸 기록은 파일도 지운다" to !java.io.File(crashDir, "crash-sent.txt").exists()
+    crashDir.deleteRecursively()
+
     // ------------------------------------------------------------ 긴 글 (화면을 여는 스레드에서 돌므로 오래 걸리면 앱이 멈춘 것처럼 보인다)
     fun millis(body: () -> Unit): Long {
         val t0 = System.nanoTime()

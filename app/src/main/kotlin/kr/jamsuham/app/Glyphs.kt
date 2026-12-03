@@ -43,6 +43,9 @@ object Glyphs {
     /** 메모리에 올려 둔 팩들의 합계 한도 (팩 하나하나의 한도는 PackFonts) */
     private val budget = kr.jamsuham.core.pack.PackBudget()
 
+    /** 받는 데 계속 실패하는 팩을 되풀이해 받으러 가지 않게 (앱이 켜져 있는 동안) */
+    private val attempts = kr.jamsuham.core.pack.PackAttempts()
+
     private val loader = Executors.newSingleThreadExecutor { r -> Thread(r, "jamsuham-glyphs").apply { isDaemon = true } }
 
     /** 팩 주소 → 읽은 그림 글자 (같은 팩을 쓰는 서버끼리 같이 씀) */
@@ -60,14 +63,23 @@ object Glyphs {
     fun load(context: Context, url: String, hash: String, wifiOnly: Boolean, done: (PackFonts.FontSet?, String?) -> Unit) {
         loaded[url]?.let { done(it, null); return }
         waiting[url]?.let { it.add(done); return }
+        // 받는 데 계속 실패한 팩은 한동안 다시 받으러 가지 않는다 (서버가 같은 팩을 되풀이해 보내도 그때마다 데이터를 쓰지 않게)
+        if (!attempts.mayTry(url, android.os.SystemClock.elapsedRealtime())) {
+            done(null, tr("이 팩은 여러 번 받지 못해 잠시 뒤에 다시 시도합니다", "This pack failed to load several times, so it will be retried later"))
+            return
+        }
         waiting[url] = mutableListOf(done)
         val app = context.applicationContext
         val metered = (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
         // 모바일 데이터(요금제)에서 '와이파이에서만' 이면 필요한 부분만 받고, 통째로 받아야 하는 팩은 받지 않는다
         val maxFull = if (wifiOnly && metered) 0L else MAX_FULL_BYTES
         loader.execute {
+            // 받는 것까지 됐는지 (그 뒤의 메모리 한도 거절은 받기 실패로 세지 않는다 — 다시 읽어도 기기에 받아 둔 것을 읽을 뿐이다)
+            var fetched = false
             val result = try {
                 val set = PackFonts.load(url, hash, File(app.filesDir, "packfonts"), maxFull, SessionHub.log)
+                fetched = true
+                attempts.succeeded(url)
                 synchronized(budget) {
                     if (!budget.admit(url, set)) {
                         throw java.io.IOException(tr("올려 둔 리소스팩 그림 글자가 너무 많아 이 팩은 올리지 않았습니다", "Too many resource pack glyphs are already loaded, so this pack was skipped"))
@@ -76,6 +88,9 @@ object Glyphs {
                 }
                 set to null
             } catch (t: Throwable) {
+                // '와이파이에서만'이라 건너뛴 것은 받으려다 실패한 것이 아니다 (와이파이에 연결되면 바로 받아야 한다)
+                val skipped = maxFull == 0L && t is PackFonts.NoRangeException
+                if (!fetched && !skipped) attempts.failed(url, android.os.SystemClock.elapsedRealtime())
                 val why = if (maxFull == 0L && t is PackFonts.NoRangeException) {
                     tr("이 서버의 리소스팩은 통째로 받아야 해서 와이파이에 연결되면 받습니다", "This server's resource pack must be downloaded whole, so it will download on Wi-Fi")
                 } else {
@@ -98,6 +113,8 @@ object Glyphs {
         bitmaps.evictAll()
         cells.evictAll()
         noCell.clear()
+        // 다시 읽은 팩은 번호가 새로 붙는다 — 예전 번호로 적어 둔 것은 쓸모가 없다
+        broken.clear()
     }
 
     /** 지금 쓰는 팩([inUse]: 주소, SHA-1)만 남기고 예전 서버의 팩 파일을 지운다 (백그라운드에서) */
@@ -145,8 +162,11 @@ object Glyphs {
         if (missing.size < 50) missing.add("${font ?: PackFonts.DEFAULT_FONT} U+%04X".format(cp))
     }
 
-    /** 고쳐도 읽지 못한 그림 (매번 다시 시도하지 않게, 상태 탭에 개수를 보여 줌) */
-    val broken: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** 고쳐도 읽지 못한 그림의 보관 열쇠 (매번 다시 시도하지 않게) */
+    private val broken: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    /** 읽지 못한 그림의 경로들 (상태 탭에 보여 줌). 같은 그림이 팩을 다시 읽을 때마다 새 열쇠로 들어가므로 경로로 추린다 */
+    val brokenImages: List<String> get() = synchronized(broken) { broken.map { it.substringAfter('|') }.distinct() }
 
     /** "그림|열|행" → 잘라 낸 글자 비트맵 (오른쪽 빈 칸은 잘라 냄, 바닐라와 같음) */
     private val cells = object : LruCache<String, Bitmap>(CELL_CACHE_BYTES) {
@@ -232,30 +252,39 @@ object Glyphs {
     }
 
     private fun cell(set: PackFonts.FontSet, g: PackFonts.Glyph): Bitmap? {
-        val key = "${g.image}|${g.col}|${g.row}"
+        // 보관 열쇠에는 팩 번호가 들어간다: 경로만 쓰면 다른 서버의 팩에 같은 경로의 그림이 있을 때 남의 그림이 나온다
+        val sheetKey = set.imageKey(g.image)
+        val key = "$sheetKey|${g.col}|${g.row}"
         cells.get(key)?.let { return it }
         if (key in noCell) return null
         return try {
-            cut(set, g, key)
+            cut(set, g, key, sheetKey)
         } catch (_: OutOfMemoryError) {
             // 메모리가 모자라면 이 그림은 다시 시도하지 않는다 (앱이 꺼지는 것보다 그림 하나가 안 보이는 편이 낫다)
-            broken.add(g.image)
+            markBroken(sheetKey)
             null
         }
     }
 
+    private fun markBroken(sheetKey: String) {
+        synchronized(broken) {
+            if (broken.size >= 4096) broken.clear()
+            broken.add(sheetKey)
+        }
+    }
+
     /** [cell] 의 실제 일: 그림을 풀고 그 글자의 칸을 잘라 낸다 */
-    private fun cut(set: PackFonts.FontSet, g: PackFonts.Glyph, key: String): Bitmap? {
-        val sheet = bitmaps.get(g.image) ?: run {
-            if (g.image in broken) return null
+    private fun cut(set: PackFonts.FontSet, g: PackFonts.Glyph, key: String, sheetKey: String): Bitmap? {
+        val sheet = bitmaps.get(sheetKey) ?: run {
+            if (sheetKey in broken) return null
             val bytes = set.images[g.image] ?: return null
             // 보호된 팩은 PNG 검사값을 망가뜨려 둔다: 안드로이드가 못 읽으면 고쳐서 다시 읽는다
             val bmp = decode(bytes) ?: PackFonts.repairPng(bytes)?.let { decode(it) }
             if (bmp == null) {
-                broken.add(g.image)
+                markBroken(sheetKey)
                 return null
             }
-            bmp.also { bitmaps.put(g.image, it) }
+            bmp.also { bitmaps.put(sheetKey, it) }
         }
         val cw = sheet.width / g.cols
         val ch = sheet.height / g.rows

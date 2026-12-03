@@ -13,7 +13,13 @@ object ErrorReport {
     private val JWT = Regex("eyJ[A-Za-z0-9_-]{5,2048}\\.[A-Za-z0-9_-]{5,2048}(?:\\.[A-Za-z0-9_-]{0,2048})?")
     private val BEARER = Regex("(?i)(bearer\\s{1,8})[^\\s\"',;]+")
     // access_token=…, "refresh_token":"…", password: … 처럼 이름으로 알 수 있는 값
-    private val NAMED = Regex("(?i)([a-z_]{0,32}(?:token|secret|password|passwd|authorization|cookie))(\"?\\s{0,8}[=:]\\s{0,8}\"?)([^\\s\"&,;}]+)")
+    private val NAMED = Regex("(?i)([a-z_]{0,32}(?:token|secret|password|passwd|passphrase|authorization|cookie|sess(?:ion)?_?id))(\"?\\s{0,8}[=:]\\s{0,8}\"?)([^\\s\"&,;}]+)")
+    // pass= · pwd= · user_pass= 처럼 짧은 이름. 앞에 다른 글자가 붙은 낱말(bypass, compass)은 비밀번호가 아니다
+    private val SHORT = Regex("(?i)(?<![a-z0-9])((?:[a-z_]{0,32}_)?(?:pass|pwd))(\"?\\s{0,8}[=:]\\s{0,8}\"?)([^\\s\"&,;}]+)")
+    // 로그인이 끝나 돌아오는 주소의 ?code=… (한 번 쓰는 값이지만 남길 이유가 없다). 주소 밖의 "error code=404" 는 건드리지 않는다
+    private val QUERY_CODE = Regex("(?i)([?&]code=)[^\\s&#\"']{1,4096}")
+    // Cookie: a=1; b=2 — 한 줄에 여러 개가 이어지므로 그 줄의 끝까지
+    private val COOKIE_LINE = Regex("(?i)((?:set-)?cookie2?\"?\\s{0,8}:\\s{0,8}\"?)[^\\r\\n\"]{1,8192}")
     // 토큰처럼 생긴 긴 글자열. 점·$·/ 는 넣지 않는다 (클래스 이름·오류 위치·파일 경로·주소가 한 덩어리로 잡히지 않게)
     private val LONG = Regex("[A-Za-z0-9_\\-+=!*~]{40,}")
 
@@ -29,7 +35,10 @@ object ErrorReport {
         var s = EMAIL.replace(text, "***@***")
         s = JWT.replace(s, "****")
         s = BEARER.replace(s) { it.groupValues[1] + "****" }
+        s = COOKIE_LINE.replace(s) { it.groupValues[1] + "****" }
+        s = QUERY_CODE.replace(s) { it.groupValues[1] + "****" }
         s = NAMED.replace(s) { it.groupValues[1] + it.groupValues[2] + "****" }
+        s = SHORT.replace(s) { it.groupValues[1] + it.groupValues[2] + "****" }
         // 숫자가 하나도 없으면 토큰이 아니라 긴 이름으로 본다
         s = LONG.replace(s) { m -> if (m.value.any { it in '0'..'9' }) "****" else m.value }
         return s
@@ -60,7 +69,7 @@ object ErrorReport {
 
     /**
      * 보낼 글 한 덩어리: [header](앱·기기 정보) → [crash](앱이 꺼졌을 때의 오류, 없으면 null) → [recent](최근 오류 기록).
-     * 전체를 [scrub] 하고 [maxChars] 를 넘지 않게 자른다: 머리말은 그대로, 오류는 앞부분, 최근 기록은 뒤쪽(새것)을 남긴다.
+     * 전체를 [scrub] 하고 [maxChars] 를 넘지 않게 자른다: 머리말은 그대로, 오류는 앞부분과 맨 안쪽 원인, 최근 기록은 뒤쪽(새것)을 남긴다.
      */
     fun compose(header: String, crash: String?, recent: List<String>, maxChars: Int): String {
         val h = scrub(header.trim())
@@ -89,7 +98,7 @@ object ErrorReport {
             r.isEmpty() -> room
             else -> minOf(c.length, room * 6 / 10)
         }
-        val crashText = c?.let { if (it.length <= crashRoom) it else it.take((crashRoom - 1).coerceAtLeast(0)) + "…" }
+        val crashText = c?.let { cutCrash(it, crashRoom) }
         room -= crashText?.length ?: 0
         val kept = ArrayDeque<String>()
         var used = 0
@@ -100,6 +109,22 @@ object ErrorReport {
             used += need
         }
         return build(crashText, kept, kept.size < r.size).take(maxChars)
+    }
+
+    /**
+     * 오류 글을 [room] 글자에 맞춘다. 원인이 여러 겹이면 앞부분(빌드·바깥 오류)과 **맨 안쪽 원인**을 남기고 가운데를 덜어 낸다
+     * — 진짜 원인은 대개 맨 안쪽에 있는데 앞에서부터만 자르면 그것이 빠진다.
+     */
+    private fun cutCrash(text: String, room: Int): String {
+        if (text.length <= room) return text
+        if (room <= 1) return text.take(room.coerceAtLeast(0))
+        val at = text.lastIndexOf("\nCaused by: ")
+        if (at > 0) {
+            val tail = text.substring(at + 1).take(room / 2)
+            val headRoom = room - tail.length - 3
+            if (headRoom > 0) return text.take(headRoom) + "\n…\n" + tail
+        }
+        return text.take(room - 1) + "…"
     }
 
     /** 최근 줄을 [capacity] 개까지만 들고 있는 통. 한 항목은 [maxLine] 글자까지. 여러 스레드에서 넣는다 */

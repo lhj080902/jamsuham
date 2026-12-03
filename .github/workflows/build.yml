@@ -60,6 +60,14 @@ jobs:
           name: ${{ env.HAS_UPLOAD_KEY == 'true' && 'jamsuham-play-aab' || 'jamsuham-play-aab-UNSIGNED-debugkey' }}
           path: app/build/outputs/bundle/playRelease/*.aab
 
+      - name: Upload artifact (Play 판 R8 맵핑)
+        # 이용자가 메일로 보낸 오류 기록(Play 판)의 줄인 이름을 되돌리는 표. 같은 빌드 번호의 것이어야 한다 (AAB 안에도 들어 있다)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jamsuham-play-mapping
+          path: app/build/outputs/mapping/playRelease/mapping.txt
+          if-no-files-found: warn
+
       - name: Build cloud server (클라우드 서버)
         # 앱과 같은 엔진·같은 버전의 서버용 프로그램 (docs/CLOUD.md). 자바 17 만 있으면 실행된다
         run: |
@@ -80,11 +88,18 @@ jobs:
         run: |
           cp app/build/outputs/apk/github/debug/app-github-debug.apk jamsuham.apk
           TAG="build-${{ github.run_number }}"
+          # Play 판 맵핑을 빌드 번호와 함께 남겨 둔다 (아티팩트는 90일 뒤 사라진다). 없어도 릴리스는 그대로 낸다
+          MAPPING=""
+          if [ -f app/build/outputs/mapping/playRelease/mapping.txt ]; then
+            cp app/build/outputs/mapping/playRelease/mapping.txt play-mapping.txt
+            MAPPING="play-mapping.txt"
+          fi
           # 보이는 버전(주.부.수)은 gradle.properties 의 jamsuham.version
           VERSION=$(grep '^jamsuham.version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
-          gh release create "$TAG" jamsuham.apk jamsu-cloud.zip \
+          gh release create "$TAG" jamsuham.apk jamsu-cloud.zip $MAPPING \
             --target "${{ github.sha }}" \
             --title "잠수크래프트 v$VERSION (빌드 #${{ github.run_number }})" \
             --notes "폰에서 아래 jamsuham.apk 를 눌러 받은 뒤 설치하세요. (처음 설치할 때 '출처를 알 수 없는 앱 설치'를 허용해야 합니다)
 
-          jamsu-cloud.zip 은 클라우드 잠수 서버 운영자용 파일입니다 (일반 사용자는 받지 않아도 됩니다)."
+          jamsu-cloud.zip 은 클라우드 잠수 서버 운영자용 파일입니다 (일반 사용자는 받지 않아도 됩니다).
+          play-mapping.txt 는 개발자용 파일입니다 (Play 판 오류 기록을 읽는 데 씁니다)."

@@ -301,5 +301,12 @@ back_to_app
 sleep 2
 shot "25-after-send"
 absent "The app closed unexpectedly last time"
+# 보낸 기록은 바로 지우지 않는다 (메일 앱에서 취소했을 수 있다): 오류 보내기 창을 다시 열면 그대로 있어 다시 보낼 수 있어야 한다
+tap "About"; sleep 2
+find_tap "Send error report"; sleep 2
+shot "26-resend"
+present "Thread main"
+tap "Delete"; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 2
 ls -la "$OUT"
 bash tools/screenshots/smoke-verdict.sh "$OUT"

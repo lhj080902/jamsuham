@@ -114,7 +114,7 @@
 - 시험: 서버 없이 `harness demo`(12: 핑·접속·장면·채팅 되돌림·메뉴·버리기·다시 켜기·언어·127.0.0.1 만)·`harness blockmatch`(26)·`harness lockkey`(15)·`harness pingpong`(13).
   앱 화면은 `.github/workflows/smoke.yml` (직접 실행 또는 `play-review` 브랜치에 푸시) → `tools/screenshots/smoke.sh` 가 **스크린샷 모드가 꺼진** Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드, v2.4.1~)를 에뮬레이터에서 눌러 본다
   (업데이트: R8 을 거치지 않은 debug 빌드로 체험 서버·차단을 저장 → release 로 덮어 설치 → 그대로 보이는지 → 다시 처음 설치 상태로 → 약관 거절·동의 → 체험 → 잠금 → 왕복형 이름이 움직이는지 → 차단 → 신고 → 체험 메뉴 → 화면 끄기 → 설정의 차단 해제 → 체험 서버 설정·삭제·다시 추가
-  → (v2.5.0) 정보 창의 오류 보내기 → `adb shell am crash` 로 **일부러 죽임** → 다시 켜면 "The app closed unexpectedly last time" 배너 → View → Send by email(오류 전체를 실은 메일 화면이 열리는지) → 배너가 사라지는지). 아티팩트 `smoke-shots` 의 그림과 `log.txt`.
+  → (v2.5.0) 정보 창의 오류 보내기 → `adb shell am crash` 로 **일부러 죽임** → 다시 켜면 "The app closed unexpectedly last time" 배너 → View → Send by email(오류 전체를 실은 메일 화면이 열리는지) → 배너가 사라지는지 → 오류 보내기 창을 다시 열면 보낸 기록이 그대로 있는지). 아티팩트 `smoke-shots` 의 그림과 `log.txt`.
   업데이트 단계에서는 스토어가 없는 에뮬레이터라 Play 업데이트 배너("A new version is available")가 **안 뜨는지**도 본다.
   끝에 `tools/screenshots/smoke-verdict.sh` 가 판정해서 못 누른 것(`찾지 못함`)·기대와 다른 것(`실패`)·앱 충돌이 있거나 `isForeground=true` 가 없으면 작업이 실패한다
   (앱 충돌은 일부러 죽이기 **전까지의** 기록 `crash.txt` 로 본다. 일부러 죽인 기록은 `crash-induced.txt`).
@@ -124,9 +124,12 @@
 ## Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기 (v2.5.0)
 설계 `docs/superpowers/specs/2026-12-03-play-in-app-update-design.md`·`2026-12-03-error-report-design.md`·`2026-12-03-security-hardening-design.md`, 계획 `docs/superpowers/plans/2026-12-03-play-in-app-update.md`·`2026-12-03-error-report-and-hardening.md`.
 - **Play 판 앱 안 업데이트**: Google Play 의 in-app updates (`com.google.android.play:app-update:2.1.0`, **유연(flexible) 방식** — 받는 동안 앱을 계속 쓰고, 다 받으면 "다시 시작"). Play 판에만 들어간다(`playImplementation`). GitHub 판은 예전 그대로 `Updater`(GitHub 릴리스).
-  - `app/src/play/.../PlayUpdate.kt` = Play 를 부르는 얇은 층(`attach`·`detach`·`prompt`·`install`), `app/src/github/.../PlayUpdate.kt` = 같은 이름의 빈 구현. 무엇을 보여 줄지는 `core/update/UpdatePrompt.kt` 의 `decide` 가 정한다 → `harness playupdate`(19)
+  - `app/src/play/.../PlayUpdate.kt` = Play 를 부르는 얇은 층(`attach`·`detach`·`prompt`·`install`), `app/src/github/.../PlayUpdate.kt` = 같은 이름의 빈 구현. 무엇을 보여 줄지는 `core/update/UpdatePrompt.kt` 의 `decide`·`available` 이 정한다 → `harness playupdate`(22)
   - 동작: 메인 화면이 앞에 올 때마다 Play 에 묻는다 → 새 버전이면 메인 화면에 배너("새 버전이 있어요 (빌드 N)"), 그리고 **빌드 번호마다 한 번만** Play 의 업데이트 창을 자동으로 띄운다(`Store.playUpdatePrompted`).
-    받는 중 = 배너에 퍼센트, 다 받음 = "다시 시작" 배너·창. 약관 동의 전·스크린샷 모드에서는 아무것도 없다. Play 가 답하지 않으면(스토어 없음, Play 로 설치하지 않음, 통신 오류) 조용히 넘어간다
+    받는 중 = 배너에 퍼센트, 다 받음 = "다시 시작" 배너·창. 약관 동의 전·스크린샷 모드에서는 아무것도 없다.
+    받는 중에 다시 물으면 Play 는 "새 버전 있음"이 아니라 "받는 중"이라고만 답한다 → 그것도 새 버전이 있는 것으로 본다(`UpdatePrompt.available` — 안 그러면 받다가 실패했을 때 배너가 사라진다).
+    [업데이트]를 눌렀는데 창을 띄울 수 없는 상태(새 버전이 없어짐·이미 받는 중)면 지금 상태를 다시 알려 배너를 바로잡는다. 보여 줄 것이 그대로면 배너를 다시 만들지 않는다(받는 동안 소식이 줄줄이 온다).
+    `PlayUpdate.detach(activity)` 는 그 화면이 붙인 듣기만 푼다 Play 가 답하지 않으면(스토어 없음, Play 로 설치하지 않음, 통신 오류) 조용히 넘어간다
   - 이것 때문에 `android.useAndroidX=true` (라이브러리가 끌고 오는 play-services 가 AndroidX 에 기댄다. 앱 코드는 AndroidX 를 직접 쓰지 않고, GitHub 판 APK 에는 들어가지 않는다 — 빌드 #81 의 APK 에서 확인). 권한은 늘지 않는다.
     `tools/corebuild` 는 `:appcheck -Pflavor=play` 때만 Google 저장소에서 이 라이브러리를 받는다(`includeGroup` 으로 좁힘). 버전을 바꾸면 `app/build.gradle.kts` 와 `tools/corebuild/appcheck/build.gradle.kts` 를 함께
   - **실제 Play 스토어에서만 동작한다** — 에뮬레이터(smoke)는 "스토어가 없는 기기에서 배너가 안 뜨고 앱이 안 죽는지"만 본다.
@@ -134,24 +137,28 @@
 - **오류 보내기**: 앱이 스스로 보내는 것은 없다 — 기기에 남겨 두고, 이용자가 내용을 보고 **자기 메일 앱으로** 보낸다(신고와 같은 길 `Reports.send`, 받는 주소 `AppInfo.CONTACT_EMAIL`). 그래서 Play 데이터 보안 신고는 "수집 안 함" 그대로.
   - `CrashLog.kt`: 잡히지 않은 예외를 `files/errors/crash.txt` 에 적고 **원래 처리기를 그대로 부른다**(앱은 예전처럼 꺼지고 Play Console 의 비정상 종료 통계도 그대로). 최근 경고·오류 150줄은 메모리에만(`SessionHub.log` 의 WARN/ERROR 와 채팅 창의 오류 줄).
     `JamsuApp.onCreate` 맨 앞에서 `CrashLog.init`. 꺼진 기록 머리 줄은 언어와 상관없이 영어 고정(`Build N (vX, Play|GitHub)`·`Time`·`Thread`)
-  - `core/report/ErrorReport.kt`: `scrub`(메일 주소·JWT·Bearer·`token=`/`password=` 같은 이름 붙은 값·숫자가 든 40자 넘는 덩어리를 가림), `describe`(원인 6단계·단계마다 14줄·메시지 2,000자), `compose`(길이 한도 — 메일은 6,000자, 화면 20,000자, 복사 200,000자), `Ring` → `harness errorreport`(42 — 끊기지 않는 긴 글자열을 가리는 데 걸리는 시간 포함: 정규식의 되풀이 횟수를 모두 묶어 둔다. 풀면 16,000자에 5초가 넘는다)
+  - `core/report/ErrorReport.kt`: `scrub`(메일 주소·JWT·Bearer·`token=`/`password=`/`pass=`/`pwd=`/`sessionid=` 같은 이름 붙은 값·주소의 `?code=`·쿠키 줄 전체·숫자가 든 40자 넘는 덩어리를 가림. `bypass=`·`error code=404` 는 그대로), `describe`(원인 6단계·단계마다 14줄·메시지 2,000자), `compose`(길이 한도 — 메일은 6,000자, 화면 20,000자, 복사 200,000자. 오류 글을 줄일 때는 앞부분과 **맨 안쪽 원인**을 남기고 가운데를 덜어 낸다), `Ring`, `CrashStore` → `harness errorreport`(58 — 끊기지 않는 긴 글자열을 가리는 데 걸리는 시간 포함: 정규식의 되풀이 횟수를 모두 묶어 둔다. 풀면 16,000자에 5초가 넘는다)
   - 화면: `ErrorReports.show` (내용을 그대로 보여 주고 [메일로 보내기]·[복사]·[지우기]). 여는 곳 = 정보 창의 "오류 보내기", 그리고 지난번에 꺼졌으면 메인 화면의 배너 "지난번에 앱이 갑자기 꺼졌어요" [내용 보기].
-    메일로 보내기를 누르면 꺼진 기록은 지운다(배너가 다시 안 뜸). 개인정보처리방침 "2-3. 오류 보내기"에 적어 둠 (이용 약관은 안 바꿈 → `Terms.VERSION` 그대로)
+    메일로 보내기를 누르면 배너는 다시 안 뜨지만 꺼진 기록은 **7일 동안 남겨** 오류 보내기 창에서 다시 보낼 수 있다 (메일 앱에서 취소했을 수 있어서 — `core/report/CrashStore`: `crash.txt` → `crash-sent.txt`, 기한이 지난 것은 앱을 켤 때 지움). `files/errors/` 는 기기 이전에서 뺀다(`data_extraction_rules.xml`). 개인정보처리방침 "2-3. 오류 보내기"에 적어 둠 (이용 약관은 안 바꿈 → `Terms.VERSION` 그대로)
   - 가리는 것은 흔한 모양만이다 — **기록에 비밀 값을 새로 찍지 말 것** (토큰·비밀번호는 지금도 로그에 안 찍는다)
 - **보안 다지기** (2026-12-03 별도 에이전트의 점검 18건 가운데, 쓰던 사람에게 달라지는 것이 거의 없는 다섯 가지. 나머지는 설계 문서 5절):
   - S1 누르는 채팅: `run_command` 가 "/" 로 시작하지 않으면 **보내지 않고 입력창에 넣는다**(`core/text/ClickRules.commandToRun` — 서버가 내 이름으로 채팅을 치게 하지 못하게). 1.21.5+ 의 `click_event.command`(슬래시 없이 옴)에는 읽을 때 "/" 를 붙인다
-  - S2 리소스팩 읽기의 한도 (`PackFonts`, `harness packlimits` 12): 받는 양 40MB(목록에 파일 밖 위치를 적어 상한을 풀던 구멍을 막음) · 그림 합계 48MB · 그림 한 장 4096×4096 화소(한 변 16,384) ·
+  - S2 리소스팩 읽기의 한도 (`PackFonts`, `harness packlimits` 15): 받는 양 40MB(목록에 파일 밖 위치를 적어 상한을 풀던 구멍을 막음) · 그림 합계 48MB · 그림 한 장 4096×4096 화소(한 변 16,384) ·
     글꼴 설정 합계 8MB + 읽어 두는 항목 400,000개(촘촘한 json 은 읽으면 원래의 스무 배 넘는 메모리를 쓴다) · 그림 글자 250,000개 · 글꼴 참조 따라가기 20,000번 + **일의 양 5,000만**(공급자·글자 하나를 훑을 때마다 1 — 참조 한 번이 큰 글꼴을 통째로 다시 훑는다) · zip 목록 200,000개.
     넘으면 **팩 전체를 버리지 않고 읽던 것까지만** 쓰고 상태 탭에 이유를 적는다(기본 글꼴부터 읽음). **한도 값을 바꾸면 `CACHE_VERSION` 도 올릴 것** (일부만 읽은 결과도 저장된다).
     메모리에 올려 두는 팩의 합계는 96MB(`pack/PackBudget`, 무게 = 그림 파일 + 글자당 96바이트 — 넘으면 그 팩은 올리지 않고 이유를 알림. 앱이 뒤로 가면 모두 내리므로 다시 센다).
     한 접속에서 서로 다른 팩 주소는 16개까지만 그림 글자를 받으러 간다(`pack/PackLimiter`, 서버에 하는 답은 그대로).
     앱 `Glyphs`: 그림을 풀기 전에 가로세로를 먼저 보고, 풀어 둔 그림·잘라 낸 글자는 **풀어 둔 크기의 합**(64MB·24MB)으로 보관하며, 글자 한 칸이 2048×2048 화소를 넘으면 그리지 않고, 메모리가 모자라면 그 그림만 포기한다
     (이 `Glyphs` 쪽은 PC 시험이 없다 — 컴파일과 에뮬레이터의 기존 흐름으로만 확인. 실제 서버의 칭호 그림으로 확인 필요).
-    남은 것: 통째로 받는 길(Range 를 지원하지 않는 서버, 와이파이)은 팩 하나에 150MB 까지, 모바일 데이터에서는 접속마다 16개 × 40MB 까지 받을 수 있다
+    받는 데 **세 번 이어서 실패한 팩은 10분 동안 다시 받으러 가지 않는다**(`pack/PackAttempts`, 앱 `Glyphs.load` — 서버가 못 받는 팩을 되풀이해 보내면 그때마다 수십 MB 를 받던 것. 한 번 성공하면 처음부터 센다.
+    '와이파이에서만'이라 건너뛴 것과 메모리 한도 거절은 세지 않는다). 기본 글꼴 밖의 글꼴은 이름 순서로 읽는다(글자 수 한도에 걸릴 때 어느 글꼴이 잘릴지 정해지게). 통째로 받은 zip 도 목록을 잘랐으면 상태 탭에 알린다.
+    풀어 둔 그림의 보관 열쇠에는 **팩 번호**가 들어간다(`FontSet.id`·`imageKey` — 경로만 쓰던 때에는 서로 다른 서버의 팩에 같은 경로의 그림이 있으면 먼저 풀어 둔 남의 그림이 나왔다).
+    남은 것: 통째로 받는 길(Range 를 지원하지 않는 서버, 와이파이)은 팩 하나에 150MB 까지, 모바일 데이터에서는 접속마다 16개 × 40MB 까지 받을 수 있다 (받는 데 성공한 팩은 기기에 두고 다시 받지 않는다).
+    안 고친 것: 주소가 매번 바뀌는 팩 주소(서명 주소)를 쓰는 서버 — 17번째부터 그림 글자를 못 받는다. 해시로 세게 바꾸는 것만으로는 안 된다(앱이 주소마다 팩을 하나씩 더 겹쳐 올린다 → `SessionHub` 의 팩 목록과 `Glyphs.loaded` 까지 해시로 묶어야 함). 실제로 그런 서버를 본 적이 없어 미룸
   - S3 접속자 얼굴: 스킨 주소는 `textures.minecraft.net/texture/<16진수>` 만 받고 https 로 고쳐 쓴다(`net/SafeUrls.skin`). 리디렉션 안 따라감, 256KB 까지. 다른 스킨 서버를 쓰는 비정품 서버에서는 얼굴 대신 글자 아이콘
   - S4 비밀번호 명령어: `/login`·`/register`·`/l`·`/log`·`/cp`·`/로그인` 등과 `/authme register 이름 …`·`/email setpassword …`(`core/text/CommandPrivacy`) 뒤의 글을 화면("나: …")·채팅 기록 파일·자동 명령어 줄에서 `****` 로 가리고, 입력 기록(↑)에는 남기지 않는다. **서버에 보내는 것은 그대로**
-  - S5 로그인 화면: 닫힐 때 마이크로소프트 웹 로그인의 쿠키·웹 저장소를 지우고(다음에 계정을 추가할 때는 메일 주소부터 다시 입력), `FLAG_SECURE`(화면 캡처·녹화·최근 앱 미리보기에 안 찍힘)
-  - 시험: `harness hardening`(29: S1·S3·S4·팩 주소 수)·`harness packlimits`(12, 시험 안에서 zip 을 손으로 만들어 Range 서버로 내줌 — 한도를 넣기 전 코드에서는 1/9)
+  - S5 로그인 화면: 켤 때와 닫힐 때 마이크로소프트 웹 로그인의 쿠키·웹 저장소를 지우고(닫힐 때는 열려 있는 로그인 화면이 더 없을 때만 — 닫자마자 다시 열었을 때 예전 화면의 늦은 종료 처리가 새 로그인을 끊지 않게)(다음에 계정을 추가할 때는 메일 주소부터 다시 입력), `FLAG_SECURE`(화면 캡처·녹화·최근 앱 미리보기에 안 찍힘)
+  - 시험: `harness hardening`(35: S1·S3·S4·팩 주소 수·못 받는 팩 다시 받기)·`harness packlimits`(15, 시험 안에서 zip 을 손으로 만들어 Range 서버로 내줌 — 한도를 넣기 전 코드에서는 1/9)
   - **사용자가 정할 것으로 남긴 것**: GitHub 판이 공개된 `app/debug.keystore` 로 서명되고(누구나 같은 서명의 APK 를 만들 수 있음) debug 빌드라는 것 — 키를 바꾸면 기존 GitHub 판 사용자는 지우고 다시 깔아야 한다.
     자동 클릭 규칙이 메뉴 제목·아이템 이름의 "포함"으로 맞추는 것(서버가 같은 이름의 메뉴를 꾸며 누르게 할 수 있음)
 
@@ -169,7 +176,7 @@
 - 빌드 종류(productFlavors): **github**(GitHub 릴리스 배포, 앱 안 업데이트·배터리 예외 직접 요청·프리미엄 테스트 토글 있음)
   / **play**(Google Play 용, 위 기능 없음). 판별은 `Flavor.PLAY` (`app/src/<flavor>/kotlin/.../Flavor.kt`),
   github 전용 권한·UpdateReceiver 는 `app/src/github/AndroidManifest.xml`
-- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 와 클라우드 서버(`jamsu-cloud.zip`)를 릴리스 `build-N` 으로 올리고(main 에서만),
+- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 와 클라우드 서버(`jamsu-cloud.zip`)를 릴리스 `build-N` 으로 올리고(main 에서만. v2.5.0~ Play 판의 R8 맵핑 `play-mapping.txt` 도 같이 — 아티팩트 `jamsuham-play-mapping` 은 모든 빌드에),
   Play 판 AAB 는 아티팩트로 만든다. versionCode = 실행 번호. 다른 브랜치는 workflow_dispatch 로 빌드만 시험 가능(릴리스 게시 안 함)
 - **버전 규칙(주.부.수)**: 보이는 버전은 `gradle.properties` 의 `jamsuham.version` 을 직접 고친다. 변경을 올릴 때 함께 올릴 것
   - 주(맨 앞): 엔진·구조 변경 / 부(가운데): 큰 기능·대규모 패치(수는 0) / 수(맨 뒤): 버그 수정·작은 변경
@@ -208,7 +215,7 @@
   - 앱 컴파일 확인: `./gradlew -p tools/corebuild :appcheck:compileKotlin -Pflavor=github` (그리고 `-Pflavor=play`). 출력이 없으면 성공
   - 시험 프로그램: `./gradlew -p tools/corebuild :harness:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`
     모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 52: 걷기·문·넉백·뚫지 않음·웅크리기), knock(12), sneak(8), sneakroof(9),
-    서버 없이 playupdate(19: Play 업데이트 알림 판단)·errorreport(42: 오류 글 만들기·비밀 값 가리기)·hardening(29: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수)·packlimits(12: 악의적인 리소스팩 한도) …
+    서버 없이 playupdate(22: Play 업데이트 알림 판단)·errorreport(58: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(15: 악의적인 리소스팩 한도) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
 - 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준)
@@ -227,7 +234,7 @@
 - **v2.5.0 Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기 (2026-12-03)**: 사용자가 "이것까지 다 만들면 올리겠다"고 한 묶음 (자세한 것은 위 "Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기" 절).
   **브랜치 `v2.5.0` 에 있고 아직 `main` 에 합치지 않았다 — 합치기(= 릴리스) 전에 사용자에게 묻는다.** 합친 뒤에는 main 빌드의 Play 판 AAB 를 사용자 PC 의 `Downloads\jamsuham-v2.5.0-play\` 에 두고,
   업데이트 창을 시험할 수 있게 빌드 번호가 더 높은 AAB(브랜치에서 `build.yml` 을 직접 실행한 것)도 하나 더 준다.
-  확인한 것: PC 시험(playupdate 19·errorreport 42·hardening 29·packlimits 12 + 기존 걷기·넉백·버리기·웅크리기 3개 버전·누르는 채팅·체험·팩 시험), 브랜치 빌드 #83 의 Play 판 AAB(DEX 7.73MB — v2.4.1 은 7.64MB, 권한 8개 그대로, R8 비율 14.0%),
+  확인한 것: PC 시험(playupdate 22·errorreport 58·hardening 35·packlimits 15 + 기존 걷기·넉백·버리기·웅크리기 3개 버전·누르는 채팅·체험·팩 시험), 브랜치 빌드 #83 의 Play 판 AAB(DEX 7.73MB — v2.4.1 은 7.64MB, 권한 8개 그대로, R8 비율 14.0%),
   R8 을 거친 Play 판을 에뮬레이터에서(스토어 없는 기기에서 업데이트 배너 없음, 오류 보내기 창·지우기, 일부러 죽인 뒤 다시 켰을 때의 알림 줄·내용 보기·메일로 보내기(오류 전체를 실은 메일 화면이 열림), 기존 흐름 전부, 1.8.8·26.1 접속).
   **못 본 것 → 사용자가 한 번씩**: ① **Play 의 업데이트 창** (테스트 트랙에서 받은 v2.5.0 이 깔린 폰 → 빌드 번호가 더 높은 AAB 를 같은 트랙에 올려 게시 → 앱 켜기. 자동 창은 빌드마다 한 번, 배너는 계속)
   ② **마이크로소프트 로그인** (로그인 화면을 손봄 — 계정 추가가 되는지. 계정을 하나 더 추가할 때 메일 주소부터 다시 묻는 것은 의도한 것) ③ 실제 서버에서 누르는 버튼([수락] 등 — "/" 로 시작하지 않는 것은 보내지 않고 입력창에 들어감)·접속자 얼굴·칭호 그림이 예전처럼 보이는지,
@@ -236,12 +243,14 @@
   그 서버와의 마인크래프트 연결만 센다(리소스팩 그림 글자·스킨·로그인 통신은 세지 않음 — 실제보다 **덜** 나올 수는 있어도 더 나오지는 않는다). **어느 화면의 어느 숫자를 무엇과 비교했는지 듣기 전에는 고치지 않는다**
   (나) GitHub 판의 서명 키(공개된 키)·debug 빌드 — 추천: Play 정식 출시 뒤 GitHub 판 사용자를 Play 로 안내 (다) 자동 클릭 규칙을 "포함"보다 엄격하게 할지
   (라) 묻지 않고 정한 기본값: 오류 메일 보관 "확인 후 삭제, 길어도 1년", 로그인 화면 캡처 막기, `/l`·`/pin` 도 비밀번호 명령어로 봄, 리소스팩 한도 값, Play Console 데이터 보안은 "수집 안 함" 그대로(오류 보내기는 이용자가 직접 보내는 메일)
-  알아 둘 것: 메일로 온 꺼진 기록에서 앱 코드의 스택은 R8 이 줄인 이름이다 → 머리 줄의 `Build N` 과 같은 빌드의 AAB 안 `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map` 으로 되돌린다(`retrace`). 그래서 릴리스한 AAB 는 지우지 않는다
+  알아 둘 것: 메일로 온 꺼진 기록에서 앱 코드의 스택은 R8 이 줄인 이름이다 → 머리 줄의 `Build N` 과 같은 빌드의 AAB 안 `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map` 으로 되돌린다(`retrace`). 그래서 릴리스한 AAB 는 지우지 않는다 (main 빌드는 `gh release download build-N -p play-mapping.txt` 로도 받는다. 브랜치에서 직접 돌린 빌드의 AAB 는 릴리스가 없으니 AAB 를 둘 것)
   - **v2.5.0 브랜치 전체 검토(2026-12-03, 별도 검토자)에서 고친 것**: 리소스팩의 CPU·메모리 한도가 실제로는 묶이지 않던 것(8KB 짜리 zip 으로 55초, 109KB 짜리 zip 으로 1.4GB — 일의 양·항목 수·팩 합계 한도를 더함), AuthMe 별칭 `/log`·`/cp`, 오류 글 가리기가 긴 글자열에서 몇 초씩 걸리던 것.
-    **미뤄 둔 작은 것**: [메일로 보내기]를 누르면 꺼진 기록을 바로 지움(메일 앱에서 취소하면 다시 못 보냄) · 원인이 여러 겹인 오류는 메일(6,000자)에서 맨 안쪽 원인이 잘릴 수 있음(복사에는 다 들어감) ·
-    가리기가 놓치는 것(`?code=`·`pass=`·`pwd=`·`sessionid=`, 둘째 쿠키부터) · `files/errors/` 가 기기 이전 제외 목록에 없음 · 로그인 화면: 프로세스가 죽었다 다시 뜨면 웹 저장소가 남을 수 있음 ·
-    Play 업데이트: 받는 중에 다시 물은 뒤 실패하면 다음에 화면을 열 때까지 배너가 없음, 새 버전이 없다고 답하면 버튼이 조용히 아무것도 안 함 · 주소가 매번 바뀌는 팩 주소를 쓰는 서버는 17번째부터 그림 글자를 못 받음 · R8 맵핑을 빌드별로 따로 보관하지 않음(AAB 안에만)
-    **검토하다 본 예전부터의 문제 (안 고침, 확인 필요)**: `Glyphs` 의 그림 보관이 그림 **경로만**으로 찾는다 → 서로 다른 팩을 쓰는 서버 둘에 같은 경로의 그림이 있으면(앱이 앞에 있는 동안) 다른 서버의 그림이 보일 수 있다
+    **그 뒤 사용자 요청("남은 것들 처리")으로 고친 것 (2026-12-03, 위 절에 반영)**: 보낸 꺼진 기록을 7일 남기기 · 메일에 맨 안쪽 원인 남기기 · 가리기(`pass=`·`pwd=`·`sessionid=`·`?code=`·쿠키 줄) · `files/errors/` 기기 이전 제외 ·
+    로그인 화면(켤 때 웹 저장소 지우기, 늦은 종료 처리) · Play 업데이트(받다가 실패한 뒤의 배너, 버튼 무반응, 창 띄우기 오류, 진행률마다 다시 그리기, 듣기 풀기) · 팩(이름 순서, 통째로 받은 zip 의 목록 알림, 못 받는 팩 되풀이 받기) ·
+    그림 보관 열쇠에 팩 번호(다른 서버의 같은 경로 그림이 나오던 것) · R8 맵핑을 릴리스에 같이 올리기.
+    **그래도 남은 것**: 원인이 여러 겹이면 메일(6,000자)에서 가운데 원인들은 빠진다(맨 안쪽과 바깥은 남음, 복사에는 전부) · 줄바꿈으로 나뉜 토큰의 뒤쪽과 `/` 가 든 긴 값은 가리지 못함 ·
+    주소가 매번 바뀌는 팩 주소를 쓰는 서버(위 S2) · 통째로 받는 길의 150MB · 그림 글자가 하나도 없는 팩은 기기에 받아 두지 않아 접속 때마다 목록을 다시 읽음(예전부터 일부러 — 잠깐의 실패를 굳히지 않으려고) ·
+    **앱 쪽 변경(로그인 화면·Play 업데이트 연결·그림 보관 열쇠·못 받는 팩 쉬기)은 PC 시험이 없다 — 컴파일과 에뮬레이터의 기존 흐름으로만 확인** (판단 부분만 core 로 빼서 시험함)
   - **v2.5.0 검토에서 미뤄 둔 것** (설계 `2026-12-03-security-hardening-design.md` 5절): 로그인 WebView 가 마이크로소프트 주소 밖으로 나가는 것 막기, 채팅 기록 파일 크기 상한, 예전 평문 토큰 다시 암호화, 평문 http 전체 허용(리소스팩 때문),
     그림 글자 캐시 이름이 서버가 준 SHA-1, 다른 앱이 화면을 덮는 것(tapjacking) 대비, `MS_CLIENT_ID` 가 비면 조용히 공식 런처 ID 로 돌아가는 것, CI 액션을 커밋 해시로 고정
 - **v2.4.1 Play 판에 R8 (2026-12-03)**: Play Console 이 "DEX 코드 최적화가 기준점 미만 — 난독화(0%), 해결 기한 2027년 2월" 을 띄워서 켰다 (자세한 것은 "빌드·배포"의 R8 항목). 2026-12-03 에 `main` 에 합쳐 릴리스함(사용자 승인). GitHub 판은 달라진 것이 없다.

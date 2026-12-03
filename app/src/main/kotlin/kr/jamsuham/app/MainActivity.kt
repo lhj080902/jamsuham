@@ -45,6 +45,7 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
     private var updating = false
     /** Play 판: 받던 업데이트가 실패로 바뀌는 순간을 알려고 기억하는 직전 단계 */
     private var playStage = UpdatePrompt.Stage.NONE
+    private var playDecision: UpdatePrompt.Decision? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -98,7 +99,7 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
     }
 
     override fun onStop() {
-        PlayUpdate.detach()
+        PlayUpdate.detach(this)
         SessionHub.removeObserver(this)
         main.removeCallbacks(ticker)
         super.onStop()
@@ -523,6 +524,9 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         if (UpdatePrompt.failedNow(playStage, stage)) toast(tr("업데이트를 받지 못했습니다", "Couldn't download the update"))
         playStage = stage
         val decision = UpdatePrompt.decide(info, store.playUpdatePrompted, Terms.accepted(this), Screenshots.on)
+        // 받는 동안에는 같은 퍼센트의 소식이 줄줄이 온다 — 보여 줄 것이 그대로면 배너들을 다시 만들지 않는다
+        if (decision == playDecision) return
+        playDecision = decision
         updateBanner = when (val b = decision.banner) {
             is UpdatePrompt.Banner.Available -> banner(
                 tr("새 버전이 있어요 (빌드 ${b.build})", "A new version is available (build ${b.build})"),

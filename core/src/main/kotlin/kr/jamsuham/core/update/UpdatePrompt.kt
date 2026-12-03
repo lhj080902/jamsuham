@@ -57,6 +57,14 @@ object UpdatePrompt {
         }
     }
 
+    /**
+     * 새 버전을 앱 안에서 받을 수 있는지. [offered] Play 가 "새 버전 있음"이라고 답함, [inProgress] "이미 받는 중"이라고 답함,
+     * [flexibleAllowed] 유연 방식으로 받을 수 있음.
+     * 받는 중에 다시 물으면 Play 는 "새 버전 있음"이 아니라 "받는 중"이라고만 답한다 — 그것도 새 버전이 있는 것으로 봐야
+     * 받다가 실패했을 때 배너가 사라지지 않는다.
+     */
+    fun available(offered: Boolean, inProgress: Boolean, flexibleAllowed: Boolean): Boolean = inProgress || (offered && flexibleAllowed)
+
     /** 받는 중이다가 실패·취소로 바뀐 그 순간인지 (안내를 한 번만 하려고) */
     fun failedNow(before: Stage, after: Stage): Boolean = before == Stage.DOWNLOADING && after == Stage.FAILED
 }

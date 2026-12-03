@@ -96,6 +96,27 @@ fun hardeningTest(): Boolean {
     val small = PackLimiter(2)
     checks += "같은 팩이 되풀이돼도 자리를 더 쓰지 않는다" to (small.allow("a") && small.allow("a") && small.allow("a") && small.allow("b") && !small.allow("c"))
 
+    // 받지 못하는 팩을 서버가 되풀이해 보내면 그때마다 다시 받으러 가서 데이터를 쓴다
+    val tries = kr.jamsuham.core.pack.PackAttempts(free = 3, restMs = 600_000L)
+    var at = 0L
+    var firstThree = true
+    repeat(3) {
+        if (!tries.mayTry("p", at)) firstThree = false
+        tries.failed("p", at)
+        at += 1000
+    }
+    checks += "받다가 실패해도 세 번까지는 바로 다시 받는다" to firstThree
+    checks += "세 번 이어서 실패한 팩은 한동안 받으러 가지 않는다" to (!tries.mayTry("p", at) && !tries.mayTry("p", at + 500_000))
+    val afterRest = tries.mayTry("p", at + 600_000)
+    tries.failed("p", at + 600_000)
+    checks += "쉬는 시간이 지나면 한 번만 다시 받는다" to (afterRest && !tries.mayTry("p", at + 600_001))
+    checks += "다른 팩은 따로 센다" to tries.mayTry("q", at)
+    tries.succeeded("p")
+    checks += "받는 데 성공하면 처음부터 다시 센다" to tries.mayTry("p", at + 600_002)
+    val many = kr.jamsuham.core.pack.PackAttempts(free = 1, restMs = 600_000L, maxKeys = 4)
+    for (i in 0 until 10) many.failed("k$i", 0)
+    checks += "기억하는 팩 수에는 한도가 있다" to (many.size in 1..4 && !many.mayTry("k9", 1))
+
     for ((name, pass) in checks) if (!pass) println("  실패  $name")
     val passed = checks.count { it.second }
     println("RESULT hardening $passed/${checks.size}")

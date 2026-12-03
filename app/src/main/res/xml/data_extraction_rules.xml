@@ -5,18 +5,21 @@
     (토큰은 이 기기의 Keystore 키로 암호화돼 있어 다른 기기로 옮겨도 열 수 없고, 평문 토큰이 새어 나가는 것도 막는다)
     채팅 기록(files/chatlogs/)도 개인정보이고 용량이 커서(자동 백업은 25MB 를 넘으면 앱 백업 전체를 건너뜀) 뺀다.
     클라우드 잠수 연결 기록(jamsuham_cloud, 접속 토큰)도 같은 이유로 뺀다 (새 폰에서는 다시 연결).
+    앱이 꺼졌을 때의 오류 기록(files/errors/)은 이 기기에서 난 일이라 뺀다 (새 폰에서 "지난번에 앱이 갑자기 꺼졌어요"가 뜨지 않게).
     서버 목록 같은 일반 설정은 새 폰으로 그대로 옮겨진다.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="accounts/" />
         <exclude domain="file" path="chatlogs/" />
+        <exclude domain="file" path="errors/" />
         <exclude domain="sharedpref" path="jamsuham_accounts.xml" />
         <exclude domain="sharedpref" path="jamsuham_cloud.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="accounts/" />
         <exclude domain="file" path="chatlogs/" />
+        <exclude domain="file" path="errors/" />
         <exclude domain="sharedpref" path="jamsuham_accounts.xml" />
         <exclude domain="sharedpref" path="jamsuham_cloud.xml" />
     </device-transfer>

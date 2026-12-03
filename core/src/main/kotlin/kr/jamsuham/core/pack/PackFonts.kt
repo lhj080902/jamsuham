@@ -71,10 +71,20 @@ object PackFonts {
             m
         }
 
+        /** 이 팩(또는 여러 팩을 겹친 결과)의 번호. 앱이 켜져 있는 동안 겹치지 않는다 */
+        val id: Long = nextId.incrementAndGet()
+
+        /**
+         * 앱이 풀어 둔 그림을 보관할 때 쓰는 열쇠. 경로만 쓰면 서로 다른 서버의 팩에 같은 경로의 그림이 있을 때
+         * (font/icons.png 같은 흔한 이름) 먼저 풀어 둔 남의 그림이 나온다.
+         */
+        fun imageKey(path: String): String = "$id|$path"
+
         /** [cp] 가 들어 있는 아무 글꼴의 그림 글자 */
         fun glyphAny(cp: Int): Glyph? = any[cp]
 
         companion object {
+            private val nextId = java.util.concurrent.atomic.AtomicLong()
             val EMPTY = FontSet(emptyMap(), emptyMap())
 
             /** 여러 리소스팩을 겹친다 (뒤의 팩이 같은 글자를 덮어씀, 바닐라와 같은 순서) */
@@ -386,8 +396,9 @@ object PackFonts {
         }
 
         val spaces = HashMap<String, Map<Int, Float>>()
-        // 기본 글꼴부터: 글자 수 한도에 걸리더라도 채팅에 가장 많이 쓰이는 글꼴은 온전하게
-        for ((id, list) in providers.entries.sortedBy { if (it.key == DEFAULT_FONT) 0 else 1 }) {
+        // 기본 글꼴부터: 글자 수 한도에 걸리더라도 채팅에 가장 많이 쓰이는 글꼴은 온전하게.
+        // 나머지는 이름 순서로 (내부 표의 순서대로 두면 어느 글꼴이 잘릴지 종잡을 수 없다)
+        for ((id, list) in providers.entries.sortedWith(compareBy({ it.key != DEFAULT_FONT }, { it.key }))) {
             if (overworked) break
             val target = HashMap<Int, Glyph>()
             val spaceTarget = HashMap<Int, Float>()
@@ -665,6 +676,8 @@ object PackFonts {
     /** 전체를 받아 파일로 둔 zip */
     private class FullZip(private val file: File) : ZipSource {
         private val zip = ZipFile(file)
+        override val note: String?
+            get() = if (zip.size() > MAX_ZIP_ENTRIES) tr("zip 목록이 너무 길어 앞의 ${MAX_ZIP_ENTRIES}개만 읽음", "The zip directory is too long; read only the first $MAX_ZIP_ENTRIES entries") else null
         override fun names(): List<String> = zip.entries().asSequence().take(MAX_ZIP_ENTRIES).map { it.name }.toList()
         override fun read(name: String, max: Long): ByteArray {
             val e = zip.getEntry(name) ?: throw IOException(tr("없음: $name", "Missing: $name"))
