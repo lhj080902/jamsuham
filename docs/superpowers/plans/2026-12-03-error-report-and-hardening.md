@@ -122,8 +122,8 @@ class PackLimiter(max: Int = 16) { fun allow(url: String): Boolean } // 이미 �
 - Modify: `core/src/main/kotlin/kr/jamsuham/core/pack/PackFonts.kt`, `app/src/main/kotlin/kr/jamsuham/app/Glyphs.kt`
 - Create: `tools/corebuild/harness/src/main/kotlin/PackLimitTests.kt`; Modify `Harness.kt` (`"packlimits"`)
 
-**값:** 목록 항목 200,000개 · 그림 글자 500,000개(팩 전체) · 그림 합계 48MB(푼 크기) · 글꼴 설정 합계 64MB(푼 크기) · 그림 한 장 16,777,216 화소(4096×4096), 한 변 16,384 · 참조 공급자 방문 20,000번(글꼴마다).
-(처음 적은 값은 글자 250,000·그림 64MB 였다 — 구현하며 바꿈: 글꼴을 높이별로 수십 개 두는 팩이 25만 자를 넘을 수 있고, 그림은 받는 양 상한 40MB 와 맞춘다. 글꼴 설정 합계는 구현 중 더함)
+**값:** 목록 항목 200,000개 · 그림 글자 250,000개(팩 전체) · 그림 합계 48MB(푼 크기) · 글꼴 설정 합계 8MB(푼 크기)와 읽어 두는 항목 400,000개 · 그림 한 장 16,777,216 화소(4096×4096), 한 변 16,384 · 참조 공급자 방문 20,000번(글꼴마다)과 일의 양 5,000만(팩 전체) · 메모리에 올려 두는 팩의 합계 96MB.
+(구현하며 그림 합계를 64MB → 48MB 로, 글꼴 설정 합계를 더했다. 브랜치 전체 검토 뒤: 글자 수를 500,000 으로 늘렸던 것을 계획 값 250,000 으로 되돌리고, 글꼴 설정 64MB → 8MB + 항목 수, 일의 양, 팩 합계를 더했다 — 검토자가 8KB 짜리 zip 으로 55초, 109KB 짜리 zip 으로 1.4GB 를 쓰게 했다)
 넘으면 **읽던 것까지만 쓰고** 상태 글(`report`)에 이유를 적는다 — 팩 전체를 버리지 않는다.
 
 - [ ] **Step 1: 시험** `packLimitsTest()` — 시험 안에서 zip 을 손으로 만들고 Range 를 지원하는 작은 HTTP 서버(JDK `HttpServer`, 보낸 바이트 수를 셈)로 내준다. `RESULT packlimits N/N`:
@@ -132,10 +132,13 @@ class PackLimiter(max: Int = 16) { fun allow(url: String): Boolean } // 이미 �
   3. 위 팩에서도 한도 안에서 받은 글자는 살아 있음 (0개가 아님)
   4. 그림 합계: 풀면 7.9MB 인 그림 10장(압축하면 작음) → `images` 합계 ≤ 48MB, report 에 이유
   5. 너무 큰 그림: IHDR 가 20000×20000 인 PNG → 그 그림의 글자 없음, report 에 이유 / 4096×4096 은 통과
-  6. 글자 수: 글꼴 4개 × 150,000자 → `glyphCount` ≤ 500,000, report 에 이유
+  6. 글자 수: 글꼴 4개 × 150,000자 → `glyphCount` ≤ 250,000, report 에 이유
   7. 참조 폭주: 12갈래 × 8겹 → 5초 안에 끝남
   8. 목록 항목: 250,000개 → report 의 파일 수 200,000
-  9. 글꼴 설정: 풀면 1.9MB 인 설정 40개 → 34개까지만 읽음, report 에 이유
+  9. 글꼴 설정: 풀면 1.9MB 인 설정 40개 → 5개까지만 읽음, report 에 이유
+  10. 큰 글꼴을 수없이 참조: 200,000자 글꼴을 20,000번 참조 → 5초 안에 끝남, report 에 이유 (검토 뒤 추가)
+  11. 촘촘한 글꼴 설정: 항목 100,000개짜리 설정 10개 → 3개까지만 읽음, report 에 이유 (검토 뒤 추가)
+  12. 팩 합계: `PackBudget` 이 한도를 넘는 팩을 거절, 같은 주소는 두 번 세지 않음, 내리면 다시 받음 (검토 뒤 추가)
 - [ ] **Step 2: RED** — 2·4·5·6·7·8 이 실패하는 것을 본다 (1·3 은 통과).
 - [ ] **Step 3: 구현** (`range` 의 범위 검사, `prefetch` 가 파일 밖 구간을 빼기, `parseDirectory` 상한, `extract` 의 세 한도, `Glyphs.cell` 이 풀기 전에 `inJustDecodeBounds` 로 크기 확인)
 - [ ] **Step 4: GREEN** + 기존 `packtest`·`overlay`·`png`·`prune`·`spaces`·`report` 가 그대로, `:appcheck` 두 판.

@@ -85,6 +85,26 @@ fun errorReportTest(): Boolean {
     checks += "머리말만으로 한도를 넘어도 한도 안" to (ErrorReport.compose("가".repeat(500), crash, recent, 200).length <= 200)
     checks += "오류만 길 때는 오류가 한도를 채운다" to (ErrorReport.compose(header, crash, emptyList(), 800).let { it.length in 600..800 })
 
+    // ------------------------------------------------------------ 긴 글 (화면을 여는 스레드에서 돌므로 오래 걸리면 앱이 멈춘 것처럼 보인다)
+    fun millis(body: () -> Unit): Long {
+        val t0 = System.nanoTime()
+        body()
+        return (System.nanoTime() - t0) / 1_000_000
+    }
+    // 서버가 보낸 긴 글(끊김 사유 등)이 기록에 들어올 수 있다
+    val run16k = millis { s("a".repeat(16_000)) }
+    val mixed16k = millis { s("eyJ".repeat(5_333)) }
+    val lines = (0 until 150).map { "12-03 10:00:00 [W] " + "Ab_".repeat(383) }
+    val ring150 = millis { ErrorReport.compose(header, null, lines, 200_000) }
+    println("    가리는 데 걸린 시간: 한 덩어리 16,000자 ${run16k}ms, eyJ 반복 ${mixed16k}ms, 1,150자 줄 150개 ${ring150}ms")
+    checks += "끊기지 않는 16,000자도 1.5초 안에 가린다" to (run16k < 1500)
+    checks += "eyJ 가 이어진 16,000자도 1.5초 안에 가린다" to (mixed16k < 1500)
+    checks += "긴 줄 150개도 1.5초 안에 가린다" to (ring150 < 1500)
+    checks += "길이를 묶어도 메일 주소는 가린다" to (s("x".repeat(100) + "@example.com 끝").let { !it.contains("@example.com") && it.endsWith(" 끝") })
+    checks += "길이를 묶어도 이름 붙은 값은 가린다" to !s("very_long_prefix_for_the_refresh_token=abc123").contains("abc123")
+    val huge = ErrorReport.describe(IllegalStateException("m".repeat(100_000)), framesPerCause = 1)
+    checks += "오류 메시지가 아주 길면 앞부분만 적는다" to (huge.length < 4_000 && huge.startsWith("java.lang.IllegalStateException: mmm"))
+
     for ((name, pass) in checks) if (!pass) println("  실패  $name")
     val passed = checks.count { it.second }
     println("RESULT errorreport $passed/${checks.size}")

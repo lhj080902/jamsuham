@@ -34,6 +34,15 @@ object Glyphs {
     /** Range 를 지원하지 않는 팩을 통째로 받을 상한 */
     private const val MAX_FULL_BYTES = 150L * 1024 * 1024
 
+    // 그림은 서버가 준 것이다: 작은 파일이 풀면 수십 MB 가 되므로 풀어 둔 크기로 센다 (4096×4096 한 장 = 64MB)
+    private const val SHEET_CACHE_BYTES = 64 * 1024 * 1024
+    private const val CELL_CACHE_BYTES = 24 * 1024 * 1024
+    /** 글자 한 칸의 화소 수 상한 (2048×2048). 이보다 크면 그리지 않는다 — 큰 그림 한 장을 글자 하나로 쓰는 것은 칭호·아이콘이 아니다 */
+    private const val MAX_CELL_PIXELS = 2048L * 2048
+
+    /** 메모리에 올려 둔 팩들의 합계 한도 (팩 하나하나의 한도는 PackFonts) */
+    private val budget = kr.jamsuham.core.pack.PackBudget()
+
     private val loader = Executors.newSingleThreadExecutor { r -> Thread(r, "jamsuham-glyphs").apply { isDaemon = true } }
 
     /** 팩 주소 → 읽은 그림 글자 (같은 팩을 쓰는 서버끼리 같이 씀) */
@@ -59,7 +68,12 @@ object Glyphs {
         loader.execute {
             val result = try {
                 val set = PackFonts.load(url, hash, File(app.filesDir, "packfonts"), maxFull, SessionHub.log)
-                loaded[url] = set
+                synchronized(budget) {
+                    if (!budget.admit(url, set)) {
+                        throw java.io.IOException(tr("올려 둔 리소스팩 그림 글자가 너무 많아 이 팩은 올리지 않았습니다", "Too many resource pack glyphs are already loaded, so this pack was skipped"))
+                    }
+                    loaded[url] = set
+                }
                 set to null
             } catch (t: Throwable) {
                 val why = if (maxFull == 0L && t is PackFonts.NoRangeException) {
@@ -77,9 +91,13 @@ object Glyphs {
 
     /** 메모리에 올린 그림 글자를 모두 내린다 (앱이 뒤로 갔을 때). 기기의 파일은 그대로라 다시 열면 빠르게 읽는다 */
     fun releaseMemory() {
-        loaded.clear()
+        synchronized(budget) {
+            loaded.clear()
+            budget.clear()
+        }
         bitmaps.evictAll()
         cells.evictAll()
+        noCell.clear()
     }
 
     /** 지금 쓰는 팩([inUse]: 주소, SHA-1)만 남기고 예전 서버의 팩 파일을 지운다 (백그라운드에서) */
@@ -102,18 +120,24 @@ object Glyphs {
 
     /** 받아 둔 그림 글자를 지운다 (지금 접속 중인 서버는 다음 접속 때 다시 받음) */
     fun clearCache(context: Context) {
-        loaded.clear()
+        synchronized(budget) {
+            loaded.clear()
+            budget.clear()
+        }
         broken.clear()
         missing.clear()
         bitmaps.evictAll()
         cells.evictAll()
+        noCell.clear()
         File(context.filesDir, "packfonts").deleteRecursively()
     }
 
     // ------------------------------------------------------------ 그리기
 
-    /** 그림 파일 → 풀어 둔 비트맵 (메모리를 너무 쓰지 않게 개수 제한) */
-    private val bitmaps = LruCache<String, Bitmap>(64)
+    /** 그림 파일 → 풀어 둔 비트맵 (메모리를 너무 쓰지 않게 풀어 둔 크기의 합으로 제한) */
+    private val bitmaps = object : LruCache<String, Bitmap>(SHEET_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
     /** 채팅에 나왔는데 팩에서 못 찾은 그림 글자 ("글꼴 U+XXXX", 진단용, 최대 50개) */
     val missing: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet())
 
@@ -125,7 +149,20 @@ object Glyphs {
     val broken: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     /** "그림|열|행" → 잘라 낸 글자 비트맵 (오른쪽 빈 칸은 잘라 냄, 바닐라와 같음) */
-    private val cells = LruCache<String, Bitmap>(512)
+    private val cells = object : LruCache<String, Bitmap>(CELL_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
+    /** 그릴 것이 없다고 판단한 칸 (전부 투명하거나 너무 큼) — 매번 다시 살펴보지 않게 */
+    private val noCell: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    private fun skipCell(key: String): Bitmap? {
+        synchronized(noCell) {
+            if (noCell.size >= 4096) noCell.clear()
+            noCell.add(key)
+        }
+        return null
+    }
+
     private val solids = java.util.WeakHashMap<Bitmap, Boolean>()
 
     /** 보이는 픽셀이 75% 이상인 꽉 찬 그림인지 (긴 칭호는 글자 사이가 비어 있어서 아님) */
@@ -197,6 +234,18 @@ object Glyphs {
     private fun cell(set: PackFonts.FontSet, g: PackFonts.Glyph): Bitmap? {
         val key = "${g.image}|${g.col}|${g.row}"
         cells.get(key)?.let { return it }
+        if (key in noCell) return null
+        return try {
+            cut(set, g, key)
+        } catch (_: OutOfMemoryError) {
+            // 메모리가 모자라면 이 그림은 다시 시도하지 않는다 (앱이 꺼지는 것보다 그림 하나가 안 보이는 편이 낫다)
+            broken.add(g.image)
+            null
+        }
+    }
+
+    /** [cell] 의 실제 일: 그림을 풀고 그 글자의 칸을 잘라 낸다 */
+    private fun cut(set: PackFonts.FontSet, g: PackFonts.Glyph, key: String): Bitmap? {
         val sheet = bitmaps.get(g.image) ?: run {
             if (g.image in broken) return null
             val bytes = set.images[g.image] ?: return null
@@ -211,6 +260,7 @@ object Glyphs {
         val cw = sheet.width / g.cols
         val ch = sheet.height / g.rows
         if (cw <= 0 || ch <= 0) return null
+        if (cw.toLong() * ch > MAX_CELL_PIXELS) return skipCell(key)
         val x0 = g.col * cw
         val y0 = g.row * ch
         if (x0 + cw > sheet.width || y0 + ch > sheet.height) return null
@@ -222,7 +272,7 @@ object Glyphs {
             if (any) break
             w--
         }
-        if (w <= 0) return null
+        if (w <= 0) return skipCell(key)
         return Bitmap.createBitmap(sheet, x0, y0, w, ch).also { cells.put(key, it) }
     }
 

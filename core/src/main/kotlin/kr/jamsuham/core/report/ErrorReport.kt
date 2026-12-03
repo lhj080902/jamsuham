@@ -8,13 +8,17 @@ import kr.jamsuham.core.tr
  * 화면·파일·메일은 앱 쪽(`CrashLog`, `ErrorReports`)이 맡고, 여기에는 PC 에서 시험할 수 있는 판단만 둔다.
  */
 object ErrorReport {
-    private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}")
-    private val JWT = Regex("eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}(?:\\.[A-Za-z0-9_-]*)?")
-    private val BEARER = Regex("(?i)(bearer\\s+)[^\\s\"',;]+")
+    // 되풀이 횟수를 모두 묶어 둔다: 끊기지 않는 긴 글자열(서버가 보낸 긴 끊김 사유 등)에서 걸리는 시간이 길이의 제곱으로 늘지 않게
+    private val EMAIL = Regex("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){0,8}\\.[A-Za-z]{2,24}")
+    private val JWT = Regex("eyJ[A-Za-z0-9_-]{5,2048}\\.[A-Za-z0-9_-]{5,2048}(?:\\.[A-Za-z0-9_-]{0,2048})?")
+    private val BEARER = Regex("(?i)(bearer\\s{1,8})[^\\s\"',;]+")
     // access_token=…, "refresh_token":"…", password: … 처럼 이름으로 알 수 있는 값
-    private val NAMED = Regex("(?i)([a-z_]*(?:token|secret|password|passwd|authorization|cookie))(\"?\\s*[=:]\\s*\"?)([^\\s\"&,;}]+)")
+    private val NAMED = Regex("(?i)([a-z_]{0,32}(?:token|secret|password|passwd|authorization|cookie))(\"?\\s{0,8}[=:]\\s{0,8}\"?)([^\\s\"&,;}]+)")
     // 토큰처럼 생긴 긴 글자열. 점·$·/ 는 넣지 않는다 (클래스 이름·오류 위치·파일 경로·주소가 한 덩어리로 잡히지 않게)
     private val LONG = Regex("[A-Za-z0-9_\\-+=!*~]{40,}")
+
+    /** 오류 한 겹의 종류·메시지로 적는 글자 수 */
+    private const val MAX_MESSAGE = 2_000
 
     /**
      * 로그인 정보처럼 보이는 것과 메일 주소를 가린다. 로그에 토큰을 적는 곳은 없지만(만일에 대비),
@@ -42,7 +46,9 @@ object ErrorReport {
         var n = 0
         while (cur != null && n < maxCauses && seen.add(cur)) {
             if (n > 0) out.append("Caused by: ")
-            out.append(cur.toString()).append('\n')
+            // 메시지가 터무니없이 길면(서버가 보낸 글이 통째로 든 오류) 앞부분만
+            val head = cur.toString()
+            out.append(if (head.length > MAX_MESSAGE) head.take(MAX_MESSAGE) + "…" else head).append('\n')
             val frames = try { cur.stackTrace } catch (_: Throwable) { emptyArray<StackTraceElement>() }
             for (f in frames.take(framesPerCause)) out.append("    at ").append(f.toString()).append('\n')
             if (frames.size > framesPerCause) out.append("    ... ").append(frames.size - framesPerCause).append(" more\n")

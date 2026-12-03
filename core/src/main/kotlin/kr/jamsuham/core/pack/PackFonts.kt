@@ -55,6 +55,9 @@ object PackFonts {
     ) {
         val glyphCount: Int get() = fonts.values.sumOf { it.size }
 
+        /** 메모리에서 차지하는 대략의 크기(바이트): 그림 파일들 + 글자마다 약 96바이트 ([PackBudget] 이 합계를 센다) */
+        val weight: Long get() = images.values.sumOf { it.size.toLong() } + glyphCount * 96L
+
         /** [font] 의 [cp] 가 빈칸 글자면 가로 이동(음수 = 뒤로), 아니면 null */
         fun advance(font: String?, cp: Int): Float? = spaces[font ?: DEFAULT_FONT]?.get(cp)
 
@@ -96,6 +99,7 @@ object PackFonts {
     }
 
     const val DEFAULT_FONT = "minecraft:default"
+    // 아래 한도 값을 바꾸면(특히 늘리면) 이 번호도 올릴 것 — 한도에 걸려 일부만 읽은 결과도 그대로 저장된다
     private const val CACHE_VERSION = 6
 
     /** 부분 다운로드로 받는 양의 상한 (글꼴 json + png 합계) */
@@ -114,17 +118,45 @@ object PackFonts {
     private const val MAX_IMAGE_PIXELS = 4096L * 4096
     private const val MAX_IMAGE_SIDE = 16_384
 
-    /** 글꼴 설정(json) 전체의 상한 (푼 크기 합계) */
-    private const val MAX_TOTAL_JSON_BYTES = 64L * 1024 * 1024
+    /** 글꼴 설정(json) 전체의 상한 (푼 크기 합계). 보통 팩은 1~3MB */
+    private const val MAX_TOTAL_JSON_BYTES = 8L * 1024 * 1024
+
+    /**
+     * 글꼴 설정에서 읽어 두는 항목(값·배열·객체) 수의 상한. 글자 수는 적어도 항목이 촘촘한 json 은
+     * 읽어 두면 원래 크기의 스무 배가 넘는 메모리를 쓴다 (100KB 짜리 zip 으로 1GB 넘게). 공급자 5만 개짜리 팩이 40만 개쯤
+     */
+    private const val MAX_JSON_NODES = 400_000
 
     /** 팩 전체의 그림 글자 수 상한 (글꼴마다 따로 세어 더한 수) */
-    private const val MAX_GLYPHS = 500_000
+    private const val MAX_GLYPHS = 250_000
 
     /** 글꼴 하나를 펼칠 때 공급자 목록을 따라가는 횟수의 상한 (서로 참조하는 글꼴로 끝없이 돌게 하는 팩 대비) */
     private const val MAX_PROVIDER_VISITS = 20_000
 
+    /**
+     * 글꼴을 펼치는 일의 양 상한 (공급자 하나·글자 하나를 훑을 때마다 1). 참조 횟수만 세면 참조 한 번이 큰 글꼴 하나를
+     * 통째로 다시 훑게 할 수 있다 (8KB 짜리 zip 으로 1분 가까이). 글자 25만 개를 글꼴 100개가 참조해도 2,500만
+     */
+    private const val MAX_WORK = 50_000_000L
+
     /** zip 목록에서 읽는 항목 수의 상한 */
     private const val MAX_ZIP_ENTRIES = 200_000
+
+    /** json 나무의 항목 수 (값·배열·객체 하나씩). [stopAt] 을 넘으면 더 세지 않는다. 깊이 겹친 json 에도 스택을 쓰지 않는다 */
+    private fun countNodes(root: com.google.gson.JsonElement, stopAt: Int): Int {
+        var n = 0
+        val todo = ArrayDeque<com.google.gson.JsonElement>()
+        todo.add(root)
+        while (todo.isNotEmpty()) {
+            val e = todo.removeLast()
+            if (++n > stopAt) return n
+            when {
+                e.isJsonArray -> for (c in e.asJsonArray) todo.add(c)
+                e.isJsonObject -> for ((_, v) in e.asJsonObject.entrySet()) todo.add(v)
+            }
+        }
+        return n
+    }
 
     /** 그림의 가로세로가 풀어도 되는 크기인지. 앱은 그림을 풀기 전에, 여기서는 받은 직후에 본다 */
     fun imageSizeOk(width: Int, height: Int): Boolean =
@@ -205,6 +237,7 @@ object PackFonts {
             if (limits.size < 6) limits += note
         }
         var jsonBytes = 0L
+        var jsonNodes = 0
         // 글꼴 설정들을 한꺼번에 미리 받는다
         zip.prefetch(names.filter { fontRe.containsMatchIn(it) })
         for (name in names) {
@@ -218,7 +251,15 @@ object PackFonts {
                 val bytes = zip.read(name, 2L * 1024 * 1024)
                 jsonBytes += bytes.size
                 val json = parseJson(bytes).asJsonObject
-                providers[id] = json.getAsJsonArray("providers")?.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject } ?: emptyList()
+                val list = json.getAsJsonArray("providers")
+                // 읽어 두는 것은 providers 뿐이다. 너무 촘촘한 설정은 건너뛰고 나머지는 계속 읽는다
+                val nodes = if (list == null) 0 else countNodes(list, MAX_JSON_NODES - jsonNodes)
+                if (jsonNodes + nodes > MAX_JSON_NODES) {
+                    limit(tr("글꼴 설정이 너무 복잡해 일부만 읽음", "Font configs are too dense; read only part"))
+                    continue
+                }
+                jsonNodes += nodes
+                providers[id] = list?.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject } ?: emptyList()
             } catch (t: Throwable) {
                 log.w("글꼴 설정을 읽지 못했습니다: $name (${t.message})")
                 errors += tr("글꼴 설정 읽기 실패 $name: ${t.message}", "Failed to read font config $name: ${t.message}")
@@ -240,14 +281,27 @@ object PackFonts {
         val rejected = HashSet<String>()
         var glyphs = 0
         var visits = 0
+        var work = 0L
+        var overworked = false
+        /** 일의 양을 센다. 한도를 넘었으면 false (그만 읽는다) */
+        fun spend(units: Int): Boolean {
+            work += units
+            if (work <= MAX_WORK) return true
+            if (!overworked) {
+                overworked = true
+                limit(tr("글꼴이 너무 복잡해 일부만 읽음", "Fonts are too complex; read only part"))
+            }
+            return false
+        }
 
         fun addProviders(target: MutableMap<Int, Glyph>, spaceTarget: MutableMap<Int, Float>, list: List<JsonObject>, depth: Int) {
-            if (depth > 8) return
+            if (depth > 8 || overworked) return
             if (++visits > MAX_PROVIDER_VISITS) {
                 limit(tr("글꼴 참조가 너무 많아 일부만 읽음", "Too many font references; read only part"))
                 return
             }
             for (p in list) {
+                if (!spend(1)) return
                 val type = p.get("type")?.asString ?: "?"
                 if (depth == 0) types[type] = (types[type] ?: 0) + 1
                 when (type) {
@@ -259,6 +313,8 @@ object PackFonts {
                         if (path in rejected) continue
                         val rows = p.getAsJsonArray("chars")?.map { it.asString } ?: continue
                         if (rows.isEmpty()) continue
+                        // 이 공급자의 글자를 모두 훑는다 (참조될 때마다 다시)
+                        if (!spend(rows.size + rows.sumOf { it.length })) return
                         val cols = rows.maxOf { it.codePointCount(0, it.length) }
                         if (cols <= 0) continue
                         val height = p.get("height")?.asInt ?: 8
@@ -316,6 +372,7 @@ object PackFonts {
                     "space" -> {
                         // 빈칸 글자의 가로 이동 (먼저 나온 공급자가 우선)
                         val adv = p.getAsJsonObject("advances") ?: continue
+                        if (!spend(adv.size())) return
                         for ((k, v) in adv.entrySet()) {
                             if (k.isEmpty()) continue
                             val cp = k.codePointAt(0)
@@ -331,6 +388,7 @@ object PackFonts {
         val spaces = HashMap<String, Map<Int, Float>>()
         // 기본 글꼴부터: 글자 수 한도에 걸리더라도 채팅에 가장 많이 쓰이는 글꼴은 온전하게
         for ((id, list) in providers.entries.sortedBy { if (it.key == DEFAULT_FONT) 0 else 1 }) {
+            if (overworked) break
             val target = HashMap<Int, Glyph>()
             val spaceTarget = HashMap<Int, Float>()
             visits = 0

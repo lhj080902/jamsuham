@@ -270,7 +270,7 @@ find_tap "Send error report"; sleep 2
 shot "21-error-report"
 present "Recent errors"
 present "Send by email"
-adb shell input keyevent KEYCODE_BACK; sleep 1
+tap "Delete"; sleep 1
 adb shell input keyevent KEYCODE_BACK; sleep 2
 absent "The app closed unexpectedly last time"
 # 일부러 죽인다 → R8 을 거친 빌드에서도 꺼질 때의 오류가 기기에 남고(원래 처리기가 불려 앱은 실제로 꺼지고), 다시 켜면 알린다
@@ -289,8 +289,17 @@ tap "View"; sleep 2
 shot "23-crash-report"
 present "Thread main"
 present "Build "
-tap "Delete"; sleep 2
-shot "24-after-delete"
+# 메일로 보내기: 오류 전체(수천 자)를 실은 메일 화면이 열리는지 (7번에서 꺼 둔 메일 앱을 다시 켠다). 보내면 알림 줄은 사라진다
+adb shell pm enable com.google.android.gm > /dev/null 2>&1; sleep 2
+tap "Send by email"; sleep 4
+shot "24-crash-mail"
+case "$(focus)" in
+  *com.google.android.gm*) note "메일 화면 확인: $(focus)";;
+  *) note "실패: 오류 보내기에서 메일 앱이 열리지 않음: $(focus)";;
+esac
+back_to_app
+sleep 2
+shot "25-after-send"
 absent "The app closed unexpectedly last time"
 ls -la "$OUT"
 bash tools/screenshots/smoke-verdict.sh "$OUT"

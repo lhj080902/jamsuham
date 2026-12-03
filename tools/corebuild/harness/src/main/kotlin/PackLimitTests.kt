@@ -95,7 +95,7 @@ fun packLimitsTest(): Boolean {
         }
 
         // 6. 그림 글자 수
-        attempt("그림 글자는 팩 전체에서 500,000개까지") {
+        attempt("그림 글자는 팩 전체에서 250,000개까지") {
             val entries = ArrayList<CraftEntry>()
             for (f in 0 until 4) {
                 val cps = (0 until 150_000).map { 0x10000 + f * 0x30000 + it }
@@ -104,7 +104,7 @@ fun packLimitsTest(): Boolean {
             entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
             val set = load(craftZip(entries))
             println("    글자 ${set.glyphCount}개")
-            set.glyphCount in 1..500_000 && set.report?.contains("그림 글자가 너무 많아") == true
+            set.glyphCount in 1..250_000 && set.report?.contains("그림 글자가 너무 많아") == true
         }
 
         // 7. 서로 참조하는 글꼴로 일을 끝없이 시키기 (12갈래 x 8겹 = 4억 번)
@@ -138,7 +138,7 @@ fun packLimitsTest(): Boolean {
         }
 
         // 9. 압축하면 작지만 풀면 큰 글꼴 설정을 수없이 → 푸는 일을 끝없이 시키기
-        attempt("글꼴 설정은 푼 크기 합계 64MB 까지만 읽는다") {
+        attempt("글꼴 설정은 푼 크기 합계 8MB 까지만 읽는다") {
             val entries = ArrayList<CraftEntry>()
             val pad = " ".repeat((1.9 * mb).toInt())
             for (i in 0 until 40) {
@@ -149,7 +149,60 @@ fun packLimitsTest(): Boolean {
             val set = load(craftZip(entries))
             val configs = Regex("글꼴 설정 ([0-9]+)개").find(set.report ?: "")?.groupValues?.get(1)?.toInt()
             println("    읽은 글꼴 설정 $configs 개")
-            configs != null && configs in 1..34 && set.report?.contains("글꼴 설정이 너무 많아") == true
+            configs != null && configs in 1..5 && set.report?.contains("글꼴 설정이 너무 많아") == true
+        }
+
+        // 10. 참조 한 번이 큰 글꼴 하나를 통째로 다시 훑게 하기 (참조 횟수만 세면 20,000번 x 200,000자 = 40억 번)
+        attempt("큰 글꼴을 수없이 참조해도 5초 안에 끝난다") {
+            val entries = ArrayList<CraftEntry>()
+            val cps = (0 until 200_000).map { 0x10000 + it }
+            entries += CraftEntry("assets/minecraft/font/big.json", fontJson(listOf(Provider("a.png", cps, perRow = 200_000))), deflate = true)
+            val refs = (0 until 20_000).joinToString(",") { """{"type":"reference","id":"minecraft:big"}""" }
+            entries += CraftEntry("assets/minecraft/font/fan.json", """{"providers":[$refs]}""".toByteArray(), deflate = true)
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
+            val zip = craftZip(entries)
+            var done: PackFonts.FontSet? = null
+            val worker = Thread { done = load(zip) }.apply { isDaemon = true; start() }
+            worker.join(5000)
+            val finished = !worker.isAlive
+            if (!finished) println("    5초가 지나도 끝나지 않음")
+            finished && done?.report?.contains("글꼴이 너무 복잡해") == true
+        }
+
+        // 11. 글자 수는 적지만 항목이 촘촘한 글꼴 설정 (압축하면 수십 KB, 풀어서 읽으면 메모리 수백 MB)
+        attempt("촘촘한 글꼴 설정은 항목 400,000개까지만 읽는다") {
+            val entries = ArrayList<CraftEntry>()
+            val zeros = (0 until 100_000).joinToString(",") { "0" }
+            for (i in 0 until 10) {
+                val json = """{"providers":[{"type":"bitmap","file":"minecraft:font/a.png","ascent":7,"height":8,"chars":["${String(Character.toChars(0xE000 + i))}"],"x":[$zeros]}]}"""
+                entries += CraftEntry("assets/minecraft/font/dense%02d.json".format(i), json.toByteArray(), deflate = true)
+            }
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
+            val set = load(craftZip(entries))
+            val configs = Regex("글꼴 설정 ([0-9]+)개").find(set.report ?: "")?.groupValues?.get(1)?.toInt()
+            println("    읽은 글꼴 설정 $configs 개")
+            configs != null && configs in 1..4 && set.report?.contains("글꼴 설정이 너무 복잡해") == true
+        }
+
+        // 12. 팩 하나하나는 한도 안이어도, 서버가 팩을 여러 개 보내면 메모리에 올려 두는 양이 그만큼 는다
+        attempt("메모리에 올려 두는 팩의 합계에도 한도가 있다") {
+            fun set(imageBytes: Int, glyphs: Int): PackFonts.FontSet {
+                val font = HashMap<Int, PackFonts.Glyph>()
+                for (i in 0 until glyphs) font[0xE000 + i] = PackFonts.Glyph("a.png", i, 0, glyphs, 1, 8, 7)
+                return PackFonts.FontSet(mapOf(PackFonts.DEFAULT_FONT to font), mapOf("a.png" to ByteArray(imageBytes)))
+            }
+            val budget = kr.jamsuham.core.pack.PackBudget(10_000)
+            val a = budget.admit("a", set(4_000, 1))
+            val b = budget.admit("b", set(4_000, 1))
+            val c = budget.admit("c", set(4_000, 1))
+            // 이미 올려 둔 주소는 다시 와도 두 번 세지 않는다
+            val again = budget.admit("a", set(4_000, 1))
+            // 그림이 없어도 글자 수가 많으면 무겁다
+            val manyGlyphs = kr.jamsuham.core.pack.PackBudget(10_000).admit("g", set(0, 500))
+            budget.clear()
+            val afterClear = budget.admit("c", set(4_000, 1))
+            println("    a=$a b=$b c=$c again=$again manyGlyphs=$manyGlyphs afterClear=$afterClear")
+            a && b && !c && again && !manyGlyphs && afterClear
         }
     } finally {
         server.stop()

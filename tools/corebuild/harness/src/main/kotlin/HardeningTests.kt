@@ -46,6 +46,14 @@ fun hardeningTest(): Boolean {
     checks += "가리면 명령어 이름만 남는다" to (CommandPrivacy.mask("/login abc 123") == "/login ****")
     checks += "가려도 적은 그대로의 이름(대문자·네임스페이스)" to (CommandPrivacy.mask("  /AuthMe:LOGIN abc") == "/AuthMe:LOGIN ****")
     checks += "가릴 것이 아니면 그대로" to (CommandPrivacy.mask("/tpaccept") == "/tpaccept" && CommandPrivacy.mask("안녕") == "안녕" && CommandPrivacy.mask("/login") == "/login")
+    // AuthMe 의 기본 별칭(/log, /cp)과 두 낱말 명령어(/authme register 이름 비밀번호, /email setpassword 비밀번호)
+    val aliases = listOf("/log pw", "/cp old1 new1", "/LOG pw", "/authme register Steve pw", "/authme password Steve pw", "/authme cp Steve pw", "/email setpassword pw", "/AuthMe:authme register Steve pw")
+    checks += "AuthMe 의 별칭과 두 낱말 명령어도 가린다" to aliases.all { CommandPrivacy.isSensitive(it) }
+    for (c in aliases) if (!CommandPrivacy.isSensitive(c)) println("    가려야 하는데 안 가림: '$c'")
+    val admin = listOf("/authme reload", "/authme register", "/authme forcelogin Steve", "/email show", "/email setpassword", "/log", "/cp", "/authme")
+    checks += "비밀번호가 따라오지 않는 관리·메일 명령어는 그대로" to admin.none { CommandPrivacy.isSensitive(it) }
+    for (c in admin) if (CommandPrivacy.isSensitive(c)) println("    가리면 안 되는데 가림: '$c'")
+    checks += "두 낱말 명령어는 둘째 낱말까지 남긴다" to (CommandPrivacy.mask("/authme register Steve hunter2") == "/authme register ****" && CommandPrivacy.mask("/email setpassword hunter2") == "/email setpassword ****")
     checks += "가린 글에 비밀번호가 없다" to secret.none { c -> CommandPrivacy.mask(c).let { it.contains("pw") || it.contains("1234") || it.contains(" a") } }
 
     // ------------------------------------------------------------ 스킨 주소
