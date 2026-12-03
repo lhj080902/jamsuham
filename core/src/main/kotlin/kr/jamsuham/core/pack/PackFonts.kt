@@ -104,6 +104,32 @@ object PackFonts {
     /** 그림 파일 하나의 상한 (이상한 팩이 거대한 그림을 쓰는 경우) */
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
 
+    // ---- 악의적인 서버가 준 팩이 데이터·메모리·시간을 끝없이 쓰게 하지 못하게 하는 한도 (시험 `harness packlimits`).
+    // 넘으면 팩 전체를 버리지 않고 읽던 것까지만 쓰며, 이유를 상태 글(report)에 적는다. 보통 팩은 한참 못 미친다
+
+    /** 그림 전체의 상한 (푼 크기 합계). 압축하면 작지만 풀면 큰 그림을 여러 장 넣은 팩 대비 */
+    private const val MAX_TOTAL_IMAGE_BYTES = 48L * 1024 * 1024
+
+    /** 그림 한 장의 화소 수(4096×4096 — 풀면 화소당 4바이트라 이것만으로 64MB)와 한 변의 상한 */
+    private const val MAX_IMAGE_PIXELS = 4096L * 4096
+    private const val MAX_IMAGE_SIDE = 16_384
+
+    /** 글꼴 설정(json) 전체의 상한 (푼 크기 합계) */
+    private const val MAX_TOTAL_JSON_BYTES = 64L * 1024 * 1024
+
+    /** 팩 전체의 그림 글자 수 상한 (글꼴마다 따로 세어 더한 수) */
+    private const val MAX_GLYPHS = 500_000
+
+    /** 글꼴 하나를 펼칠 때 공급자 목록을 따라가는 횟수의 상한 (서로 참조하는 글꼴로 끝없이 돌게 하는 팩 대비) */
+    private const val MAX_PROVIDER_VISITS = 20_000
+
+    /** zip 목록에서 읽는 항목 수의 상한 */
+    private const val MAX_ZIP_ENTRIES = 200_000
+
+    /** 그림의 가로세로가 풀어도 되는 크기인지. 앱은 그림을 풀기 전에, 여기서는 받은 직후에 본다 */
+    fun imageSizeOk(width: Int, height: Int): Boolean =
+        width in 1..MAX_IMAGE_SIDE && height in 1..MAX_IMAGE_SIDE && width.toLong() * height <= MAX_IMAGE_PIXELS
+
     private val gson = Gson()
 
     /**
@@ -173,13 +199,25 @@ object PackFonts {
         val errors = ArrayList<String>()
         val missing = LinkedHashSet<String>()
         val types = java.util.TreeMap<String, Int>()
+        // 한도에 걸려 일부만 읽었을 때의 이유 (상태 탭에 보임)
+        val limits = LinkedHashSet<String>()
+        fun limit(note: String) {
+            if (limits.size < 6) limits += note
+        }
+        var jsonBytes = 0L
         // 글꼴 설정들을 한꺼번에 미리 받는다
         zip.prefetch(names.filter { fontRe.containsMatchIn(it) })
         for (name in names) {
             val m = fontRe.find(name) ?: continue
+            if (jsonBytes > MAX_TOTAL_JSON_BYTES) {
+                limit(tr("글꼴 설정이 너무 많아 일부만 읽음", "Too many font configs; read only part"))
+                break
+            }
             val id = "${m.groupValues[1]}:${m.groupValues[2]}"
             try {
-                val json = parseJson(zip.read(name, 2L * 1024 * 1024)).asJsonObject
+                val bytes = zip.read(name, 2L * 1024 * 1024)
+                jsonBytes += bytes.size
+                val json = parseJson(bytes).asJsonObject
                 providers[id] = json.getAsJsonArray("providers")?.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject } ?: emptyList()
             } catch (t: Throwable) {
                 log.w("글꼴 설정을 읽지 못했습니다: $name (${t.message})")
@@ -196,8 +234,19 @@ object PackFonts {
                 .filter { it in nameSet }.toSet(),
         )
 
+        var imageBytes = 0L
+        var imagesFull = false
+        // 너무 커서 받지 않기로 한 그림 (다른 공급자가 또 가리켜도 다시 받지 않는다)
+        val rejected = HashSet<String>()
+        var glyphs = 0
+        var visits = 0
+
         fun addProviders(target: MutableMap<Int, Glyph>, spaceTarget: MutableMap<Int, Float>, list: List<JsonObject>, depth: Int) {
             if (depth > 8) return
+            if (++visits > MAX_PROVIDER_VISITS) {
+                limit(tr("글꼴 참조가 너무 많아 일부만 읽음", "Too many font references; read only part"))
+                return
+            }
             for (p in list) {
                 val type = p.get("type")?.asString ?: "?"
                 if (depth == 0) types[type] = (types[type] ?: 0) + 1
@@ -207,6 +256,7 @@ object PackFonts {
                         val file = p.get("file")?.asString ?: continue
                         val path = texturePath(file)
                         if (path !in nameSet) { missing += path; continue }
+                        if (path in rejected) continue
                         val rows = p.getAsJsonArray("chars")?.map { it.asString } ?: continue
                         if (rows.isEmpty()) continue
                         val cols = rows.maxOf { it.codePointCount(0, it.length) }
@@ -221,7 +271,12 @@ object PackFonts {
                                 val cp = row.codePointAt(i)
                                 // 0 은 빈 칸, 이미 앞 공급자가 정한 글자는 그대로 (바닐라: 먼저 나온 공급자가 우선)
                                 if (cp != 0 && cp != 0x20 && cp !in target) {
+                                    if (glyphs >= MAX_GLYPHS) {
+                                        limit(tr("그림 글자가 너무 많아 ${MAX_GLYPHS}개까지만 읽음", "Too many glyphs; read only the first $MAX_GLYPHS"))
+                                        break
+                                    }
                                     target[cp] = Glyph(path, c, r, cols, rows.size, height, ascent)
+                                    glyphs++
                                     used = true
                                 }
                                 c++
@@ -229,8 +284,29 @@ object PackFonts {
                             }
                         }
                         if (used && path !in images) {
+                            if (imagesFull) {
+                                rejected += path
+                                continue
+                            }
                             try {
-                                images[path] = zip.read(path, MAX_IMAGE_BYTES)
+                                val bytes = zip.read(path, MAX_IMAGE_BYTES)
+                                val size = pngSize(bytes)
+                                when {
+                                    // 크기를 못 읽은 그림(보호된 팩의 망가진 PNG 등)은 그대로 둔다 — 앱이 풀기 전에 다시 본다
+                                    size != null && !imageSizeOk(size.first, size.second) -> {
+                                        rejected += path
+                                        limit(tr("그림이 너무 큼: $path (${size.first}x${size.second})", "Image too large: $path (${size.first}x${size.second})"))
+                                    }
+                                    imageBytes + bytes.size > MAX_TOTAL_IMAGE_BYTES -> {
+                                        rejected += path
+                                        imagesFull = true
+                                        limit(tr("그림이 너무 많아 일부만 읽음 (합계 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 까지)", "Too many images; read only part (up to ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB in total)"))
+                                    }
+                                    else -> {
+                                        images[path] = bytes
+                                        imageBytes += bytes.size
+                                    }
+                                }
                             } catch (t: Throwable) {
                                 log.w("글꼴 그림을 읽지 못했습니다: $path (${t.message})")
                                 errors += tr("그림 읽기 실패 $path: ${t.message}", "Failed to read image $path: ${t.message}")
@@ -253,9 +329,11 @@ object PackFonts {
         }
 
         val spaces = HashMap<String, Map<Int, Float>>()
-        for ((id, list) in providers) {
+        // 기본 글꼴부터: 글자 수 한도에 걸리더라도 채팅에 가장 많이 쓰이는 글꼴은 온전하게
+        for ((id, list) in providers.entries.sortedBy { if (it.key == DEFAULT_FONT) 0 else 1 }) {
             val target = HashMap<Int, Glyph>()
             val spaceTarget = HashMap<Int, Float>()
+            visits = 0
             addProviders(target, spaceTarget, list, 0)
             if (spaceTarget.isNotEmpty()) spaces[id] = spaceTarget
             // 그림을 못 읽은 글자는 뺀다
@@ -268,6 +346,7 @@ object PackFonts {
             val tops = names.map { it.substringBefore('/') }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(5)
             append(" (" + tops.joinToString { "${it.key} ${it.value}" } + ")")
             notes.forEach { append("\n").append(it) }
+            limits.forEach { append("\n").append(it) }
             append(tr("\n글꼴 설정 ${providers.size}개, 기본 글꼴 그림 글자 ${fonts[DEFAULT_FONT]?.size ?: 0}개", "\n${providers.size} font configs, ${fonts[DEFAULT_FONT]?.size ?: 0} glyphs in the default font"))
             if (providers.isNotEmpty()) append(": " + providers.keys.sorted().take(8).joinToString() + if (providers.size > 8) " …" else "")
             if (types.isNotEmpty()) append(tr("\n공급자 종류: ", "\nProvider types: ") + types.entries.joinToString { "${it.key} ${it.value}" })
@@ -528,7 +607,7 @@ object PackFonts {
     /** 전체를 받아 파일로 둔 zip */
     private class FullZip(private val file: File) : ZipSource {
         private val zip = ZipFile(file)
-        override fun names(): List<String> = zip.entries().toList().map { it.name }
+        override fun names(): List<String> = zip.entries().asSequence().take(MAX_ZIP_ENTRIES).map { it.name }.toList()
         override fun read(name: String, max: Long): ByteArray {
             val e = zip.getEntry(name) ?: throw IOException(tr("없음: $name", "Missing: $name"))
             // 적힌 크기는 믿지 않고 읽으면서 max 로 제한
@@ -576,6 +655,8 @@ object PackFonts {
         override fun prefetch(names: Collection<String>) {
             val spans = names.mapNotNull { entries[it] }
                 .map { it.offset to (it.offset + 30 + 1024 + it.compSize).coerceAtMost(total) }
+                // 위치가 파일 밖인 항목은 미리 받지 않는다 (읽을 때 실패로 처리된다)
+                .filter { (a, b) -> a >= 0 && a < b }
                 .filter { (a, b) -> blocks.none { (s, d) -> a >= s && b <= s + d.size } }
                 .sortedBy { it.first }
             if (spans.isEmpty()) return
@@ -607,14 +688,24 @@ object PackFonts {
         }
 
         /** [from]~[to] 를 미리 받아 둔 구간에서 꺼내고, 없으면 새로 받는다 */
+        /**
+         * 받을 구간이 파일 안인지. 목록에 적힌 위치가 파일 밖이면(망가진 팩, 일부러 틀리게 적은 팩) 요청하지 않는다
+         * — 그대로 두면 "받은 양"에 음수가 더해져 상한(MAX_RANGED_BYTES)이 풀린다.
+         */
+        private fun inside(from: Long, end: Long) {
+            if (from < 0 || from > end) throw IOException(tr("zip 안의 위치가 파일 밖입니다", "Position outside the zip file"))
+        }
+
         private fun bytes(from: Long, to: Long): ByteArray {
             val end = to.coerceAtMost(total - 1)
+            inside(from, end)
             for ((s, d) in blocks) {
                 if (from >= s && end < s + d.size) return d.copyOfRange((from - s).toInt(), (end - s + 1).toInt())
             }
             return range(from, end)
         }
         override var note: String? = null
+        private var truncated = false
 
         override fun names(): List<String> = entries.keys.toList()
 
@@ -650,6 +741,7 @@ object PackFonts {
 
         private fun range(from: Long, to: Long): ByteArray {
             val end = to.coerceAtMost(total - 1)
+            inside(from, end)
             requests.incrementAndGet()
             if (fetched.addAndGet(end - from + 1) > MAX_RANGED_BYTES) throw IOException(tr("받을 양이 너무 많습니다", "Too much data to download"))
             val conn = open(url, "bytes=$from-$end")
@@ -703,6 +795,9 @@ object PackFonts {
                         delta != 0L -> tr("보호된 팩: zip 목록 위치를 바로잡아 읽음", "Protected pack: read after correcting the zip directory offset")
                         else -> null
                     }
+                    if (truncated) {
+                        note = listOfNotNull(note, tr("zip 목록이 너무 길어 앞의 ${MAX_ZIP_ENTRIES}개만 읽음", "The zip directory is too long; read only the first $MAX_ZIP_ENTRIES")).joinToString("\n")
+                    }
                     return
                 }
             }
@@ -716,9 +811,14 @@ object PackFonts {
         /** 목록을 읽어 항목 표에 넣는다. 읽은 개수를 돌려준다 */
         private fun parseDirectory(cd: ByteArray, delta: Long): Int {
             entries.clear()
+            truncated = false
             var p = 0
             var parsed = 0
             while (p + 46 <= cd.size && u32(cd, p) == 0x02014b50L) {
+                if (parsed >= MAX_ZIP_ENTRIES) {
+                    truncated = true
+                    break
+                }
                 val method = u16(cd, p + 10)
                 val comp = u32(cd, p + 20)
                 val size = u32(cd, p + 24)

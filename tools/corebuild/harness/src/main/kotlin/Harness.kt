@@ -433,6 +433,7 @@ fun main(args: Array<String>) {
         "playupdate" -> ok = playUpdateTest()
         "errorreport" -> ok = errorReportTest()
         "hardening" -> ok = hardeningTest()
+        "packlimits" -> ok = packLimitsTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "knock" -> ok = knockTest(args[1])

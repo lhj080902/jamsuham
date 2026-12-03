@@ -1,0 +1,303 @@
+import com.sun.net.httpserver.HttpServer
+import kr.jamsuham.core.CoreLog
+import kr.jamsuham.core.pack.PackFonts
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.Deflater
+
+/**
+ * 리소스팩 읽기의 한도(`harness packlimits`): 악의적인 서버가 준 팩이 데이터·메모리를 끝없이 쓰게 하지 못하는지.
+ * 시험 안에서 zip 을 손으로 만들고(목록의 위치·크기를 마음대로 적을 수 있게), Range 를 지원하는 작은 HTTP 서버로 내준다.
+ * 서버가 실제로 보낸 바이트 수를 세어 "받는 양의 상한"이 지켜지는지 본다.
+ * 한도를 넘어도 팩 전체를 버리지 않고 읽던 것까지는 쓰는지도 같이 본다 (보통 팩의 글자가 빠지면 안 된다).
+ */
+fun packLimitsTest(): Boolean {
+    val checks = ArrayList<Pair<String, Boolean>>()
+    val server = RangeServer()
+    val quiet = CoreLog { _, _, _ -> }
+    fun load(zip: ByteArray): PackFonts.FontSet {
+        server.body = zip
+        server.served.set(0)
+        val cache = File("" + TMP + "/packlimits-" + System.nanoTime())
+        try {
+            return PackFonts.load(server.url, null, cache, 0, quiet)
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+    fun attempt(name: String, body: () -> Boolean) {
+        checks += name to try {
+            body()
+        } catch (t: Throwable) {
+            println("    $name: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+    val mb = 1024L * 1024
+
+    try {
+        // 1. 시험 도구가 맞는지: 보통 팩
+        attempt("보통 팩은 그대로 읽힌다 (글자 2개)") {
+            val set = load(craftZip(listOf(
+                CraftEntry("assets/minecraft/font/default.json", fontJson(listOf(Provider("a.png", listOf(0xE000, 0xE001))))),
+                CraftEntry("assets/minecraft/textures/font/a.png", realPng(16, 8)),
+            )))
+            set.glyphCount == 2 && set.glyph(null, 0xE000) != null && set.glyph(null, 0xE001) != null
+        }
+
+        // 2·3. 목록에 "파일 밖 위치"를 적어 받은 양 계산을 음수로 만들기 → 40MB 상한이 풀리면 안 된다
+        var afterBypass: PackFonts.FontSet? = null
+        attempt("파일 밖 위치를 적어도 받는 양의 상한(40MB)이 지켜진다") {
+            val real = (0 until 7).map { Provider("real$it.png", listOf(0xE000 + it)) }
+            val ghost = (0 until 30).map { Provider("ghost$it.png", listOf(0xE100 + it)) }
+            val entries = ArrayList<CraftEntry>()
+            entries += CraftEntry("assets/minecraft/font/default.json", fontJson(real + ghost))
+            for (i in 0 until 7) entries += CraftEntry("assets/minecraft/textures/font/real$i.png", ByteArray(7 * mb.toInt()))
+            for (i in 0 until 30) entries += CraftEntry("assets/minecraft/textures/font/ghost$i.png", phantomOffset = 0xF0000000L, phantomSize = 1000)
+            afterBypass = load(craftZip(entries))
+            println("    서버가 보낸 양 ${server.served.get() / mb}MB, 글자 ${afterBypass?.glyphCount}개")
+            server.served.get() < 44 * mb
+        }
+        attempt("그때도 상한 안에서 받은 글자는 살아 있다") { (afterBypass?.glyphCount ?: 0) in 1..6 }
+
+        // 4. 압축하면 작지만 풀면 큰 그림을 여러 장 → 그림 합계 상한
+        attempt("그림 합계가 48MB 를 넘지 않는다") {
+            val n = 10
+            val entries = ArrayList<CraftEntry>()
+            entries += CraftEntry("assets/minecraft/font/default.json", fontJson((0 until n).map { Provider("bomb$it.png", listOf(0xE000 + it)) }))
+            val zeros = ByteArray((7.9 * mb).toInt())
+            for (i in 0 until n) entries += CraftEntry("assets/minecraft/textures/font/bomb$i.png", zeros, deflate = true)
+            val set = load(craftZip(entries))
+            val total = set.images.values.sumOf { it.size.toLong() }
+            println("    그림 합계 ${total / mb}MB, 글자 ${set.glyphCount}개")
+            total <= 48 * mb && set.glyphCount in 1 until n && set.report?.contains("그림이 너무 많아") == true
+        }
+
+        // 5. 가로세로가 터무니없는 그림 (풀면 수백 MB)
+        attempt("너무 큰 그림은 버리고, 4096x4096 은 받는다") {
+            val set = load(craftZip(listOf(
+                CraftEntry("assets/minecraft/font/default.json", fontJson(listOf(
+                    Provider("a.png", listOf(0xE000)), Provider("huge.png", listOf(0xE001)), Provider("ok.png", listOf(0xE002)),
+                    Provider("zero.png", listOf(0xE003)), Provider("strip.png", listOf(0xE004)),
+                ))),
+                CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8)),
+                CraftEntry("assets/minecraft/textures/font/huge.png", fakePng(20000, 20000)),
+                CraftEntry("assets/minecraft/textures/font/ok.png", fakePng(4096, 4096)),
+                CraftEntry("assets/minecraft/textures/font/zero.png", fakePng(0, 100)),
+                CraftEntry("assets/minecraft/textures/font/strip.png", fakePng(20000, 10)),
+            )))
+            set.glyph(null, 0xE000) != null && set.glyph(null, 0xE002) != null &&
+                set.glyph(null, 0xE001) == null && set.glyph(null, 0xE003) == null && set.glyph(null, 0xE004) == null &&
+                set.report?.contains("너무 큼") == true
+        }
+
+        // 6. 그림 글자 수
+        attempt("그림 글자는 팩 전체에서 500,000개까지") {
+            val entries = ArrayList<CraftEntry>()
+            for (f in 0 until 4) {
+                val cps = (0 until 150_000).map { 0x10000 + f * 0x30000 + it }
+                entries += CraftEntry("assets/minecraft/font/big$f.json", fontJson(listOf(Provider("a.png", cps, perRow = 500))))
+            }
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
+            val set = load(craftZip(entries))
+            println("    글자 ${set.glyphCount}개")
+            set.glyphCount in 1..500_000 && set.report?.contains("그림 글자가 너무 많아") == true
+        }
+
+        // 7. 서로 참조하는 글꼴로 일을 끝없이 시키기 (12갈래 x 8겹 = 4억 번)
+        attempt("참조가 폭주해도 5초 안에 끝난다") {
+            val entries = ArrayList<CraftEntry>()
+            for (i in 0 until 8) {
+                val refs = (0 until 12).joinToString(",") { """{"type":"reference","id":"minecraft:f${i + 1}"}""" }
+                entries += CraftEntry("assets/minecraft/font/f$i.json", """{"providers":[$refs]}""".toByteArray())
+            }
+            entries += CraftEntry("assets/minecraft/font/f8.json", fontJson(listOf(Provider("a.png", listOf(0xE000)))))
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
+            val zip = craftZip(entries)
+            var done: PackFonts.FontSet? = null
+            val worker = Thread { done = load(zip) }.apply { isDaemon = true; start() }
+            worker.join(5000)
+            val finished = !worker.isAlive
+            if (!finished) println("    5초가 지나도 끝나지 않음")
+            finished && done?.glyph("minecraft:f8", 0xE000) != null
+        }
+
+        // 8. 목록 항목 수
+        attempt("zip 목록은 200,000개까지만 읽는다") {
+            val entries = ArrayList<CraftEntry>()
+            entries += CraftEntry("assets/minecraft/font/default.json", fontJson(listOf(Provider("a.png", listOf(0xE000, 0xE001)))))
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(16, 8))
+            for (i in 0 until 250_000) entries += CraftEntry("f/%06d".format(i))
+            val set = load(craftZip(entries))
+            val files = Regex("파일 ([0-9]+)개").find(set.report ?: "")?.groupValues?.get(1)?.toInt()
+            println("    읽은 파일 수 $files, 글자 ${set.glyphCount}개")
+            files != null && files <= 200_000 && set.glyphCount == 2 && set.report?.contains("목록이 너무 길어") == true
+        }
+
+        // 9. 압축하면 작지만 풀면 큰 글꼴 설정을 수없이 → 푸는 일을 끝없이 시키기
+        attempt("글꼴 설정은 푼 크기 합계 64MB 까지만 읽는다") {
+            val entries = ArrayList<CraftEntry>()
+            val pad = " ".repeat((1.9 * mb).toInt())
+            for (i in 0 until 40) {
+                val json = String(fontJson(listOf(Provider("a.png", listOf(0xE000 + i))))).dropLast(1) + pad + "}"
+                entries += CraftEntry("assets/minecraft/font/pad%02d.json".format(i), json.toByteArray(), deflate = true)
+            }
+            entries += CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8))
+            val set = load(craftZip(entries))
+            val configs = Regex("글꼴 설정 ([0-9]+)개").find(set.report ?: "")?.groupValues?.get(1)?.toInt()
+            println("    읽은 글꼴 설정 $configs 개")
+            configs != null && configs in 1..34 && set.report?.contains("글꼴 설정이 너무 많아") == true
+        }
+    } finally {
+        server.stop()
+    }
+
+    for ((name, pass) in checks) if (!pass) println("  실패  $name")
+    val passed = checks.count { it.second }
+    println("RESULT packlimits $passed/${checks.size}")
+    return passed == checks.size
+}
+
+// ------------------------------------------------------------ 시험용 도구
+
+/** Range 요청에 답하고 보낸 바이트 수를 세는 서버 */
+private class RangeServer {
+    val served = AtomicLong()
+    @Volatile var body = ByteArray(0)
+    private val pool = Executors.newFixedThreadPool(8)
+    private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val url: String get() = "http://127.0.0.1:${http.address.port}/pack.zip"
+
+    init {
+        http.createContext("/") { ex ->
+            try {
+                val data = body
+                val range = ex.requestHeaders.getFirst("Range")
+                val m = range?.let { Regex("bytes=([0-9]+)-([0-9]+)").matchEntire(it) }
+                if (range == null) {
+                    ex.sendResponseHeaders(200, data.size.toLong())
+                    ex.responseBody.write(data)
+                    served.addAndGet(data.size.toLong())
+                } else if (m == null) {
+                    ex.sendResponseHeaders(416, -1)
+                } else {
+                    val from = m.groupValues[1].toLong()
+                    val to = minOf(m.groupValues[2].toLong(), data.size - 1L)
+                    if (from > to) {
+                        ex.responseHeaders.add("Content-Range", "bytes */${data.size}")
+                        ex.sendResponseHeaders(416, -1)
+                    } else {
+                        ex.responseHeaders.add("Content-Range", "bytes $from-$to/${data.size}")
+                        ex.sendResponseHeaders(206, to - from + 1)
+                        ex.responseBody.write(data, from.toInt(), (to - from + 1).toInt())
+                        served.addAndGet(to - from + 1)
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                ex.close()
+            }
+        }
+        http.executor = pool
+        http.start()
+    }
+
+    fun stop() {
+        http.stop(0)
+        pool.shutdownNow()
+    }
+}
+
+/** zip 에 넣을 항목. [phantomOffset] 이 있으면 목록에만 그 위치로 적고 실제 내용은 넣지 않는다 */
+private class CraftEntry(
+    val name: String,
+    val data: ByteArray = ByteArray(0),
+    val deflate: Boolean = false,
+    val phantomOffset: Long? = null,
+    val phantomSize: Int = 0,
+)
+
+/** zip 을 손으로 만든다 (검사값은 0 — 앱의 부분 다운로드 읽기는 검사값을 보지 않는다) */
+private fun craftZip(entries: List<CraftEntry>): ByteArray {
+    val out = ByteArrayOutputStream()
+    fun u16(v: Int) { out.write(v and 0xFF); out.write((v ushr 8) and 0xFF) }
+    fun u32(v: Long) { u16((v and 0xFFFF).toInt()); u16(((v ushr 16) and 0xFFFF).toInt()) }
+    class Rec(val name: ByteArray, val offset: Long, val comp: Int, val size: Int, val method: Int)
+    val recs = ArrayList<Rec>(entries.size)
+    for (e in entries) {
+        val name = e.name.toByteArray()
+        if (e.phantomOffset != null) {
+            recs += Rec(name, e.phantomOffset, e.phantomSize, e.phantomSize, 0)
+            continue
+        }
+        val body = if (e.deflate) deflateRaw(e.data) else e.data
+        val method = if (e.deflate) 8 else 0
+        val offset = out.size().toLong()
+        u32(0x04034b50); u16(20); u16(0); u16(method); u16(0); u16(0)
+        u32(0); u32(body.size.toLong()); u32(e.data.size.toLong()); u16(name.size); u16(0)
+        out.write(name)
+        out.write(body)
+        recs += Rec(name, offset, body.size, e.data.size, method)
+    }
+    val cdStart = out.size().toLong()
+    for (r in recs) {
+        u32(0x02014b50); u16(20); u16(20); u16(0); u16(r.method); u16(0); u16(0)
+        u32(0); u32(r.comp.toLong()); u32(r.size.toLong()); u16(r.name.size); u16(0); u16(0); u16(0); u16(0); u32(0); u32(r.offset)
+        out.write(r.name)
+    }
+    val cdSize = out.size() - cdStart
+    val count = minOf(recs.size, 65535)
+    u32(0x06054b50); u16(0); u16(0); u16(count); u16(count); u32(cdSize); u32(cdStart); u16(0)
+    return out.toByteArray()
+}
+
+private fun deflateRaw(data: ByteArray): ByteArray {
+    val d = Deflater(Deflater.BEST_SPEED, true)
+    d.setInput(data)
+    d.finish()
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+    d.end()
+    return out.toByteArray()
+}
+
+/** 그림 글자 공급자 하나: [file] 그림에 [codePoints] 글자들 (한 줄에 [perRow] 개) */
+private class Provider(val file: String, val codePoints: List<Int>, val perRow: Int = 1000)
+
+private fun fontJson(providers: List<Provider>): ByteArray {
+    val sb = StringBuilder("{\"providers\":[")
+    providers.forEachIndexed { i, p ->
+        if (i > 0) sb.append(',')
+        sb.append("{\"type\":\"bitmap\",\"file\":\"minecraft:font/").append(p.file).append("\",\"ascent\":7,\"height\":8,\"chars\":[")
+        p.codePoints.chunked(p.perRow).forEachIndexed { r, row ->
+            if (r > 0) sb.append(',')
+            sb.append('"')
+            for (cp in row) sb.appendCodePoint(cp)
+            sb.append('"')
+        }
+        sb.append("]}")
+    }
+    sb.append("]}")
+    return sb.toString().toByteArray()
+}
+
+/** 실제로 풀리는 작은 PNG */
+private fun realPng(w: Int, h: Int): ByteArray {
+    val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    for (x in 0 until w) for (y in 0 until h) img.setRGB(x, y, 0xFFFFFFFF.toInt())
+    return ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+}
+
+/** 머리(IHDR)에 가로세로만 적힌 PNG — 앱은 풀기 전에 이 숫자를 본다 */
+private fun fakePng(w: Int, h: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    fun be32(v: Int) { out.write(v ushr 24); out.write(v ushr 16); out.write(v ushr 8); out.write(v) }
+    out.write(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A))
+    be32(13); out.write("IHDR".toByteArray()); be32(w); be32(h); out.write(byteArrayOf(8, 6, 0, 0, 0)); be32(0)
+    be32(0); out.write("IEND".toByteArray()); be32(0)
+    return out.toByteArray()
+}

@@ -185,16 +185,23 @@ object Glyphs {
         }
     }
 
+    /** 그림을 푼다. 풀기 전에 가로세로를 먼저 보고, 터무니없이 큰 그림(풀면 수백 MB)은 풀지 않는다 — 서버가 준 그림이다 */
+    private fun decode(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        // 크기를 못 읽은 그림(-1)은 아래에서 어차피 풀리지 않는다
+        if (bounds.outWidth > 0 && bounds.outHeight > 0 && !PackFonts.imageSizeOk(bounds.outWidth, bounds.outHeight)) return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inScaled = false })
+    }
+
     private fun cell(set: PackFonts.FontSet, g: PackFonts.Glyph): Bitmap? {
         val key = "${g.image}|${g.col}|${g.row}"
         cells.get(key)?.let { return it }
         val sheet = bitmaps.get(g.image) ?: run {
             if (g.image in broken) return null
             val bytes = set.images[g.image] ?: return null
-            val opts = BitmapFactory.Options().apply { inScaled = false }
             // 보호된 팩은 PNG 검사값을 망가뜨려 둔다: 안드로이드가 못 읽으면 고쳐서 다시 읽는다
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                ?: PackFonts.repairPng(bytes)?.let { BitmapFactory.decodeByteArray(it, 0, it.size, opts) }
+            val bmp = decode(bytes) ?: PackFonts.repairPng(bytes)?.let { decode(it) }
             if (bmp == null) {
                 broken.add(g.image)
                 return null

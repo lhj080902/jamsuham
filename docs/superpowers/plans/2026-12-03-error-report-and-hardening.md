@@ -122,18 +122,20 @@ class PackLimiter(max: Int = 16) { fun allow(url: String): Boolean } // 이미 �
 - Modify: `core/src/main/kotlin/kr/jamsuham/core/pack/PackFonts.kt`, `app/src/main/kotlin/kr/jamsuham/app/Glyphs.kt`
 - Create: `tools/corebuild/harness/src/main/kotlin/PackLimitTests.kt`; Modify `Harness.kt` (`"packlimits"`)
 
-**값:** 목록 항목 200,000개 · 그림 글자 250,000개(팩 전체) · 그림 합계 64MB(푼 크기) · 그림 한 장 16,777,216 화소(4096×4096), 한 변 16,384 · 참조 공급자 방문 20,000번(글꼴마다).
+**값:** 목록 항목 200,000개 · 그림 글자 500,000개(팩 전체) · 그림 합계 48MB(푼 크기) · 글꼴 설정 합계 64MB(푼 크기) · 그림 한 장 16,777,216 화소(4096×4096), 한 변 16,384 · 참조 공급자 방문 20,000번(글꼴마다).
+(처음 적은 값은 글자 250,000·그림 64MB 였다 — 구현하며 바꿈: 글꼴을 높이별로 수십 개 두는 팩이 25만 자를 넘을 수 있고, 그림은 받는 양 상한 40MB 와 맞춘다. 글꼴 설정 합계는 구현 중 더함)
 넘으면 **읽던 것까지만 쓰고** 상태 글(`report`)에 이유를 적는다 — 팩 전체를 버리지 않는다.
 
 - [ ] **Step 1: 시험** `packLimitsTest()` — 시험 안에서 zip 을 손으로 만들고 Range 를 지원하는 작은 HTTP 서버(JDK `HttpServer`, 보낸 바이트 수를 셈)로 내준다. `RESULT packlimits N/N`:
   1. 보통 팩(글꼴 1, 그림 1, 글자 2) → 글자 2개 (시험 도구가 맞는지)
   2. 파일 밖 위치: 목록에 위치가 파일 크기보다 큰 그림 여럿 + 7MB 짜리 진짜 그림 7장(49MB) → 서버가 보낸 양 < 44MB (고치기 전: 49MB 넘게)
   3. 위 팩에서도 한도 안에서 받은 글자는 살아 있음 (0개가 아님)
-  4. 그림 합계: 풀면 7.9MB 인 그림 10장(압축하면 작음) → `images` 합계 ≤ 64MB, report 에 이유
+  4. 그림 합계: 풀면 7.9MB 인 그림 10장(압축하면 작음) → `images` 합계 ≤ 48MB, report 에 이유
   5. 너무 큰 그림: IHDR 가 20000×20000 인 PNG → 그 그림의 글자 없음, report 에 이유 / 4096×4096 은 통과
-  6. 글자 수: 글꼴 2개 × 150,000자 → `glyphCount` ≤ 250,000, report 에 이유
+  6. 글자 수: 글꼴 4개 × 150,000자 → `glyphCount` ≤ 500,000, report 에 이유
   7. 참조 폭주: 12갈래 × 8겹 → 5초 안에 끝남
   8. 목록 항목: 250,000개 → report 의 파일 수 200,000
+  9. 글꼴 설정: 풀면 1.9MB 인 설정 40개 → 34개까지만 읽음, report 에 이유
 - [ ] **Step 2: RED** — 2·4·5·6·7·8 이 실패하는 것을 본다 (1·3 은 통과).
 - [ ] **Step 3: 구현** (`range` 의 범위 검사, `prefetch` 가 파일 밖 구간을 빼기, `parseDirectory` 상한, `extract` 의 세 한도, `Glyphs.cell` 이 풀기 전에 `inJustDecodeBounds` 로 크기 확인)
 - [ ] **Step 4: GREEN** + 기존 `packtest`·`overlay`·`png`·`prune`·`spaces`·`report` 가 그대로, `:appcheck` 두 판.
