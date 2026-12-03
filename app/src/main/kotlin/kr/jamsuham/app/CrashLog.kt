@@ -140,7 +140,7 @@ object CrashLog {
 
     /** 메일 제목 */
     fun subject(context: Context): String =
-        tr("[잠수크래프트] 오류 보내기 ", "[Jamsucraft] Error report ") + version(context) + if (crashText() != null) tr(" — 앱 꺼짐", " — crash") else ""
+        tr("[잠수크래프트] 오류 보내기 ", "[Jamsucraft] Error report ") + version(context) + if (hasCrash()) tr(" — 앱 꺼짐", " — crash") else ""
 
     private fun header(context: Context): String = listOf(
         tr("잠수크래프트 ", "Jamsucraft ") + version(context),

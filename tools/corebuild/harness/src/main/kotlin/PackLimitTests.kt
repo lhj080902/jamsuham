@@ -245,6 +245,18 @@ fun packLimitsTest(): Boolean {
                 a.imageKey("assets/x.png") == a.imageKey("assets/x.png") &&
                 a.imageKey("assets/x.png") != a.imageKey("assets/y.png")
         }
+
+        // 15. 팩이 둘 이상인 서버는 팩이 올 때마다 겹친 표를 새로 만든다. 그때마다 열쇠가 바뀌면 풀어 둔 그림을 못 쓰고 다시 풀게 된다
+        attempt("겹친 팩의 보관 열쇠는 원래 팩의 것을 그대로 쓴다") {
+            val a = PackFonts.FontSet(emptyMap(), mapOf("assets/x.png" to ByteArray(1)))
+            val b = PackFonts.FontSet(emptyMap(), mapOf("assets/x.png" to ByteArray(1)))
+            val first = PackFonts.FontSet.merge(listOf(a, b))
+            val again = PackFonts.FontSet.merge(listOf(a, b))
+            first.images.containsKey("0/assets/x.png") &&
+                first.imageKey("0/assets/x.png") == a.imageKey("assets/x.png") &&
+                first.imageKey("1/assets/x.png") == b.imageKey("assets/x.png") &&
+                again.imageKey("0/assets/x.png") == first.imageKey("0/assets/x.png")
+        }
     } finally {
         server.stop()
     }

@@ -96,6 +96,19 @@ fun errorReportTest(): Boolean {
         (deepCrash.length > 4_000 && mail.length <= 6_000 && mail.contains("맨안쪽원인표시") && mail.contains("Build 84") && mail.contains("겹 5"))
     checks += "맨 안쪽 원인을 남겨도 최근 기록의 자리는 남는다" to mail.contains("12-03 10:00:39")
 
+    // 안쪽 원인이 앞쪽에 있고 그 글이 길면 남긴 머리와 꼬리가 겹칠 수 있다: 같은 원인이 두 번 실리고 그 위치 줄이 빠지면 안 된다
+    val longInner = java.io.IOException("긴안쪽원인 " + "마바사아".repeat(600))
+    longInner.stackTrace = Array(14) { StackTraceElement("kr.jamsuham.core.net.McConnectionInnerHandlerForTheTest", "innerStepWithAVeryLongMethodName$it", "McConnection.kt", 1000 + it) }
+    val shortOuter = IllegalStateException("바깥 오류", longInner)
+    shortOuter.stackTrace = Array(5) { StackTraceElement("kr.jamsuham.core.net.McConnectionOuterHandlerForTheTest", "outerStepWithAVeryLongMethodName$it", "McConnection.kt", 2000 + it) }
+    val overlapCrash = "Build 84 (v2.5.0, Play)\nTime 2026-12-03 10:00:00 +0900\nThread main\n" + ErrorReport.describe(shortOuter)
+    val overlapMail = ErrorReport.compose("잠수크래프트 v2.5.0", overlapCrash, deepRecent, 6_000)
+    val causedCount = overlapMail.split("Caused by: ").size - 1
+    val innerLines = overlapMail.split("innerStepWithAVeryLongMethodName").size - 1
+    println("    안쪽 원인이 긴 오류 ${overlapCrash.length}자 → 메일 ${overlapMail.length}자, Caused by ${causedCount}번, 안쪽 위치 ${innerLines}줄")
+    checks += "안쪽 원인이 앞쪽에 있으면 겹쳐 싣지 않고 그 위치 줄도 남긴다" to
+        (overlapCrash.length > 3_700 && overlapMail.length <= 6_000 && causedCount == 1 && innerLines >= 1)
+
     // ------------------------------------------------------------ 가리기: 이름이 조금 다른 것들
     checks += "주소의 ?code= 값을 가린다" to
         (s("https://login.example/cb?code=M.C507_abc-123&state=xy").let { !it.contains("M.C507_abc-123") && it.contains("state=xy") })

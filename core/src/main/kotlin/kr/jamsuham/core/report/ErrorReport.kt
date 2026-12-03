@@ -122,7 +122,8 @@ object ErrorReport {
         if (at > 0) {
             val tail = text.substring(at + 1).take(room / 2)
             val headRoom = room - tail.length - 3
-            if (headRoom > 0) return text.take(headRoom) + "\n…\n" + tail
+            // 머리가 맨 안쪽 원인에 닿으면 덜어 낼 가운데가 없다 — 그대로 이어 붙이면 그 원인이 두 번 실리고 위치 줄이 밀려난다
+            if (headRoom in 1 until at) return text.take(headRoom) + "\n…\n" + tail
         }
         return text.take(room - 1) + "…"
     }

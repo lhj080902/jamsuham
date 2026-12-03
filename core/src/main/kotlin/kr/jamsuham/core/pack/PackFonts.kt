@@ -52,6 +52,8 @@ object PackFonts {
         val images: Map<String, ByteArray>,
         val report: String? = null,
         val spaces: Map<String, Map<Int, Float>> = emptyMap(),
+        /** 여러 팩을 겹친 결과일 때: 그림 경로 → 그 그림이 온 팩에서의 보관 열쇠 ([imageKey]) */
+        private val imageKeys: Map<String, String> = emptyMap(),
     ) {
         val glyphCount: Int get() = fonts.values.sumOf { it.size }
 
@@ -77,8 +79,10 @@ object PackFonts {
         /**
          * 앱이 풀어 둔 그림을 보관할 때 쓰는 열쇠. 경로만 쓰면 서로 다른 서버의 팩에 같은 경로의 그림이 있을 때
          * (font/icons.png 같은 흔한 이름) 먼저 풀어 둔 남의 그림이 나온다.
+         * 여러 팩을 겹친 결과는 그림이 온 팩의 열쇠를 그대로 쓴다 — 팩이 둘 이상인 서버는 팩이 올 때마다 겹친 표를 새로 만드는데,
+         * 그때마다 열쇠가 바뀌면 풀어 둔 그림을 못 쓰고 다시 풀게 된다.
          */
-        fun imageKey(path: String): String = "$id|$path"
+        fun imageKey(path: String): String = imageKeys[path] ?: "$id|$path"
 
         /** [cp] 가 들어 있는 아무 글꼴의 그림 글자 */
         fun glyphAny(cp: Int): Glyph? = any[cp]
@@ -94,16 +98,20 @@ object PackFonts {
                 val fonts = HashMap<String, HashMap<Int, Glyph>>()
                 val images = HashMap<String, ByteArray>()
                 val spaces = HashMap<String, HashMap<Int, Float>>()
+                val keys = HashMap<String, String>()
                 sets.forEachIndexed { i, set ->
                     for ((font, map) in set.spaces) spaces.getOrPut(font) { HashMap() }.putAll(map)
                     // 다른 팩의 같은 경로 그림과 섞이지 않게 팩 번호를 붙인다
-                    for ((path, bytes) in set.images) images["$i/$path"] = bytes
+                    for ((path, bytes) in set.images) {
+                        images["$i/$path"] = bytes
+                        keys["$i/$path"] = set.imageKey(path)
+                    }
                     for ((font, map) in set.fonts) {
                         val m = fonts.getOrPut(font) { HashMap() }
                         for ((cp, g) in map) m[cp] = g.copy(image = "$i/${g.image}")
                     }
                 }
-                return FontSet(fonts, images, null, spaces)
+                return FontSet(fonts, images, null, spaces, keys)
             }
         }
     }
