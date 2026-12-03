@@ -95,6 +95,8 @@ sleep 6
 shot "00-after-update"
 absent "Agree and start"
 present "Demo server"
+# 에뮬레이터에는 Play 스토어가 없다 → 앱 안 업데이트(PlayUpdate)는 조용히 넘어가야 하고 배너가 보이면 안 된다
+absent "A new version is available"
 tap "⚙ Settings"; sleep 2
 find_tap "Unblock"; sleep 2
 shot "00b-settings-after-update"
