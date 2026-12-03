@@ -380,6 +380,14 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
                 tr("설정하기", "Settings"),
             ) { requestBatteryExemption() }, ui.gap(10))
         }
+        // 지난번에 앱이 갑자기 꺼졌으면 그 오류 내용을 보내 달라고 알린다 (보내거나 지우면 사라짐)
+        if (CrashLog.hasCrash() && !Screenshots.on) {
+            bannerBox.addView(banner(
+                tr("지난번에 앱이 갑자기 꺼졌어요", "The app closed unexpectedly last time"),
+                tr("오류 내용을 보내 주시면 고치는 데 도움이 됩니다.", "Sending the error details helps us fix it."),
+                tr("내용 보기", "View"),
+            ) { ErrorReports.show(this, ui) { renderBanners() } }, ui.gap(10))
+        }
         updateBanner?.let { bannerBox.addView(it, ui.gap(10)) }
     }
 

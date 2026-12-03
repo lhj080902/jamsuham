@@ -94,6 +94,8 @@ object SessionHub {
             CoreLog.WARN -> Log.w("Jamsuham", message, error)
             else -> Log.e("Jamsuham", message, error)
         }
+        // 이용자가 "오류 보내기"로 보낼 수 있게 경고·오류만 기기에 모아 둔다 (앱을 끄면 사라짐)
+        CrashLog.note(level, message, error)
     }
 
     private lateinit var appContext: Context
@@ -523,6 +525,7 @@ object SessionHub {
         buf.addLast(line)
         while (buf.size > MAX_LINES) buf.removeFirst()
         if (save) ChatLog.append(serverId, line)
+        noteError(serverId, line)
         for (o in observers.toList()) o.onLine(serverId, line)
     }
 
@@ -645,7 +648,15 @@ object SessionHub {
         buf.addLast(line)
         while (buf.size > MAX_LINES) buf.removeFirst()
         ChatLog.append(serverId, line)
+        noteError(serverId, line)
         for (o in observers.toList()) o.onLine(serverId, line)
+    }
+
+    /** 화면에 나온 오류 줄(킥 사유, 멈춘 이유)을 "오류 보내기"의 최근 기록에 넣는다 */
+    private fun noteError(serverId: String, line: LogLine) {
+        if (line.kind != LogLine.Kind.ERROR) return
+        val name = if (::appContext.isInitialized) Store(appContext).server(serverId)?.displayName else null
+        CrashLog.noteLine("[" + (name ?: serverId) + "] " + line.text.plain)
     }
 }
 

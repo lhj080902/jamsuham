@@ -50,6 +50,10 @@ object AppInfo {
         box.addView(ui.button(tr("개인정보처리방침", "Privacy policy"), "plain") { showDocument(activity, ui, tr("개인정보처리방침", "Privacy policy"), "privacy-policy.md") }, ui.gap(6))
         box.addView(ui.button(tr("이름·아이콘 이용 안내", "Name and icon usage"), "plain") { showDocument(activity, ui, tr("이름·아이콘 이용 안내", "Name and icon usage"), "trademark.md") }, ui.gap(6))
 
+        box.addView(ui.label(tr("문제 알리기", "Report a problem")))
+        box.addView(ui.hint(tr("앱에서 난 오류 내용을 메일로 개발자에게 보냅니다. 보내기 전에 내용을 그대로 볼 수 있습니다.", "Send error details from the app to the developer by email. You can read them before sending.")))
+        box.addView(ui.button(tr("오류 보내기", "Send error report"), "plain") { ErrorReports.show(activity, ui) }, ui.gap(4))
+
         box.addView(ui.label(tr("오픈소스 라이선스", "Open source licenses")))
         box.addView(ui.hint(tr("이 앱의 코드는 GPL-3.0 에 따라 공개되어 있습니다. 이름 \"잠수크래프트\"와 아이콘은 라이선스에 포함되지 않습니다.", "This app’s code is published under GPL-3.0. The name \"Jamsucraft\" and the icon are not covered by the license.")))
         for ((name, license, file) in LIBRARIES) {

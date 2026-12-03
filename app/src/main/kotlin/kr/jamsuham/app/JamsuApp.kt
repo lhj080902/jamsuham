@@ -14,6 +14,8 @@ import java.util.Locale
 class JamsuApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // 가장 먼저: 그 뒤의 준비 과정에서 꺼져도 오류 내용이 남게
+        CrashLog.init(this)
         // Netty 가 안드로이드에서 쓸데없이 네이티브 라이브러리를 찾지 않게 한다
         System.setProperty("io.netty.transport.noNative", "true")
         ChatLog.init(this)

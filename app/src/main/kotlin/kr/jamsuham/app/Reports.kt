@@ -107,8 +107,11 @@ object Reports {
         return lines.joinToString("\n")
     }
 
-    /** 메일 작성 화면을 연다. 메일 앱이 없으면 내용을 복사하고 보낼 주소를 알려 준다 */
-    private fun send(activity: Activity, subject: String, text: String) {
+    /**
+     * 메일 작성 화면을 연다. 메일 앱이 없으면 내용을 복사하고 보낼 주소를 알려 준다.
+     * 오류 보내기([ErrorReports])도 같이 쓴다 — 그때는 [title]·[copied](복사했다는 안내)를 넘긴다.
+     */
+    internal fun send(activity: Activity, subject: String, text: String, title: String? = null, copied: String? = null) {
         val address = AppInfo.CONTACT_EMAIL
         val uri = Uri.parse("mailto:" + address + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(text))
         val intent = Intent(Intent.ACTION_SENDTO, uri)
@@ -123,8 +126,8 @@ object Reports {
             } catch (_: Throwable) {
             }
             AlertDialog.Builder(activity)
-                .setTitle(tr("신고", "Report"))
-                .setMessage(tr("메일 앱이 없어 신고 내용을 복사했습니다. 아래 주소로 보내 주세요:\n$address", "No mail app found, so the report was copied. Please send it to:\n$address"))
+                .setTitle(title ?: tr("신고", "Report"))
+                .setMessage((copied ?: tr("메일 앱이 없어 신고 내용을 복사했습니다. 아래 주소로 보내 주세요:", "No mail app found, so the report was copied. Please send it to:")) + "\n" + address)
                 .setPositiveButton(tr("확인", "OK"), null)
                 .show()
         }

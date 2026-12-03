@@ -96,12 +96,12 @@ object ErrorReport {
         return build(crashText, kept, kept.size < r.size).take(maxChars)
     }
 
-    /** 최근 줄을 [capacity] 개까지만 들고 있는 통. 여러 스레드에서 넣는다 */
-    class Ring(private val capacity: Int) {
+    /** 최근 줄을 [capacity] 개까지만 들고 있는 통. 한 항목은 [maxLine] 글자까지. 여러 스레드에서 넣는다 */
+    class Ring(private val capacity: Int, private val maxLine: Int = 600) {
         private val lines = ArrayDeque<String>()
 
         fun add(line: String) {
-            val v = if (line.length > MAX_LINE) line.take(MAX_LINE) + "…" else line
+            val v = if (line.length > maxLine) line.take(maxLine) + "…" else line
             synchronized(lines) {
                 lines.addLast(v)
                 while (lines.size > capacity) lines.removeFirst()
@@ -111,9 +111,5 @@ object ErrorReport {
         fun snapshot(): List<String> = synchronized(lines) { lines.toList() }
 
         fun clear() = synchronized(lines) { lines.clear() }
-
-        private companion object {
-            const val MAX_LINE = 600
-        }
     }
 }
