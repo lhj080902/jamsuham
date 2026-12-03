@@ -33,6 +33,8 @@ class LoginActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 로그인 화면은 화면 녹화·캡처·최근 앱 미리보기에 찍히지 않게 한다 (메일 주소가 보인다)
+        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         ui = Ui(this)
         accounts = AccountStore(this)
 
@@ -143,7 +145,22 @@ class LoginActivity : Activity() {
     override fun onDestroy() {
         (web.parent as? android.view.ViewGroup)?.removeView(web)
         web.destroy()
+        clearWebLogin()
         super.onDestroy()
+    }
+
+    /**
+     * 로그인이 끝났거나 그만뒀으면 마이크로소프트 웹 로그인의 흔적(쿠키·웹 저장소)을 남기지 않는다.
+     * 앱에 필요한 토큰은 이미 받아 암호화해 두었다. 웹 쿠키는 그보다 권한이 넓은데(계정 전체) 암호화되지 않은 채 남는다.
+     * 이 앱에서 WebView 를 쓰는 곳은 이 화면뿐이다.
+     */
+    private fun clearWebLogin() {
+        try {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+        } catch (_: Throwable) {
+        }
     }
 
     companion object {

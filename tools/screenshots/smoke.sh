@@ -260,7 +260,37 @@ adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null
 sleep 3
 tap "Disconnect"; sleep 2
 
-# 앱이 죽은 적이 있는지
+# 앱이 죽은 적이 있는지 (여기까지의 기록으로 판정한다. 아래 11번은 일부러 죽인다)
 adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
+
+# ---------------------------------------------------------------- 11. 오류 보내기
+# 정보 화면에서 열리는지
+tap "About"; sleep 2
+find_tap "Send error report"; sleep 2
+shot "21-error-report"
+present "Recent errors"
+present "Send by email"
+adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 2
+absent "The app closed unexpectedly last time"
+# 일부러 죽인다 → R8 을 거친 빌드에서도 꺼질 때의 오류가 기기에 남고(원래 처리기가 불려 앱은 실제로 꺼지고), 다시 켜면 알린다
+before=$(adb shell pidof $PKG | tr -d '\r\n ')
+adb shell am crash $PKG; sleep 5
+after=$(adb shell pidof $PKG | tr -d '\r\n ')
+if [ -z "$before" ]; then note "실패: 죽이기 전에 앱이 떠 있지 않음"
+elif [ "$before" = "$after" ]; then note "실패: 일부러 죽였는데 앱이 그대로 살아 있음 (pid $before)"
+else note "꺼짐 확인: pid $before → '$after'"; fi
+adb logcat -d -b crash > "$OUT/crash-induced.txt" 2>&1
+maybe "Close app"
+adb shell am start -W -n $PKG/.MainActivity > /dev/null; sleep 6
+shot "22-after-crash"
+present "The app closed unexpectedly last time"
+tap "View"; sleep 2
+shot "23-crash-report"
+present "Thread main"
+present "Build "
+tap "Delete"; sleep 2
+shot "24-after-delete"
+absent "The app closed unexpectedly last time"
 ls -la "$OUT"
 bash tools/screenshots/smoke-verdict.sh "$OUT"
