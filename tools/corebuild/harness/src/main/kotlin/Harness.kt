@@ -430,6 +430,7 @@ fun main(args: Array<String>) {
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
         "pingpong" -> ok = pingPongTest()
+        "playupdate" -> ok = playUpdateTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "knock" -> ok = knockTest(args[1])
