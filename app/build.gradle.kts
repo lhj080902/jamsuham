@@ -115,4 +115,7 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // Play 판만: Google Play 의 앱 안 업데이트 (PlayUpdate.kt). GitHub 판은 Updater 가 GitHub 릴리스로 업데이트하므로 넣지 않는다.
+    // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
+    "playImplementation"("com.google.android.play:app-update:2.1.0")
 }

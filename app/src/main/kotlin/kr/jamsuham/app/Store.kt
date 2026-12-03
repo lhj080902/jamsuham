@@ -218,6 +218,11 @@ class Store(context: Context) {
         get() = sp.getLong("last_update_check", 0)
         set(v) = sp.edit().putLong("last_update_check", v).apply()
 
+    /** Play 판: Google Play 의 업데이트 창을 자동으로 띄운 마지막 빌드 번호 (같은 버전으로 켤 때마다 띄우지 않게) */
+    var playUpdatePrompted: Int
+        get() = sp.getInt("play_update_prompted", 0)
+        set(v) = sp.edit().putInt("play_update_prompted", v).apply()
+
     var skippedBuild: Int
         get() = sp.getInt("skipped_build", 0)
         set(v) = sp.edit().putInt("skipped_build", v).apply()

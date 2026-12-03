@@ -21,6 +21,8 @@ import android.widget.TextView
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
+import kr.jamsuham.core.update.PlayUpdateInfo
+import kr.jamsuham.core.update.UpdatePrompt
 
 /**
  * 첫 화면: 서버 목록. 서버를 누르면 채팅 화면.
@@ -41,6 +43,8 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
     private var selectedId: String? = null
     private var updateBanner: View? = null
     private var updating = false
+    /** Play 판: 받던 업데이트가 실패로 바뀌는 순간을 알려고 기억하는 직전 단계 */
+    private var playStage = UpdatePrompt.Stage.NONE
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -89,9 +93,12 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         refreshInfos()
         main.post(ticker)
         checkUpdate(manual = false)
+        // Play 판: Google Play 에 새 버전이 있는지 묻는다 (약관 동의 창이 떠 있을 때와 스크린샷 모드에서는 묻지 않는다)
+        if (Flavor.PLAY && Terms.accepted(this) && !Screenshots.on) PlayUpdate.attach(this, ::onPlayUpdate)
     }
 
     override fun onStop() {
+        PlayUpdate.detach()
         SessionHub.removeObserver(this)
         main.removeCallbacks(ticker)
         super.onStop()
@@ -376,14 +383,15 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         updateBanner?.let { bannerBox.addView(it, ui.gap(10)) }
     }
 
-    private fun banner(title: String, body: String, action: String, onClick: () -> Unit): View {
+    /** [action] 이 null 이면 버튼 없는 배너 (업데이트 받는 중) */
+    private fun banner(title: String, body: String, action: String?, onClick: () -> Unit = {}): View {
         val card = ui.card().apply { setPadding(ui.dp(14) + ui.cardPad, ui.dp(12) + ui.cardPad, ui.dp(14) + ui.cardPad, ui.dp(12) + ui.cardPad) }
         val row = ui.horizontal()
         val texts = ui.vertical()
         texts.addView(ui.text(title, 14f, bold = true))
         texts.addView(ui.text(body, 12f, ui.p.muted))
         row.addView(texts, ui.lp(0, Ui.WRAP, 1f))
-        row.addView(ui.button(action, "primary", onClick), ui.lp(Ui.WRAP, ui.dp(40)).apply { leftMargin = ui.dp(8) })
+        if (action != null) row.addView(ui.button(action, "primary", onClick), ui.lp(Ui.WRAP, ui.dp(40)).apply { leftMargin = ui.dp(8) })
         card.addView(row)
         return card
     }
@@ -495,6 +503,59 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         } else {
             go()
         }
+    }
+
+    /**
+     * Play 판: Google Play 가 알려 준 업데이트 상태가 올 때마다 (Play 가 답하지 않으면 null).
+     * 무엇을 보여 줄지는 [UpdatePrompt] 가 정한다 — 새 버전마다 Google Play 의 창을 한 번 자동으로, 그 뒤로는 배너.
+     */
+    private fun onPlayUpdate(info: PlayUpdateInfo?) {
+        if (isFinishing) return
+        val stage = info?.let { UpdatePrompt.stage(it.installStatus) } ?: UpdatePrompt.Stage.NONE
+        if (UpdatePrompt.failedNow(playStage, stage)) toast(tr("업데이트를 받지 못했습니다", "Couldn't download the update"))
+        playStage = stage
+        val decision = UpdatePrompt.decide(info, store.playUpdatePrompted, Terms.accepted(this), Screenshots.on)
+        updateBanner = when (val b = decision.banner) {
+            is UpdatePrompt.Banner.Available -> banner(
+                tr("새 버전이 있어요 (빌드 ${b.build})", "A new version is available (build ${b.build})"),
+                tr("지금 버전: ${Updater.versionLabel(this)}. Google Play 에서 받아 설치합니다.", "Current version: ${Updater.versionLabel(this)}. It downloads and installs through Google Play."),
+                tr("업데이트", "Update"),
+            ) { PlayUpdate.prompt(this) }
+            is UpdatePrompt.Banner.Downloading -> banner(
+                b.percent?.let { tr("업데이트 받는 중… $it%", "Downloading update… $it%") } ?: tr("업데이트 받는 중…", "Downloading update…"),
+                tr("잠수는 그대로 이어집니다.", "AFK sessions keep running."),
+                null,
+            )
+            UpdatePrompt.Banner.Ready -> banner(
+                tr("업데이트를 받았어요", "Update downloaded"),
+                tr("앱을 다시 시작하면 설치됩니다.", "Restart the app to install it."),
+                tr("다시 시작", "Restart"),
+            ) { installPlayUpdate() }
+            UpdatePrompt.Banner.None -> null
+        }
+        renderBanners()
+        if (decision.autoPrompt && info != null) {
+            // 창을 띄우기 전에 적어 둔다: 창이 떠 있는 동안 화면이 다시 만들어져도 같은 버전으로 또 띄우지 않게
+            store.playUpdatePrompted = info.availableBuild
+            PlayUpdate.prompt(this)
+        }
+    }
+
+    /** Play 판: 받아 둔 업데이트를 설치한다. 앱이 다시 시작되므로 잠수 중이면 먼저 묻는다 */
+    private fun installPlayUpdate() {
+        if (!SessionHub.anyActive) {
+            PlayUpdate.install()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("업데이트", "Update"))
+            .setMessage(tr(
+                "설치하는 동안 앱이 다시 시작돼서 지금 잠수 중인 접속이 끊깁니다. ('이어서 잠수'를 켜 둔 서버는 설치 뒤 다시 접속합니다) 계속할까요?",
+                "The app restarts while installing, so current AFK connections will be dropped. (Servers with \"Resume AFK\" turned on reconnect after the install.) Continue?",
+            ))
+            .setPositiveButton(tr("다시 시작", "Restart")) { _, _ -> PlayUpdate.install() }
+            .setNegativeButton(tr("나중에", "Later"), null)
+            .show()
     }
 
     private companion object {
