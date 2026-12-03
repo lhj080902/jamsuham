@@ -73,7 +73,7 @@
 ## 2단계. 앱 코드를 출시용으로 정리 (제가 할 수 있는 부분)
 | 할 일 | 이유 |
 |---|---|
-| **Play 판 / GitHub 판 빌드 분리** (flavor) | Play 앱은 스스로 업데이트할 수 없음 → Play 판에서 Updater·`REQUEST_INSTALL_PACKAGES`·UpdateReceiver 제거 |
+| **Play 판 / GitHub 판 빌드 분리** (flavor) | Play 앱은 스스로 업데이트할 수 없음 → Play 판에서 Updater·`REQUEST_INSTALL_PACKAGES`·UpdateReceiver 제거. 새 버전 알림은 v2.5.0 부터 Google Play 의 앱 안 업데이트(in-app updates, 유연 방식)로 — Play 가 받고 설치하므로 권한이 필요 없음 |
 | **AAB(App Bundle)로 빌드** | 새 앱은 APK 대신 AAB 로 올려야 함 (2021.8~) |
 | **타깃 API 36** | 지금 36 이라 이미 충족 (2026.8.31 부터 새 앱·업데이트는 API 36 이상 필수) |
 | **비공개 업로드 키로 서명** + Play 앱 서명 | 지금은 공개된 debug 키로 서명 중. GitHub Actions Secrets 에 업로드 키 보관 |
