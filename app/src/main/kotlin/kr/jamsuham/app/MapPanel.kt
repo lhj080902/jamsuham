@@ -595,9 +595,10 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 text.clearShadowLayer()
             }
 
-            // 다른 플레이어
+            // 다른 플레이어 (내 발 높이에서 위아래 5칸 안에 있는 사람만)
             val names = SessionHub.players(serverId).players.associateBy({ it.uuid }, { it.name })
-            for (e in world.players.values) {
+            val near = world.players.values.filter { abs(it.y - py) <= 5.0 }
+            for (e in near) {
                 val sx = cx + ((e.x - px).toFloat()) * cell
                 val sy = cy + ((e.z - pz).toFloat()) * cell
                 if (sx < -20 || sy < -20 || sx > w + 20 || sy > h + 20) continue
@@ -637,7 +638,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
 
             val worldShort = worldName.removePrefix("minecraft:")
             coords.setTextIfChanged("X ${floor(px).toInt()}  Y ${floor(py).toInt()}  Z ${floor(pz).toInt()}\n" +
-                (if (worldShort.isNotBlank()) "$worldShort  ·  " else "") + tr("주변 ${world.players.size}명", "${world.players.size} nearby"))
+                (if (worldShort.isNotBlank()) "$worldShort  ·  " else "") + tr("주변 ${near.size}명", "${near.size} nearby"))
             showSneak(SessionHub.sneaking(serverId))
             postInvalidateDelayed(100)
         }
