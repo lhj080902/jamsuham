@@ -915,7 +915,8 @@ class McConnection(
         val json = String(java.util.Base64.getDecoder().decode(base64), Charsets.UTF_8)
         val url = com.google.gson.JsonParser.parseString(json).asJsonObject
             .getAsJsonObject("textures")?.getAsJsonObject("SKIN")?.get("url")?.asString
-        url?.replaceFirst("http://", "https://")
+        // 서버가 적어 보낸 주소다: 마인크래프트 공식 스킨 서버의 것만 넘긴다
+        SafeUrls.skin(url)
     } catch (_: Throwable) {
         null
     }
@@ -1389,12 +1390,22 @@ class McConnection(
         }
     }
 
+    // 주소를 바꿔 가며 끝없이 팩을 보내는 서버 대비 (접속마다 새로 센다)
+    private val packLimiter = kr.jamsuham.core.pack.PackLimiter()
+    private var packLimitWarned = false
+
     private fun resourcePack(buf: ByteBuf, responseId: Int) {
         val uuid = buf.readUuid()
         val url = buf.readMcString()
         val hash = buf.readMcString(40)
         val forced = buf.readBoolean()
-        events.onResourcePack(url, hash)
+        // 정한 수를 넘은 팩은 그림 글자를 받으러 가지 않는다 (서버에 보내는 응답은 아래에서 그대로)
+        if (packLimiter.allow(url)) {
+            events.onResourcePack(url, hash)
+        } else if (!packLimitWarned) {
+            packLimitWarned = true
+            log.w("리소스팩 요청이 너무 많아 나머지 팩의 그림 글자는 받지 않습니다")
+        }
         // 채팅에는 띄우지 않는다 (매번 나와서 거슬림). 상태 탭에 팩 주소가 보인다
         log.i("리소스팩 요청${if (forced) "(필수)" else ""} → 실제로 받지 않고 적용한 것으로 응답: $url")
         // 3 = 수락, 4 = 다운로드 완료, 0 = 적용 성공. 실제 클라이언트처럼 약간 시간차를 둔다.

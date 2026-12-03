@@ -176,10 +176,12 @@ class Store(context: Context) {
 
     fun history(serverId: String): List<String> {
         val raw = sp.getString("history_$serverId", "") ?: ""
-        return if (raw.isEmpty()) emptyList() else raw.split(SEP)
+        // 비밀번호가 든 명령어(/login …)는 돌려주지 않는다 — 예전 판이 저장해 둔 것도 (다음에 저장할 때 지워진다)
+        return if (raw.isEmpty()) emptyList() else raw.split(SEP).filterNot { kr.jamsuham.core.text.CommandPrivacy.isSensitive(it) }
     }
 
     fun addHistory(serverId: String, line: String) {
+        if (kr.jamsuham.core.text.CommandPrivacy.isSensitive(line)) return
         val list = history(serverId).filter { it != line }.toMutableList()
         list.add(line)
         while (list.size > 50) list.removeAt(0)

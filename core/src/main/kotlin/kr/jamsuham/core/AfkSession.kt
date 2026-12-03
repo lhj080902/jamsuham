@@ -458,7 +458,9 @@ class AfkSession(
             }
             val cmd = commands[i]
             val ok = conn?.sendChat(cmd) == true
-            line(LogLine.Kind.SYSTEM, if (ok) tr("자동 실행: $cmd", "Auto command: $cmd") else tr("자동 실행 실패: $cmd", "Auto command failed: $cmd"))
+            // 비밀번호가 든 명령어(/login …)는 화면과 채팅 기록에 가려서 적는다 (서버에는 그대로 보냈다)
+            val shown = kr.jamsuham.core.text.CommandPrivacy.mask(cmd)
+            line(LogLine.Kind.SYSTEM, if (ok) tr("자동 실행: $shown", "Auto command: $shown") else tr("자동 실행 실패: $shown", "Auto command failed: $shown"))
             // 다음 명령어까지 서버별 간격만큼 기다린다 (최소 0.5초)
             val intervalMs = (config.joinCommandIntervalSec.coerceIn(0, 120) * 1000L).coerceAtLeast(500L)
             exec.schedule({ step(i + 1) }, intervalMs, TimeUnit.MILLISECONDS)

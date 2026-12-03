@@ -705,8 +705,10 @@ class ChatPanel(
             return
         }
         if (SessionHub.sendChat(serverId, msg)) {
+            // 비밀번호가 든 명령어(/login …)는 가려서 적는다 (입력 기록에는 Store 가 넣지 않는다)
+            val shown = kr.jamsuham.core.text.CommandPrivacy.mask(msg)
             store.addHistory(serverId, msg)
-            SessionHub.note(serverId, tr("나: $msg", "Me: $msg"))
+            SessionHub.note(serverId, tr("나: $shown", "Me: $shown"))
             historyIndex = -1
             draft = ""
             input.setText("")
@@ -854,26 +856,32 @@ class ChatPanel(
                     .show()
             }
             kr.jamsuham.core.text.ChatClick.Action.RUN_COMMAND -> {
-                val cmd = click.value.trim()
-                if (cmd.isEmpty()) return
+                if (click.value.isBlank()) return
+                // "/" 로 시작하는 명령어만 바로 보낸다. 아니면 누르는 순간 내 이름으로 채팅이 나가므로,
+                // 입력창에 넣기만 하고 보낼지는 직접 정하게 한다 (실제 게임은 이런 값을 아예 실행하지 않는다)
+                val cmd = kr.jamsuham.core.text.ClickRules.commandToRun(click.value) ?: return suggest(click.value.trim())
                 if (SessionHub.status(serverId).state != SessionState.ONLINE) {
                     Toast.makeText(activity, tr("서버에 접속한 뒤에 누를 수 있습니다", "Connect to the server before tapping"), Toast.LENGTH_SHORT).show()
                     return
                 }
                 // 바닐라처럼 바로 보낸다 ([수락]·[거절] 같은 버튼)
-                if (SessionHub.sendChat(serverId, cmd)) SessionHub.note(serverId, tr("눌러서 실행: $cmd", "Ran by tap: $cmd"))
+                val shown = kr.jamsuham.core.text.CommandPrivacy.mask(cmd)
+                if (SessionHub.sendChat(serverId, cmd)) SessionHub.note(serverId, tr("눌러서 실행: $shown", "Ran by tap: $shown"))
                 else Toast.makeText(activity, tr("보내지 못했습니다", "Could not send"), Toast.LENGTH_SHORT).show()
             }
-            kr.jamsuham.core.text.ChatClick.Action.SUGGEST_COMMAND -> {
-                if (page != 0) showPage(0)
-                input.setText(click.value)
-                input.setSelection(input.text.length)
-                input.requestFocus()
-                (activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
-                    .showSoftInput(input, 0)
-            }
+            kr.jamsuham.core.text.ChatClick.Action.SUGGEST_COMMAND -> suggest(click.value)
             kr.jamsuham.core.text.ChatClick.Action.COPY -> copyText(click.value)
         }
+    }
+
+    /** 글을 입력창에 넣고 자판을 올린다 (보내지는 않는다) */
+    private fun suggest(text: String) {
+        if (page != 0) showPage(0)
+        input.setText(text)
+        input.setSelection(input.text.length)
+        input.requestFocus()
+        (activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .showSoftInput(input, 0)
     }
 
     private fun copyText(s: String) {

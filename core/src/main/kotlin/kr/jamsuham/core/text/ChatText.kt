@@ -164,7 +164,10 @@ data class ChatText(val spans: List<ChatSpan>) {
             fun str(vararg keys: String): String? = keys.firstNotNullOfOrNull { k -> ev.get(k)?.takeIf { it.isJsonPrimitive }?.asString }
             return when (action) {
                 "open_url" -> str("value", "url")?.let { ChatClick(ChatClick.Action.OPEN_URL, it) }
-                "run_command" -> str("value", "command")?.let { ChatClick(ChatClick.Action.RUN_COMMAND, it) }
+                // 1.21.5+ 형식(command)은 "/" 를 붙여도 안 붙여도 명령어다 → "/" 를 붙여 담는다.
+                // 옛 형식(value)의 "/" 없는 값은 명령어가 아니다 — 누르면 채팅으로 나가므로 바로 보내지 않는다 (ClickRules)
+                "run_command" -> (str("value") ?: str("command")?.let { c -> if (c.isBlank() || c.trimStart().startsWith("/")) c else "/$c" })
+                    ?.let { ChatClick(ChatClick.Action.RUN_COMMAND, it) }
                 "suggest_command" -> str("value", "command")?.let { ChatClick(ChatClick.Action.SUGGEST_COMMAND, it) }
                 "copy_to_clipboard" -> str("value")?.let { ChatClick(ChatClick.Action.COPY, it) }
                 else -> null // change_page, open_file 등은 앱에서 쓸 일이 없음

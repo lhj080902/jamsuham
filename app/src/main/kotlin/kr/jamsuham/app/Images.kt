@@ -28,14 +28,19 @@ import java.util.concurrent.Executors
  */
 object Faces {
     private const val SIZE = 64
+
+    /** 스킨 그림은 몇 KB 다. 이보다 크면 스킨이 아니므로 받다가 버린다 */
+    private const val MAX_SKIN_BYTES = 256 * 1024
     private val memory = LruCache<String, Bitmap>(200)
     private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
     private val failed = ConcurrentHashMap.newKeySet<String>()
 
     fun load(context: Context, view: ImageView, skinUrl: String?, name: String) {
-        view.tag = skinUrl ?: name
-        val key = skinUrl ?: return view.setImageBitmap(letter(name))
+        // 서버가 적어 보낸 주소다: 마인크래프트 공식 스킨 서버의 것만 받는다 (아니면 글자 아이콘)
+        val safe = kr.jamsuham.core.net.SafeUrls.skin(skinUrl)
+        view.tag = safe ?: name
+        val key = safe ?: return view.setImageBitmap(letter(name))
         memory.get(key)?.let { return view.setImageBitmap(it) }
         view.setImageBitmap(letter(name))
         if (failed.contains(key)) return
@@ -100,10 +105,23 @@ object Faces {
         return try {
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
+            conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", "Jamsuham-Android")
-            if (conn.responseCode != 200) null else conn.inputStream.use { it.readBytes() }
+            if (conn.responseCode != 200) null else conn.inputStream.use { readCapped(it, MAX_SKIN_BYTES) }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /** [max] 바이트까지만 읽는다. 넘으면 null */
+    private fun readCapped(input: java.io.InputStream, max: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > max) return null
+            out.write(buf, 0, n)
         }
     }
 

@@ -432,6 +432,7 @@ fun main(args: Array<String>) {
         "pingpong" -> ok = pingPongTest()
         "playupdate" -> ok = playUpdateTest()
         "errorreport" -> ok = errorReportTest()
+        "hardening" -> ok = hardeningTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "knock" -> ok = knockTest(args[1])
