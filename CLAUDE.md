@@ -34,10 +34,20 @@
     서버에 마지막으로 알린 웅크림은 `sneakTold` — 로그인을 다시 받거나(프록시가 다른 서버로 옮김) 리스폰하면 꺼서 다음 틱에 다시 알린다.
     내 속도·폭발 패킷은 틱이 쉬고 있을 때만 깨운다(`wakeIfIdle`) — 올 때마다 틱을 당기면 초당 20번보다 많이 움직여 서버에 핵처럼 보인다.
     없는 것: 물·용암·사다리 오르기·거미줄·얼음, 다른 엔티티와 몸이 부딪혀 밀리는 것, 달리기, 클라우드 웹·앱 클라우드 화면의 웅크리기
+  - `world/Doors.kt` 문 우클릭 (v2.6.0, 설계 `docs/superpowers/specs/2026-12-04-door-interaction-design.md`): `Doors.of(상태)` = 문 21종(자료 `doors-1.21.4.txt`, `node tools/gen-doors.js` 가 만듦 — 시험 상태 번호 `door-states.properties` 도 같이)의 손으로 열림(철문만 아님)·열림·윗칸,
+    `DoorTargeting` = **서바이벌 리치** min(4.5, 서버의 `block_interaction_range` 속성 6 — 크리에이티브여도 4.5 를 넘지 않음, 로그인마다 4.5) 안에서 눈(1.62, 웅크림 1.27) → 누르는 점이 충돌 상자에 가리지 않는 가장 가까운 문 칸
+    (상자 가운데를 향한 광선의 입구 점, 안 되면 눈에 가까운 쪽으로 한 번 더. 같으면 바라보는 쪽. 눈이 그 상자 안이면 그 칸은 빼고, 청크가 없는 곳은 막힘),
+    `DoorRules` = 빈손 규칙(철문·웅크림은 빈 핫바 칸으로 바꿔 들고 — 안 그러면 손의 블록이 문 앞에 놓임, 웅크린 채 왼손에 아이템이면 거절).
+    `McConnection.useDoor` 는 판단은 부른 스레드에서, 보내기는 틱에서(`DoorJob`): 바꿔 들기 → 고개(그 틱의 이동 패킷에 실림, 가만히 있으면 ROT 0x1E) → 다음 틱에 다시 확인하고 `USE_ITEM_ON 0x3C`(+ 나무·구리 문이면 `SWING 0x3A`, 철문은 팔 안 휘두름, 왼손 패킷 없음)
+    → 바꿔 들었으면 2틱 뒤 되돌림. 우클릭하는 틱의 이동 패킷까지 걷기가 바라보는 방향을 덮지 않는다(`lookHold`). 텔레포트·리스폰이면 그만두고 되돌림, 우클릭 뒤 200ms 는 받지 않음(`BUSY`).
+    **철문도 늘 우클릭을 보낸다** — 사용자의 서버는 잠금 표지판 플러그인이 철문을 우클릭으로 열어 준다(열지 말지는 서버가 정함). 앱은 문 상태를 바꾸지 않고 서버가 보낸 블록 갱신만 반영.
+    가림은 충돌 상자로만 본다(풀·횃불·표지판 너머의 문도 누를 수 있음, 드묾). 1.8~1.12 서버의 문 열림 상태는 ViaVersion 이 만든 것이라 버튼 글자가 틀릴 수 있다
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36
   - `SessionHub` 서버별 세션 상태(메인 스레드 콜백), `AfkService` 포그라운드 서비스(알림, 화면 꺼져도 유지)
   - `MainActivity` 서버 목록(태블릿은 두 칸), `ChatPanel` 채팅/지도/인벤/접속자/상태 5페이지 + 사망 알림 줄 + 💾 채팅 기록 저장,
-    `StatusPanel`(체력·최대 체력·흡수·허기·데이터 사용량·리소스팩 그림 글자 상태(팩 주소·실패 이유)·마지막 사망), `ChatLog`(채팅을 files/chatlogs/<서버>/날짜.txt 로 30일 보관, SAF 로 .txt 내보내기), `MapPanel` 미니맵·이동(조이스틱·점프·눌러서 켜고 끄는 웅크리기 버튼)·웨이포인트 (다른 플레이어 점과 "주변 N명"은 내 발 높이에서 위아래 5칸 안에 있는 사람만, v2.5.1),
+    `StatusPanel`(체력·최대 체력·흡수·허기·데이터 사용량·리소스팩 그림 글자 상태(팩 주소·실패 이유)·마지막 사망), `ChatLog`(채팅을 files/chatlogs/<서버>/날짜.txt 로 30일 보관, SAF 로 .txt 내보내기), `MapPanel` 미니맵·이동(조이스틱·점프·눌러서 켜고 끄는 웅크리기 버튼·문 버튼)·웨이포인트 (다른 플레이어 점과 "주변 N명"은 내 발 높이에서 위아래 5칸 안에 있는 사람만, v2.5.1.
+    문 버튼(v2.6.0): 웅크리기 아래, 대상에 따라 문 열기·문 닫기·철문 열기·철문 닫기, 손이 닿는 문이 없거나 클라우드 잠수면 흐리게. 0.1초마다 `doorTarget()` 을 다시 보고 지도의 그 칸에 강조색 테두리.
+    거절은 짧은 알림, 보냈는데 1.5초 뒤 열림이 그대로면 "서버가 막았을 수 있어요"(철문이면 "서버가 허락할 때만" 덧붙임). 클라우드 잠수의 문 버튼은 없음),
     `InventoryPanel`(사용·버리기 — 버리기는 창 0 THROW 클릭, 서버 메뉴가 열려 있으면 거절), `PlayerPanel`, `ServerEditActivity`(서버별 설정·메뉴 자동 클릭 규칙), `LoginActivity`(MS 로그인 WebView),
     `Store`(서버·웨이포인트·기록, Gson+SharedPreferences),
     `SettingsActivity`(메인 ⚙ 설정: 계정 관리(`AccountsSection`, AccountsActivity 는 서버 설정의 계정 고르기용), 디자인 3종·밝기·언어·글자 크기, 채팅 글자 크기·시간·화면 켜 두기,
@@ -207,7 +217,10 @@
 - `tools/test-server/server.js <버전> <포트>` — node-minecraft-protocol 가짜 서버 (`npm install` 후).
   리소스팩 요청, 강제 텔레포트, 상자 메뉴(13번 칸 = 적용), 인벤토리, 1.21.6+ 대화창 등을 보낸다.
   주의: 대화창(show_dialog)은 node 쪽 라이브러리가 첫 바이트를 가끔 쓰레기 값으로 보내 가끔 실패한다(앱 문제 아님)
-  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인), `sneakroof`(1.21.4: 머리 위 1.5칸에 천장이 있는 땅, 채팅 "relogin" = 로그인 패킷을 다시 보냄·"die" = 체력 0 → `harness sneakroof`)
+  시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인), `sneakroof`(1.21.4: 머리 위 1.5칸에 천장이 있는 땅, 채팅 "relogin" = 로그인 패킷을 다시 보냄·"die" = 체력 0 → `harness sneakroof`),
+  `door`(`tools/test-server/door.js`. 1.21.4: 평평한 땅 + 북쪽을 보는 나무 문 A(10, 64~65, -6)·철문 B(16)·벽 뒤 문 C(4), 주 손에 돌. 받은 회전 `LOOK yaw pitch n=우클릭 뒤 이동 패킷 수`·우클릭 `USE …`·팔 `SWING`·든 칸 `HELD` 를 채팅으로 돌려주고,
+  나무 문은 여닫고 철문은 `DOOR denied`(채팅 `lock` 뒤에는 열어 줌 = 잠금 플러그인 흉내). 채팅 명령 tp home|iron|wall|far·fill·offhand·reset·menu·reach N·relogin·count·tpnext·breaknext·doors → `harness door`.
+  다른 버전은 이 서버가 청크를 못 만들어서 받은 우클릭·팔만 돌려줌 → `harness doorvia`, 1.8.8·1.12.2·1.21.8·26.1 확인)
 - core 는 JVM 에서 `AfkSession(...)` 을 직접 만들어 테스트 서버에 붙여 보는 식으로 검증해 왔다
 - 클라우드(Claude Code 웹) 환경은 dl.google.com 이 막혀 안드로이드 플러그인을 못 받는다 → 루트 빌드 대신 **`tools/corebuild/`**
   (core 만 include 한 별도 Gradle 설정)을 쓴다. app 코드는 Maven Central 의 `org.robolectric:android-all:16-robolectric-13921718`(API 36)
@@ -215,6 +228,7 @@
   - 앱 컴파일 확인: `./gradlew -p tools/corebuild :appcheck:compileKotlin -Pflavor=github` (그리고 `-Pflavor=play`). 출력이 없으면 성공
   - 시험 프로그램: `./gradlew -p tools/corebuild :harness:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`
     모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 52: 걷기·문·넉백·뚫지 않음·웅크리기), knock(12), sneak(8), sneakroof(9),
+    doors(서버 없이 55: 문 판별·고르기·리치·가림·빈손 규칙), door(78, 장면 `door` 1.21.4: 여닫기·철문·잠금·핫바 가득·웅크림·메뉴·리치 밖·벽 너머·줄인 리치·다시 로그인·걷는 중·연타·텔레포트 취소·없어진 문), doorvia(6, 다른 버전에 낮은 단계 우클릭),
     서버 없이 playupdate(22: Play 업데이트 알림 판단)·errorreport(59: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(16: 악의적인 리소스팩 한도) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
@@ -230,7 +244,12 @@
 - 접속할 때마다(서버 설정 '들어가면 한두 걸음', 기본 켜짐) 발밑 청크가 오고 메뉴가 닫히면 북쪽 0.4초 → 남쪽 0.4초(약 1.3칸) 걸어 제자리 (`scheduleJoinWalk`)
 - 일반 킥이 8번 넘게 이어지면 최소 3분 대기 (수백 번 로그인해 429 를 부르지 않도록). 연속 횟수는 1분 이상 버텨야 초기화
 
-## 다음 세션에서 이어서 할 일 (2026-12-03 기준, 앱 v2.5.0 = 빌드 #86, Play 앱 안 업데이트·오류 보내기·보안 다지기. 그 전 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+## 다음 세션에서 이어서 할 일 (2026-12-04 기준: v2.6.0 문 우클릭은 브랜치 `door-interaction` — 아래 첫 항목. 그 전 2026-12-03 기준, 앱 v2.5.0 = 빌드 #86, Play 앱 안 업데이트·오류 보내기·보안 다지기. 그 전 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+- **v2.6.0 문 우클릭 (2026-12-04, 브랜치 `door-interaction`)**: 사용자 요청 "우클릭 눌러서 문을 열 수 있게 … 일단은 문만", "우클릭 리치 안 범위로 진행해서 A로 해줘 … 서바이벌 기준으로 해줘".
+  설계 `docs/superpowers/specs/2026-12-04-door-interaction-design.md`, 계획 `docs/superpowers/plans/2026-12-04-door-interaction.md` (구조는 위 `world/Doors.kt` 항목).
+  확인한 것: PC 시험 doors 55·door 78(1.21.4)·doorvia 6(1.8.8·1.12.2·1.21.8·26.1) + 기존 physics·shapes·demo·walk·knock·sneak(1.21.4·1.8.8)·sneakroof·drop, 앱 두 판 컴파일.
+  **실제 서버·실제 폰에서는 못 봄 → 사용자가 한 번씩**: 나무 문 여닫기, **잠금 표지판 철문**(우클릭으로 열리는지, 손의 블록이 놓이지 않는지), 서버가 되돌리거나 핵으로 보지 않는지, 지도 테두리·버튼 글자.
+  다음에 할 수 있는 것(이번에는 안 함): 다락문·울타리 문·버튼·레버, 클라우드 잠수의 문 버튼
 - **v2.5.0 Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기 (2026-12-03)**: 사용자가 "이것까지 다 만들면 올리겠다"고 한 묶음 (자세한 것은 위 "Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기" 절).
   **2026-12-03 에 `main` 에 합쳐 릴리스함 = 빌드 #86** (사용자가 "남은 것들 처리" 뒤 "나머지는 알아서 처리"라고 함 — 그 앞에 합치기를 물었고 추천이 "합치고 푸시까지"였다).
   Play 에 올릴 AAB 는 사용자 PC 의 `Downloads\jamsuham-v2.5.0-play\app-play-release.aab` (빌드 #86). 같은 폴더의 `update-test\` 에는 업데이트 창을 시험할 수 있게
