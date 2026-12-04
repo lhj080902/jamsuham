@@ -63,6 +63,9 @@ const FIXTURES = {
   // 서쪽을 보는 문: 닫히면 판이 칸의 동쪽 끝(x 13/16~1)
   oak_west_lower_closed: door('oak_door', 'west', 'lower', false),
   oak_west_upper_closed: door('oak_door', 'west', 'upper', false),
+  // 남쪽을 보는 문: 닫히면 판이 칸의 북쪽 끝(z 0~3/16)
+  oak_south_lower_closed: door('oak_door', 'south', 'lower', false),
+  oak_south_upper_closed: door('oak_door', 'south', 'upper', false),
   iron_lower_closed: door('iron_door', 'north', 'lower', false),
   iron_upper_closed: door('iron_door', 'north', 'upper', false),
   iron_lower_open: door('iron_door', 'north', 'lower', true),
