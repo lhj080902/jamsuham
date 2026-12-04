@@ -442,6 +442,7 @@ fun main(args: Array<String>) {
         "doors" -> ok = doorsTest()
         "door" -> ok = doorTest(args[1])
         "doorvia" -> ok = doorViaTest(args[1])
+        "chatsearch" -> ok = chatSearchTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)
