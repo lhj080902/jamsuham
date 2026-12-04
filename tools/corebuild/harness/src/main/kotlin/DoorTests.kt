@@ -302,6 +302,30 @@ fun doorTest(port: String): Boolean {
     s.closeMenu()
     c.check("메뉴 닫기", waitFor(3_000) { !conn.hasOpenMenu })
 
+    // 8-1. 메뉴가 열려 있는 동안 받은 아이템도 안다 (서버는 내 인벤토리 변화도 메뉴 창 번호로 보내고, 닫을 때 창 0 으로 다시 보내지 않는다).
+    //      메뉴가 비워서 보낸 칸은 믿지 않는다 (믿으면 손에 든 돌을 빈손으로 알고 철문을 눌러 돌을 놓는다)
+    Thread.sleep(400)
+    c.check("철문 앞으로 (메뉴로 받은 아이템)", tp("iron", 16.5, -3.5))
+    fun ironPress(label: String, want: Int) {
+        val mk = l.got.size
+        c.check("$label: 철문 누르기 → 보냄", s.useDoor().result == DoorUse.SENT)
+        c.check("$label: 되돌림", waitLine(mk, "HELD 0"))
+        Thread.sleep(300)
+        val held = since(mk).filter { it.contains("HELD") }
+        c.check("$label: 빈 칸 $want 으로 바꿔 듦 ($held)", held.firstOrNull()?.contains("HELD $want") == true)
+    }
+    for ((kind, want) in listOf("menugive" to 3, "menucontent" to 3, "menuempty" to 2)) {
+        c.check("메뉴 $kind 열고 닫힘", cmd(kind, kind.uppercase()) && waitFor(3_000) { !conn.hasOpenMenu })
+        Thread.sleep(500)
+        ironPress(when (kind) {
+            "menugive" -> "메뉴 칸 하나로 핫바 2 에 조약돌"
+            "menucontent" -> "메뉴 전체로 핫바 2 에 조약돌"
+            else -> "메뉴가 아래쪽을 비워서 보내도 손에는 돌"
+        }, want)
+        c.check("인벤토리 처음대로 ($kind 뒤)", cmd("reset", "RESET"))
+        Thread.sleep(500)
+    }
+
     // 9. 리치 밖 / 벽 너머
     c.check("멀리 (문 A 판까지 5.5칸)", tp("far", 10.5, 0.5))
     c.check("리치 밖: 대상 없음·누르지 않음", conn.doorTarget() == null && s.useDoor().result == DoorUse.NO_DOOR)

@@ -793,6 +793,9 @@ class McConnection(
                     if (n < 0 || n > MAX_MENU_SLOTS) throw IllegalArgumentException(tr("메뉴 칸 수가 잘못됨 ($n)", "Invalid menu slot count ($n)"))
                     menuSlots = Array(n) { i -> readMenuItem(buf, i) }
                     scheduleMenuFlush()
+                    var mirrored = false
+                    for (k in menuSlots.indices) if (mirrorMenuSlot(k)) mirrored = true
+                    if (mirrored) scheduleInventoryFlush()
                 } else if (wid == 0) {
                     invStateId = stateId
                     val n = buf.readVarInt()
@@ -812,6 +815,7 @@ class McConnection(
                     menuStateId = stateId
                     menuSlots[slot] = readMenuItem(buf, slot)
                     scheduleMenuFlush()
+                    if (mirrorMenuSlot(slot)) scheduleInventoryFlush()
                 } else if (wid == 0 && slot in invSlots.indices) {
                     invStateId = stateId
                     invSlots[slot] = readMenuItem(buf, slot)
@@ -982,6 +986,22 @@ class McConnection(
         in 0..5 -> (menuType + 1) * 9
         else -> (total - 36).coerceAtLeast(0)
     }.coerceAtMost(total)
+
+    /**
+     * 열린 메뉴 창의 아래쪽 36칸은 내 가방(27)·핫바(9)다. 메뉴가 열려 있는 동안 서버는 내 인벤토리 변화도 그 창 번호로 보내고
+     * 닫을 때 창 0 으로 다시 보내 주지 않으므로, 그 칸에 들어온 아이템을 내 인벤토리(창 0)에도 적는다 (true = 적음).
+     * 빈칸은 옮기지 않는다: 시험·체험 서버나 일부 메뉴 플러그인은 그 자리를 비워서 보내는데, 그대로 믿으면 손에 든 블록을
+     * 빈손으로 알고 철문을 눌러 그 블록을 놓게 된다. 메뉴로 빠져나간 아이템이 인벤 탭에 남아 보이는 것은 예전과 같다
+     */
+    private fun mirrorMenuSlot(k: Int): Boolean {
+        val item = menuSlots.getOrNull(k) ?: return false
+        val n = menuSlots.size
+        val start = if (menuType == MENU_CRAFTER) 9 else containerSize(n)
+        if (n < start + 36 || k !in start until start + 36) return false
+        val w = k - start + 9
+        invSlots[w] = item.copy(slot = w)
+        return true
+    }
 
     private fun currentMenu(): Menu? {
         if (menuId <= 0) return null
@@ -1810,6 +1830,8 @@ internal const val ATTR_MAX_HEALTH = 18
 internal const val ATTR_BLOCK_REACH = 6
 /** 메뉴 창의 최대 칸 수 (큰 상자 54 + 내 인벤토리 36, 여유 포함) */
 internal const val MAX_MENU_SLOTS = 256
+/** 크래프터 메뉴(crafter_3x3) 종류 번호: 결과 칸이 내 인벤토리 뒤에 있어서 내 인벤토리가 9번 칸부터 시작한다 */
+internal const val MENU_CRAFTER = 7
 /** 접속자 목록에 담는 최대 인원 */
 internal const val MAX_TAB_PLAYERS = 2000
 

@@ -7,7 +7,9 @@
 //   채팅 lock 뒤에는 열린다(잠금 표지판 플러그인 흉내).
 //   채팅 명령: tp home|iron|wall|far, lock, fill(핫바 가득), offhand(왼손에 횃불), reset(인벤토리 처음대로), menu(상자 창),
 //   reach N(블록 리치 속성), relogin(로그인 패킷을 다시 보냄 = 프록시가 다른 서버로 옮김), count(1초 동안 받은 이동·우클릭 수),
-//   tpnext(다음 든 칸 바꾸기를 받으면 바로 텔레포트), breaknext(다음 회전을 받으면 문 A 를 없앰), doors(문을 처음대로)
+//   tpnext(다음 든 칸 바꾸기를 받으면 바로 텔레포트), breaknext(다음 회전을 받으면 문 A 를 없앰), doors(문을 처음대로),
+//   menugive·menucontent·menuempty(상자 메뉴를 열고 바로 닫음 — 메뉴가 열려 있는 동안 서버는 내 인벤토리 변화도 메뉴 창 번호로 보낸다:
+//   칸 하나(set_slot)로 핫바 2 에 조약돌 / 전체(window_items)에 조약돌 / 아래쪽 36칸을 비워서 보냄)
 // 다른 버전: 이 서버가 그 버전의 청크를 못 만들어서 받은 우클릭·팔만 돌려준다 (harness doorvia)
 module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLogin, safe, log }) => (client) => {
   const full = mcData.version.minecraftVersion === '1.21.4'
@@ -58,6 +60,17 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
     if (fill) for (let i = 38; i <= 44; i++) items[i] = item('cobblestone')
     if (offhand) items[45] = item('torch')
     client.write('window_items', { windowId: 0, stateId: stateId++, items, carriedItem: { itemCount: 0 } })
+  }
+
+  // 상자 3줄 메뉴(창 7): 0~26 = 상자, 27~53 = 가방(창 0 의 9~35), 54~62 = 핫바(창 0 의 36~44)
+  const menuWithInventory = (kind) => {
+    client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text('상자') })
+    const items = Array(27 + 36).fill({ itemCount: 0 })
+    if (kind !== 'menuempty') { items[54] = item('stone'); items[55] = item('dirt') }
+    if (kind === 'menucontent') items[56] = item('cobblestone')
+    client.write('window_items', { windowId: 7, stateId: stateId++, items, carriedItem: { itemCount: 0 } })
+    if (kind === 'menugive') client.write('set_slot', { windowId: 7, stateId: stateId++, slot: 56, item: item('cobblestone') })
+    client.write('close_window', { windowId: 7 })
   }
 
   function onUse (d, x, y, z) {
@@ -123,6 +136,7 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
     if (cmd === 'tpnext') { tpOnHeld = true; sendChat(client, 'TPNEXT') }
     if (cmd === 'breaknext') { breakOnLook = true; sendChat(client, 'BREAKNEXT') }
     if (cmd === 'doors') { list = doors(); list.forEach(put); sendChat(client, 'DOORS') }
+    if (cmd === 'menugive' || cmd === 'menucontent' || cmd === 'menuempty') { menuWithInventory(cmd); sendChat(client, cmd.toUpperCase()) }
   }))
 
   safe(() => {
