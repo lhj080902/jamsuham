@@ -125,6 +125,8 @@ class McConnection(
     @Volatile var worldName: String = ""
         private set
     private var invStateId = 0
+    /** 창 0 전체(CONTAINER_SET_CONTENT)를 받은 횟수 — 가방으로 옮기는 클릭에 서버가 답했는지 본다 (이벤트 루프에서만) */
+    private var invContentCount = 0
     private var useSequence = 1
 
     /** 서버 메뉴(상자 창)가 열려 있는지. 열려 있는 동안에는 접속 후 자동 명령어를 미룬다 */
@@ -611,6 +613,7 @@ class McConnection(
                 doorJob = null
                 doorJobActive.set(false)
                 lookHold = 0
+                pendingUnstash.clear()
                 needPlayerLoaded = true
                 startPositionReminder()
             }
@@ -697,7 +700,7 @@ class McConnection(
                 if (vitalsKnown && vitals.absorption > 0f) publishVitals(vitals.copy(absorption = 0f))
                 if (menuId > 0) clearMenu()
                 body.stop()
-                endDoorJob(restore = true)
+                cancelDoorJob()
                 sneakTold = false // 리스폰하면 서버 쪽은 새 캐릭터다 — 웅크린 채라면 다시 알린다
                 needPlayerLoaded = true
                 respawnPending = false
@@ -798,6 +801,7 @@ class McConnection(
                     if (mirrored) scheduleInventoryFlush()
                 } else if (wid == 0) {
                     invStateId = stateId
+                    invContentCount++
                     val n = buf.readVarInt()
                     if (n < 0 || n > MAX_MENU_SLOTS) throw IllegalArgumentException(tr("인벤토리 칸 수가 잘못됨 ($n)", "Invalid inventory slot count ($n)"))
                     for (i in 0 until n) {
@@ -1123,10 +1127,23 @@ class McConnection(
     @Volatile var reach = DoorTargeting.SURVIVAL_REACH
         private set
 
-    /** 누르는 중인 문 (이벤트 루프에서만). [switchTo] 먼저 바꿔 들 핫바 칸, [restoreTo] 끝나면 되돌릴 칸 */
-    private class DoorJob(val x: Int, val y: Int, val z: Int, val switchTo: Int?, val restoreTo: Int) {
-        var phase = if (switchTo != null) DOOR_SWITCH else DOOR_LOOK
+    /**
+     * 누르는 중인 문 (이벤트 루프에서만). [switchTo] 먼저 바꿔 들 핫바 칸, [restoreTo] 누르기 시작할 때 든 핫바 칸(끝나면 되돌릴 칸),
+     * [stash] 핫바가 가득이라 손의 아이템을 잠깐 옮길 가방 칸(창 0 의 9~35)
+     */
+    private class DoorJob(val x: Int, val y: Int, val z: Int, val switchTo: Int?, val restoreTo: Int, val stash: Int? = null) {
+        var phase = when {
+            switchTo != null -> DOOR_SWITCH
+            stash != null -> DOOR_STASH
+            else -> DOOR_LOOK
+        }
         var switched = false
+        /** 손의 아이템이 [stash] 칸으로 옮겨진 것을 서버가 알려 줌 — 끝날 때 되돌린다 */
+        var stashed = false
+        /** 가방으로 옮기는 클릭을 보낼 때의 [invContentCount] */
+        var contentMark = 0
+        /** 서버의 답을 기다리는 사이 텔레포트·리스폰으로 그만둠 — 옮겨졌으면 누르지 않고 되돌린다 */
+        var cancelled = false
         /** 우클릭을 보냈는지 — 보냈으면 끝나도 고개를 그 틱의 이동 패킷까지 문 쪽에 둔다 */
         var used = false
         var wait = 0
@@ -1142,6 +1159,14 @@ class McConnection(
     /** 서버에 마지막으로 보낸 회전 (이벤트 루프에서만) */
     private var sentYaw = 0f
     private var sentPitch = 0f
+    /** 가방에 잠깐 옮긴 아이템 [slot] 을 핫바 [hotbar] 로 되돌리기 */
+    private class Unstash(val slot: Int, val hotbar: Int)
+    /** 서버 메뉴가 열려 있어 아직 못 되돌린 것 — 메뉴가 닫히고 멈춰 있을 때 되돌린다 (이벤트 루프에서만) */
+    private val pendingUnstash = ArrayDeque<Unstash>()
+
+    /** 가방을 쓰는 누르기가 아이템을 옮기지 못해 우클릭하지 않고 끝난 때 (System.currentTimeMillis, 없었으면 0) — 화면이 알림에 쓴다 */
+    @Volatile var doorStashFailedAt = 0L
+        private set
 
     private fun eyeHeight() = if (body.sneaking) DoorTargeting.SNEAK_EYE else DoorTargeting.EYE
 
@@ -1153,7 +1178,8 @@ class McConnection(
 
     /**
      * 손이 닿는 가장 가까운 문을 실제 게임처럼 우클릭한다 (철문 포함, 열지 말지는 서버가 정함):
-     * 필요하면 빈 핫바 칸으로 바꿔 들고 → 고개를 그 문으로 → 다음 틱에 우클릭(나무·구리 문이면 팔도) → 바꿔 들었으면 2틱 뒤 되돌림.
+     * 필요하면 빈 핫바 칸으로 바꿔 들고(핫바가 가득이면 손의 아이템을 가방 빈칸으로 옮기고 서버가 알려 줄 때까지 기다림)
+     * → 고개를 그 문으로 → 다음 틱에 우클릭(나무·구리 문이면 팔도) → 바꿔 들었거나 옮겼으면 2틱 뒤 되돌림.
      * 아무 스레드에서나 불러도 된다 (판단은 여기서, 보내기는 이벤트 루프의 틱에서). 보내지 않으면 그 이유를 돌려준다
      */
     fun useDoor(): DoorUseResult {
@@ -1163,8 +1189,11 @@ class McConnection(
         if (doorJobActive.get() || System.currentTimeMillis() < doorBusyUntil) return DoorUseResult(DoorUse.BUSY, null)
         val target = doorTarget() ?: return DoorUseResult(DoorUse.NO_DOOR, null)
         val empty = (0..8).firstOrNull { invSlots[36 + it] == null }
-        // 웅크리기를 막 켰거나(다음 틱에 서버에 알림) 머리 위가 막혀 못 푼 것도 웅크린 것으로 본다
-        val plan = DoorRules.plan(target.door.byHand, body.sneaking || sneakWanted, invSlots[36 + heldSlot] == null, invSlots[45] == null, empty)
+        val bag = (9..35).firstOrNull { invSlots[it] == null }
+        // 웅크리기를 막 켰거나(다음 틱에 서버에 알림) 머리 위가 막혀 못 푼 것도 웅크린 것으로 본다.
+        // 1.16 이하 서버는 인벤토리 클릭을 받아들이면 바뀐 칸을 보내지 않는다(클라이언트가 예측한다고 봄) → 가방으로 옮겼는지 알 수 없다
+        val plan = DoorRules.plan(target.door.byHand, body.sneaking || sneakWanted, invSlots[36 + heldSlot] == null, invSlots[45] == null, empty,
+            bag, inputMoving(), serverVersion.newerThanOrEqualTo(ProtocolVersion.v1_17))
         plan.refuse?.let { return DoorUseResult(it, target) }
         if (!doorJobActive.compareAndSet(false, true)) return DoorUseResult(DoorUse.BUSY, target)
         ch.eventLoop().execute {
@@ -1172,10 +1201,40 @@ class McConnection(
                 doorJobActive.set(false)
                 return@execute
             }
-            doorJob = DoorJob(target.x, target.y, target.z, plan.switchTo, heldSlot)
+            doorJob = DoorJob(target.x, target.y, target.z, plan.switchTo, heldSlot, plan.stashTo)
             wakeIfIdle()
         }
-        return DoorUseResult(DoorUse.SENT, target)
+        return DoorUseResult(DoorUse.SENT, target, backpack = plan.stashTo != null)
+    }
+
+    /** 이동 입력(조이스틱·방향·점프)이 있는지 — 아무 스레드에서나 */
+    private fun inputMoving() = (movementInput and 0x1F) != 0 || stickX != 0f || stickZ != 0f
+
+    /**
+     * 인벤토리 창에서 가방 칸 [slot] 과 핫바 [hotbar] 를 바꾸고(숫자 키) 인벤토리를 닫는다 — 사람이 인벤토리를 열어 옮기고 닫을 때와 같은 패킷.
+     * 바뀐 칸을 적어 보내지 않으므로 1.17 이상 서버는 바뀐 칸을 다시 보내 준다 (이벤트 루프에서만)
+     */
+    private fun sendSwapAndClose(slot: Int, hotbar: Int) {
+        send(PlayOut.CONTAINER_CLICK) {
+            it.writeVarInt(0)
+            it.writeVarInt(invStateId)
+            it.writeShort(slot)
+            it.writeByte(hotbar)
+            it.writeVarInt(2) // SWAP
+            it.writeVarInt(0) // 바뀐 칸 없음
+            it.writeVarInt(0) // 커서에 든 아이템 없음
+        }
+        send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(0) }
+    }
+
+    /** 가방에 옮긴 아이템을 되돌린다. 서버 메뉴가 열려 있으면 창 0 클릭을 서버가 받지 않으므로 닫힌 뒤로 미룬다 (이벤트 루프에서만) */
+    private fun unstash(u: Unstash) {
+        if (menuId > 0) {
+            pendingUnstash.addLast(u)
+            return
+        }
+        // 그사이 그 칸이 비었으면(죽어서 떨어뜨림 등) 되돌릴 것이 없다
+        if (invSlots[u.slot] != null) sendSwapAndClose(u.slot, u.hotbar)
     }
 
     /**
@@ -1209,8 +1268,45 @@ class McConnection(
 
     /** 틱 앞쪽(이동 전): 바꿔 들기 / 우클릭 / 되돌리기 (이벤트 루프에서만) */
     private fun doorBeforeMove() {
-        val job = doorJob ?: return
+        val job = doorJob
+        if (job == null) {
+            // 미뤄 둔 되돌리기: 메뉴가 닫혔고 걷지 않을 때 (인벤토리를 열고 옮기는 것과 같은 클릭이라)
+            if (pendingUnstash.isNotEmpty() && menuId <= 0 && !inputMoving()) {
+                while (pendingUnstash.isNotEmpty()) unstash(pendingUnstash.removeFirst())
+            }
+            return
+        }
         when (job.phase) {
+            DOOR_STASH -> {
+                val bag = job.stash ?: return endDoorJob(restore = false)
+                // 고르는 사이에 메뉴가 열렸거나·그 가방 칸이 찼거나·든 칸이 바뀌었으면 그만둔다
+                if (menuId > 0 || invSlots[bag] != null || heldSlot != job.restoreTo) return endDoorJob(restore = false)
+                // 그사이 손이 비었으면 옮길 것 없이 누른다
+                if (invSlots[36 + job.restoreTo] == null) {
+                    job.phase = DOOR_LOOK
+                    return
+                }
+                sendSwapAndClose(bag, job.restoreTo)
+                job.contentMark = invContentCount
+                job.wait = STASH_WAIT_TICKS
+                job.phase = DOOR_STASH_WAIT
+            }
+            DOOR_STASH_WAIT -> {
+                val bag = job.stash ?: return endDoorJob(restore = false)
+                if (invSlots[36 + job.restoreTo] == null && invSlots[bag] != null) {
+                    // 서버가 옮긴 결과를 보냄 → 이 틱에 고개를 돌리고 다음 틱에 빈손으로 우클릭 (그사이 그만뒀으면 바로 되돌림)
+                    job.stashed = true
+                    if (job.cancelled) endDoorJob(restore = true) else job.phase = DOOR_LOOK
+                } else if (invContentCount != job.contentMark || --job.wait <= 0) {
+                    // 서버가 막고 인벤토리를 그대로 다시 보냈거나(Paper 의 클릭 막기) 답이 없다 → 손에 아이템이 든 채라 누르지 않는다
+                    if (!job.cancelled) {
+                        doorStashFailedAt = System.currentTimeMillis()
+                        events.onInfo(tr("손에 든 아이템을 가방으로 옮기지 못해 문을 누르지 않았습니다 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있습니다",
+                            "Couldn't move the held item into the backpack, so the door wasn't clicked (the server blocked it or didn't answer) — free a hotbar slot to use it"))
+                    }
+                    endDoorJob(restore = false)
+                }
+            }
             DOOR_SWITCH -> {
                 val to = job.switchTo ?: return endDoorJob(restore = false)
                 // 고르는 사이에 메뉴가 열렸거나 그 칸이 찼으면 그만둔다
@@ -1230,7 +1326,7 @@ class McConnection(
                 sendUseOn(aim.x, aim.y, aim.z, aim.face, (aim.hitX - aim.x).toFloat(), (aim.hitY - aim.y).toFloat(), (aim.hitZ - aim.z).toFloat(), aim.door.byHand)
                 job.used = true
                 doorBusyUntil = System.currentTimeMillis() + DOOR_COOLDOWN_MS
-                if (job.switched) {
+                if (job.switched || job.stashed) {
                     job.phase = DOOR_RESTORE
                     job.wait = 2
                 } else {
@@ -1253,7 +1349,16 @@ class McConnection(
         job.phase = DOOR_USE
     }
 
-    /** 누르기를 끝낸다. [restore] 면 바꿔 든 칸을 되돌린다 — 그사이 서버·화면이 든 칸을 바꿨으면 그대로 둔다 (이벤트 루프에서만) */
+    /** 텔레포트·리스폰: 누르기를 그만둔다. 가방으로 옮기는 클릭의 답을 기다리는 중이면 답을 받은 뒤에 되돌린다 (이벤트 루프에서만) */
+    private fun cancelDoorJob() {
+        val job = doorJob ?: return
+        if (job.phase == DOOR_STASH_WAIT) job.cancelled = true else endDoorJob(restore = true)
+    }
+
+    /**
+     * 누르기를 끝낸다. [restore] 면 바꿔 든 칸을 되돌린다 — 그사이 서버·화면이 든 칸을 바꿨으면 그대로 둔다.
+     * 가방으로 옮긴 아이템은 처음 든 핫바 칸으로 되돌린다 (이벤트 루프에서만)
+     */
     private fun endDoorJob(restore: Boolean) {
         val job = doorJob ?: return
         doorJob = null
@@ -1262,6 +1367,7 @@ class McConnection(
             send(PlayOut.SET_CARRIED_ITEM) { it.writeShort(job.restoreTo) }
             heldSlot = job.restoreTo
         }
+        if (restore && job.stashed) job.stash?.let { unstash(Unstash(it, job.restoreTo)) }
         doorJobActive.set(false)
     }
 
@@ -1327,8 +1433,8 @@ class McConnection(
         }
         sentYaw = yaw
         sentPitch = pitch
-        // 누르던 문은 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸은 되돌린다
-        endDoorJob(restore = true)
+        // 누르던 문은 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸·가방으로 옮긴 아이템은 되돌린다
+        cancelDoorJob()
         if (needPlayerLoaded) {
             needPlayerLoaded = false
             send(PlayOut.PLAYER_LOADED)
@@ -1457,7 +1563,9 @@ class McConnection(
 
     /** 한 틱 처리. 물리(이동·낙하)를 계산했으면 true (= 계속 빠른 틱이 필요) */
     private fun tickMovement(): Boolean {
-        val input = movementInput
+        // 가방을 쓰는 누르기 동안은 인벤토리를 연 사람처럼 움직이지 않는다 (남은 속도는 그대로 줄어든다)
+        val frozen = doorJob?.stash != null
+        val input = if (frozen) 0 else movementInput
         var dx = 0.0
         var dz = 0.0
         if (input and 1 != 0) dz -= 1.0
@@ -1465,7 +1573,7 @@ class McConnection(
         if (input and 4 != 0) dx -= 1.0
         if (input and 8 != 0) dx += 1.0
         // 방향 비트가 없으면 조이스틱 방향 (아무 방향이나)
-        if (dx == 0.0 && dz == 0.0) {
+        if (dx == 0.0 && dz == 0.0 && !frozen) {
             dx = stickX.toDouble()
             dz = stickZ.toDouble()
         }
@@ -1501,7 +1609,8 @@ class McConnection(
                 }
             }
             if (lookHold > 0) lookHold--
-            return doorJob != null
+            // 가방을 쓰는 누르기가 이 틱에 끝났으면 한 틱 더 빠르게 — 그동안 눌러 둔 조이스틱으로 바로 걷기 시작하게
+            return doorJob != null || frozen
         }
         lastIdleSendMs = System.currentTimeMillis()
         // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X). 문을 누르는 동안은 문 쪽을 그대로 본다
@@ -1726,6 +1835,10 @@ class McConnection(
         private const val DOOR_LOOK = 1
         private const val DOOR_USE = 2
         private const val DOOR_RESTORE = 3
+        private const val DOOR_STASH = 4
+        private const val DOOR_STASH_WAIT = 5
+        /** 가방으로 옮기는 클릭에 서버가 답하기를 기다리는 틱 수 (1초) */
+        private const val STASH_WAIT_TICKS = 20
         /** 우클릭 뒤 다음 누르기를 받지 않는 시간 (실제 게임의 우클릭 간격 4틱) */
         private const val DOOR_COOLDOWN_MS = 200L
         /** 땅에 가만히 서 있을 때 깨어나는 간격 = 위치를 다시 보내는 간격 */

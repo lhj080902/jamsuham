@@ -9,7 +9,12 @@
 //   reach N(블록 리치 속성), relogin(로그인 패킷을 다시 보냄 = 프록시가 다른 서버로 옮김), count(1초 동안 받은 이동·우클릭 수),
 //   tpnext(다음 든 칸 바꾸기를 받으면 바로 텔레포트), breaknext(다음 회전을 받으면 문 A 를 없앰), doors(문을 처음대로),
 //   menugive·menucontent·menuempty(상자 메뉴를 열고 바로 닫음 — 메뉴가 열려 있는 동안 서버는 내 인벤토리 변화도 메뉴 창 번호로 보낸다:
-//   칸 하나(set_slot)로 핫바 2 에 조약돌 / 전체(window_items)에 조약돌 / 아래쪽 36칸을 비워서 보냄)
+//   칸 하나(set_slot)로 핫바 2 에 조약돌 / 전체(window_items)에 조약돌 / 아래쪽 36칸을 비워서 보냄),
+//   fillall(핫바와 가방 가득), lockinv(인벤토리 클릭을 막음 — 바꾸지 않고 전체를 다시 보냄, Paper 가 막을 때처럼),
+//   muteinv(인벤토리 클릭에 답하지 않음), inv(서버 쪽 핫바 0·가방 9 를 "INV h0=… b9=…" 로),
+//   menuonuse(다음 우클릭을 받으면 상자 메뉴를 염 "MENUOPENED"), tponswap(다음 숫자 키 바꾸기를 적용한 뒤 바로 텔레포트 "TP swap")
+//   인벤토리 창 클릭은 "CLICK window=… slot=… button=… mode=…", 창 닫기는 "CLOSE 창" 으로 돌려주고, 숫자 키 바꾸기(SWAP)는
+//   실제 서버처럼 적용한 뒤 바뀐 두 칸을 set_slot 으로 다시 보낸다 (클라이언트가 바뀐 칸을 적어 보내지 않으므로)
 // 다른 버전: 이 서버가 그 버전의 청크를 못 만들어서 받은 우클릭·팔만 돌려준다 (harness doorvia)
 module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLogin, safe, log }) => (client) => {
   const full = mcData.version.minecraftVersion === '1.21.4'
@@ -46,6 +51,8 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
   let tpOnHeld = false
   let breakOnLook = false
   let counting = null
+  let menuOnUse = false
+  let tpOnSwap = false
 
   const block = (x, y, z, type) => client.write('block_change', { location: { x, y, z }, type })
   const put = (d) => {
@@ -53,13 +60,19 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
     block(d.x, 65, d.z, doorState(d.name, true, d.open))
   }
   const item = (n) => ({ itemCount: 64, itemId: mcData.itemsByName[n].id, addedComponentCount: 0, removedComponentCount: 0, components: [], removeComponents: [] })
-  const inventory = (fill, offhand) => {
-    const items = Array(46).fill({ itemCount: 0 })
-    items[36] = item('stone')
-    items[37] = item('dirt')
-    if (fill) for (let i = 38; i <= 44; i++) items[i] = item('cobblestone')
-    if (offhand) items[45] = item('torch')
-    client.write('window_items', { windowId: 0, stateId: stateId++, items, carriedItem: { itemCount: 0 } })
+  const nameOf = (s) => (s && s.itemCount > 0 ? mcData.items[s.itemId].name : '-')
+  // 서버 쪽 내 인벤토리 (창 0 칸 번호): 핫바 36~44, 가방 9~35, 왼손 45
+  let inv = []
+  let invMode = 'ok' // ok | lock | mute
+  const sendInv = () => client.write('window_items', { windowId: 0, stateId: stateId++, items: inv, carriedItem: { itemCount: 0 } })
+  const inventory = (fill, offhand, bag) => {
+    inv = Array(46).fill({ itemCount: 0 })
+    inv[36] = item('stone')
+    inv[37] = item('dirt')
+    if (fill) for (let i = 38; i <= 44; i++) inv[i] = item('cobblestone')
+    if (bag) for (let i = 9; i <= 35; i++) inv[i] = item('cobblestone')
+    if (offhand) inv[45] = item('torch')
+    sendInv()
   }
 
   // 상자 3줄 메뉴(창 7): 0~26 = 상자, 27~53 = 가방(창 0 의 9~35), 54~62 = 핫바(창 0 의 36~44)
@@ -87,6 +100,11 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
       put(door) // 실제 서버처럼 누른 칸을 다시 보내 준다
       sendChat(client, 'DOOR denied')
     }
+    if (menuOnUse) {
+      menuOnUse = false
+      client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text('상자') })
+      sendChat(client, 'MENUOPENED')
+    }
   }
 
   const moved = (d) => safe(() => {
@@ -104,6 +122,24 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
       sendChat(client, 'BROKE')
     }
   })
+  client.on('window_click', (d) => safe(() => {
+    sendChat(client, `CLICK window=${d.windowId} slot=${d.slot} button=${d.mouseButton} mode=${d.mode}`)
+    if (d.windowId !== 0 || d.mode !== 2 || d.mouseButton < 0 || d.mouseButton > 8 || !(d.slot >= 9 && d.slot <= 44)) return
+    if (invMode === 'mute') return
+    if (invMode === 'lock') { sendInv(); return }
+    const h = 36 + d.mouseButton
+    const a = inv[d.slot]
+    inv[d.slot] = inv[h]
+    inv[h] = a
+    client.write('set_slot', { windowId: 0, stateId: stateId++, slot: d.slot, item: inv[d.slot] })
+    client.write('set_slot', { windowId: 0, stateId: stateId++, slot: h, item: inv[h] })
+    if (tpOnSwap) {
+      tpOnSwap = false
+      sendPosition(client, ...PLACES.iron)
+      sendChat(client, 'TP swap')
+    }
+  }))
+  client.on('close_window', (d) => safe(() => sendChat(client, `CLOSE ${d.windowId}`)))
   client.on('position', moved)
   client.on('position_look', moved)
   client.on('look', moved)
@@ -120,9 +156,15 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
     const [cmd, arg] = d.message.split(' ')
     if (cmd === 'tp' && PLACES[arg]) { sendPosition(client, ...PLACES[arg]); sendChat(client, `TP ${arg}`) }
     if (cmd === 'lock') { locked = true; sendChat(client, 'LOCKED') }
-    if (cmd === 'fill') { inventory(true, false); sendChat(client, 'FILLED') }
-    if (cmd === 'offhand') { inventory(false, true); sendChat(client, 'OFFHAND') }
-    if (cmd === 'reset') { inventory(false, false); sendChat(client, 'RESET') }
+    if (cmd === 'fill') { inventory(true, false, false); sendChat(client, 'FILLED') }
+    if (cmd === 'fillall') { inventory(true, false, true); sendChat(client, 'FILLALL') }
+    if (cmd === 'offhand') { inventory(false, true, false); sendChat(client, 'OFFHAND') }
+    if (cmd === 'reset') { invMode = 'ok'; inventory(false, false, false); sendChat(client, 'RESET') }
+    if (cmd === 'lockinv') { invMode = 'lock'; sendChat(client, 'LOCKINV') }
+    if (cmd === 'muteinv') { invMode = 'mute'; sendChat(client, 'MUTEINV') }
+    if (cmd === 'inv') sendChat(client, `INV h0=${nameOf(inv[36])} b9=${nameOf(inv[9])}`)
+    if (cmd === 'menuonuse') { menuOnUse = true; sendChat(client, 'MENUONUSE') }
+    if (cmd === 'tponswap') { tpOnSwap = true; sendChat(client, 'TPONSWAP') }
     if (cmd === 'menu') { client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text('상자') }); sendChat(client, 'MENU') }
     if (cmd === 'reach') {
       client.write('entity_update_attributes', { entityId: client.id, properties: [{ key: 'player.block_interaction_range', value: Number(arg), modifiers: [] }] })
@@ -144,7 +186,7 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
     list.forEach(put)
     block(4, 64, -5, STONE)
     block(4, 65, -5, STONE)
-    inventory(false, false)
+    inventory(false, false, false)
     client.write('held_item_slot', { slot: 0 })
   })
   void held

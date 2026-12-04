@@ -76,7 +76,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         mapCard.addView(wpRow, ui.lp())
         addView(mapCard, ui.lp(Ui.MATCH, 0, 1f))
 
-        // 이동: 왼쪽 조이스틱(누른 채 끌면 그 방향으로 걷기, 위 = 북쪽) + 오른쪽 점프, 그 아래 웅크리기
+        // 이동: 왼쪽 조이스틱(누른 채 끌면 그 방향으로 걷기, 위 = 북쪽) + 오른쪽 점프, 그 아래 웅크리기·문 버튼 나란히
         val pad = ui.card().apply { setPadding(ui.dp(12) + ui.cardPad, ui.dp(10) + ui.cardPad, ui.dp(12) + ui.cardPad, ui.dp(10) + ui.cardPad) }
         val grid = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
         grid.addView(Joystick(), ui.lp(ui.dp(150), ui.dp(150)))
@@ -87,14 +87,17 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             SessionHub.setSneak(serverId, !sneakShown)
             showSneak(SessionHub.sneaking(serverId))
         }
-        right.addView(ui.fit(sneakButton), ui.lp(Ui.MATCH, ui.dp(40)).apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
-        // 문: 손이 닿는(서바이벌 리치) 가장 가까운 문을 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다
+        // 문: 손이 닿는(서바이벌 리치) 가장 가까운 문을 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다.
+        // 웅크리기 옆에 반씩 나란히 둔다 — 한 줄을 더 쓰면 폰에서 지도가 그만큼 작아진다
         doorButton = ui.button(tr("문 열기", "Open door"), "plain") { pressDoor() }
-        right.addView(ui.fit(doorButton), ui.lp(Ui.MATCH, ui.dp(40)).apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
+        val buttons = ui.horizontal()
+        buttons.addView(ui.fit(sneakButton), ui.lp(0, ui.dp(40), 1f))
+        buttons.addView(ui.fit(doorButton), ui.lp(0, ui.dp(40), 1f).apply { leftMargin = ui.dp(6) })
+        right.addView(buttons, ui.lp().apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
         showDoor(null)
         grid.addView(right, ui.lp(0, Ui.WRAP, 1f))
         pad.addView(grid)
-        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱(반 블록, 계단)은 자동으로 올라갑니다. 웅크리기를 켜면 천천히 걷고 모서리에서 떨어지지 않습니다. 문 버튼은 손이 닿는(4.5칸) 가장 가까운 문을 우클릭합니다(지도에 테두리) — 철문은 서버(잠금 표지판 등)가 허락할 때만 열립니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less (slabs, stairs) are climbed automatically. With Sneak on you walk slowly and don't fall off edges. The door button right-clicks the nearest door within reach (4.5 blocks, outlined on the map) — iron doors open only when the server allows it (e.g. lock signs). Use items in the Inventory tab.")))
+        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱은 자동으로 올라가고, 웅크리기를 켜면 천천히 걸으며 모서리에서 떨어지지 않습니다. 문 버튼은 손이 닿는 문(지도에 테두리)을 우클릭합니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less are climbed automatically; with Sneak on you walk slowly and don't fall off edges. The door button right-clicks the door within reach (outlined on the map). Use items in the Inventory tab.")))
         addView(pad, ui.lp().apply { topMargin = ui.dp(8) })
     }
 
@@ -131,10 +134,11 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
 
     /** 문 버튼: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함) */
     private fun pressDoor() {
+        val pressedAt = System.currentTimeMillis()
         val r = SessionHub.useDoor(serverId)
         val msg = when (r.result) {
             DoorUse.SENT -> {
-                r.target?.let { checkDoorLater(it) }
+                r.target?.let { checkDoorLater(it, pressedAt) }
                 null
             }
             DoorUse.BUSY -> null // 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
@@ -143,16 +147,28 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이 없습니다", "No door within reach")
             DoorUse.SNEAK_OFFHAND -> tr("웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다",
                 "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked")
-            DoorUse.NO_EMPTY_SLOT -> tr("빈 핫바 칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
-                "No empty hotbar slot, so the door wasn't clicked (it's clicked with an empty hand so your held item isn't used)")
+            DoorUse.NO_EMPTY_SLOT -> tr("핫바와 가방에 빈칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
+                "No empty slot in your hotbar or backpack, so the door wasn't clicked (it's clicked with an empty hand so your held item isn't used)")
+            DoorUse.MOVING -> tr("핫바가 가득이라 손에 든 아이템을 가방에 잠깐 넣고 누릅니다 — 멈춘 뒤에 다시 눌러 주세요",
+                "Your hotbar is full, so the held item goes into the backpack for a moment — stop walking and press again")
+            DoorUse.NO_EMPTY_HOTBAR -> tr("이 서버(1.16 이하)에서는 핫바에 빈칸이 있어야 누를 수 있습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
+                "On this server (1.16 or older) you need an empty hotbar slot (the door is clicked with an empty hand so your held item isn't used)")
         }
         if (msg != null) Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
     }
 
-    /** 누른 문이 1.5초 뒤에도 그대로면 알린다 (서버나 플러그인이 막았을 수 있음). 그 칸이 문이 아니게 됐으면 말하지 않는다 */
-    private fun checkDoorLater(t: DoorAim) {
+    /**
+     * 누른 문이 1.5초 뒤에도 그대로면 알린다 (서버나 플러그인이 막았을 수 있음). 그 칸이 문이 아니게 됐으면 말하지 않는다.
+     * 핫바가 가득이라 손의 아이템을 가방으로 옮기려다 못 해서 누르지 않았으면 그것을 알린다
+     */
+    private fun checkDoorLater(t: DoorAim, pressedAt: Long) {
         postDelayed({
             val conn = SessionHub.live(serverId) ?: return@postDelayed
+            if (conn.doorStashFailedAt >= pressedAt) {
+                Toast.makeText(activity, tr("손에 든 아이템을 가방으로 옮기지 못해 누르지 않았어요 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있어요",
+                    "Couldn't move the held item into the backpack, so the door wasn't clicked (blocked or no answer) — free a hotbar slot"), Toast.LENGTH_LONG).show()
+                return@postDelayed
+            }
             val now = Doors.of(conn.world.stateAt(t.x, t.y, t.z)) ?: return@postDelayed
             if (now.open != t.door.open) return@postDelayed
             val base = if (t.door.open) tr("문이 닫히지 않았어요 — 서버가 막았을 수 있어요", "The door didn't close — the server may have blocked it")

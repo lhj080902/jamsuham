@@ -218,27 +218,38 @@ object DoorTargeting {
 /**
  * 문 누르기 결과. [SENT] 보냄(열릴지는 서버가 정함) / [NOT_READY] 접속·위치·충돌 자료가 아직 없음 / [MENU_OPEN] 서버 메뉴가 열려 있음 /
  * [NO_DOOR] 손이 닿는 문이 없음 / [SNEAK_OFFHAND] 웅크린 채 왼손에 아이템(실제 게임에서도 안 열림) /
- * [NO_EMPTY_SLOT] 빈손이 필요한데 빈 핫바 칸이 없음 / [BUSY] 앞의 누르기가 아직 진행 중
+ * [NO_EMPTY_SLOT] 빈손이 필요한데 빈 핫바 칸도 가방 빈칸도 없음 / [BUSY] 앞의 누르기가 아직 진행 중 /
+ * [MOVING] 핫바가 가득이라 가방을 써야 하는데 걷는 중(사람도 인벤토리를 열면 멈춘다) /
+ * [NO_EMPTY_HOTBAR] 핫바가 가득인데 1.16 이하 서버(인벤토리 클릭의 결과를 알려 주지 않아 빈손이 됐는지 알 수 없음)
  */
-enum class DoorUse { SENT, NOT_READY, MENU_OPEN, NO_DOOR, SNEAK_OFFHAND, NO_EMPTY_SLOT, BUSY }
+enum class DoorUse { SENT, NOT_READY, MENU_OPEN, NO_DOOR, SNEAK_OFFHAND, NO_EMPTY_SLOT, BUSY, MOVING, NO_EMPTY_HOTBAR }
 
-/** [target] 누른(누르려던) 문. 문을 고르기 전에 거절했으면 null */
-class DoorUseResult(val result: DoorUse, val target: DoorAim?)
+/** [target] 누른(누르려던) 문. 문을 고르기 전에 거절했으면 null. [backpack] 손에 든 아이템을 가방 빈칸으로 잠깐 옮겨서 누름 */
+class DoorUseResult(val result: DoorUse, val target: DoorAim?, val backpack: Boolean = false)
 
 /**
  * 빈손 규칙 (설계 6.3). 나무·구리 문은 무엇을 들고 있어도 문이 먼저 열린다. 철문은 손으로 안 열려 들고 있는 아이템이
  * 그 자리에 쓰이고(블록이면 놓임), 웅크리면 어느 손에든 아이템이 있을 때 문 대신 아이템이 쓰인다.
  * 그래서 철문·웅크림은 주 손을 빈 핫바 칸으로 바꿔 들고, 웅크린 채 왼손에 아이템이 있으면 누르지 않는다.
+ * 핫바가 가득이면 손에 든 아이템을 가방 빈칸으로 잠깐 옮긴다(숫자 키 바꾸기 — 사람이 인벤토리를 열고 하는 것과 같은 클릭).
+ * 서버가 옮긴 결과를 알려 줘야 하므로 1.17 이상 서버에서만, 인벤토리를 연 사람처럼 멈춰 있을 때만 한다.
  */
 object DoorRules {
-    /** [refuse] 누르지 않는 이유(누르면 null), [switchTo] 먼저 바꿔 들 핫바 칸(0~8, 그대로면 null) */
-    class Plan(val refuse: DoorUse?, val switchTo: Int?)
+    /** [refuse] 누르지 않는 이유(누르면 null), [switchTo] 먼저 바꿔 들 핫바 칸(0~8, 그대로면 null), [stashTo] 손의 아이템을 잠깐 옮길 가방 칸(창 0 의 9~35) */
+    class Plan(val refuse: DoorUse?, val switchTo: Int?, val stashTo: Int? = null)
 
-    /** [emptyHotbar] 빈 핫바 칸 하나(0~8, 없으면 null) */
-    fun plan(byHand: Boolean, sneaking: Boolean, mainEmpty: Boolean, offEmpty: Boolean, emptyHotbar: Int?): Plan {
+    /**
+     * [emptyHotbar] 빈 핫바 칸 하나(0~8, 없으면 null), [emptyBackpack] 빈 가방 칸 하나(9~35, 없으면 null),
+     * [moving] 이동 입력(조이스틱·방향·점프)이 있음, [backpackOk] 서버가 인벤토리 클릭의 결과를 알려 줌(1.17 이상)
+     */
+    fun plan(byHand: Boolean, sneaking: Boolean, mainEmpty: Boolean, offEmpty: Boolean, emptyHotbar: Int?,
+             emptyBackpack: Int? = null, moving: Boolean = false, backpackOk: Boolean = true): Plan {
         if (sneaking && !offEmpty) return Plan(DoorUse.SNEAK_OFFHAND, null)
         if ((byHand && !sneaking) || mainEmpty) return Plan(null, null)
-        if (emptyHotbar == null) return Plan(DoorUse.NO_EMPTY_SLOT, null)
-        return Plan(null, emptyHotbar)
+        if (emptyHotbar != null) return Plan(null, emptyHotbar)
+        if (!backpackOk) return Plan(DoorUse.NO_EMPTY_HOTBAR, null)
+        if (emptyBackpack == null) return Plan(DoorUse.NO_EMPTY_SLOT, null)
+        if (moving) return Plan(DoorUse.MOVING, null)
+        return Plan(null, null, emptyBackpack)
     }
 }

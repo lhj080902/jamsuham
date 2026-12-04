@@ -47,12 +47,13 @@ fun doorsTest(): Boolean {
 /**
  * 3. 빈손 규칙 (설계 6.3): 나무·구리 문은 무엇을 들고 있어도 문이 먼저. 철문은 손으로 안 열려 들고 있는 아이템이 쓰이므로 빈 칸으로 바꿔 든다.
  * 웅크리면 어느 손에든 아이템이 있을 때 문 대신 아이템이 쓰인다 → 주 손은 빈 칸으로, 왼손에 있으면 누르지 않는다.
+ * 핫바가 가득이면 손의 아이템을 가방 빈칸으로 잠깐 옮긴다 (설계 6.3.1: 1.17 이상 서버, 이동 입력이 없을 때만).
  */
 private fun rulesChecks(c: Checks) {
     fun case(name: String, byHand: Boolean, sneaking: Boolean, mainEmpty: Boolean, offEmpty: Boolean, emptyHotbar: Int?,
-             refuse: DoorUse?, switchTo: Int?) {
-        val p = DoorRules.plan(byHand, sneaking, mainEmpty, offEmpty, emptyHotbar)
-        c.check("$name (거절 ${p.refuse}, 바꿔 들 칸 ${p.switchTo})", p.refuse == refuse && p.switchTo == switchTo)
+             refuse: DoorUse?, switchTo: Int?, emptyBackpack: Int? = null, moving: Boolean = false, backpackOk: Boolean = true, stashTo: Int? = null) {
+        val p = DoorRules.plan(byHand, sneaking, mainEmpty, offEmpty, emptyHotbar, emptyBackpack, moving, backpackOk)
+        c.check("$name (거절 ${p.refuse}, 바꿔 들 칸 ${p.switchTo}, 가방 ${p.stashTo})", p.refuse == refuse && p.switchTo == switchTo && p.stashTo == stashTo)
     }
     case("나무 문·빈손 → 바로", byHand = true, sneaking = false, mainEmpty = true, offEmpty = true, emptyHotbar = 3, refuse = null, switchTo = null)
     case("나무 문·아이템 → 바로 (문이 먼저)", byHand = true, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = 3, refuse = null, switchTo = null)
@@ -67,6 +68,16 @@ private fun rulesChecks(c: Checks) {
     case("웅크림·두 손 다 아이템 → 왼손 때문에 거절", byHand = true, sneaking = true, mainEmpty = false, offEmpty = false, emptyHotbar = 1, refuse = DoorUse.SNEAK_OFFHAND, switchTo = null)
     case("웅크림·빈손 → 바로", byHand = true, sneaking = true, mainEmpty = true, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null)
     case("웅크림·철문·아이템 → 빈 칸 0 으로", byHand = false, sneaking = true, mainEmpty = false, offEmpty = true, emptyHotbar = 0, refuse = null, switchTo = 0)
+    // 핫바가 가득이면 손에 든 아이템을 가방 빈칸으로 잠깐 옮겨 빈손으로 누른다 (1.17 이상 서버, 멈춰 있을 때만)
+    case("철문·아이템·핫바 가득·가방 빈칸 12 → 가방으로 옮겨 누름", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null, emptyBackpack = 12, stashTo = 12)
+    case("철문·아이템·빈 핫바 칸이 있으면 가방보다 바꿔 들기", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = 4, refuse = null, switchTo = 4, emptyBackpack = 12)
+    case("철문·아이템·핫바·가방 가득 → 거절", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = DoorUse.NO_EMPTY_SLOT, switchTo = null, emptyBackpack = null)
+    case("철문·아이템·핫바 가득·걷는 중 → 거절 (사람도 인벤토리를 열면 멈춤)", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = DoorUse.MOVING, switchTo = null, emptyBackpack = 12, moving = true)
+    case("철문·아이템·핫바 가득·1.16 이하 서버 → 거절", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = DoorUse.NO_EMPTY_HOTBAR, switchTo = null, emptyBackpack = 12, backpackOk = false)
+    case("웅크림·나무 문·아이템·핫바 가득·가방 빈칸 9 → 가방으로", byHand = true, sneaking = true, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null, emptyBackpack = 9, stashTo = 9)
+    case("웅크림·왼손 아이템·핫바 가득·가방 빈칸 → 왼손 때문에 거절", byHand = true, sneaking = true, mainEmpty = false, offEmpty = false, emptyHotbar = null, refuse = DoorUse.SNEAK_OFFHAND, switchTo = null, emptyBackpack = 9)
+    case("철문·빈손·걷는 중 → 바로 (옮길 것 없음)", byHand = false, sneaking = false, mainEmpty = true, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null, emptyBackpack = 9, moving = true)
+    case("나무 문·아이템·핫바 가득·걷는 중 → 바로 (문이 먼저)", byHand = true, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null, emptyBackpack = 9, moving = true)
 }
 
 private fun f(v: Double) = "%.3f".format(v)
@@ -252,15 +263,111 @@ fun doorTest(port: String): Boolean {
     c.check("되돌림", waitLine(m, "HELD 0"))
     c.check("앱의 월드에서도 열림", waitFor(2_000) { opened(16) == true })
 
-    // 6. 핫바가 가득: 철문은 누르지 않음
+    // 6. 핫바가 가득: 손에 든 돌을 가방 빈칸(9)으로 잠깐 옮겨(숫자 키 바꾸기 + 인벤토리 닫기) 빈손으로 누르고 되돌린다 — 든 칸은 그대로.
+    //    서버가 옮긴 결과를 보내 준 뒤에만 누른다. 가방도 가득·걷는 중이면 거절, 서버가 막거나 답하지 않으면 누르지 않고 알림
     Thread.sleep(400)
     c.check("핫바 가득 채우기", cmd("fill", "FILLED"))
     Thread.sleep(500)
     m = l.got.size
+    val rStash = s.useDoor()
+    c.check("핫바 가득 → 가방으로 옮겨서 누름 (${rStash.result}, 가방 ${rStash.backpack})", rStash.result == DoorUse.SENT && rStash.backpack && rStash.target?.x == 16)
+    c.check("가방으로: 서버(잠금 플러그인)가 철문을 누름", waitLine(m, "DOOR "))
+    val swap = "CLICK window=0 slot=9 button=0 mode=2"
+    c.check("가방으로: 되돌리는 클릭까지", waitFor(5_000) { since(m).count { it.contains(swap) } >= 2 && since(m).count { it.contains("CLOSE 0") } >= 2 })
+    Thread.sleep(300)
+    val st = since(m)
+    val iSwap1 = st.indexOfFirst { it.contains(swap) }
+    val iClose1 = st.indexOfFirst { it.contains("CLOSE 0") }
+    val iLookS = st.indexOfFirst { it.contains("LOOK") }
+    val iUseS = st.indexOfFirst { it.contains("USE 16 6") }
+    val iSwap2 = st.indexOfLast { it.contains(swap) }
+    val iClose2 = st.indexOfLast { it.contains("CLOSE 0") }
+    c.check("순서: 가방으로 옮김 → 닫기 → 고개 → 우클릭 → 되돌림 → 닫기 ($st)",
+        iSwap1 >= 0 && iSwap1 < iClose1 && iClose1 < iLookS && iLookS < iUseS && iUseS < iSwap2 && iSwap2 < iClose2)
+    c.check("가방으로: 든 칸은 바꾸지 않고 철문이라 팔도 안 휘두름", st.none { it.contains("HELD") || it.contains("SWING") })
+    c.check("가방으로: 서버 인벤토리가 처음대로 (손에 돌, 가방 9 빔)", cmd("inv", "INV h0=stone b9=-"))
+
+    c.check("가방까지 가득 채우기", cmd("fillall", "FILLALL"))
+    Thread.sleep(500)
+    m = l.got.size
     val rFull = s.useDoor()
-    c.check("빈 칸이 없으면 철문은 누르지 않음 (${rFull.result})", rFull.result == DoorUse.NO_EMPTY_SLOT && rFull.target?.x == 16)
+    c.check("핫바·가방 가득 → 누르지 않음 (${rFull.result})", rFull.result == DoorUse.NO_EMPTY_SLOT && rFull.target?.x == 16)
     Thread.sleep(800)
-    c.check("핫바 가득: 아무것도 안 보냄 (${since(m)})", since(m).none { it.contains("USE") || it.contains("HELD") })
+    c.check("핫바·가방 가득: 아무것도 안 보냄 (${since(m)})", since(m).none { it.contains("USE") || it.contains("HELD") || it.contains("CLICK") })
+
+    c.check("핫바만 가득 (걷기 시험)", cmd("fill", "FILLED"))
+    Thread.sleep(500)
+    m = l.got.size
+    s.setStick(0f, 1f)
+    val rMove = s.useDoor()
+    s.setStick(0f, 0f)
+    c.check("걷는 중 → 가방으로 옮기지 않음 (${rMove.result})", rMove.result == DoorUse.MOVING)
+    Thread.sleep(800)
+    c.check("걷는 중: 클릭·우클릭 없음 (${since(m)})", since(m).none { it.contains("USE") || it.contains("CLICK") })
+    c.check("철문 앞으로 다시", tp("iron", 16.5, -3.5))
+
+    c.check("서버가 인벤토리 클릭을 막음", cmd("lockinv", "LOCKINV"))
+    m = l.got.size
+    val rLock = s.useDoor()
+    c.check("막는 서버: 가방으로 보냄 (${rLock.result})", rLock.result == DoorUse.SENT && rLock.backpack)
+    c.check("막는 서버: 옮기지 못해 안 눌렀다고 알림", waitLine(m, "가방"))
+    Thread.sleep(600)
+    val lk = since(m)
+    c.check("막는 서버: 클릭 한 번뿐·우클릭 없음 ($lk)", lk.count { it.contains("CLICK") } == 1 && lk.none { it.contains("USE") })
+
+    c.check("서버가 인벤토리 클릭에 답하지 않음", cmd("muteinv", "MUTEINV"))
+    Thread.sleep(400)
+    m = l.got.size
+    val rMute = s.useDoor()
+    c.check("답 없는 서버: 가방으로 보냄 (${rMute.result})", rMute.result == DoorUse.SENT && rMute.backpack)
+    c.check("답 없는 서버: 기다리다 그만두고 알림", waitLine(m, "가방", 5_000))
+    Thread.sleep(300)
+    val mu = since(m)
+    c.check("답 없는 서버: 클릭 한 번뿐·우클릭 없음 ($mu)", mu.count { it.contains("CLICK") } == 1 && mu.none { it.contains("USE") })
+
+    // 6-1. 누르는 사이 서버가 메뉴를 열면 되돌리기는 메뉴가 닫힌 뒤에 (메뉴가 열려 있으면 서버는 창 0 클릭을 받지 않는다)
+    c.check("인벤토리 처음대로 → 핫바 가득 (메뉴)", cmd("reset", "RESET") && cmd("fill", "FILLED"))
+    Thread.sleep(500)
+    c.check("우클릭을 받으면 메뉴를 여는 서버", cmd("menuonuse", "MENUONUSE"))
+    m = l.got.size
+    c.check("메뉴 서버: 가방으로 보냄", s.useDoor().let { it.result == DoorUse.SENT && it.backpack })
+    c.check("메뉴 서버: 우클릭 뒤 메뉴가 열림", waitLine(m, "MENUOPENED") && waitFor(3_000) { conn.hasOpenMenu })
+    Thread.sleep(600)
+    c.check("메뉴가 열려 있는 동안은 되돌리지 않음 (${since(m)})", since(m).count { it.contains(swap) } == 1)
+    s.closeMenu()
+    c.check("메뉴를 닫으면 되돌림", waitFor(5_000) { since(m).count { it.contains(swap) } == 2 })
+    Thread.sleep(300)
+    val mn = since(m)
+    val mnUse = mn.indexOfFirst { it.contains("USE 16 6") }
+    val mnClose = mn.indexOfFirst { it.contains("CLOSE 7") }
+    c.check("메뉴 순서: 우클릭 → 메뉴 닫기(창 7) → 되돌림 ($mn)", mnUse in 0 until mnClose && mnClose < mn.indexOfLast { it.contains(swap) })
+    c.check("메뉴 서버: 서버 인벤토리가 처음대로", cmd("inv", "INV h0=stone b9=-"))
+
+    // 6-2. 옮긴 결과와 함께 텔레포트가 오면 우클릭 없이 되돌림
+    c.check("인벤토리 처음대로 → 핫바 가득 (텔레포트)", cmd("reset", "RESET") && cmd("fill", "FILLED"))
+    Thread.sleep(500)
+    c.check("옮기면 바로 텔레포트하는 서버", cmd("tponswap", "TPONSWAP"))
+    m = l.got.size
+    c.check("텔레포트 서버: 가방으로 보냄", s.useDoor().let { it.result == DoorUse.SENT && it.backpack })
+    c.check("텔레포트 서버: 되돌림", waitFor(5_000) { since(m).count { it.contains(swap) } == 2 })
+    Thread.sleep(500)
+    val tq = since(m)
+    c.check("텔레포트 서버: 우클릭 없음·알림 없음 ($tq)", tq.any { it.contains("TP swap") } && tq.none { it.contains("USE") || it.contains("가방으로 옮기지") })
+    c.check("텔레포트 서버: 서버 인벤토리가 처음대로", cmd("inv", "INV h0=stone b9=-"))
+
+    // 6-3. 누르는 동안은 걷지 않음 (인벤토리를 연 사람처럼) — 누른 뒤 조이스틱을 밀어도 되돌린 뒤에야 걷기 시작
+    c.check("인벤토리 처음대로 → 핫바 가득 (멈춤)", cmd("reset", "RESET") && cmd("fill", "FILLED"))
+    c.check("철문 앞으로 (멈춤 시험)", tp("iron", 16.5, -3.5))
+    m = l.got.size
+    c.check("멈춤 시험: 가방으로 보냄", s.useDoor().let { it.result == DoorUse.SENT && it.backpack })
+    s.setStick(0f, 1f)
+    c.check("멈춤 시험: 되돌림", waitFor(5_000) { since(m).count { it.contains(swap) } == 2 })
+    Thread.sleep(400)
+    s.setStick(0f, 0f)
+    val fr = since(m)
+    val frBack = fr.indexOfLast { it.contains(swap) }
+    val frWalk = fr.indexOfFirst { it.startsWith("LOOK 0.0") }
+    c.check("멈춤 시험: 걷기(남쪽을 봄)는 되돌린 뒤에 ($fr)", frBack >= 0 && frWalk > frBack && fr.any { it.contains("USE 16 6") })
     c.check("인벤토리 처음대로", cmd("reset", "RESET"))
     Thread.sleep(500)
 
