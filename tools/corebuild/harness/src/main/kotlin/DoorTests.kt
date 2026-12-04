@@ -1,8 +1,10 @@
+import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.world.DoorRules
 import kr.jamsuham.core.world.DoorTargeting
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
+import kotlin.math.abs
 
 // 문 우클릭 시험. 설계: docs/superpowers/specs/2026-12-04-door-interaction-design.md
 
@@ -157,4 +159,251 @@ private fun targetingChecks(c: Checks, ds: Map<String, Int>) {
     c.check("aimAt: 문이 아닌 칸은 null", DoorTargeting.aimAt(w1, 8, 64, 9, 8.5, 64 + eye, 6.5, 4.5) == null)
     val one = DoorTargeting.aimAt(w1, 8, 65, 4, 8.5, 64 + eye, 6.5, 4.5)
     c.check("aimAt: 그 칸을 find 와 같게 겨눔", one != null && a != null && one.face == a.face && kotlin.math.abs(one.hitY - a.hitY) < 1e-9)
+}
+
+/** LOOK 줄의 yaw (없으면 NaN) */
+private fun lookYaw(line: String?): Float = line?.substringAfter("LOOK ")?.split(' ')?.getOrNull(0)?.toFloatOrNull() ?: Float.NaN
+
+/** LOOK 줄의 n= (서버가 앞의 우클릭 뒤에 받은 이동 패킷 수, 없으면 -1) */
+private fun lookCount(line: String?): Int = line?.substringAfter("n=", "")?.trim()?.toIntOrNull() ?: -1
+
+/** [from] 에서 [to] 로 고개를 돌리는 각도 (0~180) */
+private fun turn(to: Float, from: Float): Float = abs(((to - from) % 360f + 540f) % 360f - 180f)
+
+/**
+ * 문 우클릭 (`harness door <포트>`, 시험 서버 장면 `door` 1.21.4). 서버는 받은 회전("LOOK")·우클릭("USE")·팔("SWING")·든 칸("HELD")을
+ * 채팅으로 돌려준다. 처음 자리 (10.5, 64, -3.5): 북쪽 1.5칸에 나무 문 A(10, 64~65, -6), 철문 B 는 x 16, 벽 뒤 문 C 는 x 4. 주 손에 돌.
+ */
+fun doorTest(port: String): Boolean {
+    val c = Checks("door")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(15_000) { l.has("READY") && s.liveConnection?.canWalk == true })
+    val conn = s.liveConnection ?: return c.done()
+    Thread.sleep(500)
+    fun since(mark: Int) = l.got.toList().drop(mark)
+    fun waitLine(mark: Int, text: String, ms: Long = 5_000) = waitFor(ms) { since(mark).any { it.contains(text) } }
+    fun cmd(text: String, reply: String): Boolean { val m = l.got.size; s.sendChat(text); return waitLine(m, reply) }
+    fun tp(place: String, x: Double, z: Double): Boolean {
+        val ok = cmd("tp $place", "TP $place") &&
+            waitFor(5_000) { abs(conn.currentX - x) < 0.01 && abs(conn.currentZ - z) < 0.01 }
+        Thread.sleep(400)
+        return ok
+    }
+    fun opened(x: Int) = Doors.of(conn.world.stateAt(x, 64, -6))?.open
+
+    // 1. 손이 닿는 문
+    val t0 = conn.doorTarget()
+    c.check("손이 닿는 문 = 나무 문 A 윗칸, 남쪽 면, 1.5칸 (${t0?.let { "${it.x},${it.y},${it.z} 면 ${it.face} ${"%.2f".format(it.distance)}" }})",
+        t0 != null && t0.x == 10 && t0.y == 65 && t0.z == -6 && t0.face == 3 && t0.distance in 1.45..1.56 && t0.door.byHand && !t0.door.open)
+    c.check("리치 = 서바이벌 4.5 (${conn.reach})", conn.reach == 4.5)
+
+    // 2. 나무 문 열기: 고개 → 우클릭 → 팔, 바꿔 들지 않음
+    var m = l.got.size
+    c.check("나무 문 누르기 → 보냄", s.useDoor().result == DoorUse.SENT)
+    c.check("서버가 나무 문을 엶", waitLine(m, "DOOR open"))
+    Thread.sleep(300)
+    val a = since(m)
+    val iLook = a.indexOfFirst { it.contains("LOOK") }
+    val iUse = a.indexOfFirst { it.contains("USE 10 6") }
+    val iSwing = a.indexOfFirst { it.contains("SWING 0") }
+    c.check("순서: 고개 → 우클릭 → 팔 ($a)", iLook in 0 until iUse && iUse < iSwing)
+    c.check("고개: 북쪽 yaw ≈ ±180 (${a.getOrNull(iLook)})", abs(abs(lookYaw(a.getOrNull(iLook))) - 180f) < 2f)
+    c.check("우클릭: 문 A 윗칸·남쪽 면·커서(0.50, z 1.00)·주 손 (${a.getOrNull(iUse)})",
+        a.getOrNull(iUse)?.let { it.contains("USE 10 65 -6 3 0.50 ") && it.contains(" 1.00 0 ") } == true)
+    c.check("나무 문은 바꿔 들지 않음", a.none { it.contains("HELD") })
+    c.check("앱의 월드에서도 열림", waitFor(2_000) { opened(10) == true })
+
+    // 3. 나무 문 닫기
+    Thread.sleep(400)
+    val t1 = conn.doorTarget()
+    c.check("열린 문을 앎 (버튼은 '문 닫기')", t1 != null && t1.x == 10 && t1.door.open)
+    m = l.got.size
+    c.check("다시 누르기 → 보냄", s.useDoor().result == DoorUse.SENT)
+    c.check("서버가 나무 문을 닫음", waitLine(m, "DOOR closed"))
+    c.check("앱의 월드에서도 닫힘", waitFor(2_000) { opened(10) == false })
+
+    // 4. 철문: 빈 칸으로 바꿔 듦 → 고개 → 우클릭(팔 없음) → 되돌림, 서버가 안 열어 줌
+    Thread.sleep(400)
+    c.check("철문 앞으로", tp("iron", 16.5, -3.5))
+    val t2 = conn.doorTarget()
+    c.check("손이 닿는 문 = 철문 B", t2 != null && t2.x == 16 && !t2.door.byHand)
+    m = l.got.size
+    c.check("철문 누르기 → 보냄", s.useDoor().result == DoorUse.SENT)
+    c.check("철문은 그냥은 안 열림", waitLine(m, "DOOR denied"))
+    c.check("원래 칸(0)으로 되돌림", waitLine(m, "HELD 0"))
+    Thread.sleep(300)
+    val b = since(m)
+    val iHeld2 = b.indexOfFirst { it.contains("HELD 2") }
+    val iLookB = b.indexOfFirst { it.contains("LOOK") }
+    val iUseB = b.indexOfFirst { it.contains("USE 16 6") }
+    val iHeld0 = b.indexOfFirst { it.contains("HELD 0") }
+    c.check("순서: 빈 칸(2)으로 바꿔 듦 → 고개 → 우클릭 → 되돌림 ($b)", iHeld2 >= 0 && iHeld2 < iLookB && iLookB < iUseB && iUseB < iHeld0)
+    c.check("철문에는 팔을 휘두르지 않음", b.none { it.contains("SWING") })
+    c.check("앱의 월드에서도 닫힌 채", opened(16) == false)
+
+    // 5. 잠금 표지판 플러그인 흉내: 서버가 철문을 열어 줌
+    Thread.sleep(400)
+    c.check("잠금 플러그인 흉내 켜기", cmd("lock", "LOCKED"))
+    m = l.got.size
+    c.check("잠긴 철문 누르기 → 보냄", s.useDoor().result == DoorUse.SENT)
+    c.check("서버(플러그인)가 철문을 엶", waitLine(m, "DOOR open"))
+    c.check("되돌림", waitLine(m, "HELD 0"))
+    c.check("앱의 월드에서도 열림", waitFor(2_000) { opened(16) == true })
+
+    // 6. 핫바가 가득: 철문은 누르지 않음
+    Thread.sleep(400)
+    c.check("핫바 가득 채우기", cmd("fill", "FILLED"))
+    Thread.sleep(500)
+    m = l.got.size
+    val rFull = s.useDoor()
+    c.check("빈 칸이 없으면 철문은 누르지 않음 (${rFull.result})", rFull.result == DoorUse.NO_EMPTY_SLOT && rFull.target?.x == 16)
+    Thread.sleep(800)
+    c.check("핫바 가득: 아무것도 안 보냄 (${since(m)})", since(m).none { it.contains("USE") || it.contains("HELD") })
+    c.check("인벤토리 처음대로", cmd("reset", "RESET"))
+    Thread.sleep(500)
+
+    // 7. 웅크림: 왼손에 아이템이면 거절, 주 손만이면 빈 칸으로 바꿔 듦 (나무 문도)
+    c.check("집으로", tp("home", 10.5, -3.5))
+    c.check("왼손에 횃불", cmd("offhand", "OFFHAND"))
+    Thread.sleep(500)
+    s.setSneak(true)
+    c.check("웅크림", waitFor(3_000) { s.sneaking })
+    Thread.sleep(300)
+    m = l.got.size
+    val rOff = s.useDoor()
+    c.check("웅크린 채 왼손에 아이템 → 누르지 않음 (${rOff.result})", rOff.result == DoorUse.SNEAK_OFFHAND)
+    Thread.sleep(600)
+    c.check("웅크림+왼손: 아무것도 안 보냄 (${since(m)})", since(m).none { it.contains("USE") || it.contains("HELD") })
+    c.check("왼손 비우기", cmd("reset", "RESET"))
+    Thread.sleep(500)
+    m = l.got.size
+    c.check("웅크린 채 주 손에 블록 → 보냄", s.useDoor().result == DoorUse.SENT)
+    c.check("웅크림: 서버가 문을 누름", waitLine(m, "DOOR "))
+    c.check("웅크림: 되돌림", waitLine(m, "HELD 0"))
+    Thread.sleep(300)
+    val sn = since(m)
+    val sHeld2 = sn.indexOfFirst { it.contains("HELD 2") }
+    val sUse = sn.indexOfFirst { it.contains("USE 10 6") }
+    val sSwing = sn.indexOfFirst { it.contains("SWING 0") }
+    val sHeld0 = sn.indexOfFirst { it.contains("HELD 0") }
+    c.check("웅크림 순서: 바꿔 듦 → 우클릭 → 팔 → 되돌림 ($sn)", sHeld2 >= 0 && sHeld2 < sUse && sUse < sSwing && sSwing < sHeld0)
+    s.setSneak(false)
+    c.check("웅크림 풀기", waitFor(3_000) { !s.sneaking })
+
+    // 8. 서버 메뉴가 열려 있으면 누르지 않음
+    Thread.sleep(400)
+    c.check("메뉴 열기", cmd("menu", "MENU") && waitFor(3_000) { conn.hasOpenMenu })
+    m = l.got.size
+    c.check("메뉴가 열려 있으면 누르지 않음", s.useDoor().result == DoorUse.MENU_OPEN)
+    Thread.sleep(500)
+    c.check("메뉴: 아무것도 안 보냄", since(m).none { it.contains("USE") })
+    s.closeMenu()
+    c.check("메뉴 닫기", waitFor(3_000) { !conn.hasOpenMenu })
+
+    // 9. 리치 밖 / 벽 너머
+    c.check("멀리 (문 A 판까지 5.5칸)", tp("far", 10.5, 0.5))
+    c.check("리치 밖: 대상 없음·누르지 않음", conn.doorTarget() == null && s.useDoor().result == DoorUse.NO_DOOR)
+    c.check("벽 앞 (문 C 는 벽 너머)", tp("wall", 4.5, -3.5))
+    c.check("벽 너머: 대상 없음·누르지 않음", conn.doorTarget() == null && s.useDoor().result == DoorUse.NO_DOOR)
+
+    // 10. 서버가 줄인 리치, 4.5 를 넘는 리치, 다시 로그인
+    c.check("집으로", tp("home", 10.5, -3.5))
+    c.check("서버가 리치를 1.4 로", cmd("reach 1.4", "REACH 1.4") && waitFor(3_000) { conn.reach == 1.4 })
+    c.check("1.5칸 문은 줄인 리치 밖", conn.doorTarget() == null && s.useDoor().result == DoorUse.NO_DOOR)
+    c.check("서버가 리치를 6 으로 → 4.5 를 넘지 않음", cmd("reach 6", "REACH 6") && waitFor(3_000) { conn.reach == 4.5 } && conn.reach == 4.5)
+    c.check("다시 1.4", cmd("reach 1.4", "REACH 1.4") && waitFor(3_000) { conn.reach == 1.4 })
+    c.check("다시 로그인(프록시가 다른 서버로 옮김) → 리치 4.5", cmd("relogin", "RELOGIN") && waitFor(3_000) { conn.reach == 4.5 })
+    c.check("다시 로그인 뒤 문 A 가 다시 대상", waitFor(3_000) { conn.doorTarget()?.x == 10 })
+
+    // 11. 걷는 중에 누르기: 우클릭 앞의 회전이 문 쪽이고, 우클릭 다음 틱의 이동 패킷까지 그 회전을 유지
+    Thread.sleep(400)
+    c.check("집으로 (걷기)", tp("home", 10.5, -3.5))
+    m = l.got.size
+    s.setStick(-1f, 0f) // 서쪽으로 걷기 = yaw 90
+    Thread.sleep(300)
+    val rWalk = s.useDoor()
+    c.check("걷는 중 누르기 → 보냄", rWalk.result == DoorUse.SENT && rWalk.target?.x == 10)
+    c.check("걷는 중: 서버가 우클릭을 받음", waitLine(m, "USE 10 6"))
+    Thread.sleep(400)
+    s.setStick(0f, 0f)
+    Thread.sleep(300)
+    val w = since(m)
+    val wUse = w.indexOfFirst { it.contains("USE 10 6") }
+    val lookBefore = if (wUse > 0) w.subList(0, wUse).lastOrNull { it.contains("LOOK") } else null
+    val lookAfter = if (wUse >= 0) w.drop(wUse + 1).firstOrNull { it.contains("LOOK") } else null
+    val wantYaw = rWalk.target?.yaw ?: Float.NaN
+    c.check("걷는 중: 우클릭 앞의 회전은 문 쪽 ($lookBefore, 문 yaw $wantYaw)",
+        turn(lookYaw(lookBefore), 90f) > 45f && turn(lookYaw(lookBefore), wantYaw) < 25f)
+    c.check("걷는 중: 우클릭 다음 틱까지 회전 유지, 그 뒤 걷는 방향 ($lookAfter)", lookCount(lookAfter) >= 2 && turn(lookYaw(lookAfter), 90f) < 1f)
+
+    // 12. 연타하며 걷기: 이동 패킷은 초당 20번 이하, 우클릭은 겹치지 않음
+    Thread.sleep(500)
+    c.check("집으로 (연타)", tp("home", 10.5, -3.5))
+    m = l.got.size
+    s.sendChat("count")
+    Thread.sleep(50)
+    s.setStick(-1f, 0f)
+    var sent = 0
+    val end = System.currentTimeMillis() + 900
+    while (System.currentTimeMillis() < end) {
+        if (s.useDoor().result == DoorUse.SENT) sent++
+        Thread.sleep(25)
+    }
+    s.setStick(0f, 0f)
+    c.check("연타: 서버가 셈", waitLine(m, "COUNT", 3_000))
+    val count = since(m).lastOrNull { it.contains("COUNT") } ?: ""
+    val moves = count.substringAfter("moves=", "").substringBefore(' ').toIntOrNull() ?: -1
+    val uses = count.substringAfter("uses=", "").trim().toIntOrNull() ?: -1
+    c.check("연타: 1초에 이동 패킷 21개 이하 ($count)", moves in 10..21)
+    c.check("연타: 우클릭이 겹치지 않음 (보냄 $sent, 서버가 받은 우클릭 $uses)", sent in 1..5 && uses in 1..5 && uses <= sent)
+
+    // 13. 바꿔 든 뒤 텔레포트: 우클릭 없이 원래 칸으로 되돌림
+    Thread.sleep(500)
+    c.check("철문 앞으로 (텔레포트)", tp("iron", 16.5, -3.5))
+    c.check("다음 바꿔 들기에 텔레포트", cmd("tpnext", "TPNEXT"))
+    m = l.got.size
+    c.check("철문 누르기 → 보냄 (텔레포트)", s.useDoor().result == DoorUse.SENT)
+    c.check("바꿔 든 뒤 텔레포트됨", waitFor(5_000) { since(m).any { it.trim() == "TP" } })
+    Thread.sleep(800)
+    val tpl = since(m)
+    c.check("텔레포트로 취소: 우클릭 없이 원래 칸으로 되돌림 ($tpl)",
+        tpl.any { it.contains("HELD 2") } && tpl.any { it.contains("HELD 0") } && tpl.none { it.contains("USE") })
+
+    // 14. 누르는 사이 문이 없어짐: 우클릭을 보내지 않음
+    c.check("집으로 (문 없어짐)", tp("home", 10.5, -3.5))
+    c.check("다음 회전에 문 A 없애기", cmd("breaknext", "BREAKNEXT"))
+    m = l.got.size
+    c.check("누르기 → 보냄 (문 없어짐)", s.useDoor().result == DoorUse.SENT)
+    c.check("고개를 돌리자 문이 없어짐", waitLine(m, "BROKE"))
+    Thread.sleep(600)
+    c.check("없어진 문에는 우클릭을 보내지 않음 (${since(m)})", since(m).none { it.contains("USE") })
+    c.check("문 되돌리기", cmd("doors", "DOORS"))
+
+    c.check("접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    return c.done()
+}
+
+/**
+ * 낮은 단계 우클릭(`harness doorvia <포트>`, 시험 서버 장면 `door` 1.21.4 밖의 버전): 우클릭·팔 휘두르기가 ViaVersion 을 거쳐
+ * 제자리·제 면으로 가는지. 그 버전의 청크를 이 시험 서버가 못 만들어서 고르기 없이 `useBlockAt` 으로 바로 보낸다.
+ */
+fun doorViaTest(port: String): Boolean {
+    val c = Checks("doorvia")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(20_000) { l.has("READY") })
+    Thread.sleep(300)
+    val m = l.got.size
+    c.check("낮은 단계 우클릭 보냄", s.liveConnection?.useBlockAt(10, 64, -6, 3, 0.5f, 0.5f, 1.0f, swing = true) == true)
+    c.check("서버가 제자리(10, 64, -6)·제 면(3)으로 받음", waitFor(5_000) { l.got.toList().drop(m).any { it.contains("USE 10 64 -6 3 ") } })
+    c.check("팔 휘두르기도 받음", waitFor(3_000) { l.got.toList().drop(m).any { it.contains("SWING") } })
+    val v = l.got.toList().drop(m)
+    c.check("순서: 우클릭 → 팔 ($v)", v.indexOfFirst { it.contains("USE 10 64 -6") } in 0 until v.indexOfFirst { it.contains("SWING") })
+    c.check("접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    return c.done()
 }

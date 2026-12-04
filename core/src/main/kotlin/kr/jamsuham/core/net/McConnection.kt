@@ -35,6 +35,12 @@ import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.via.ViaSetup
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
+import kr.jamsuham.core.world.DoorAim
+import kr.jamsuham.core.world.DoorRules
+import kr.jamsuham.core.world.DoorTargeting
+import kr.jamsuham.core.world.DoorUse
+import kr.jamsuham.core.world.DoorUseResult
+import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
 import java.io.IOException
 import java.math.BigInteger
@@ -527,6 +533,11 @@ class McConnection(
                     val withAdd = base + add
                     val max = ((withAdd + withAdd * mulBase) * mulTotal).toFloat()
                     if (max > 0f && max.isFinite()) publishVitals(vitals.copy(maxHealth = max))
+                } else if (attr == ATTR_BLOCK_REACH) {
+                    // 실제 게임처럼 0~64 로 묶고, 크리에이티브(5)·서버가 늘린 값이어도 서바이벌 리치(4.5)를 넘지 않는다
+                    val withAdd = base + add
+                    val value = (withAdd + withAdd * mulBase) * mulTotal
+                    if (!value.isNaN()) reach = minOf(DoorTargeting.SURVIVAL_REACH, value.coerceIn(0.0, 64.0))
                 }
             }
         } catch (_: Exception) {
@@ -595,6 +606,11 @@ class McConnection(
                     events.onJoined()
                 }
                 sneakTold = false // 프록시가 다른 서버로 옮긴 것일 수 있다 — 새 서버는 웅크림을 모르므로 다음 틱에 다시 알린다
+                // 새 서버(또는 새 캐릭터)는 리치 속성을 기본값부터 다시 보낸다. 누르던 문은 버린다 (든 칸은 새 서버가 알려 줌)
+                reach = DoorTargeting.SURVIVAL_REACH
+                doorJob = null
+                doorJobActive.set(false)
+                lookHold = 0
                 needPlayerLoaded = true
                 startPositionReminder()
             }
@@ -681,6 +697,7 @@ class McConnection(
                 if (vitalsKnown && vitals.absorption > 0f) publishVitals(vitals.copy(absorption = 0f))
                 if (menuId > 0) clearMenu()
                 body.stop()
+                endDoorJob(restore = true)
                 sneakTold = false // 리스폰하면 서버 쪽은 새 캐릭터다 — 웅크린 채라면 다시 알린다
                 needPlayerLoaded = true
                 respawnPending = false
@@ -1077,6 +1094,157 @@ class McConnection(
         return true
     }
 
+    // ------------------------------------------------------------------ 문 우클릭 (설계 docs/superpowers/specs/2026-12-04-door-interaction-design.md)
+
+    /**
+     * 블록을 누를 수 있는 거리: 서바이벌 리치 4.5 와 서버가 보낸 block_interaction_range(속성 6) 중 작은 것.
+     * 크리에이티브여도 4.5 를 넘지 않는다. 로그인 패킷을 받을 때마다 4.5 로 돌아간다
+     */
+    @Volatile var reach = DoorTargeting.SURVIVAL_REACH
+        private set
+
+    /** 누르는 중인 문 (이벤트 루프에서만). [switchTo] 먼저 바꿔 들 핫바 칸, [restoreTo] 끝나면 되돌릴 칸 */
+    private class DoorJob(val x: Int, val y: Int, val z: Int, val switchTo: Int?, val restoreTo: Int) {
+        var phase = if (switchTo != null) DOOR_SWITCH else DOOR_LOOK
+        var switched = false
+        /** 우클릭을 보냈는지 — 보냈으면 끝나도 고개를 그 틱의 이동 패킷까지 문 쪽에 둔다 */
+        var used = false
+        var wait = 0
+    }
+
+    @Volatile private var doorJob: DoorJob? = null
+    /** 누르기를 받아서 끝날 때까지 true (화면이 연달아 눌러도 하나만) */
+    private val doorJobActive = AtomicBoolean(false)
+    /** 우클릭을 보낸 뒤 이때까지는 다음 누르기를 받지 않는다 (실제 게임의 우클릭 간격 4틱) */
+    @Volatile private var doorBusyUntil = 0L
+    /** 남은 틱 동안 걷기가 바라보는 방향을 덮지 않는다 (고개를 돌린 틱과 우클릭하는 틱 — 이벤트 루프에서만) */
+    private var lookHold = 0
+    /** 서버에 마지막으로 보낸 회전 (이벤트 루프에서만) */
+    private var sentYaw = 0f
+    private var sentPitch = 0f
+
+    private fun eyeHeight() = if (body.sneaking) DoorTargeting.SNEAK_EYE else DoorTargeting.EYE
+
+    /** 지금 손이 닿는 문 (화면이 0.1초마다 읽음, 아무 스레드에서나). 접속·위치·자료가 준비되지 않았으면 null */
+    fun doorTarget(): DoorAim? {
+        if (state != State.PLAY || !hasPosition || !Collision.loaded || !Doors.loaded) return null
+        return DoorTargeting.find(world, x, y + eyeHeight(), z, reach, yaw)
+    }
+
+    /**
+     * 손이 닿는 가장 가까운 문을 실제 게임처럼 우클릭한다 (철문 포함, 열지 말지는 서버가 정함):
+     * 필요하면 빈 핫바 칸으로 바꿔 들고 → 고개를 그 문으로 → 다음 틱에 우클릭(나무·구리 문이면 팔도) → 바꿔 들었으면 2틱 뒤 되돌림.
+     * 아무 스레드에서나 불러도 된다 (판단은 여기서, 보내기는 이벤트 루프의 틱에서). 보내지 않으면 그 이유를 돌려준다
+     */
+    fun useDoor(): DoorUseResult {
+        val ch = channel
+        if (ch == null || state != State.PLAY || !hasPosition || !Collision.loaded || !Doors.loaded) return DoorUseResult(DoorUse.NOT_READY, null)
+        if (menuId > 0) return DoorUseResult(DoorUse.MENU_OPEN, null)
+        if (doorJobActive.get() || System.currentTimeMillis() < doorBusyUntil) return DoorUseResult(DoorUse.BUSY, null)
+        val target = doorTarget() ?: return DoorUseResult(DoorUse.NO_DOOR, null)
+        val empty = (0..8).firstOrNull { invSlots[36 + it] == null }
+        // 웅크리기를 막 켰거나(다음 틱에 서버에 알림) 머리 위가 막혀 못 푼 것도 웅크린 것으로 본다
+        val plan = DoorRules.plan(target.door.byHand, body.sneaking || sneakWanted, invSlots[36 + heldSlot] == null, invSlots[45] == null, empty)
+        plan.refuse?.let { return DoorUseResult(it, target) }
+        if (!doorJobActive.compareAndSet(false, true)) return DoorUseResult(DoorUse.BUSY, target)
+        ch.eventLoop().execute {
+            if (state != State.PLAY) {
+                doorJobActive.set(false)
+                return@execute
+            }
+            doorJob = DoorJob(target.x, target.y, target.z, plan.switchTo, heldSlot)
+            wakeIfIdle()
+        }
+        return DoorUseResult(DoorUse.SENT, target)
+    }
+
+    /**
+     * 낮은 단계 우클릭: 그 칸·면을 주 손으로 누르고([swing] 이면 팔도 휘두름) 바로 보낸다. 고르기·리치·가림·고개 돌리기 없이 보내므로
+     * 화면에서 부르지 말 것 (`harness doorvia` 가 버전 변환을 볼 때만 씀). 아무 스레드에서나 불러도 된다
+     */
+    fun useBlockAt(x: Int, y: Int, z: Int, face: Int, cx: Float, cy: Float, cz: Float, swing: Boolean): Boolean {
+        val ch = channel ?: return false
+        if (state != State.PLAY) return false
+        ch.eventLoop().execute { if (state == State.PLAY) sendUseOn(x, y, z, face, cx, cy, cz, swing) }
+        return true
+    }
+
+    /** 우클릭(주 손) + 팔 휘두르기. 왼손 우클릭은 보내지 않는다 — 왼손 아이템이 쓰이지 않게 (이벤트 루프에서만) */
+    private fun sendUseOn(x: Int, y: Int, z: Int, face: Int, cx: Float, cy: Float, cz: Float, swing: Boolean) {
+        send(PlayOut.USE_ITEM_ON) {
+            it.writeVarInt(0) // 주 손
+            it.writeLong(((x.toLong() and 0x3FFFFFF) shl 38) or ((z.toLong() and 0x3FFFFFF) shl 12) or (y.toLong() and 0xFFF))
+            it.writeVarInt(face)
+            it.writeFloat(cx); it.writeFloat(cy); it.writeFloat(cz)
+            it.writeBoolean(false) // 머리가 블록 안에서 누름
+            it.writeBoolean(false) // 월드 경계를 누름
+            it.writeVarInt(useSequence++)
+        }
+        if (swing) send(PlayOut.SWING) { it.writeVarInt(0) }
+    }
+
+    /** 누르던 문의 지금 눈에서의 겨냥 (그 칸이 문이 아니게 됐거나·리치 밖·가렸으면 null) */
+    private fun doorAimNow(job: DoorJob): DoorAim? =
+        DoorTargeting.aimAt(world, job.x, job.y, job.z, x, y + eyeHeight(), z, reach)
+
+    /** 틱 앞쪽(이동 전): 바꿔 들기 / 우클릭 / 되돌리기 (이벤트 루프에서만) */
+    private fun doorBeforeMove() {
+        val job = doorJob ?: return
+        when (job.phase) {
+            DOOR_SWITCH -> {
+                val to = job.switchTo ?: return endDoorJob(restore = false)
+                // 고르는 사이에 메뉴가 열렸거나 그 칸이 찼으면 그만둔다
+                if (menuId > 0 || invSlots[36 + to] != null) return endDoorJob(restore = false)
+                send(PlayOut.SET_CARRIED_ITEM) { it.writeShort(to) }
+                heldSlot = to
+                job.switched = true
+                job.phase = DOOR_LOOK
+            }
+            DOOR_USE -> {
+                // 고개를 돌린 사이에 메뉴가 열렸거나·문이 없어졌거나·멀어졌으면 우클릭하지 않는다
+                val aim = if (menuId > 0) null else doorAimNow(job)
+                if (aim == null) return endDoorJob(restore = true)
+                // 그사이 웅크렸거나 손에 아이템이 들어와 문 대신 아이템이 쓰일 상황이면 그만둔다
+                val plan = DoorRules.plan(aim.door.byHand, body.sneaking, invSlots[36 + heldSlot] == null, invSlots[45] == null, null)
+                if (plan.refuse != null) return endDoorJob(restore = true)
+                sendUseOn(aim.x, aim.y, aim.z, aim.face, (aim.hitX - aim.x).toFloat(), (aim.hitY - aim.y).toFloat(), (aim.hitZ - aim.z).toFloat(), aim.door.byHand)
+                job.used = true
+                doorBusyUntil = System.currentTimeMillis() + DOOR_COOLDOWN_MS
+                if (job.switched) {
+                    job.phase = DOOR_RESTORE
+                    job.wait = 2
+                } else {
+                    endDoorJob(restore = false)
+                }
+            }
+            DOOR_RESTORE -> if (--job.wait <= 0) endDoorJob(restore = true)
+        }
+    }
+
+    /** 틱 뒤쪽(이동 뒤, 이동 패킷 앞): 고개를 문으로 — 이 틱의 이동 패킷에 실린다 (이벤트 루프에서만) */
+    private fun doorLook() {
+        val job = doorJob ?: return
+        if (job.phase != DOOR_LOOK) return
+        val aim = if (menuId > 0) null else doorAimNow(job)
+        if (aim == null) return endDoorJob(restore = true)
+        yaw = aim.yaw
+        pitch = aim.pitch
+        lookHold = 2
+        job.phase = DOOR_USE
+    }
+
+    /** 누르기를 끝낸다. [restore] 면 바꿔 든 칸을 되돌린다 — 그사이 서버·화면이 든 칸을 바꿨으면 그대로 둔다 (이벤트 루프에서만) */
+    private fun endDoorJob(restore: Boolean) {
+        val job = doorJob ?: return
+        doorJob = null
+        if (!job.used) lookHold = 0
+        if (restore && job.switched && heldSlot == job.switchTo) {
+            send(PlayOut.SET_CARRIED_ITEM) { it.writeShort(job.restoreTo) }
+            heldSlot = job.restoreTo
+        }
+        doorJobActive.set(false)
+    }
+
     /**
      * 인벤토리 아이템 버리기 (Q = 1개, Ctrl+Q = 전부). [slot] 은 인벤토리 창 칸 번호 (5~45).
      * 서버 메뉴가 열려 있으면 서버가 인벤토리 창 클릭을 받지 않으므로 false. 아무 스레드에서나 불러도 된다.
@@ -1137,6 +1305,10 @@ class McConnection(
             it.writeFloat(yaw); it.writeFloat(pitch)
             it.writeByte(0)
         }
+        sentYaw = yaw
+        sentPitch = pitch
+        // 누르던 문은 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸은 되돌린다
+        endDoorJob(restore = true)
         if (needPlayerLoaded) {
             needPlayerLoaded = false
             send(PlayOut.PLAYER_LOADED)
@@ -1280,31 +1452,55 @@ class McConnection(
         val wantsJump = input and 16 != 0
         val moving = dx != 0.0 || dz != 0.0
         applySneak(moving, wantsJump)
+        // 문 누르기: 우클릭은 실제 게임처럼 그 틱의 이동 패킷보다 먼저 나간다
+        doorBeforeMove()
         val physics = (moving || wantsJump || body.active) && Collision.loaded &&
             world.isLoaded(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt())
         if (!physics) {
             // 걸을 수 없는 동안(발밑 청크가 아직 없음) 받은 속도는 버린다 — 청크가 온 뒤에 뒤늦게 날아가지 않게
             body.stop()
+            doorLook()
             val now = System.currentTimeMillis()
-            if (now - lastIdleSendMs >= IDLE_TICK_MS - 10) {
-                lastIdleSendMs = now
+            val turned = yaw != sentYaw || pitch != sentPitch
+            val remind = now - lastIdleSendMs >= IDLE_TICK_MS - 10
+            // 가만히 있을 때: 고개를 돌렸으면 회전만(바닐라처럼), 1초 알림과 겹치면 위치·회전을 한 패킷으로
+            if (remind) lastIdleSendMs = now
+            if (turned && remind) {
+                sendPosRot()
+            } else if (turned) {
+                send(PlayOut.MOVE_PLAYER_ROT) {
+                    it.writeFloat(yaw); it.writeFloat(pitch)
+                    it.writeByte(if (body.onGround) 0x01 else 0x00)
+                }
+                sentYaw = yaw
+                sentPitch = pitch
+            } else if (remind) {
                 send(PlayOut.MOVE_PLAYER_POS) {
                     it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
                     it.writeByte(if (body.onGround) 0x01 else 0x00)
                 }
             }
-            return false
+            if (lookHold > 0) lookHold--
+            return doorJob != null
         }
         lastIdleSendMs = System.currentTimeMillis()
-        // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X)
-        if (moving) yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
+        // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X). 문을 누르는 동안은 문 쪽을 그대로 본다
+        if (moving && lookHold == 0) yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
         body.tick(dx, dz, wantsJump)
+        doorLook()
+        sendPosRot()
+        if (lookHold > 0) lookHold--
+        return true
+    }
+
+    private fun sendPosRot() {
         send(PlayOut.MOVE_PLAYER_POS_ROT) {
             it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
             it.writeFloat(yaw); it.writeFloat(pitch)
             it.writeByte(if (body.onGround) 0x01 else 0x00)
         }
-        return true
+        sentYaw = yaw
+        sentPitch = pitch
     }
 
     /** 서버에 마지막으로 알린 웅크림 (이벤트 루프에서만) */
@@ -1505,6 +1701,13 @@ class McConnection(
         const val PLAYER_ENTITY_TYPE = 147 // 1.21.4 엔티티 종류 번호
         /** 바닐라 틱 (움직이거나 떨어지는 중) */
         const val TICK_MS = 50L
+        // 문 누르기 단계
+        private const val DOOR_SWITCH = 0
+        private const val DOOR_LOOK = 1
+        private const val DOOR_USE = 2
+        private const val DOOR_RESTORE = 3
+        /** 우클릭 뒤 다음 누르기를 받지 않는 시간 (실제 게임의 우클릭 간격 4틱) */
+        private const val DOOR_COOLDOWN_MS = 200L
         /** 땅에 가만히 서 있을 때 깨어나는 간격 = 위치를 다시 보내는 간격 */
         const val IDLE_TICK_MS = 1000L
 
@@ -1603,6 +1806,8 @@ internal object ConfigIn {
 
 /** 1.21.4 속성 번호: max_health (minecraft-data 1.21.4 attributes 기준) */
 internal const val ATTR_MAX_HEALTH = 18
+/** 1.21.4 속성 번호: block_interaction_range (블록을 누를 수 있는 거리, 기본 4.5) */
+internal const val ATTR_BLOCK_REACH = 6
 /** 메뉴 창의 최대 칸 수 (큰 상자 54 + 내 인벤토리 36, 여유 포함) */
 internal const val MAX_MENU_SLOTS = 256
 /** 접속자 목록에 담는 최대 인원 */
@@ -1690,6 +1895,9 @@ internal object PlayOut {
     const val KEEP_ALIVE = 0x1A
     const val MOVE_PLAYER_POS = 0x1C
     const val MOVE_PLAYER_POS_ROT = 0x1D
+    const val MOVE_PLAYER_ROT = 0x1E
+    const val SWING = 0x3A
+    const val USE_ITEM_ON = 0x3C
     const val PLAYER_COMMAND = 0x28
     const val PLAYER_INPUT = 0x29
     const val PLAYER_LOADED = 0x2A

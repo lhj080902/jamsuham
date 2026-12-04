@@ -187,6 +187,11 @@ class AfkSession(
     /** 인벤토리 아이템 우클릭 사용 */
     fun useItem(slot: Int): Boolean = if (status.state == SessionState.ONLINE) connection?.useItem(slot) ?: false else false
 
+    /** 손이 닿는 가장 가까운 문 우클릭 (열지 말지는 서버가 정함). 접속 중이 아니면 NOT_READY */
+    fun useDoor(): kr.jamsuham.core.world.DoorUseResult =
+        (if (status.state == SessionState.ONLINE) connection?.useDoor() else null)
+            ?: kr.jamsuham.core.world.DoorUseResult(kr.jamsuham.core.world.DoorUse.NOT_READY, null)
+
     /** 인벤토리 아이템 버리기 ([all] = 한 묶음 전부). 서버 메뉴가 열려 있으면 false */
     fun dropItem(slot: Int, all: Boolean): Boolean = if (status.state == SessionState.ONLINE) connection?.dropItem(slot, all) ?: false else false
 

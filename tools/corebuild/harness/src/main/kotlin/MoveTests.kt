@@ -119,7 +119,7 @@ fun shapesTest(): Boolean {
     return c.done()
 }
 
-private class Lines : SessionListener {
+class Lines : SessionListener {
     val got = CopyOnWriteArrayList<String>()
     @Volatile var state: SessionState? = null
     override fun onLine(line: LogLine) { got += line.text.plain }
@@ -127,7 +127,7 @@ private class Lines : SessionListener {
     fun has(text: String) = got.any { it.contains(text) }
 }
 
-private fun moveSession(port: String, listener: SessionListener) = AfkSession(File("$TMP/data"),
+fun moveSession(port: String, listener: SessionListener) = AfkSession(File("$TMP/data"),
     SessionConfig("127.0.0.1:$port", walkOnJoin = false), { JoinCredentials.offline("Tester") }, listener, log = CoreLog { _, _, _ -> }, dns = null)
 
 /**

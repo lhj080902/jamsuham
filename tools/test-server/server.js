@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지 / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL)
+//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지 / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -128,6 +128,11 @@ server.on('playerJoin', (client) => {
       if (d.actionId === 1 || d.actionId === 'stop_sneaking') set(false)
     })
     client.on('player_input', (d) => { if (byInput) set(!!(d.inputs && d.inputs.shift)) })
+    return
+  }
+  if (scenario === 'door') {
+    // 문 우클릭 시험 (door.js): 1.21.4 = 문이 있는 평평한 땅, 다른 버전 = 받은 우클릭·팔만 돌려줌
+    require('./door')({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLogin, safe, log })(client)
     return
   }
   if (scenario === 'showcase') {
