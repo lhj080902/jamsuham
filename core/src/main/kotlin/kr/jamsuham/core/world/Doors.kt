@@ -214,3 +214,31 @@ object DoorTargeting {
         return true
     }
 }
+
+/**
+ * 문 누르기 결과. [SENT] 보냄(열릴지는 서버가 정함) / [NOT_READY] 접속·위치·충돌 자료가 아직 없음 / [MENU_OPEN] 서버 메뉴가 열려 있음 /
+ * [NO_DOOR] 손이 닿는 문이 없음 / [SNEAK_OFFHAND] 웅크린 채 왼손에 아이템(실제 게임에서도 안 열림) /
+ * [NO_EMPTY_SLOT] 빈손이 필요한데 빈 핫바 칸이 없음 / [BUSY] 앞의 누르기가 아직 진행 중
+ */
+enum class DoorUse { SENT, NOT_READY, MENU_OPEN, NO_DOOR, SNEAK_OFFHAND, NO_EMPTY_SLOT, BUSY }
+
+/** [target] 누른(누르려던) 문. 문을 고르기 전에 거절했으면 null */
+class DoorUseResult(val result: DoorUse, val target: DoorAim?)
+
+/**
+ * 빈손 규칙 (설계 6.3). 나무·구리 문은 무엇을 들고 있어도 문이 먼저 열린다. 철문은 손으로 안 열려 들고 있는 아이템이
+ * 그 자리에 쓰이고(블록이면 놓임), 웅크리면 어느 손에든 아이템이 있을 때 문 대신 아이템이 쓰인다.
+ * 그래서 철문·웅크림은 주 손을 빈 핫바 칸으로 바꿔 들고, 웅크린 채 왼손에 아이템이 있으면 누르지 않는다.
+ */
+object DoorRules {
+    /** [refuse] 누르지 않는 이유(누르면 null), [switchTo] 먼저 바꿔 들 핫바 칸(0~8, 그대로면 null) */
+    class Plan(val refuse: DoorUse?, val switchTo: Int?)
+
+    /** [emptyHotbar] 빈 핫바 칸 하나(0~8, 없으면 null) */
+    fun plan(byHand: Boolean, sneaking: Boolean, mainEmpty: Boolean, offEmpty: Boolean, emptyHotbar: Int?): Plan {
+        if (sneaking && !offEmpty) return Plan(DoorUse.SNEAK_OFFHAND, null)
+        if ((byHand && !sneaking) || mainEmpty) return Plan(null, null)
+        if (emptyHotbar == null) return Plan(DoorUse.NO_EMPTY_SLOT, null)
+        return Plan(null, emptyHotbar)
+    }
+}

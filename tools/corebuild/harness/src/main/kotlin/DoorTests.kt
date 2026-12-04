@@ -1,4 +1,6 @@
+import kr.jamsuham.core.world.DoorRules
 import kr.jamsuham.core.world.DoorTargeting
+import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
 
@@ -36,7 +38,33 @@ fun doorsTest(): Boolean {
         info("stone") == null && info("trapdoor") == null && Doors.of(0) == null && Doors.of(-1) == null)
 
     targetingChecks(c, ds)
+    rulesChecks(c)
     return c.done()
+}
+
+/**
+ * 3. 빈손 규칙 (설계 6.3): 나무·구리 문은 무엇을 들고 있어도 문이 먼저. 철문은 손으로 안 열려 들고 있는 아이템이 쓰이므로 빈 칸으로 바꿔 든다.
+ * 웅크리면 어느 손에든 아이템이 있을 때 문 대신 아이템이 쓰인다 → 주 손은 빈 칸으로, 왼손에 있으면 누르지 않는다.
+ */
+private fun rulesChecks(c: Checks) {
+    fun case(name: String, byHand: Boolean, sneaking: Boolean, mainEmpty: Boolean, offEmpty: Boolean, emptyHotbar: Int?,
+             refuse: DoorUse?, switchTo: Int?) {
+        val p = DoorRules.plan(byHand, sneaking, mainEmpty, offEmpty, emptyHotbar)
+        c.check("$name (거절 ${p.refuse}, 바꿔 들 칸 ${p.switchTo})", p.refuse == refuse && p.switchTo == switchTo)
+    }
+    case("나무 문·빈손 → 바로", byHand = true, sneaking = false, mainEmpty = true, offEmpty = true, emptyHotbar = 3, refuse = null, switchTo = null)
+    case("나무 문·아이템 → 바로 (문이 먼저)", byHand = true, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = 3, refuse = null, switchTo = null)
+    case("나무 문·두 손 다 아이템 → 바로", byHand = true, sneaking = false, mainEmpty = false, offEmpty = false, emptyHotbar = null, refuse = null, switchTo = null)
+    case("철문·아이템·빈 칸 2 → 2 로 바꿔 듦", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = 2, refuse = null, switchTo = 2)
+    case("철문·아이템·빈 칸 없음 → 거절", byHand = false, sneaking = false, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = DoorUse.NO_EMPTY_SLOT, switchTo = null)
+    case("철문·빈손 → 바로", byHand = false, sneaking = false, mainEmpty = true, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null)
+    case("철문·빈손·왼손 아이템 → 바로 (왼손 패킷은 안 보냄)", byHand = false, sneaking = false, mainEmpty = true, offEmpty = false, emptyHotbar = null, refuse = null, switchTo = null)
+    case("웅크림·나무 문·아이템 → 빈 칸 5 로", byHand = true, sneaking = true, mainEmpty = false, offEmpty = true, emptyHotbar = 5, refuse = null, switchTo = 5)
+    case("웅크림·나무 문·아이템·빈 칸 없음 → 거절", byHand = true, sneaking = true, mainEmpty = false, offEmpty = true, emptyHotbar = null, refuse = DoorUse.NO_EMPTY_SLOT, switchTo = null)
+    case("웅크림·왼손 아이템 → 거절", byHand = true, sneaking = true, mainEmpty = true, offEmpty = false, emptyHotbar = 1, refuse = DoorUse.SNEAK_OFFHAND, switchTo = null)
+    case("웅크림·두 손 다 아이템 → 왼손 때문에 거절", byHand = true, sneaking = true, mainEmpty = false, offEmpty = false, emptyHotbar = 1, refuse = DoorUse.SNEAK_OFFHAND, switchTo = null)
+    case("웅크림·빈손 → 바로", byHand = true, sneaking = true, mainEmpty = true, offEmpty = true, emptyHotbar = null, refuse = null, switchTo = null)
+    case("웅크림·철문·아이템 → 빈 칸 0 으로", byHand = false, sneaking = true, mainEmpty = false, offEmpty = true, emptyHotbar = 0, refuse = null, switchTo = 0)
 }
 
 private fun f(v: Double) = "%.3f".format(v)
