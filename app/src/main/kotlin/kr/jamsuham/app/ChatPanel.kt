@@ -110,6 +110,11 @@ class ChatPanel(
     // --- 채팅 검색 (v2.7.0, 설계 docs/superpowers/specs/2026-12-04-chat-search-design.md)
     private val hits = SearchHits<LogLine> { it.text.plain }
     private val searchTask = Runnable { runSearch() }
+    /** 빠른 스크롤 막대는 손으로 스크롤하는 동안과 그 뒤 1.5초(막대가 보이는 동안)만 켠다 — 늘 켜 두면 막대가 안 보일 때도 목록 오른쪽 끝(48dp)이
+     *  막대 자리로 잡혀서, 그쪽에서 시작한 스크롤·탭 넘기기가 목록을 엉뚱한 곳으로 뛰게 하고 그 자리의 링크·길게 누르기도 안 된다 (FastScroller 는 보이는지 보지 않는다) */
+    private val fastScrollOff = Runnable { list.isFastScrollEnabled = false }
+    /** 안드로이드 13+ 새 뒤로 가기 방식의 콜백 — 검색 줄이 열려 있는 동안만 건다 ([syncSearchBack]) */
+    private var searchBack: Any? = null
     private val searchBar: LinearLayout
     private val searchInput: EditText
     private val searchCount: TextView
@@ -186,9 +191,12 @@ class ChatPanel(
 
         val logCard = ui.card().apply { setPadding(ui.dp(12) + ui.cardPad, ui.dp(8) + ui.cardPad, ui.dp(12) + ui.cardPad, ui.dp(8) + ui.cardPad) }
         list = object : ListView(activity) {
-            // 그리고 나면 ListView 가 정한 자리가 화면에 있으므로 그 뒤로는 화면의 값을 쓴다
             override fun layoutChildren() {
+                // 정해 둔 자리를 그리기 바로 전에 다시 건넨다 — 그 사이에 목록 크기가 바뀌거나(검색 줄을 닫음·키보드) 다른 곳에서 notifyDataSetChanged 를 부르면
+                // ListView 가 동기화 자리를 화면의 옛 값으로 덮어써서(rememberSyncState) 검색을 닫아도 맨 아래로 가지 않고 새 줄도 따라가지 않았다
+                pendingSpot?.let { applySpot(it) }
                 super.layoutChildren()
+                // 그리고 나면 ListView 가 정한 자리가 화면에 있으므로 그 뒤로는 화면의 값을 쓴다
                 pendingSpot = null
             }
         }.apply {
@@ -204,8 +212,15 @@ class ChatPanel(
             transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
             setBackgroundColor(Color.TRANSPARENT)
             cacheColorHint = Color.TRANSPARENT
-            // 1만 줄은 손가락으로 끝까지 내리기 힘들어서 오른쪽에 끌어 내리는 막대 (목록이 길 때 스크롤하는 동안만 보임)
-            isFastScrollEnabled = true
+            // 1만 줄은 손가락으로 끝까지 내리기 힘들어서 오른쪽에 끌어 내리는 막대 — 손으로 스크롤하기 시작하면 켜고 멈춘 뒤 1.5초에 끈다 (fastScrollOff)
+            setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: android.widget.AbsListView, scrollState: Int) {
+                    main.removeCallbacks(fastScrollOff)
+                    if (scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE) main.postDelayed(fastScrollOff, 1500)
+                    else view.isFastScrollEnabled = true
+                }
+                override fun onScroll(view: android.widget.AbsListView, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {}
+            })
         }
         logCard.addView(list, ui.lp(Ui.MATCH, Ui.MATCH))
         chatPage = ui.vertical()
@@ -394,6 +409,7 @@ class ChatPanel(
     private fun resume() {
         if (live) return
         live = true
+        syncSearchBack()
         SessionHub.addObserver(this)
         playerPanel.glyphs = SessionHub.glyphs(serverId)
         adapter.reload()
@@ -419,6 +435,7 @@ class ChatPanel(
         main.removeCallbacks(ticker)
         main.removeCallbacks(suggestTask)
         main.removeCallbacks(searchTask)
+        syncSearchBack()
     }
 
     override fun onDetachedFromWindow() {
@@ -652,10 +669,7 @@ class ChatPanel(
     /** ← 버튼이나 뒤로 가기: 잠수 중이면 끊을지 물어본다 */
     fun requestBack() {
         // 검색 줄이 열려 있으면 뒤로 가기는 검색만 닫는다
-        if (searchBar.visibility == VISIBLE) {
-            closeSearch()
-            return
-        }
+        if (closeSearchIfOpen()) return
         if (!SessionHub.isActive(serverId)) {
             onBack()
             return
@@ -1007,14 +1021,43 @@ class ChatPanel(
 
     /** [spot] 의 줄을 그 위치에 둔다 (다음에 그릴 때 적용) */
     private fun holdAt(spot: Spot) {
-        list.setSelectionFromTop(spot.first, spot.top)
+        applySpot(spot)
         pendingSpot = spot
+    }
+
+    /** [spot] 을 ListView 에 건넨다 (다음에 그릴 때 적용) */
+    private fun applySpot(spot: Spot) {
+        if (spot === BOTTOM) list.setSelection(adapter.count - 1) else list.setSelectionFromTop(spot.first, spot.top)
     }
 
     /** 맨 아래(최신)로 — 다음에 그리기 전에 줄이 와도 맨 아래로 가게 표시해 둔다 */
     private fun goBottom() {
-        list.setSelection(adapter.count - 1)
-        pendingSpot = BOTTOM
+        holdAt(BOTTOM)
+    }
+
+    /** 검색 줄이 열려 있으면 닫고 true — 뒤로 가기가 먼저 검색을 닫게 (폰의 채팅 화면과 넓은 화면의 두 칸 화면이 함께 쓴다) */
+    fun closeSearchIfOpen(): Boolean {
+        if (searchBar.visibility != VISIBLE) return false
+        closeSearch()
+        return true
+    }
+
+    /**
+     * 안드로이드 13+ 의 새 뒤로 가기 방식(이 앱처럼 안드로이드 16 을 대상으로 하면 기본)에서는 onBackPressed 가 불리지 않으므로,
+     * 화면에 붙어 있고 검색 줄이 열려 있는 동안만 뒤로 가기를 먼저 받는 콜백을 건다. 그 밖의 뒤로 가기는 원래대로 (채팅 화면의 끊기 확인·두 칸 화면의 앱 나가기)
+     */
+    private fun syncSearchBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val want = live && searchBar.visibility == VISIBLE
+        val on = searchBack as android.window.OnBackInvokedCallback?
+        if (want && on == null) {
+            val cb = android.window.OnBackInvokedCallback { closeSearch() }
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            searchBack = cb
+        } else if (!want && on != null) {
+            activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(on)
+            searchBack = null
+        }
     }
 
     /** 🔍: 채팅 탭으로 넘어가 검색 줄을 연다 (이미 열려 있으면 검색 칸에 커서만) */
@@ -1025,6 +1068,7 @@ class ChatPanel(
             // 검색하는 동안은 새 채팅을 따라 내려가지 않는다 (찾은 줄을 보고 있으므로)
             list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
             refreshSearchViews()
+            syncSearchBack()
         }
         searchInput.requestFocus()
         // 방금 보이게 한 칸은 키보드 쪽이 아직 모를 수 있어서 한 번 미뤄 연다
@@ -1037,6 +1081,7 @@ class ChatPanel(
     /** ✕ 또는 뒤로 가기: 검색어·색을 지우고 맨 아래(최신)로 */
     private fun closeSearch() {
         searchBar.visibility = GONE
+        syncSearchBack()
         main.removeCallbacks(searchTask)
         searchInput.setText("")
         searchInput.clearFocus()

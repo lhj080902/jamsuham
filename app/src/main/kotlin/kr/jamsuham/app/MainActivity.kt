@@ -115,6 +115,14 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
 
     private fun isWide() = resources.configuration.screenWidthDp >= 600
 
+    /** 넓은 화면(두 칸): 채팅 칸에 검색 줄이 열려 있으면 뒤로 가기는 검색만 닫는다. 새 뒤로 가기 방식(안드로이드 16+)은 ChatPanel 이 콜백으로 받는다 */
+    @Deprecated("새 뒤로 가기 방식을 쓰지 않는 기기용")
+    override fun onBackPressed() {
+        if (detailPane?.closeSearchIfOpen() == true) return
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
     // ------------------------------------------------------------ 배치
 
     private fun arrange() {
