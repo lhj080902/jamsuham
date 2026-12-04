@@ -12,6 +12,8 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.StyleSpan
+import android.text.style.BackgroundColorSpan
+import android.text.TextUtils
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -38,7 +40,9 @@ import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
+import kr.jamsuham.core.text.ChatSearch
 import kr.jamsuham.core.text.ReadingAnchor
+import kr.jamsuham.core.text.SearchHits
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,6 +97,8 @@ class ChatPanel(
     private class Spot(val first: Int, val top: Int)
     /** 마지막으로 정한 자리 — 다음에 그리기 전까지는 ListView 의 firstVisiblePosition 이 옛 값이라, 그 사이에 줄이 더 와도 이 자리에서 다시 계산한다 */
     private var pendingSpot: Spot? = null
+    /** pendingSpot 이 이것이면 맨 아래(최신)로 가는 중 */
+    private val BOTTOM = Spot(-1, 0)
     /** 좌우로 밀어 페이지 넘기기 (링크 위에서 밀어도 넘어가도록 링크 터치 처리에서도 같이 씀) */
     private lateinit var swipe: GestureDetector
 
@@ -100,6 +106,18 @@ class ChatPanel(
     private var draft = ""
     private var suggestSeq = 0
     private val suggestTask = Runnable { requestSuggestions() }
+
+    // --- 채팅 검색 (v2.7.0, 설계 docs/superpowers/specs/2026-12-04-chat-search-design.md)
+    private val hits = SearchHits<LogLine> { it.text.plain }
+    private val searchTask = Runnable { runSearch() }
+    private val searchBar: LinearLayout
+    private val searchInput: EditText
+    private val searchCount: TextView
+    private val searchOlder: Button
+    private val searchNewer: Button
+    /** 찾은 글자의 배경 (강조색 약 45%) / 지금 보는 찾은 줄의 배경 (약 15%) */
+    private val hitColor = (p.accent and 0x00FFFFFF) or 0x73000000
+    private val currentHitColor = (p.accent and 0x00FFFFFF) or 0x26000000
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -133,6 +151,7 @@ class ChatPanel(
         detailRow.addView(detailView, ui.lp(0, Ui.WRAP, 1f))
         titles.addView(detailRow)
         row.addView(titles, ui.lp(0, Ui.WRAP, 1f))
+        row.addView(ui.button("🔍", "ghost") { openSearch() }, ui.lp(ui.dp(44), ui.dp(40)))
         row.addView(ui.button("💾", "ghost") { (activity as? BaseActivity)?.exportChatLog(serverId) }, ui.lp(ui.dp(44), ui.dp(40)))
         row.addView(ui.button("⚙", "ghost") { onEdit() }, ui.lp(ui.dp(44), ui.dp(40)))
         // 접속 중에는 버튼을 숨겨 제목·상태 글씨 자리를 넓힌다 (끊기는 ← 버튼에서)
@@ -201,6 +220,40 @@ class ChatPanel(
         menuBanner.addView(menuBannerText, ui.lp(0, Ui.WRAP, 1f))
         menuBanner.addView(ui.button(tr("메뉴 보기", "View menu"), "primary") { showMenuDialog() }, ui.lp(Ui.WRAP, ui.dp(38)).apply { leftMargin = ui.dp(8) })
         chatPage.addView(menuBanner, ui.lp().apply { bottomMargin = ui.dp(6) })
+        // 채팅 검색 줄 (🔍 를 누르면 열림): [검색 칸] [개수] [▲ 더 예전] [▼ 더 최근] [✕]
+        searchBar = ui.horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        searchInput = ui.input(tr("채팅에서 찾기", "Search chat")).apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            // 글자를 칠 때마다 바로 찾으므로 키보드의 검색(엔터)은 키보드만 내린다 (결과가 가려지지 않게)
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                    hideKeyboard(); true
+                } else false
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    main.removeCallbacks(searchTask)
+                    if (searchBar.visibility == VISIBLE) main.postDelayed(searchTask, 200)
+                }
+            })
+        }
+        searchBar.addView(searchInput, ui.lp(0, Ui.WRAP, 1f))
+        searchCount = ui.text("", 13f, p.muted).apply {
+            setSingleLine(true)
+            setPadding(ui.dp(8), 0, ui.dp(4), 0)
+        }
+        searchBar.addView(searchCount, ui.lp(Ui.WRAP, Ui.WRAP))
+        searchOlder = ui.button("▲", "plain") { moveSearch(older = true) }
+        searchBar.addView(searchOlder, ui.lp(ui.dp(42), ui.dp(46)).apply { leftMargin = ui.dp(4) })
+        searchNewer = ui.button("▼", "plain") { moveSearch(older = false) }
+        searchBar.addView(searchNewer, ui.lp(ui.dp(42), ui.dp(46)).apply { leftMargin = ui.dp(4) })
+        searchBar.addView(ui.button("✕", "ghost") { closeSearch() }, ui.lp(ui.dp(42), ui.dp(46)).apply { leftMargin = ui.dp(2) })
+        chatPage.addView(searchBar, ui.lp().apply { bottomMargin = ui.dp(6) })
         chatPage.addView(logCard, ui.lp(Ui.MATCH, 0, 1f))
         mapPage = MapPanel(activity, ui, serverId)
         playerPanel = PlayerPanel(activity, ui)
@@ -365,6 +418,7 @@ class ChatPanel(
         SessionHub.removeObserver(this)
         main.removeCallbacks(ticker)
         main.removeCallbacks(suggestTask)
+        main.removeCallbacks(searchTask)
     }
 
     override fun onDetachedFromWindow() {
@@ -597,6 +651,11 @@ class ChatPanel(
 
     /** ← 버튼이나 뒤로 가기: 잠수 중이면 끊을지 물어본다 */
     fun requestBack() {
+        // 검색 줄이 열려 있으면 뒤로 가기는 검색만 닫는다
+        if (searchBar.visibility == VISIBLE) {
+            closeSearch()
+            return
+        }
         if (!SessionHub.isActive(serverId)) {
             onBack()
             return
@@ -935,11 +994,14 @@ class ChatPanel(
      * 맨 아래 판단은 ListView 의 판단과 같게: 마지막 줄이 보이고 그 아래끝이 목록 안에 있다.
      */
     private fun readingSpot(): Spot? {
-        pendingSpot?.let { return it }
+        pendingSpot?.let { return if (it === BOTTOM) null else it }
         val n = list.childCount
         if (n == 0) return null
-        val atBottom = list.firstVisiblePosition + n >= adapter.count && list.getChildAt(n - 1).bottom <= list.height - list.paddingBottom
-        if (atBottom) return null
+        // 검색하는 동안은 맨 아래여도 새 줄을 따라가지 않으므로(TRANSCRIPT_MODE_DISABLED) 지금 자리를 지킨다
+        if (searchBar.visibility != VISIBLE) {
+            val atBottom = list.firstVisiblePosition + n >= adapter.count && list.getChildAt(n - 1).bottom <= list.height - list.paddingBottom
+            if (atBottom) return null
+        }
         return Spot(list.firstVisiblePosition, list.getChildAt(0).top - list.paddingTop)
     }
 
@@ -947,6 +1009,74 @@ class ChatPanel(
     private fun holdAt(spot: Spot) {
         list.setSelectionFromTop(spot.first, spot.top)
         pendingSpot = spot
+    }
+
+    /** 맨 아래(최신)로 — 다음에 그리기 전에 줄이 와도 맨 아래로 가게 표시해 둔다 */
+    private fun goBottom() {
+        list.setSelection(adapter.count - 1)
+        pendingSpot = BOTTOM
+    }
+
+    /** 🔍: 채팅 탭으로 넘어가 검색 줄을 연다 (이미 열려 있으면 검색 칸에 커서만) */
+    private fun openSearch() {
+        if (page != 0) showPage(0)
+        if (searchBar.visibility != VISIBLE) {
+            searchBar.visibility = VISIBLE
+            // 검색하는 동안은 새 채팅을 따라 내려가지 않는다 (찾은 줄을 보고 있으므로)
+            list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
+            refreshSearchViews()
+        }
+        searchInput.requestFocus()
+        // 방금 보이게 한 칸은 키보드 쪽이 아직 모를 수 있어서 한 번 미뤄 연다
+        searchInput.post {
+            (activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(searchInput, 0)
+        }
+    }
+
+    /** ✕ 또는 뒤로 가기: 검색어·색을 지우고 맨 아래(최신)로 */
+    private fun closeSearch() {
+        searchBar.visibility = GONE
+        main.removeCallbacks(searchTask)
+        searchInput.setText("")
+        searchInput.clearFocus()
+        hits.clear()
+        refreshSearchViews()
+        hideKeyboard()
+        list.transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
+        adapter.notifyDataSetChanged()
+        goBottom()
+    }
+
+    /** 검색 칸의 글자로 다시 찾고 가장 최근 찾은 줄로 */
+    private fun runSearch() {
+        hits.search(searchInput.text.toString(), adapter.items)
+        adapter.notifyDataSetChanged()
+        hits.current?.let { scrollToLine(it) }
+        refreshSearchViews()
+    }
+
+    /** ▲ (더 예전) / ▼ (더 최근) */
+    private fun moveSearch(older: Boolean) {
+        val line = (if (older) hits.older() else hits.newer()) ?: return
+        adapter.notifyDataSetChanged()
+        scrollToLine(line)
+        refreshSearchViews()
+    }
+
+    /** 찾은 줄을 목록 위에서 1/3쯤에 둔다 (앞뒤 대화가 같이 보이게) */
+    private fun scrollToLine(line: LogLine) {
+        val i = adapter.indexOf(line)
+        if (i >= 0) holdAt(Spot(i, list.height / 3))
+    }
+
+    /** 개수 글자와 ▲▼ (끝에 닿은 쪽은 흐리게, 안 눌림) */
+    private fun refreshSearchViews() {
+        searchCount.text = ChatSearch.label(hits.query, hits.position, hits.count)
+        for ((b, on) in listOf(searchOlder to hits.canOlder, searchNewer to hits.canNewer)) {
+            b.isEnabled = on
+            b.alpha = if (on) 1f else 0.35f
+        }
     }
 
     private inner class LineAdapter : BaseAdapter() {
@@ -960,26 +1090,40 @@ class ChatPanel(
 
         fun reload() {
             val keep = readingSpot()
+            val goingBottom = pendingSpot === BOTTOM
             val old = if (keep != null) ArrayList(lines) else null
             lines.clear()
             lines.addAll(SessionHub.lines(serverId))
+            hits.refill(lines)
             notifyDataSetChanged()
-            // 위로 올려 읽던 중이면 그 줄(숨겨졌으면 다음 줄)을 제자리에
-            if (keep != null && old != null) {
+            if (goingBottom) {
+                list.setSelection(lines.size - 1)
+            } else if (keep != null && old != null) {
+                // 위로 올려 읽던 중이면 그 줄(숨겨졌으면 다음 줄)을 제자리에
                 val i = ReadingAnchor.afterRefill(old, lines, keep.first)
                 if (i >= 0) holdAt(Spot(i, keep.top))
             }
+            if (hits.query != null) refreshSearchViews()
         }
 
         fun add(line: LogLine) {
             val keep = readingSpot()
+            val goingBottom = pendingSpot === BOTTOM
             lines.add(line)
+            hits.appended(line)
             val dropped = maxOf(0, lines.size - SessionHub.MAX_LINES)
-            if (dropped > 0) lines.subList(0, dropped).clear()
+            if (dropped > 0) {
+                val front = lines.subList(0, dropped)
+                hits.dropped(front)
+                front.clear()
+            }
             notifyDataSetChanged()
             // 맨 앞 줄이 빠지면 ListView 는 같은 번호(= 다음 줄)를 맨 위에 두므로 빠진 만큼 당긴다.
             // 정해 둔 자리가 있으면 빠진 줄이 없어도 다시 정한다 — notifyDataSetChanged 가 그 자리를 화면의 옛 값으로 덮어쓴다
-            if (keep != null && (dropped > 0 || pendingSpot != null)) holdAt(Spot(ReadingAnchor.afterDrop(keep.first, dropped), keep.top))
+            // 맨 아래로 가는 중이면 다시 맨 아래로 (그 자리도 같은 까닭으로 덮어쓰인다)
+            if (goingBottom) list.setSelection(lines.size - 1)
+            else if (keep != null && (dropped > 0 || pendingSpot != null)) holdAt(Spot(ReadingAnchor.afterDrop(keep.first, dropped), keep.top))
+            if (hits.query != null) refreshSearchViews()
         }
 
         override fun getCount() = lines.size
@@ -1007,17 +1151,31 @@ class ChatPanel(
             }
             // 배경으로 깔리는 그림 글자(뒤에 음수 빈칸이 오는 것)는 건너뛴다
             val skip = Glyphs.backgroundMarks(line.text.spans, glyphs)
+            // 검색 중이면 찾은 글자의 자리 (줄 글자 좌표)
+            val q = hits.query
+            val occ = if (q != null) ChatSearch.find(line.text.plain, q) else emptyList()
+            var plainPos = 0
             for ((spanIndex, span) in line.text.spans.withIndex()) {
                 val c = if (line.kind == LogLine.Kind.CHAT && span.color != null) p.readable(span.color!!) else base
                 val start = sb.length
                 // 글자 + 리소스팩 그림 글자 (그림이 없으면 숨김)
                 Glyphs.append(sb, span, c, tv.textSize, glyphs, skip = skip, spanIndex = spanIndex)
+                // 찾은 글자에 색: 조각 글자가 그대로 들어간 곳만 (리소스팩 그림으로 바뀐 조각은 건너뜀)
+                val text = span.text
+                if (occ.isNotEmpty() && text.isNotEmpty() && sb.length - start >= text.length && TextUtils.regionMatches(sb, start, text, 0, text.length)) {
+                    for (r in ChatSearch.within(occ, plainPos, text.length)) {
+                        sb.setSpan(BackgroundColorSpan(hitColor), start + r.first, start + r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                plainPos += text.length
                 // 서버가 붙인 클릭 동작(링크·명령어 버튼 등)이나 설명 글이 있으면 누를 수 있게 (빈 조각은 건너뜀)
                 if ((span.click != null || span.hover != null) && sb.length > start) {
                     sb.setSpan(ChatLinkSpan(span), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
             tv.text = sb
+            // 지금 보는 찾은 줄은 줄 전체에 옅은 색 (재사용하는 뷰라 매번 정한다)
+            tv.setBackgroundColor(if (q != null && line === hits.current) currentHitColor else Color.TRANSPARENT)
             tv.setOnTouchListener(LinkTouch)
             return tv
         }

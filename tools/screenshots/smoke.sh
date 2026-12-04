@@ -136,6 +136,20 @@ if service | grep -q "isForeground=true"; then note "isForeground=true 확인"; 
 
 # ---------------------------------------------------------------- 4. 채팅·지도·인벤(잠금)·접속자
 shot "04-chat"
+# ---------------------------------------------------------------- 4a. 채팅 검색 (v2.7.0): 찾은 줄 수·이동·없음·닫기
+# 영어 체험 채팅에서 "diamond" 가 든 줄은 "9 PM! First prize is a diamond block" 과 "[Reward] … Diamond x1 delivered!" 둘
+tap "🔍"; sleep 1
+adb shell input text "diamond"; sleep 2
+shot "04b-search"
+present "2/2"
+tap "▲"; sleep 1
+present "1/2"
+adb shell input text "zz"; sleep 2
+present "No results"
+tap "✕"; sleep 1
+absent "No results"
+absent "1/2"
+shot "04c-search-closed"
 tap "Map"; sleep 4
 shot "05-map"
 # 웅크리기 버튼: 누르면 켜지고("Sneaking") 다시 누르면 꺼진다
