@@ -439,6 +439,7 @@ fun main(args: Array<String>) {
         "knock" -> ok = knockTest(args[1])
         "sneak" -> ok = sneakTest(args[1])
         "sneakroof" -> ok = sneakRoofTest(args[1])
+        "doors" -> ok = doorsTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)
