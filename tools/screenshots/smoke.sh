@@ -270,8 +270,43 @@ shot "19-list-demo-again"
 tap "Start"; sleep 10
 note "다시 추가한 체험 서버: $(service | tr '\n' ' ')"
 shot "20-demo-again-chat"
+# ---------------------------------------------------------------- 10b. 긴 채팅 (v2.7.0 검토에서 찾은 것)
+# 채팅을 보내면 "Me: …" 와 체험 서버가 되돌려 준 "<Jamsu_Diver> …" 두 줄이 생긴다 → 40번 보내 목록을 화면 네 장(빠른 스크롤 막대가 손가락을 받는 길이)보다 길게
+tap "Chat or /command"; sleep 1
+for i in $(seq 101 140); do adb shell input text "fill$i"; adb shell input keyevent KEYCODE_ENTER; sleep 0.5; done
+sleep 2
+present "fill140"
+# (1) 검색으로 위쪽의 찾은 줄로 간 뒤 닫으면 맨 아래(최신)로 — 닫으면서 목록이 길어지면 ListView 가 옛 자리로 돌아가 새 줄도 따라가지 않던 것
+tap "🔍"; sleep 1
+adb shell input text "diamond"; sleep 2
+absent "fill140"
+tap "✕"; sleep 2
+present "fill140"
+shot "20b-long-chat-search-closed"
+# (2) 목록 오른쪽 끝에서 시작한 스크롤이 목록을 처음 쪽으로 뛰게 하면 안 된다 — 빠른 스크롤 막대가 안 보일 때도 오른쪽 끝을 막대 자리로 잡던 것.
+#     맨 아래에서 오른쪽 끝(막대가 있는 자리)을 위로 길게 끈다: 보통 스크롤이면 이미 끝이라 그대로, 막대에 잡히면 목록 처음 쪽으로 뛴다
+read -r X1 Y1 X2 Y2 <<<"$($UI bounds "~Me: fill140")"
+if [[ "${X2:-}" =~ ^[0-9]+$ && "${Y2:-}" =~ ^[0-9]+$ ]]; then
+  note "오른쪽 끝 스크롤: 줄 $X1,$Y1 - $X2,$Y2"
+  adb shell input swipe $((X2 - 20)) $(((Y1 + Y2) / 2)) $((X2 - 20)) $(((Y1 + Y2) / 2 - 900)) 500; sleep 2
+  present "fill140"
+else
+  note "찾지 못함: 오른쪽 끝 스크롤할 줄 (Me: fill140)"
+fi
+shot "20c-right-edge-swipe"
 adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null
 sleep 3
+# (3) 넓은 화면(태블릿·가로로 돌린 폰 = 서버 목록과 채팅이 두 칸)에서 뒤로 가기는 검색만 닫는다 — 예전에는 앱이 뒤로 가 버렸다
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1; sleep 4
+tap "🔍"; sleep 1
+present "Search chat"
+shot "20d-wide-search"
+adb shell input keyevent KEYCODE_BACK; sleep 2
+absent "Search chat"
+present "Demo server"
+shot "20e-wide-back"
+adb shell settings put system user_rotation 0; sleep 4
 tap "Disconnect"; sleep 2
 
 # 앱이 죽은 적이 있는지 (여기까지의 기록으로 판정한다. 아래 11번은 일부러 죽인다)

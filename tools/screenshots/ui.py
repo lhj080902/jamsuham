@@ -6,6 +6,7 @@
   ui.py longtap <글자>  길게 누른다
   ui.py moved <글자>    그 글자가 있는 줄의 그림이 몇 초 사이에 바뀌는지 본다 (흐르는 글씨 확인). 바뀌면 0, 그대로면 1
   ui.py texts           지금 화면에 보이는 글자 모두 출력 (문제 찾기용)
+  ui.py bounds <글자>   그 글자가 있는 첫 항목의 네모 "x1 y1 x2 y2" 를 출력 (그 자리를 손가락으로 끌 때)
 
 환경 변수: UI_NOCASE=1 이면 대소문자를 가리지 않는다 (안드로이드 기본 창의 버튼은 대문자로 바뀌어 보인다),
           UI_TRIES=<번> 찾아보는 횟수 (기본 8, 한 번에 약 1초)
@@ -117,6 +118,15 @@ def main():
     if cmd == "moved":
         return moved(sys.argv[2])
     match = matcher(sys.argv[2])
+    if cmd == "bounds":
+        root = dump()
+        for n in (root.iter("node") if root is not None else []):
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
+            if m and match(n.get("text") or ""):
+                print(" ".join(m.groups()))
+                return 0
+        print(f"찾지 못함: {sys.argv[2]}")
+        return 1
     for _ in range(int(os.environ.get("UI_TRIES", "8"))):
         root = dump()
         if root is not None:
