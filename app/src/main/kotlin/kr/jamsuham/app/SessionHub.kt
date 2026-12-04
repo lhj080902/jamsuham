@@ -85,7 +85,8 @@ object SessionHub {
     /** 1분마다 다시 계산하는 시간당 데이터 사용량 (알림과 상태 탭이 같은 값을 보도록) */
     private val rates = HashMap<String, Long>()
 
-    private const val MAX_LINES = 500
+    /** 화면에 남기는 채팅 줄 수 (서버마다, v2.7.0). 한 줄에 약 0.5KB(PC 측정) → 약 5MB */
+    const val MAX_LINES = 10_000
     private val main = Handler(Looper.getMainLooper())
     private val observers = LinkedHashSet<Observer>()
     private val entries = HashMap<String, Entry>()

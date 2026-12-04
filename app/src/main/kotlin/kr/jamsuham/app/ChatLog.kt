@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 
 /**
  * 채팅 기록을 서버별·날짜별 텍스트 파일로 계속 저장한다 (files/chatlogs/<서버>/2026-11-20.txt).
- * 화면에는 최근 500줄만 남지만, 여기에는 앱이 꺼졌다 켜져도 [KEEP_DAYS] 일치가 남아서 나중에 파일로 내보낼 수 있다.
+ * 화면에는 최근 1만 줄([SessionHub.MAX_LINES])만 남지만, 여기에는 앱이 꺼졌다 켜져도 [KEEP_DAYS] 일치가 남아서 나중에 파일로 내보낼 수 있다.
  * 파일 쓰기는 별도 스레드 하나에서 한다 (화면이 멈추지 않게).
  */
 object ChatLog {

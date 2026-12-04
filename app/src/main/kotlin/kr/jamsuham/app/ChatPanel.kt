@@ -38,6 +38,7 @@ import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
+import kr.jamsuham.core.text.ReadingAnchor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,6 +89,10 @@ class ChatPanel(
     private val chipRow: LinearLayout
     private val input: EditText
     private val adapter = LineAdapter()
+    /** 위로 올려 읽는 중일 때 맨 위에 보이는 줄의 번호와 그 위치(목록 위에서 몇 픽셀) */
+    private class Spot(val first: Int, val top: Int)
+    /** 마지막으로 정한 자리 — 다음에 그리기 전까지는 ListView 의 firstVisiblePosition 이 옛 값이라, 그 사이에 줄이 더 와도 이 자리에서 다시 계산한다 */
+    private var pendingSpot: Spot? = null
     /** 좌우로 밀어 페이지 넘기기 (링크 위에서 밀어도 넘어가도록 링크 터치 처리에서도 같이 씀) */
     private lateinit var swipe: GestureDetector
 
@@ -161,7 +166,13 @@ class ChatPanel(
         addView(tabBar, ui.lp().apply { topMargin = ui.dp(8) })
 
         val logCard = ui.card().apply { setPadding(ui.dp(12) + ui.cardPad, ui.dp(8) + ui.cardPad, ui.dp(12) + ui.cardPad, ui.dp(8) + ui.cardPad) }
-        list = ListView(activity).apply {
+        list = object : ListView(activity) {
+            // 그리고 나면 ListView 가 정한 자리가 화면에 있으므로 그 뒤로는 화면의 값을 쓴다
+            override fun layoutChildren() {
+                super.layoutChildren()
+                pendingSpot = null
+            }
+        }.apply {
             adapter = this@ChatPanel.adapter
             // 줄을 길게 누르면: 채팅 줄은 신고·숨기기·차단 메뉴, 그 밖의 줄은 그림 글자 구성(칭호·배경 띠 문제 진단용, 복사해서 보낼 수 있음)
             setOnItemLongClickListener { _, _, position, _ ->
@@ -174,6 +185,8 @@ class ChatPanel(
             transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
             setBackgroundColor(Color.TRANSPARENT)
             cacheColorHint = Color.TRANSPARENT
+            // 1만 줄은 손가락으로 끝까지 내리기 힘들어서 오른쪽에 끌어 내리는 막대 (목록이 길 때 스크롤하는 동안만 보임)
+            isFastScrollEnabled = true
         }
         logCard.addView(list, ui.lp(Ui.MATCH, Ui.MATCH))
         chatPage = ui.vertical()
@@ -917,24 +930,60 @@ class ChatPanel(
             .show()
     }
 
+    /**
+     * 위로 올려 읽는 중이면 맨 위에 보이는 줄과 그 위치, 맨 아래에 있거나 줄이 없으면 null (그때는 ListView 가 새 줄을 따라간다).
+     * 맨 아래 판단은 ListView 의 판단과 같게: 마지막 줄이 보이고 그 아래끝이 목록 안에 있다.
+     */
+    private fun readingSpot(): Spot? {
+        pendingSpot?.let { return it }
+        val n = list.childCount
+        if (n == 0) return null
+        val atBottom = list.firstVisiblePosition + n >= adapter.count && list.getChildAt(n - 1).bottom <= list.height - list.paddingBottom
+        if (atBottom) return null
+        return Spot(list.firstVisiblePosition, list.getChildAt(0).top - list.paddingTop)
+    }
+
+    /** [spot] 의 줄을 그 위치에 둔다 (다음에 그릴 때 적용) */
+    private fun holdAt(spot: Spot) {
+        list.setSelectionFromTop(spot.first, spot.top)
+        pendingSpot = spot
+    }
+
     private inner class LineAdapter : BaseAdapter() {
-        private val items = ArrayList<LogLine>()
+        private val lines = ArrayList<LogLine>()
+        /** 화면에 있는 줄 (오래된 것 → 새것) */
+        val items: List<LogLine> get() = lines
         private val time = SimpleDateFormat("HH:mm", Locale.KOREA)
 
+        /** 그 줄(같은 객체)의 번호, 없으면 -1 */
+        fun indexOf(line: LogLine): Int = lines.indexOfFirst { it === line }
+
         fun reload() {
-            items.clear()
-            items.addAll(SessionHub.lines(serverId))
+            val keep = readingSpot()
+            val old = if (keep != null) ArrayList(lines) else null
+            lines.clear()
+            lines.addAll(SessionHub.lines(serverId))
             notifyDataSetChanged()
+            // 위로 올려 읽던 중이면 그 줄(숨겨졌으면 다음 줄)을 제자리에
+            if (keep != null && old != null) {
+                val i = ReadingAnchor.afterRefill(old, lines, keep.first)
+                if (i >= 0) holdAt(Spot(i, keep.top))
+            }
         }
 
         fun add(line: LogLine) {
-            items.add(line)
-            if (items.size > 500) items.removeAt(0)
+            val keep = readingSpot()
+            lines.add(line)
+            val dropped = maxOf(0, lines.size - SessionHub.MAX_LINES)
+            if (dropped > 0) lines.subList(0, dropped).clear()
             notifyDataSetChanged()
+            // 맨 앞 줄이 빠지면 ListView 는 같은 번호(= 다음 줄)를 맨 위에 두므로 빠진 만큼 당긴다.
+            // 정해 둔 자리가 있으면 빠진 줄이 없어도 다시 정한다 — notifyDataSetChanged 가 그 자리를 화면의 옛 값으로 덮어쓴다
+            if (keep != null && (dropped > 0 || pendingSpot != null)) holdAt(Spot(ReadingAnchor.afterDrop(keep.first, dropped), keep.top))
         }
 
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
+        override fun getCount() = lines.size
+        override fun getItem(position: Int) = lines[position]
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
@@ -947,7 +996,7 @@ class ChatPanel(
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
                 tv.tag = sizeSp
             }
-            val line = items[position]
+            val line = lines[position]
             val sb = SpannableStringBuilder()
             val glyphs = SessionHub.glyphs(serverId)
             if (AppSettings.chatTimestamps) append(sb, time.format(Date(line.timeMs)) + "  ", p.muted, false)
