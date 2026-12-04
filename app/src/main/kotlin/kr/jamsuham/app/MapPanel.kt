@@ -21,6 +21,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kr.jamsuham.core.world.BlockColors
+import kr.jamsuham.core.world.DoorAim
+import kr.jamsuham.core.world.DoorUse
+import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
 import kotlin.math.abs
 import kotlin.math.cos
@@ -35,6 +38,7 @@ import kotlin.math.sin
  *  - 블록은 위에서 내려다본 색 (내 머리 높이 아래에서 가장 위 블록). 높을수록 밝고 낮을수록 어둡다
  *  - 노란 화살표 = 나, 파란 점 = 다른 플레이어, 마름모 = 웨이포인트 (같은 월드에 있는 것만)
  *  - 지도를 누르거나 길게 누르면 그 자리에 웨이포인트를 만든다 (가까운 웨이포인트를 누르면 수정)
+ *  - 강조색 테두리 칸 = 문 버튼이 누를 문 (손이 닿는 가장 가까운 문)
  */
 class MapPanel(private val activity: Activity, private val ui: Ui, private val serverId: String) : LinearLayout(activity) {
 
@@ -47,6 +51,9 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
     private val sneakButton: Button
     /** 웅크리기 버튼에 지금 보이는 상태 */
     private var sneakShown = false
+    private val doorButton: Button
+    /** 문 버튼에 지금 보이는 글자 (null = 손이 닿는 문이 없어 흐리게) */
+    private var doorShown: String? = ""
     private var mask = 0
 
     init {
@@ -81,9 +88,13 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             showSneak(SessionHub.sneaking(serverId))
         }
         right.addView(ui.fit(sneakButton), ui.lp(Ui.MATCH, ui.dp(40)).apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
+        // 문: 손이 닿는(서바이벌 리치) 가장 가까운 문을 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다
+        doorButton = ui.button(tr("문 열기", "Open door"), "plain") { pressDoor() }
+        right.addView(ui.fit(doorButton), ui.lp(Ui.MATCH, ui.dp(40)).apply { topMargin = ui.dp(8); leftMargin = ui.dp(12); rightMargin = ui.dp(12) })
+        showDoor(null)
         grid.addView(right, ui.lp(0, Ui.WRAP, 1f))
         pad.addView(grid)
-        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱(반 블록, 계단)은 자동으로 올라갑니다. 웅크리기를 켜면 천천히 걷고 모서리에서 떨어지지 않습니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less (slabs, stairs) are climbed automatically. With Sneak on you walk slowly and don't fall off edges. Use items in the Inventory tab.")))
+        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱(반 블록, 계단)은 자동으로 올라갑니다. 웅크리기를 켜면 천천히 걷고 모서리에서 떨어지지 않습니다. 문 버튼은 손이 닿는(4.5칸) 가장 가까운 문을 우클릭합니다(지도에 테두리) — 철문은 서버(잠금 표지판 등)가 허락할 때만 열립니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less (slabs, stairs) are climbed automatically. With Sneak on you walk slowly and don't fall off edges. The door button right-clicks the nearest door within reach (4.5 blocks, outlined on the map) — iron doors open only when the server allows it (e.g. lock signs). Use items in the Inventory tab.")))
         addView(pad, ui.lp().apply { topMargin = ui.dp(8) })
     }
 
@@ -96,6 +107,59 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         sneakShown = on
         sneakButton.text = if (on) tr("웅크리는 중", "Sneaking") else tr("웅크리기", "Sneak")
         ui.style(sneakButton, if (on) "primary" else "plain")
+    }
+
+    /**
+     * 문 버튼을 지금 대상에 맞춘다: 나무·구리 문 "문 열기"·"문 닫기", 철문 "철문 열기"·"철문 닫기".
+     * 손이 닿는 문이 없거나 접속 전·클라우드 잠수면 흐리게(누를 수 없음)
+     */
+    private fun showDoor(target: DoorAim?) {
+        val label = target?.let {
+            when {
+                it.door.byHand && !it.door.open -> tr("문 열기", "Open door")
+                it.door.byHand -> tr("문 닫기", "Close door")
+                !it.door.open -> tr("철문 열기", "Open iron door")
+                else -> tr("철문 닫기", "Close iron door")
+            }
+        }
+        if (label == doorShown) return
+        doorShown = label
+        if (label != null) doorButton.text = label
+        doorButton.isEnabled = label != null
+        doorButton.alpha = if (label != null) 1f else 0.4f
+    }
+
+    /** 문 버튼: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함) */
+    private fun pressDoor() {
+        val r = SessionHub.useDoor(serverId)
+        val msg = when (r.result) {
+            DoorUse.SENT -> {
+                r.target?.let { checkDoorLater(it) }
+                null
+            }
+            DoorUse.BUSY -> null // 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
+            DoorUse.NOT_READY -> tr("아직 주변 정보를 받는 중입니다", "Still loading the surroundings")
+            DoorUse.MENU_OPEN -> tr("서버 메뉴가 열려 있어 문을 누를 수 없습니다", "Can't use a door while a server menu is open")
+            DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이 없습니다", "No door within reach")
+            DoorUse.SNEAK_OFFHAND -> tr("웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다",
+                "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked")
+            DoorUse.NO_EMPTY_SLOT -> tr("빈 핫바 칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
+                "No empty hotbar slot, so the door wasn't clicked (it's clicked with an empty hand so your held item isn't used)")
+        }
+        if (msg != null) Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    /** 누른 문이 1.5초 뒤에도 그대로면 알린다 (서버나 플러그인이 막았을 수 있음). 그 칸이 문이 아니게 됐으면 말하지 않는다 */
+    private fun checkDoorLater(t: DoorAim) {
+        postDelayed({
+            val conn = SessionHub.live(serverId) ?: return@postDelayed
+            val now = Doors.of(conn.world.stateAt(t.x, t.y, t.z)) ?: return@postDelayed
+            if (now.open != t.door.open) return@postDelayed
+            val base = if (t.door.open) tr("문이 닫히지 않았어요 — 서버가 막았을 수 있어요", "The door didn't close — the server may have blocked it")
+            else tr("문이 열리지 않았어요 — 서버가 막았을 수 있어요", "The door didn't open — the server may have blocked it")
+            val iron = if (t.door.byHand) "" else tr(" (철문은 서버가 허락할 때만 열려요)", " (iron doors only open when the server allows it)")
+            Toast.makeText(activity, base + iron, Toast.LENGTH_LONG).show()
+        }, 1500)
     }
 
     /** 페이지를 벗어나거나 화면이 꺼질 때 멈춘다 (웅크리기는 그대로 둔다 — 다른 탭으로 가도 유지) */
@@ -536,6 +600,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 )
                 coords.setTextIfChanged("")
                 showSneak(false)
+                showDoor(null)
                 postInvalidateDelayed(500)
                 return
             }
@@ -560,6 +625,17 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 canvas.scale(cell, cell)
                 canvas.drawBitmap(it, 0f, 0f, bmpPaint)
                 canvas.restore()
+            }
+
+            // 손이 닿는 문 (문 버튼이 누를 칸) — 강조색 테두리
+            val door = conn.doorTarget()
+            showDoor(door)
+            if (door != null) {
+                val sx = cx + ((door.x - px).toFloat()) * cell
+                val sy = cy + ((door.z - pz).toFloat()) * cell
+                rect.set(sx, sy, sx + cell, sy + cell)
+                stroke.color = p.accent
+                canvas.drawRect(rect, stroke)
             }
 
             // 웨이포인트 (같은 월드만, 화면 밖이면 가장자리에 방향 표시)

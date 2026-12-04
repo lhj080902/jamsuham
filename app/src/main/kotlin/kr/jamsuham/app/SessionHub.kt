@@ -19,6 +19,8 @@ import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.world.DoorUse
+import kr.jamsuham.core.world.DoorUseResult
 import java.util.ArrayDeque
 
 /**
@@ -437,6 +439,13 @@ object SessionHub {
 
     /** 지금 웅크리는 중인지. 죽거나 다시 접속하면 꺼지고, 머리 위가 막혀 있으면 끄려 해도 켜진 채다 */
     fun sneaking(serverId: String): Boolean = entries[serverId]?.session?.sneaking ?: false
+
+    /** 손이 닿는 가장 가까운 문 우클릭 (열지 말지는 서버가 정함. 클라우드 잠수에서는 아직 지원하지 않는다) */
+    fun useDoor(serverId: String): DoorUseResult {
+        val e = entries[serverId]
+        if (e == null || e.remote) return DoorUseResult(DoorUse.NOT_READY, null)
+        return e.session?.useDoor() ?: DoorUseResult(DoorUse.NOT_READY, null)
+    }
 
     /** 미니맵용: 지금 접속 중인 연결 (위치·주변 블록·다른 플레이어) */
     fun live(serverId: String): kr.jamsuham.core.net.McConnection? {
