@@ -1,0 +1,103 @@
+// 잠수크래프트 클라우드 웹 화면 — 시작점.
+// 이 파일 끝의 boot() 가 유일한 최상위 실행이다 (다른 모듈은 선언만 한다).
+import { $, t, toast, applyLang, isEnglish, setEnglish, closeDialog } from './ui.js';
+import { state } from './state.js';
+import { api, act, onLoginRequired } from './api.js';
+import { showLogin, wireLogin } from './login.js';
+import { wireMove } from './move.js';
+import { sendChat, suggest } from './chat.js';
+import { accountDialog } from './account.js';
+import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, openMenu, toggle, editServer } from './session.js';
+
+/** 로그인돼 있으면 본 화면으로 */
+export async function enter() {
+  let me;
+  try {
+    me = await api('GET', 'me');
+  } catch (e) {
+    showLogin(e.status === 401 ? '' : e.message);
+    return;
+  }
+  state.account = me.account;
+  state.limits = me.limits;
+  $('login').hidden = true;
+  $('main').hidden = false;
+  renderAccount();
+  startStream();
+}
+
+export function wire() {
+  wireMove();
+  wireLogin();
+  $('btn-lang').onclick = () => {
+    setEnglish(!isEnglish());
+    try { localStorage.setItem('jamsu_lang', isEnglish() ? 'en' : 'ko'); } catch (_) { /* 저장 못 해도 됨 */ }
+    applyLang();
+    renderAccount(); renderList(); renderSession();
+  };
+  $('btn-account').onclick = accountDialog;
+  $('btn-add').onclick = () => {
+    if (state.sessions.size >= state.limits.servers) { toast(t(`서버는 ${state.limits.servers}개까지 저장할 수 있습니다`, `You can save up to ${state.limits.servers} servers`)); return; }
+    editServer(null);
+  };
+  $('btn-back').onclick = () => select(null);
+  $('btn-edit').onclick = () => editServer(state.selected);
+  $('btn-toggle').onclick = toggle;
+  $('btn-menu').onclick = openMenu;
+  $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
+  for (const b of document.querySelectorAll('.tab')) b.onclick = () => showTab(b.dataset.tab);
+  $('shade').onclick = (ev) => { if (ev.target === $('shade')) closeDialog(); };
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('shade').hidden) closeDialog(); });
+
+  const input = $('input');
+  $('send').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const v = input.value;
+    if (!v.trim()) return;
+    $('suggest').hidden = true;
+    if (await sendChat(v)) input.value = '';
+  };
+  input.addEventListener('keydown', (ev) => {
+    const s = state.sessions.get(state.selected);
+    if (!s) return;
+    if (ev.key === 'Tab') { ev.preventDefault(); suggest(); return; }
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    // ▲▼ 이전에 보낸 채팅·명령어
+    if (!s.history.length) return;
+    ev.preventDefault();
+    if (s.historyAt < 0) s.historyAt = s.history.length;
+    s.historyAt = Math.max(0, Math.min(s.history.length, s.historyAt + (ev.key === 'ArrowUp' ? -1 : 1)));
+    input.value = s.history[s.historyAt] || '';
+  });
+  input.addEventListener('input', () => { $('suggest').hidden = true; });
+
+  // 접속 시간·재접속 초 표시를 계속 맞춘다
+  setInterval(() => {
+    if ($('main').hidden) return;
+    renderList();
+    renderSessionHead();
+  }, 5000);
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => renderSession());
+}
+
+export async function boot() {
+  onLoginRequired(() => showLogin());
+  applyLang();
+  wire();
+  try {
+    const info = await api('GET', 'info');
+    state.dev = !!info.dev;
+    if (!info.msLogin && !info.dev) {
+      showLogin(t('이 서버에는 아직 마이크로소프트 로그인이 설정되어 있지 않습니다 (운영자: cloud.properties 의 msClientId)', 'Microsoft sign-in is not set up on this server yet (operator: msClientId in cloud.properties)'));
+      $('btn-ms').disabled = true;
+      return;
+    }
+    $('btn-ms').hidden = !info.msLogin;
+  } catch (e) {
+    showLogin(e.message);
+    return;
+  }
+  await enter();
+}
+
+boot();

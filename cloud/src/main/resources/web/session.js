@@ -1,0 +1,410 @@
+// 실시간 연결과 서버 목록·서버 화면.
+import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain } from './ui.js';
+import { state, isActive, addressKey } from './state.js';
+import { api, act } from './api.js';
+import { showLogin } from './login.js';
+import { addLine, lineNode, appendSpans } from './chat.js';
+import { moveStop, renderMove } from './move.js';
+
+let source = null;
+
+// ------------------------------------------------------------ 실시간 연결
+export function stopStream() {
+  if (source) { source.close(); source = null; }
+}
+
+export function startStream() {
+  stopStream();
+  const es = new EventSource('/api/events');
+  source = es;
+  const on = (type, fn) => es.addEventListener(type, (ev) => {
+    if (source !== es) return;
+    let data;
+    try { data = JSON.parse(ev.data); } catch (_) { return; } // 깨진 이벤트 하나 때문에 화면 전체가 멈추지 않게
+    fn(data);
+  });
+  es.onopen = () => { $('conn').hidden = true; };
+  es.onerror = () => {
+    if (source !== es) return;
+    $('conn').hidden = false;
+    $('conn').textContent = t('다시 연결 중…', 'Reconnecting…');
+    // 브라우저가 알아서 다시 붙지만, 로그인이 풀려 영영 닫힌 경우는 직접 확인한다
+    if (es.readyState === EventSource.CLOSED) {
+      setTimeout(async () => {
+        if (source !== es) return;
+        try { await api('GET', 'me'); startStream(); } catch (e) { if (e.status === 401) showLogin(); else setTimeout(() => { if (source === es) startStream(); }, 3000); }
+      }, 1500);
+    }
+  };
+  on('hello', onHello);
+  on('line', (d) => addLine(d));
+  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); if (state.tab === 'move') renderMove(); } if (state.tab === 'status') renderStatus(); } });
+  on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (state.tab === 'players') renderPlayers(); } } });
+  on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
+  on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
+  on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; if (d.sid === state.selected) renderMenuNotice(); } });
+  on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (state.tab === 'status') renderStatus(); } } });
+  on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && state.tab === 'move') renderMove(); } });
+  on('inventory', () => {});
+  on('pack', () => {});
+  on('entry', (d) => { upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead(); });
+  on('entryRemoved', (d) => { state.sessions.delete(d.id); if (state.selected === d.id) select(null); renderList(); });
+  on('presence', (d) => { state.presence = d.presence; renderList(); if (state.selected) renderSessionHead(); });
+  on('newDevice', (d) => { toast(t(`이 계정에 새 기기가 로그인했습니다: ${d.label} (본인이 아니면 계정 → 기기에서 로그아웃시키세요)`, `A new device signed in to this account: ${d.label} (if this wasn't you, sign it out under Account)`)); });
+  on('bye', () => { showLogin(t('로그아웃되었습니다', 'You have been signed out')); });
+}
+
+export function upsertSession(snap) {
+  const old = state.sessions.get(snap.entry.id);
+  const s = old || { lines: [], lastSeq: 0, history: [], historyAt: -1 };
+  s.entry = snap.entry;
+  s.status = snap.status;
+  s.players = snap.players || { players: [], header: [], footer: [] };
+  s.vitals = snap.vitals || null;
+  s.menu = snap.menu || null;
+  s.death = snap.death || null;
+  s.traffic = snap.traffic || s.traffic || null;
+  s.pos = snap.pos || null;
+  state.sessions.set(snap.entry.id, s);
+  return s;
+}
+
+export function onHello(d) {
+  state.account = d.account;
+  state.limits = d.limits;
+  state.presence = d.presence;
+  const seen = new Set();
+  for (const snap of d.sessions) { upsertSession(snap); seen.add(snap.entry.id); }
+  for (const id of [...state.sessions.keys()]) if (!seen.has(id)) state.sessions.delete(id);
+  if (state.selected && !state.sessions.has(state.selected)) state.selected = null;
+  renderAccount();
+  renderList();
+  renderSession();
+}
+
+// ------------------------------------------------------------ 그리기
+export function renderAccount() {
+  const a = state.account;
+  if (!a) return;
+  let text = a.name;
+  if (a.premium) text += ' · ' + (a.premiumUntil ? t('프리미엄 ~', 'Premium until ') + new Date(a.premiumUntil - 1).toLocaleDateString() : t('프리미엄', 'Premium'));
+  else text += ' · ' + t('프리미엄 아님', 'No premium');
+  $('acct').textContent = text;
+}
+
+function statusText(s) {
+  const st = s.status;
+  if (st.state === 'ONLINE' && st.onlineSinceMs) return t('접속 중 · ', 'Online · ') + duration(Date.now() - st.onlineSinceMs);
+  if (st.state === 'WAITING_RECONNECT' && st.nextAttemptAtMs) {
+    const left = Math.max(0, Math.round((st.nextAttemptAtMs - Date.now()) / 1000));
+    return (st.message || t('재접속 대기', 'Waiting to reconnect')) + ' (' + left + t('초', 's') + ')';
+  }
+  return st.message || t('꺼짐', 'Off');
+}
+
+const dotClass = (s) => (s.status.state === 'ONLINE' ? 'online' : isActive(s) ? 'busy' : 'stopped');
+
+/** 이 서버가 지금 어느 매체에서 돌고 있는지 */
+function holders(s) {
+  const key = addressKey(s.entry.address);
+  return state.presence.filter((p) => p.key === key);
+}
+function holderText(p) {
+  if (p.holder === 'cloud') return t('☁ 클라우드에서 실행 중', '☁ Running in the cloud');
+  if (p.holder === 'app') return t(`📱 ${p.label}에서 실행 중`, `📱 Running on ${p.label}`);
+  return t('🖥 다른 클라이언트(PC 게임 등)에서 접속해 끊겼습니다', '🖥 Disconnected: joined from another client (e.g. PC)');
+}
+
+export function renderList() {
+  const box = $('servers');
+  box.replaceChildren();
+  $('no-servers').hidden = state.sessions.size > 0;
+  for (const [id, s] of state.sessions) {
+    const row = el('div', 'server' + (id === state.selected ? ' on' : ''));
+    row.append(el('span', 'dot ' + dotClass(s)));
+    const body = el('div', 'grow');
+    body.append(el('div', 'name', s.entry.name || s.entry.address), el('div', 'sub', s.entry.address + ' · ' + statusText(s)));
+    for (const p of holders(s)) body.append(el('div', 'where ' + p.holder, holderText(p)));
+    row.append(body);
+    row.onclick = () => select(id);
+    box.append(row);
+  }
+}
+
+export function select(id) {
+  moveStop();
+  state.selected = id;
+  document.body.classList.toggle('viewing', !!id);
+  renderList();
+  renderSession();
+}
+
+export function renderSession() {
+  const s = state.sessions.get(state.selected);
+  $('session').hidden = !s;
+  $('empty').hidden = !!s;
+  if (!s) return;
+  const box = $('chat');
+  box.replaceChildren(...s.lines.map(lineNode));
+  box.scrollTop = box.scrollHeight;
+  $('suggest').hidden = true;
+  renderSessionHead();
+  renderTabs();
+  renderMenuNotice();
+  renderDeath();
+  showTab(state.tab);
+}
+
+export function renderSessionHead() {
+  const s = state.sessions.get(state.selected);
+  if (!s) return;
+  $('s-name').textContent = s.entry.name || s.entry.address;
+  $('s-status').textContent = statusText(s);
+  $('s-dot').className = 'dot ' + dotClass(s);
+  const b = $('btn-toggle');
+  const active = isActive(s);
+  b.textContent = active ? t('끊기', 'Disconnect') : t('시작', 'Start');
+  b.className = (active ? 'plain' : 'primary') + ' small';
+  const others = holders(s).filter((p) => p.holder !== 'cloud');
+  $('s-presence').hidden = others.length === 0;
+  $('s-presence').textContent = others.map(holderText).join(' · ');
+}
+
+export function renderTabs() {
+  const s = state.sessions.get(state.selected);
+  const n = s ? s.players.players.length : 0;
+  $('tab-players').textContent = t('접속자 ', 'Players ') + n;
+}
+
+export function showTab(name) {
+  state.tab = name;
+  for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === name);
+  $('p-chat').hidden = name !== 'chat';
+  $('p-players').hidden = name !== 'players';
+  $('p-status').hidden = name !== 'status';
+  $('p-move').hidden = name !== 'move';
+  if (name !== 'move') moveStop();
+  if (name === 'move') renderMove();
+  if (name === 'players') renderPlayers();
+  if (name === 'status') renderStatus();
+  if (name === 'chat') { const c = $('chat'); c.scrollTop = c.scrollHeight; }
+}
+
+export function renderPlayers() {
+  const s = state.sessions.get(state.selected);
+  const box = $('p-players');
+  box.replaceChildren();
+  if (!s) return;
+  const pl = s.players;
+  if (pl.header && pl.header.length) { const h = el('div', 'tabtext'); appendSpans(h, pl.header); box.append(h); }
+  if (!pl.players.length) box.append(el('p', 'muted', isActive(s) ? t('접속자 목록을 아직 받지 못했습니다', 'No player list yet') : t('접속 중이 아닙니다', 'Not connected')));
+  for (const p of [...pl.players].sort((a, b) => a.o - b.o)) {
+    const row = el('div', 'player');
+    const face = el('span', 'face');
+    const skin = (p.s || '').replace(/^http:/, 'https:');
+    if (/^https:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(skin)) face.style.backgroundImage = `url("${skin}")`;
+    else face.textContent = (p.n || '?').slice(0, 1).toUpperCase();
+    const name = el('span', 'grow');
+    if (p.d && p.d.some((x) => x.t && x.t.trim())) appendSpans(name, p.d); else name.textContent = p.n;
+    row.append(face, name, el('span', 'ping', p.p + 'ms'));
+    box.append(row);
+  }
+  if (pl.footer && pl.footer.length) { const f = el('div', 'tabtext'); appendSpans(f, pl.footer); box.append(f); }
+}
+
+export function renderStatus() {
+  const s = state.sessions.get(state.selected);
+  const box = $('p-status');
+  box.replaceChildren();
+  if (!s) return;
+  const v = s.vitals;
+  const bar = (label, value, max, cls) => {
+    const w = el('div', 'stat');
+    const l = el('div', 'label');
+    l.append(el('span', null, label), el('span', null, value));
+    const b = el('div', 'bar ' + (cls || ''));
+    const fill = el('i');
+    fill.style.width = Math.max(0, Math.min(100, max)) + '%';
+    b.append(fill);
+    w.append(l, b);
+    return w;
+  };
+  if (v) {
+    const hp = Math.round(v.h * 10) / 10;
+    box.append(bar(t('체력', 'Health') + (v.a > 0 ? t(` (+흡수 ${v.a})`, ` (+${v.a} absorption)`) : ''), `${hp} / ${v.m}`, (v.h / (v.m || 20)) * 100));
+    box.append(bar(t('허기', 'Hunger'), `${v.f} / 20`, (v.f / 20) * 100, 'food'));
+  } else {
+    box.append(el('p', 'muted', t('접속하면 체력·허기가 보입니다', 'Health and hunger appear once connected')));
+  }
+  const kv = el('div', 'kv');
+  const add = (k, val) => { if (val != null && val !== '') kv.append(el('span', null, k), el('span', null, String(val))); };
+  const st = s.status;
+  add(t('상태', 'State'), statusText(s));
+  add(t('서버 주소', 'Address'), s.entry.address);
+  add(t('서버 버전', 'Server version'), st.serverVersion);
+  add(t('재접속', 'Reconnects'), st.reconnectCount ? t(`${st.reconnectCount}회`, `${st.reconnectCount}`) : null);
+  if (s.traffic) add(t('데이터 (서버 컴퓨터)', 'Data (server side)'), bytes(s.traffic.rx + s.traffic.tx));
+  if (s.death) add(t('마지막 사망', 'Last death'), hhmm(s.death.at) + ' · ' + deathText(s.death));
+  add(t('실행 위치', 'Running on'), isActive(s) ? t('클라우드 (폰을 꺼도 유지됩니다)', 'Cloud (stays on when your phone is off)') : null);
+  const e = s.entry;
+  add(t('자동 재접속', 'Auto-reconnect'), e.autoReconnect ? (e.reconnectOnKick ? t('켜짐 (킥당해도 재접속)', 'On (also after kicks)') : t('켜짐', 'On')) : t('꺼짐', 'Off'));
+  add(t('접속 후 자동 실행', 'Run after joining'), e.joinCommands.length ? e.joinCommands.join(' → ') : t('없음', 'None'));
+  add(t('메뉴 자동 클릭', 'Menu auto-click'), e.autoClickRules.length ? t(`규칙 ${e.autoClickRules.length}개`, `${e.autoClickRules.length} rule(s)`) : t('없음', 'None'));
+  box.append(kv);
+}
+
+function deathText(d) {
+  const parts = [];
+  if (d.killer) parts.push(t('누구: ', 'Killer: ') + d.killer);
+  if (d.cause) parts.push(t('원인: ', 'Cause: ') + d.cause);
+  if (d.weapon) parts.push(t('무기: ', 'Weapon: ') + d.weapon);
+  return parts.length ? parts.join(' · ') : (d.message || t('사망했습니다', 'You died'));
+}
+
+export function renderDeath() {
+  const s = state.sessions.get(state.selected);
+  const d = s && s.death;
+  $('s-death').hidden = !d;
+  if (d) $('s-death-text').textContent = t('사망 ', 'Died ') + hhmm(d.at) + ' · ' + deathText(d);
+}
+
+export function renderMenuNotice() {
+  const s = state.sessions.get(state.selected);
+  const m = s && s.menu;
+  $('s-menu').hidden = !m;
+  if (m) $('s-menu-text').textContent = t('서버 메뉴: ', 'Server menu: ') + (plain(m.title) || t('(제목 없음)', '(untitled)'));
+  // 열어 둔 메뉴 창이 있으면 내용도 맞춘다
+  if (openMenu.sid === state.selected && !$('shade').hidden) { if (m) openMenu(); else closeDialog(); }
+}
+
+/** 서버가 띄운 메뉴 창(상자 화면)을 보여 주고 누를 수 있게 한다 */
+export function openMenu() {
+  const sid = state.selected;
+  const s = state.sessions.get(sid);
+  if (!s || !s.menu) return;
+  const m = s.menu;
+  openMenu.sid = sid;
+  dialog((d, close) => {
+    dialog.onClose = () => { openMenu.sid = null; };
+    const h = el('h2');
+    appendSpans(h, m.title);
+    if (!h.textContent) h.textContent = t('서버 메뉴', 'Server menu');
+    d.append(h);
+    const grid = el('div', 'items');
+    const items = m.items.filter((i) => i.slot < m.slots);
+    if (!items.length) d.append(el('p', 'muted', t('메뉴에 아이템이 없습니다', 'This menu has no items')));
+    for (const it of items) {
+      const b = el('button', 'item plain');
+      b.type = 'button';
+      b.append(el('span', 'slot', '#' + it.slot));
+      const name = el('div');
+      appendSpans(name, it.name);
+      if (!name.textContent) name.textContent = it.id;
+      if (it.count > 1) name.append(' ×' + it.count);
+      b.append(name);
+      if (it.lore && it.lore.length) {
+        const lore = el('div', 'lore');
+        it.lore.forEach((l, i) => { if (i) lore.append('\n'); appendSpans(lore, l); });
+        b.append(lore);
+      }
+      b.onclick = () => act(() => api('POST', `servers/${sid}/menu/click`, { slot: it.slot }));
+      // 다음부터 이 메뉴가 열리면 자동으로 누르게 규칙에 넣는다 (앱에서 아이템을 길게 누르는 것과 같음)
+      const auto = el('button', 'ghost auto', t('＋ 자동 클릭에 추가', '+ Add to auto-click'));
+      auto.type = 'button';
+      auto.onclick = () => addRule(sid, m, it);
+      const wrap = el('div', 'itemwrap');
+      wrap.append(b, auto);
+      grid.append(wrap);
+    }
+    d.append(grid);
+    actions(d,
+      [t('메뉴 닫기', 'Close menu'), 'ghost', () => { act(() => api('POST', `servers/${sid}/menu/close`, {})); closeDialog(); }],
+      [t('창만 닫기', 'Hide'), 'plain', closeDialog]);
+  });
+}
+openMenu.sid = null;
+
+/** 메뉴 자동 클릭 규칙을 하나 추가한다: "메뉴 제목 > 아이템 이름" */
+export function addRule(sid, menu, item) {
+  const s = state.sessions.get(sid);
+  if (!s) return;
+  const title = plain(menu.title).trim() || '*';
+  const name = plain(item.name).trim();
+  const rule = title + ' > ' + (name || '#' + item.slot);
+  confirmBox(t('자동 클릭 규칙 추가', 'Add auto-click rule'),
+    t(`다음부터 이 메뉴가 열리면 자동으로 누릅니다.\n\n${rule}\n\n(서버 설정에서 고치거나 지울 수 있습니다. 다음 접속부터 적용됩니다)`, `From now on this is clicked automatically when this menu opens.\n\n${rule}\n\n(Edit or delete it in the server settings. Applies from the next connection)`),
+    t('추가', 'Add'), async () => {
+      const rules = s.entry.autoClickRules.filter((r) => r !== rule).concat(rule).slice(-20);
+      const r = await act(() => api('PUT', 'servers/' + sid, { ...s.entry, autoClickRules: rules }));
+      if (r) toast(t('추가했습니다', 'Added'));
+    });
+}
+
+// ------------------------------------------------------------ 동작
+export async function toggle() {
+  const sid = state.selected;
+  const s = state.sessions.get(sid);
+  if (!s) return;
+  if (isActive(s)) {
+    confirmBox(t('연결 끊기', 'Disconnect'), t(`${s.entry.name || s.entry.address} 잠수를 끊을까요?`, `Stop AFK on ${s.entry.name || s.entry.address}?`), t('끊기', 'Disconnect'),
+      () => act(() => api('POST', `servers/${sid}/stop`, {})));
+    return;
+  }
+  await start(sid, false);
+}
+
+export async function start(sid, force) {
+  try {
+    await api('POST', `servers/${sid}/start`, { force });
+  } catch (e) {
+    if (e.status === 401) { showLogin(); return; }
+    if (e.code === 'in_use') {
+      // 다른 매체에서 이미 이 서버에 접속 중
+      if (e.data.canForce) confirmBox(t('다른 곳에서 접속 중일 수 있습니다', 'May be connected elsewhere'), e.message + '\n' + t('계속할까요?', 'Continue?'), t('그래도 시작', 'Start anyway'), () => start(sid, true));
+      else messageBox(t('이미 실행 중입니다', 'Already running'), e.message);
+    } else {
+      messageBox(t('시작할 수 없습니다', "Couldn't start"), e.message);
+    }
+  }
+}
+
+export function editServer(sid) {
+  const s = sid ? state.sessions.get(sid) : null;
+  const e = s ? s.entry : { name: '', address: '', joinCommands: [], joinDelaySec: 3, joinIntervalSec: 3, autoReconnect: true, reconnectOnKick: true, autoClickRules: [], walkOnJoin: true };
+  dialog((d, close) => {
+    d.append(el('h2', null, s ? t('서버 설정', 'Server settings') : t('서버 추가', 'Add server')));
+    const field = (label, node) => { d.append(el('label', null, label), node); return node; };
+    const input = (value, ph) => { const i = el('input'); i.value = value || ''; i.placeholder = ph || ''; i.autocomplete = 'off'; return i; };
+    const area = (lines, ph) => { const a = el('textarea'); a.value = (lines || []).join('\n'); a.placeholder = ph || ''; return a; };
+    const check = (label, on) => { const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, label); d.append(l); return c; };
+    const name = field(t('이름 (목록에 보이는 이름)', 'Name (shown in the list)'), input(e.name));
+    const address = field(t('주소', 'Address'), input(e.address, 'play.example.kr'));
+    const version = field(t('버전 (비워 두면 자동 감지)', 'Version (blank = auto-detect)'), input(e.fixedVersion, '1.21.4'));
+    const cmds = field(t('접속 후 자동 실행 (한 줄에 하나)', 'Run after joining (one per line)'), area(e.joinCommands, '/잠수'));
+    const delay = field(t('첫 명령어까지 기다릴 시간(초)', 'Delay before the first command (s)'), input(String(e.joinDelaySec)));
+    const interval = field(t('명령어 사이 간격(초)', 'Interval between commands (s)'), input(String(e.joinIntervalSec)));
+    const rules = field(t('메뉴 자동 클릭 (메뉴 제목 > 아이템 이름)', 'Menu auto-click (menu title > item name)'), area(e.autoClickRules, t('리소스팩 > 적용', 'Resource pack > Apply')));
+    delay.inputMode = 'numeric'; interval.inputMode = 'numeric';
+    d.append(el('label', null, ''));
+    const reconnect = check(t('끊기면 자동 재접속', 'Auto-reconnect when disconnected'), e.autoReconnect);
+    const kick = check(t('킥당해도 재접속', 'Reconnect after being kicked'), e.reconnectOnKick);
+    const walk = check(t('들어가면 한두 걸음 걷기', 'Take a step or two after joining'), e.walkOnJoin);
+    if (s && isActive(s)) d.append(el('p', 'hint', t('바뀐 설정은 다음 접속부터 적용됩니다', 'Changes apply from the next connection')));
+    const lines = (a) => a.value.split('\n').map((x) => x.trim()).filter(Boolean);
+    const buttons = [[t('취소', 'Cancel'), 'ghost', close], [t('저장', 'Save'), 'primary', async () => {
+      if (!address.value.trim()) { toast(t('서버 주소를 입력해 주세요', 'Please enter the server address')); return; }
+      const id = sid || 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const r = await act(() => api('PUT', 'servers/' + id, {
+        name: name.value.trim(), address: address.value.trim(), fixedVersion: version.value.trim() || undefined,
+        joinCommands: lines(cmds), joinDelaySec: parseInt(delay.value, 10) || 0, joinIntervalSec: parseInt(interval.value, 10) || 0,
+        autoReconnect: reconnect.checked, reconnectOnKick: kick.checked, autoClickRules: lines(rules), walkOnJoin: walk.checked,
+      }));
+      if (r) { close(); if (!sid) setTimeout(() => select(id), 150); }
+    }]];
+    if (s) buttons.unshift([t('삭제', 'Delete'), 'danger', () => {
+      confirmBox(t('서버 삭제', 'Delete server'), t(`${e.name || e.address} 을(를) 지울까요? 잠수 중이면 끊깁니다.`, `Delete ${e.name || e.address}? AFK will stop if running.`), t('삭제', 'Delete'),
+        () => act(() => api('DELETE', 'servers/' + sid)), true);
+    }]);
+    actions(d, ...buttons);
+  });
+}

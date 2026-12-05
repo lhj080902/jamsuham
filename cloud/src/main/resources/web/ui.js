@@ -1,0 +1,107 @@
+// 화면 도우미: 글자 만들기·언어·알림·대화상자.
+// 서버에서 온 글자는 모두 textContent 로만 넣는다 (HTML 로 해석하지 않음).
+
+export const $ = (id) => document.getElementById(id);
+export const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+
+// ------------------------------------------------------------ 언어
+let english = (() => {
+  try {
+    const saved = localStorage.getItem('jamsu_lang');
+    if (saved) return saved === 'en';
+  } catch (_) { /* 저장소를 못 쓰는 브라우저 */ }
+  return !(navigator.language || 'ko').toLowerCase().startsWith('ko');
+})();
+export const isEnglish = () => english;
+export const setEnglish = (on) => { english = on; };
+export const t = (ko, en) => (english ? en : ko);
+export function applyLang() {
+  document.documentElement.lang = english ? 'en' : 'ko';
+  document.title = t('잠수크래프트 클라우드', 'Jamsucraft Cloud');
+  for (const e of document.querySelectorAll('[data-t]')) {
+    const [ko, en] = e.dataset.t.split('|');
+    e.textContent = t(ko, en);
+  }
+  $('btn-lang').textContent = english ? '한국어' : 'EN';
+  $('input').placeholder = t('채팅 또는 /명령어', 'Chat or /command');
+}
+
+export function toast(text) {
+  const e = $('toast');
+  e.textContent = text;
+  e.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { e.hidden = true; }, 3200);
+}
+
+// ------------------------------------------------------------ 대화상자
+export function dialog(build) {
+  const d = $('dialog');
+  d.replaceChildren();
+  const close = () => { $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; };
+  build(d, close);
+  $('shade').hidden = false;
+  return close;
+}
+export function closeDialog() {
+  const f = dialog.onClose;
+  $('shade').hidden = true;
+  $('dialog').replaceChildren();
+  dialog.onClose = null;
+  if (f) f();
+}
+export function actions(d, ...buttons) {
+  const row = el('div', 'actions');
+  for (const [label, cls, fn] of buttons) {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.onclick = fn;
+    row.append(b);
+  }
+  d.append(row);
+  return row;
+}
+export function confirmBox(title, message, okLabel, onOk, danger) {
+  dialog((d, close) => {
+    d.append(el('h2', null, title), el('p', null, message));
+    actions(d, [t('취소', 'Cancel'), 'ghost', close], [okLabel, danger ? 'danger' : 'primary', () => { close(); onOk(); }]);
+  });
+}
+export function messageBox(title, message) {
+  dialog((d, close) => {
+    d.append(el('h2', null, title), el('p', null, message));
+    actions(d, [t('확인', 'OK'), 'primary', close]);
+  });
+}
+
+// ------------------------------------------------------------ 값 → 글자
+export function copyText(v) {
+  const done = () => toast(t('복사했습니다', 'Copied'));
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(v).then(done, () => {});
+  else {
+    const ta = el('textarea');
+    ta.value = v;
+    document.body.append(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch (_) { /* 복사 불가 */ }
+    ta.remove();
+  }
+}
+
+export const hhmm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+
+export function duration(ms) {
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d > 0) return t(`${d}일 ${h % 24}시간`, `${d}d ${h % 24}h`);
+  if (h > 0) return t(`${h}시간 ${m % 60}분`, `${h}h ${m % 60}m`);
+  return t(`${m}분`, `${m}m`);
+}
+
+export const bytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(0, Math.round(n / 1024)) + ' KB');
+
+export const plain = (spans) => (spans || []).map((x) => x.t || '').join('');
