@@ -1,6 +1,6 @@
 // 실시간 연결과 서버 목록·서버 화면.
 import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain } from './ui.js';
-import { state, isActive, addressKey } from './state.js';
+import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, lineNode, appendSpans } from './chat.js';
@@ -47,7 +47,11 @@ export function startStream() {
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && state.tab === 'move') renderMove(); } });
   on('inventory', () => {});
   on('pack', () => {});
-  on('entry', (d) => { upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead(); });
+  on('entry', (d) => {
+    upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
+    // 다른 창에서 연결한 계정을 골랐으면 계정 목록부터 새로 받는다 (안 그러면 "계정 연결 필요" 로 보이고, 서버 설정 창이 첫 계정을 골라 둔다)
+    if (d.session.account && !accountOf(d.session.account)) api('GET', 'me').then(applyAccounts, () => {});
+  });
   on('entryRemoved', (d) => { state.sessions.delete(d.id); if (state.selected === d.id) select(null); renderList(); });
   on('presence', (d) => { state.presence = d.presence; renderList(); if (state.selected) renderSessionHead(); });
   on('newDevice', (d) => { toast(t(`이 계정에 새 기기가 로그인했습니다: ${d.label} (본인이 아니면 계정 → 기기에서 로그아웃시키세요)`, `A new device signed in to this account: ${d.label} (if this wasn't you, sign it out under Account)`)); });
@@ -58,6 +62,7 @@ export function upsertSession(snap) {
   const old = state.sessions.get(snap.entry.id);
   const s = old || { lines: [], lastSeq: 0, history: [], historyAt: -1 };
   s.entry = snap.entry;
+  s.account = snap.account || null;
   s.status = snap.status;
   s.players = snap.players || { players: [], header: [], footer: [] };
   s.vitals = snap.vitals || null;
@@ -71,6 +76,7 @@ export function upsertSession(snap) {
 
 export function onHello(d) {
   state.account = d.account;
+  state.accounts = d.accounts || [];
   state.limits = d.limits;
   state.presence = d.presence;
   const seen = new Set();
@@ -82,10 +88,19 @@ export function onHello(d) {
   renderSession();
 }
 
+/** me 의 계정 정보로 화면을 고친다 (계정 창을 열 때, 다른 창에서 연결한 계정이 보일 때) */
+export function applyAccounts(me) {
+  state.account = me.account;
+  state.accounts = me.accounts || [];
+  renderAccount();
+  renderList();
+  renderSessionHead();
+}
+
 // ------------------------------------------------------------ 그리기
 export function renderAccount() {
   const a = state.account;
-  if (!a) return;
+  if (!a) { $('acct').textContent = ''; return; } // 계정이 모두 다른 회원에게 옮겨 갔을 때
   let text = a.name;
   if (a.premium) text += ' · ' + (a.premiumUntil ? t('프리미엄 ~', 'Premium until ') + new Date(a.premiumUntil - 1).toLocaleDateString() : t('프리미엄', 'Premium'));
   else text += ' · ' + t('프리미엄 아님', 'No premium');
@@ -124,6 +139,7 @@ export function renderList() {
     row.append(el('span', 'dot ' + dotClass(s)));
     const body = el('div', 'grow');
     body.append(el('div', 'name', s.entry.name || s.entry.address), el('div', 'sub', s.entry.address + ' · ' + statusText(s)));
+    if (!accountOf(s.account)) body.append(el('div', 'acct-need', t('계정 연결 필요', 'Account needed')));
     for (const p of holders(s)) body.append(el('div', 'where ' + p.holder, holderText(p)));
     row.append(body);
     row.onclick = () => select(id);
@@ -160,6 +176,10 @@ export function renderSessionHead() {
   if (!s) return;
   $('s-name').textContent = s.entry.name || s.entry.address;
   $('s-status').textContent = statusText(s);
+  // 이 서버에서 쓰는 마인크래프트 계정 (없으면 서버 설정에서 골라야 한다)
+  const acc = accountOf(s.account);
+  $('s-acct').textContent = acc ? t('계정: ', 'Account: ') + acc.name : t('계정 연결 필요', 'Account needed');
+  $('s-acct').className = 'small-text ' + (acc ? 'muted' : 'warn');
   $('s-dot').className = 'dot ' + dotClass(s);
   const b = $('btn-toggle');
   const active = isActive(s);
@@ -379,6 +399,22 @@ export function editServer(sid) {
     const check = (label, on) => { const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, label); d.append(l); return c; };
     const name = field(t('이름 (목록에 보이는 이름)', 'Name (shown in the list)'), input(e.name));
     const address = field(t('주소', 'Address'), input(e.address, 'play.example.kr'));
+    // 이 서버에서 쓸 마인크래프트 계정 (지금 계정, 없으면 첫 계정)
+    let acct = null;
+    if (state.accounts.length) {
+      acct = el('select');
+      for (const a of state.accounts) {
+        const o = el('option', null, a.name + (a.needsLogin ? t(' (다시 로그인 필요)', ' (sign in again)') : ''));
+        o.value = a.uuid;
+        acct.append(o);
+      }
+      acct.value = accountOf(s && s.account) ? s.account : state.accounts[0].uuid;
+      field(t('마인크래프트 계정', 'Minecraft account'), acct);
+      if (s && isActive(s)) {
+        acct.disabled = true;
+        d.append(el('p', 'hint', t('잠수 중에는 계정을 바꿀 수 없습니다. 먼저 끊어 주세요', "You can't change the account during AFK. Disconnect first")));
+      }
+    }
     const version = field(t('버전 (비워 두면 자동 감지)', 'Version (blank = auto-detect)'), input(e.fixedVersion, '1.21.4'));
     const cmds = field(t('접속 후 자동 실행 (한 줄에 하나)', 'Run after joining (one per line)'), area(e.joinCommands, '/잠수'));
     const delay = field(t('첫 명령어까지 기다릴 시간(초)', 'Delay before the first command (s)'), input(String(e.joinDelaySec)));
@@ -398,6 +434,7 @@ export function editServer(sid) {
         name: name.value.trim(), address: address.value.trim(), fixedVersion: version.value.trim() || undefined,
         joinCommands: lines(cmds), joinDelaySec: parseInt(delay.value, 10) || 0, joinIntervalSec: parseInt(interval.value, 10) || 0,
         autoReconnect: reconnect.checked, reconnectOnKick: kick.checked, autoClickRules: lines(rules), walkOnJoin: walk.checked,
+        account: acct && !acct.disabled ? acct.value : undefined, // 잠수 중이면 보내지 않음 (서버가 있던 계정을 그대로 둔다)
       }));
       if (r) { close(); if (!sid) setTimeout(() => select(id), 150); }
     }]];

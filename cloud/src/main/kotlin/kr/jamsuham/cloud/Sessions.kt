@@ -207,6 +207,16 @@ sealed class StartResult {
     class Bad(val message: String) : StartResult()
 }
 
+/** 서버 넣기·고치기의 결과 */
+sealed class PutResult {
+    object Ok : PutResult()
+    class Limit(val message: String) : PutResult()
+    /** 잠수 중(자리 대기·멈춰 둠 포함)인 서버의 계정을 바꾸려 함 */
+    object Busy : PutResult()
+    /** 고른 계정이 이 회원의 것이 아님 */
+    object BadAccount : PutResult()
+}
+
 class SessionManager(
     private val config: Config,
     private val store: DataStore,
@@ -446,13 +456,18 @@ class SessionManager(
 
     // ------------------------------------------------------------ 서버 목록
 
-    /** 서버를 넣거나 고친다. [account] = 이 서버에서 쓸 계정 (null 이면 있던 값, 새 서버면 회원의 첫 계정). 안 되면 이유 */
-    fun putEntry(memberId: String, entry: CloudEntry, account: String?): String? {
+    /** 서버를 넣거나 고친다. [account] = 이 서버에서 쓸 계정 (null 이면 있던 값, 새 서버면 회원의 첫 계정) */
+    fun putEntry(memberId: String, entry: CloudEntry, account: String?): PutResult {
         val h = hub(memberId)
         val sf = store.servers(memberId)
         synchronized(h) {
+            if (account != null && store.account(account)?.memberId != memberId) return PutResult.BadAccount
             val existing = h.boxes[entry.id]
-            if (existing == null && h.boxes.size >= config.maxServersPerMember) return "서버는 ${config.maxServersPerMember}개까지 저장할 수 있습니다"
+            if (existing == null && h.boxes.size >= config.maxServersPerMember) return PutResult.Limit("서버는 ${config.maxServersPerMember}개까지 저장할 수 있습니다")
+            // 잠수 중(자리 대기·멈춰 둠 포함)인 서버의 계정은 바꾸지 않는다: 지금 실행은 시작할 때의 계정으로 접속하고 있다
+            if (existing != null && account != null && account != existing.account &&
+                (existing.status.state.isActive() || existing.queued || existing.parked)
+            ) return PutResult.Busy
             val box = existing ?: SessionBox(entry).also { h.boxes[entry.id] = it }
             box.entry = entry
             val acc = account ?: if (existing != null) existing.account else store.accountsOf(memberId).firstOrNull()?.uuid
@@ -465,7 +480,7 @@ class SessionManager(
             publish(h, "entry", jsonOf("session" to boxJson(box)))
             if (existing != null) publishPresence(h)
         }
-        return null
+        return PutResult.Ok
     }
 
     fun deleteEntry(memberId: String, id: String): Boolean {
@@ -473,13 +488,7 @@ class SessionManager(
         val sf = store.servers(memberId)
         synchronized(h) {
             val box = h.boxes.remove(id) ?: return false
-            box.gen = null
-            box.run?.shutdown()
-            box.run = null
-            box.queued = false
-            box.parked = false
-            moving.remove(box)
-            countActive(box, false)
+            discardRun(box)
             synchronized(sf) {
                 sf.entries.remove(id)
                 sf.running.remove(id)
@@ -490,6 +499,39 @@ class SessionManager(
             publishPresence(h)
         }
         return true
+    }
+
+    /** hub 잠금 안에서 부른다. 이 서버의 실행을 버리고(버린 실행은 더 로그인 정보를 받지 못한다) 자리 대기·멈춰 둠을 풀고 잠수 수에서 뺀다 */
+    private fun discardRun(box: SessionBox) {
+        box.gen = null
+        box.run?.shutdown()
+        box.run = null
+        box.queued = false
+        box.parked = false
+        moving.remove(box)
+        countActive(box, false)
+    }
+
+    /**
+     * 계정이 이 회원에게서 떠났을 때 (다른 회원이 연결해 가져감, 연결 해제). 그 계정을 쓰는 서버마다 실행을 그 자리에서 버리고 멈춘 뒤
+     * 계정을 비운다 → 화면에는 "계정 연결 필요", 서버 컴퓨터를 다시 켜도 이어서 접속하지 않는다. [why] 는 채팅·상태에 남길 안내
+     */
+    fun accountGone(memberId: String, uuid: String, why: String) {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            val boxes = h.boxes.values.filter { it.account == uuid }
+            if (boxes.isEmpty()) return
+            for (box in boxes) {
+                discardRun(box)
+                halt(h, box, why, LogLine.Kind.ERROR) // 상태 STOPPED + 안내 줄, "잠수 중이어야 하는 서버" 표시도 내린다
+                box.account = null
+                synchronized(sf) { sf.accounts.remove(box.entry.id) }
+            }
+            store.saveServers(memberId)
+            for (box in boxes) publish(h, "entry", jsonOf("session" to boxJson(box)))
+            publishPresence(h)
+        }
     }
 
     /** 회원의 서버 목록을 모두 지운다 (이용 기간이 끝나고 7일이 지났을 때) */

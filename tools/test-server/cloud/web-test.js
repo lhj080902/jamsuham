@@ -31,6 +31,14 @@ const WALK_PORT = process.argv[3];
   check('서버 추가', (await page.locator('.server .name').allInnerTexts()).includes('웹 시험 서버'));
   await page.waitForSelector('#session:not([hidden])');
 
+  // 서버 설정 창: 마인크래프트 계정 고르기 (지금 계정이 골라져 있음)
+  await page.click('#btn-edit');
+  await page.waitForSelector('.dialog select');
+  const picked = await page.$eval('.dialog select', (s) => (s.selectedIndex >= 0 ? s.options[s.selectedIndex].textContent : ''));
+  check('서버 설정 창에 계정 고르기 (지금 계정)', (await page.isVisible('.dialog select')) && picked === 'WebTester');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#shade', { state: 'hidden' });
+
   // 시작
   await page.click('#btn-toggle');
   await page.waitForFunction(() => document.getElementById('s-status').textContent.startsWith('접속 중 ·'), null, { timeout: 30000 });

@@ -1,20 +1,74 @@
 // 계정 창.
-import { el, t, dialog, actions, confirmBox } from './ui.js';
+import { el, t, toast, dialog, actions, confirmBox } from './ui.js';
 import { api, act } from './api.js';
+import { state } from './state.js';
 import { showLogin } from './login.js';
+import { applyAccounts } from './session.js';
 
 export async function accountDialog() {
   const me = await act(() => api('GET', 'me'));
   if (!me) return;
+  // 서버 목록의 "계정 연결 필요"·서버 머리의 계정 이름이 이 목록을 본다 (다른 창에서 연결·해제했거나 다른 회원이 가져갔을 수 있다)
+  applyAccounts(me);
   dialog((d, close) => {
     d.append(el('h2', null, t('계정', 'Account')));
     const a = me.account;
     const kv = el('div', 'kv');
-    kv.append(el('span', null, t('닉네임', 'Nickname')), el('span', null, a.name));
-    kv.append(el('span', null, 'UUID'), el('span', null, a.uuid));
-    kv.append(el('span', null, t('프리미엄', 'Premium')), el('span', null, a.premium ? (a.premiumUntil ? t('사용 중 · ', 'Active · ') + new Date(a.premiumUntil - 1).toLocaleDateString() + t('까지', '') : t('사용 중', 'Active')) : t('아님', 'No')));
+    if (a) {
+      kv.append(el('span', null, t('닉네임', 'Nickname')), el('span', null, a.name));
+      kv.append(el('span', null, 'UUID'), el('span', null, a.uuid));
+      kv.append(el('span', null, t('프리미엄', 'Premium')), el('span', null, a.premium ? (a.premiumUntil ? t('사용 중 · ', 'Active · ') + new Date(a.premiumUntil - 1).toLocaleDateString() + t('까지', '') : t('사용 중', 'Active')) : t('아님', 'No')));
+    }
     kv.append(el('span', null, t('동시 잠수', 'Concurrent AFK')), el('span', null, t(`서버 ${me.limits.sessions}개까지`, `up to ${me.limits.sessions} server(s)`)));
     d.append(kv);
+
+    // 이 회원에 연결한 마인크래프트 계정들 (서버마다 이 가운데 하나를 골라 잠수한다)
+    d.append(el('label', null, t('연결한 계정', 'Linked accounts')));
+    if (!state.accounts.length) d.append(el('p', 'hint', t('연결한 마인크래프트 계정이 없습니다.', 'No Minecraft account is linked.')));
+    for (const acc of state.accounts) {
+      const row = el('div', 'acct-row');
+      const name = el('span', 'grow', acc.name);
+      if (acc.needsLogin) name.append(el('span', 'warn small-text', ' · ' + t('다시 로그인 필요', 'Sign in again')));
+      row.append(name);
+      if (state.accounts.length >= 2) {
+        const un = el('button', 'ghost small', t('연결 해제', 'Unlink'));
+        un.type = 'button';
+        un.onclick = () => confirmBox(t('계정 연결 해제', 'Unlink account'),
+          t(`${acc.name} 계정의 연결을 해제할까요? 이 계정의 잠수를 끊고 서버에 저장된 이 계정의 로그인 정보를 지웁니다. 이 계정을 쓰던 서버는 서버 설정에서 다른 계정을 골라야 합니다.`,
+            `Unlink ${acc.name}? AFK on this account stops and its stored sign-in data is deleted. Servers that used it need another account in their settings.`),
+          t('해제', 'Unlink'),
+          async () => { if (await act(() => api('DELETE', 'accounts/' + encodeURIComponent(acc.uuid)))) accountDialog(); }, true);
+        row.append(un);
+      }
+      d.append(row);
+    }
+    if (state.loginMode === 'redirect') {
+      const add = el('button', 'plain small acct-add', t('계정 추가', 'Add account'));
+      add.type = 'button';
+      add.onclick = () => { location.href = '/api/login/start?mode=link'; };
+      d.append(add);
+    }
+    if (state.dev) {
+      // 시험 모드: 닉네임으로 시험 계정을 이 회원에 연결한다
+      const row = el('div', 'row acct-add');
+      const nick = el('input');
+      nick.maxLength = 16;
+      nick.autocomplete = 'off';
+      nick.placeholder = 'Tester2';
+      const add = el('button', 'plain small', t('시험 계정 추가', 'Add test account'));
+      add.type = 'button';
+      add.onclick = async () => {
+        const name = nick.value.trim();
+        if (!name) return;
+        const r = await act(() => api('POST', 'login/dev', { name, mode: 'link' }));
+        if (!r) return;
+        toast(r.moved ? t(`${r.account.name} 계정을 다른 회원에게서 옮겨 왔습니다`, `Moved ${r.account.name} from another member`) : t(`${r.account.name} 계정을 연결했습니다`, `Linked ${r.account.name}`));
+        accountDialog();
+      };
+      row.append(nick, add);
+      d.append(row);
+    }
+
     d.append(el('label', null, t('로그인한 기기', 'Signed-in devices')));
     for (const dev of me.devices) {
       const row = el('div', 'device');
@@ -28,9 +82,9 @@ export async function accountDialog() {
       }
       d.append(row);
     }
-    d.append(el('p', 'hint', t('연결 해제를 누르면 모든 잠수를 끊고, 서버에 저장된 이 계정의 로그인 정보·서버 목록을 모두 지웁니다.', 'Unlink stops all AFK sessions and deletes this account’s sign-in data and server list from the server.')));
+    d.append(el('p', 'hint', t('회원 탈퇴를 누르면 모든 잠수를 끊고, 서버에 저장된 모든 계정의 로그인 정보·서버 목록·기기를 지웁니다.', 'Delete membership stops all AFK sessions and deletes every account’s sign-in data, the server list and devices from the server.')));
     actions(d,
-      [t('연결 해제(삭제)', 'Unlink (delete)'), 'danger', () => confirmBox(t('연결 해제', 'Unlink'), t('모든 잠수를 끊고 서버에 저장된 정보를 지울까요?', 'Stop all AFK sessions and delete the stored data?'), t('해제', 'Unlink'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true)],
+      [t('회원 탈퇴', 'Delete membership'), 'danger', () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요?', 'Stop all AFK sessions and delete all stored data?'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true)],
       [t('로그아웃', 'Sign out'), 'plain', async () => { close(); await act(() => api('POST', 'logout', {})); showLogin(); }],
       [t('닫기', 'Close'), 'primary', close]);
   });

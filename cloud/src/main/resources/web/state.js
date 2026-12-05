@@ -1,16 +1,20 @@
 // 화면 전체가 같이 보는 상태 (객체 하나를 모두가 고친다 — 새로 바꿔 끼우지 않는다).
 export const state = {
   account: null,
+  accounts: [], // 회원의 마인크래프트 계정들 { uuid, name, dev, needsLogin }
   limits: { sessions: 1, servers: 20 },
-  sessions: new Map(), // sid → { entry, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
+  sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
   presence: [],
   selected: null,
   tab: 'chat',
   dev: false,
+  loginMode: null, // 서버 info 의 loginMode ('redirect' 면 계정 창에 [계정 추가])
 };
 
 export const ACTIVE = new Set(['PREPARING', 'CONNECTING', 'ONLINE', 'WAITING_RECONNECT']);
 export const isActive = (s) => !!s && ACTIVE.has(s.status.state);
+/** 이 회원의 계정 하나 (없거나 이 회원 것이 아니면 null = "계정 연결 필요") */
+export const accountOf = (uuid) => (uuid && state.accounts.find((a) => a.uuid === uuid)) || null;
 export const addressKey = (a) => {
   let k = (a || '').trim().toLowerCase();
   if (k.endsWith(':25565')) k = k.slice(0, -6);

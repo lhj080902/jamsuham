@@ -148,6 +148,60 @@ fun webApiTest(): Boolean {
         )
         stream.stop()
 
+        // ---- 회원 한 명에 계정 여러 개: 연결·옮기기·해제·서버별 계정
+        val user = CloudClient(base).also { it.loginDev("LinkUser", "폰") }
+        val user2 = CloudClient(base).also { it.loginDev("LinkUser2", "폰") }
+        val user2Id = memberOf(user2.me())
+        fun link(cl: CloudClient, name: String): JsonObject =
+            cl.request("POST", "login/dev", JsonObject().apply { addProperty("name", name); addProperty("mode", "link") })
+        fun uuids(cl: CloudClient): List<String> = cl.me().getAsJsonArray("accounts").map { it.asJsonObject.get("uuid").asString }
+        val uuidAlt = offline("ApiAlt")
+        val linked = link(user, "ApiAlt")
+        c.check("계정 연결 → 2개", linked.get("moved")?.asBoolean == false && uuids(user).size == 2)
+        link(user, "ApiAlt")
+        c.check("같은 계정 다시 연결 → 그대로 2개", uuids(user).size == 2)
+        for (n in listOf("ApiAlt3", "ApiAlt4", "ApiAlt5")) link(user, n)
+        val sixth = fail { link(user, "ApiAlt6") }
+        println("        → ${sixth?.status} ${sixth?.code} ${sixth?.message}")
+        c.check("6번째 계정 → 409 limit_accounts", uuids(user).size == 5 && sixth?.status == 409 && sixth.code == "limit_accounts")
+
+        val seenU = NodeSeen()
+        val streamU = CloudStream(user, { null }, seenU)
+        streamU.start()
+        waitFor(5000) { seenU.events.any { it.first == "hello" } }
+        fun lastEntry(id: String): JsonObject? = seenU.events
+            .lastOrNull { it.first == "entry" && it.second.getAsJsonObject("session")?.getAsJsonObject("entry")?.get("id")?.asString == id }
+            ?.second?.getAsJsonObject("session")
+        val h1 = CloudEntry(id = "h1", name = "계정 고르기", address = "mc.example.org")
+        fun put(account: String): JsonObject = user.request("PUT", "servers/h1", Wire.entry(h1).apply { addProperty("account", account) })
+        user.putEntry(h1)
+        val bad = fail { put(offline("LinkUser2")) }
+        println("        → ${bad?.status} ${bad?.code} ${bad?.message}")
+        c.check("PUT 에 남의 계정 → 400 bad_account", bad?.status == 400 && bad.code == "bad_account")
+        put(uuidAlt)
+        waitFor(3000) { lastEntry("h1")?.get("account")?.takeIf { it.isJsonPrimitive }?.asString == uuidAlt }
+        c.check("서버별 계정 고르기 → 세션 묶음의 account", lastEntry("h1")?.get("account")?.takeIf { it.isJsonPrimitive }?.asString == uuidAlt)
+
+        val moved = link(user2, "ApiAlt")
+        c.check("다른 회원이 연결 → 옮겨짐", moved.get("moved")?.asBoolean == true && uuidAlt !in uuids(user) && uuidAlt in uuids(user2))
+        waitFor(3000) { lastEntry("h1")?.get("account")?.isJsonNull == true }
+        c.check("옮겨진 계정을 쓰던 서버 → account null", lastEntry("h1")?.get("account")?.isJsonNull == true)
+        val alt = CloudClient(base).also { it.loginDev("ApiAlt", "폰") }
+        c.check("옮겨진 계정으로 로그인 → 새 주인 회원", user2Id != null && memberOf(alt.me()) == user2Id)
+
+        val uuid3 = offline("ApiAlt3")
+        put(uuid3)
+        waitFor(3000) { lastEntry("h1")?.get("account")?.takeIf { it.isJsonPrimitive }?.asString == uuid3 }
+        val unlinked = codeOf { user.request("DELETE", "accounts/$uuid3") }
+        c.check("연결 해제 → 200, 계정 파일 없음", unlinked == null && !File(data, "accounts/$uuid3.json").exists() && uuid3 !in uuids(user))
+        waitFor(3000) { lastEntry("h1")?.get("account")?.isJsonNull == true }
+        c.check("해제한 계정을 쓰던 서버 → account null", lastEntry("h1")?.get("account")?.isJsonNull == true)
+        c.check("남의 계정 해제 → 404 not_found", codeOf { user.request("DELETE", "accounts/$uuidAlt") } == "not_found" && File(data, "accounts/$uuidAlt.json").exists())
+        val last = fail { b.request("DELETE", "accounts/${offline("ApiUserB")}") }
+        println("        → ${last?.status} ${last?.code} ${last?.message}")
+        c.check("마지막 계정 해제 → 409 last_account", last?.status == 409 && last.code == "last_account")
+        streamU.stop()
+
         // v2 데이터 폴더로 켜면 옮긴 뒤 그 회원으로 로그인된다
         val uuidA = offline("Alpha")
         val (_, baseOld) = launch("v2") { d -> writeV2(d, uuidA, "Alpha") }

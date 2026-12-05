@@ -82,6 +82,7 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .server .name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .server .sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .server .where { font-size: 12px; margin-top: 4px; }
+.server .acct-need { font-size: 12px; margin-top: 4px; color: var(--warn); }
 .where.cloud { color: var(--ok); } .where.app { color: var(--info); } .where.other { color: var(--warn); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; margin-top: 6px; }
 .dot.online { background: var(--ok); } .dot.busy { background: var(--warn); } .dot.stopped { background: var(--muted); }
@@ -151,7 +152,8 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .itemwrap { display: flex; flex-direction: column; gap: 4px; }
 .itemwrap .item { flex: 1; }
 .itemwrap .auto { font-size: 12px; padding: 4px 6px; }
-.device { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: 14px; }
+.device, .acct-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: 14px; }
+.acct-add { margin-top: 8px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 99px; z-index: 20; max-width: 90%; font-size: 14px; }
 
 /* 폰: 한 칸씩 */

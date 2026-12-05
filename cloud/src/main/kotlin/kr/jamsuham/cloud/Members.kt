@@ -1,5 +1,18 @@
 package kr.jamsuham.cloud
 
+/** 계정 연결의 결과. [Linked.movedFrom] = 다른 회원에게서 옮겨 왔으면 그 회원 id */
+sealed class LinkResult {
+    class Linked(val account: AccountRec, val movedFrom: String?) : LinkResult()
+    object TooMany : LinkResult()
+}
+
+/** 계정 연결 해제의 결과 */
+sealed class UnlinkResult {
+    object Done : UnlinkResult()
+    object NotFound : UnlinkResult()
+    object LastAccount : UnlinkResult()
+}
+
 /**
  * 회원: 로그인한 사람 하나. 로그인한 마인크래프트 계정이 붙어 있는 회원으로 들어가고, 없으면 새 회원을 만든다.
  * 서버 목록·기기는 회원 것이고, 계정 파일(로그인 정보)은 계정마다 따로 있다.
@@ -32,6 +45,66 @@ class Members(
         }
         Log.i("로그인: ${profile.name} (${profile.uuid})")
         return member
+    }
+
+    /**
+     * 계정 연결: [profile] 계정을 [member] 에 붙인다 ([sealed] = 암호화한 로그인 정보, 시험 계정은 쓰지 않음).
+     * 이미 이 회원 것이면 로그인 정보·이름만 새로 저장한다. 다른 회원 것이면 옮긴다 (마이크로소프트 로그인에 성공했다 = 그 계정의 주인):
+     * 계정 파일의 회원을 바꾼 뒤 옛 회원 쪽에서 그 계정의 잠수를 끝낸다. 옛 회원과 그 기기는 그대로 둔다.
+     */
+    @Throws(LoginException::class)
+    fun link(member: MemberRec, profile: MsAuth.Profile, sealed: String?, dev: Boolean): LinkResult {
+        val result = synchronized(this) {
+            // 그 사이 탈퇴한 회원에 로그인 정보를 남기지 않는다 (탈퇴도 이 잠금 안에서 한다)
+            if (store.member(member.id) == null) throw LoginException("login_required", "로그인이 풀렸습니다. 다시 로그인한 뒤 계정을 추가해 주세요")
+            val r = auth.withAccountLock(profile.uuid) {
+                val now = System.currentTimeMillis()
+                val acc = store.account(profile.uuid)
+                val saved = if (dev) null else sealed
+                when {
+                    acc != null && acc.memberId == member.id -> {
+                        val next = acc.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev)
+                        store.saveAccount(next)
+                        LinkResult.Linked(next, null)
+                    }
+                    store.accountsOf(member.id).size >= config.maxAccountsPerMember -> LinkResult.TooMany
+                    else -> {
+                        val next = acc?.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev, memberId = member.id)
+                            ?: AccountRec(profile.uuid, profile.name, now, now, saved, dev = dev, memberId = member.id)
+                        store.saveAccount(next)
+                        LinkResult.Linked(next, acc?.memberId)
+                    }
+                }
+            }
+            // 계정 잠금을 놓은 뒤(회원 잠금 안에서): 옛 회원의 실행은 이제 로그인 정보를 받지 못한다. 여기서 그 실행들을 끝낸다
+            if (r is LinkResult.Linked && r.movedFrom != null) {
+                sessions.accountGone(r.movedFrom, profile.uuid, "다른 회원이 이 계정을 연결해서 이 계정의 잠수를 멈췄습니다")
+            }
+            r
+        }
+        if (result is LinkResult.Linked) {
+            Log.i("계정 연결: ${profile.name} (${profile.uuid}) → 회원 ${member.id}" + (result.movedFrom?.let { " (회원 $it 에게서 옮김)" } ?: ""))
+        }
+        return result
+    }
+
+    /**
+     * 계정 연결 해제: 그 계정의 잠수를 끝내고 계정 파일(로그인 정보)을 지운다. 그 계정을 쓰던 서버는 계정이 비어 "계정 연결 필요" 가 된다.
+     * 이 회원의 계정이 아니면 [UnlinkResult.NotFound], 마지막 계정은 해제하지 않는다(회원 탈퇴로).
+     */
+    fun unlink(member: MemberRec, uuid: String): UnlinkResult {
+        val acc = synchronized(this) {
+            // 계정의 회원이 바뀌는 일(연결·로그인)은 모두 이 잠금 안에서 하므로, 여기서 읽은 주인은 지울 때까지 그대로다
+            val mine = store.accountsOf(member.id)
+            val acc = mine.firstOrNull { it.uuid == uuid } ?: return UnlinkResult.NotFound
+            if (mine.size <= 1) return UnlinkResult.LastAccount
+            sessions.accountGone(member.id, uuid, "계정 연결을 해제해서 잠수를 멈췄습니다")
+            auth.deleteAccount(uuid)
+            sessions.presence.forgetAccount(uuid)
+            acc
+        }
+        Log.i("계정 연결 해제: ${acc.name} (${acc.uuid}) ← 회원 ${member.id}")
+        return UnlinkResult.Done
     }
 
     /**

@@ -3,17 +3,20 @@ import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
 import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
+import kr.jamsuham.cloud.LinkResult
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Members
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.Premium
 import kr.jamsuham.cloud.Presence
+import kr.jamsuham.cloud.PutResult
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
 import kr.jamsuham.cloud.SessionBox
 import kr.jamsuham.cloud.SessionManager
 import kr.jamsuham.cloud.Vault
+import kr.jamsuham.cloud.isActive
 import kr.jamsuham.cloud.link.Hello
 import kr.jamsuham.cloud.link.LinkCrypto
 import kr.jamsuham.cloud.link.LinkHandler
@@ -42,6 +45,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class FakeRunner(override val id: String, override val capacity: Int = 100, override val remote: Boolean = true) : Runner {
     inner class Run(val req: LaunchRequest, val events: SessionListener, val hooks: LaunchHooks) : RunHandle {
         @Volatile var stops = 0
+        @Volatile var shutdowns = 0
 
         /** false = 끊으라는 말이 닿지 않는 상황 (연결이 죽은 접속용 서버) */
         @Volatile var delivers = true
@@ -55,7 +59,10 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
             stopped()
         }
 
-        override fun shutdown() = stopped()
+        override fun shutdown() {
+            shutdowns++
+            stopped()
+        }
         override fun sendChat(text: String) = true
         override fun setStick(east: Float, south: Float) {}
         override fun setMovement(mask: Int) {}
@@ -97,6 +104,9 @@ class Rig(name: String, extra: String = "") {
         sessions.putEntry(m.id, CloudEntry(id = "h1", name = "시험", address = "mc.example.org"), null)
         return m
     }
+
+    /** 회원 [m] 에 시험 계정 [name] 을 연결한다 (다른 회원의 계정이면 옮겨 온다) */
+    fun link(m: MemberRec, name: String): LinkResult = members.link(m, auth.devProfile(name), null, true)
 
     fun box(m: MemberRec): SessionBox = sessions.hub(m.id).boxes["h1"]!!
     fun state(m: MemberRec): SessionState = box(m).status.state
@@ -225,6 +235,47 @@ fun nodeUnitTest(): Boolean {
         r.sessions.start(a, "h1", false)
         val run2 = w1.runs.last()
         c.check("다시 시작하면 새 실행에만 줌", run2 !== run1 && throws { run1.hooks.credentials(true) } && run2.hooks.credentials(false).name == "Tester")
+        r.close()
+    }
+
+    // ---------------- 본 서버: 잠수 중인 계정을 다른 회원이 연결해 가져감 (Review Focus 1) ----------------
+    Rig("moved").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Owner_A")
+        val b = r.user("Taker_B")
+        val x = r.box(a).account!!
+        r.sessions.start(a, "h1", false)
+        val run = w1.runs.first { it.req.uuid == x }
+        run.online()
+        val online = r.state(a) == SessionState.ONLINE && r.marked(a)
+        val res = r.link(b, "Owner_A")
+        println("        → ${r.state(a).name}, ${r.box(a).status.message}")
+        c.check(
+            "잠수 중인 계정을 다른 회원이 가져감: 옛 잠수 끝, 표시 지움",
+            online && res is LinkResult.Linked && res.movedFrom == a.id &&
+                run.shutdowns > 0 && !r.box(a).status.state.isActive() && r.box(a).account == null && !r.marked(a),
+        )
+        c.check("잠수 중인 계정을 다른 회원이 가져감: 옛 실행은 로그인 정보를 못 받음", throws { run.hooks.credentials(false) })
+        c.check("잠수 중인 계정을 다른 회원이 가져감: 계정은 B 의 것", r.store.account(x)!!.memberId == b.id)
+        r.close()
+    }
+
+    // ---------------- 본 서버: 잠수 중인 서버의 계정은 바꾸지 않음 ----------------
+    Rig("busy").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Busy_A")
+        r.link(a, "Busy_A2")
+        val x = r.box(a).account!!
+        val other = r.store.accountsOf(a.id).first { it.uuid != x }.uuid
+        r.sessions.start(a, "h1", false)
+        w1.runs.last().online()
+        val res = r.sessions.putEntry(a.id, CloudEntry(id = "h1", name = "시험", address = "mc.example.org"), other)
+        c.check(
+            "잠수 중 계정 바꾸기 → busy, 계정 그대로",
+            r.state(a) == SessionState.ONLINE && res == PutResult.Busy && r.box(a).account == x && r.store.servers(a.id).accounts["h1"] == x,
+        )
         r.close()
     }
 

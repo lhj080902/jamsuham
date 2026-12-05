@@ -19,6 +19,7 @@ export async function enter() {
     return;
   }
   state.account = me.account;
+  state.accounts = me.accounts || [];
   state.limits = me.limits;
   $('login').hidden = true;
   $('main').hidden = false;
@@ -87,6 +88,7 @@ export async function boot() {
   try {
     const info = await api('GET', 'info');
     state.dev = !!info.dev;
+    state.loginMode = info.loginMode || null;
     if (!info.msLogin && !info.dev) {
       showLogin(t('이 서버에는 아직 마이크로소프트 로그인이 설정되어 있지 않습니다 (운영자: cloud.properties 의 msClientId)', 'Microsoft sign-in is not set up on this server yet (operator: msClientId in cloud.properties)'));
       $('btn-ms').disabled = true;

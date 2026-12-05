@@ -292,17 +292,30 @@ class HttpApi(app: CloudApp) {
             // ---- 앱이 가진 로그인 정보를 넘겨받던 길: v3 에서는 받지 않는다 (넘어온 로그인 정보는 읽지도 않는다)
             a == "login" && b == "transfer" && method == "POST" ->
                 throw ApiError(410, "use_web", "웹에서 로그인해 주세요. 클라우드 잠수는 이제 웹(브라우저)에서 씁니다")
-            // ---- 시험 전용 로그인
+            // ---- 시험 전용 로그인. mode=link 면 로그인한 회원에 시험 계정을 연결한다 (토큰을 새로 주거나 회원을 만들지 않는다)
             a == "login" && b == "dev" && method == "POST" -> {
                 if (!config.devLogin) throw ApiError(404, "not_found", "없는 주소입니다")
                 val o = body(ex)
+                val linkTo = if (o.str("mode") == "link") who(ex) else null
                 val profile = try {
                     auth.devProfile(o.str("name") ?: "")
                 } catch (e: IllegalArgumentException) {
                     throw ApiError(400, "bad_request", e.message ?: "")
                 }
-                val kind = if (o.str("client") == "app") "app" else "web"
-                finishLogin(ex, profile, null, dev = true, kind, o.str("device"))
+                if (linkTo != null) {
+                    val r = try {
+                        members.link(linkTo.member, profile, null, dev = true)
+                    } catch (e: LoginException) {
+                        throw ApiError(401, e.code, e.message ?: "")
+                    }
+                    when (r) {
+                        is LinkResult.Linked -> ok(ex, "account" to sessions.accountJson(r.account, linkTo.member), "moved" to (r.movedFrom != null))
+                        LinkResult.TooMany -> throw ApiError(409, "limit_accounts", "마인크래프트 계정은 회원 한 명에 ${config.maxAccountsPerMember}개까지 연결할 수 있습니다")
+                    }
+                } else {
+                    val kind = if (o.str("client") == "app") "app" else "web"
+                    finishLogin(ex, profile, null, dev = true, kind, o.str("device"))
+                }
             }
 
             a == "logout" && method == "POST" -> {
@@ -319,6 +332,15 @@ class HttpApi(app: CloudApp) {
                 members.leave(w.member)
                 setCookie(ex, null)
                 ok(ex)
+            }
+            // 마인크래프트 계정 하나의 연결 해제: 그 계정의 잠수를 끊고 로그인 정보를 지운다 (마지막 계정은 회원 탈퇴로)
+            a == "accounts" && b != null && c == null && method == "DELETE" -> {
+                val w = who(ex)
+                when (members.unlink(w.member, b)) {
+                    UnlinkResult.Done -> ok(ex)
+                    UnlinkResult.NotFound -> throw ApiError(404, "not_found", "계정을 찾을 수 없습니다")
+                    UnlinkResult.LastAccount -> throw ApiError(409, "last_account", "마지막 계정은 연결을 해제할 수 없습니다. 회원 탈퇴를 이용해 주세요")
+                }
             }
             a == "me" && method == "GET" -> {
                 val w = who(ex)
@@ -398,8 +420,13 @@ class HttpApi(app: CloudApp) {
                 o.addProperty("id", id)
                 val entry = Wire.parseEntry(o) ?: throw ApiError(400, "bad_request", "서버 설정이 올바르지 않습니다")
                 if (entry.address.isBlank()) throw ApiError(400, "bad_request", "서버 주소를 입력해 주세요")
-                sessions.putEntry(memberId, entry, null)?.let { throw ApiError(409, "limit", it) }
-                ok(ex)
+                // 이 서버에서 쓸 마인크래프트 계정 (없으면 있던 값, 새 서버면 회원의 첫 계정)
+                when (val r = sessions.putEntry(memberId, entry, o.str("account"))) {
+                    PutResult.Ok -> ok(ex)
+                    is PutResult.Limit -> throw ApiError(409, "limit", r.message)
+                    PutResult.Busy -> throw ApiError(409, "busy", "잠수 중에는 계정을 바꿀 수 없습니다. 먼저 끊어 주세요")
+                    PutResult.BadAccount -> throw ApiError(400, "bad_account", "이 회원에 연결된 계정이 아닙니다")
+                }
             }
             action == null && method == "DELETE" -> {
                 if (!sessions.deleteEntry(memberId, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")

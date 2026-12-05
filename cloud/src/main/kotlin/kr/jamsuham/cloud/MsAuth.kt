@@ -155,6 +155,7 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
 
     // ------------------------------------------------------------ 접속할 때마다: 토큰 확인·갱신
 
+    /** 계정 uuid → 잠금 객체. 프로그램이 도는 동안 지우지 않는다 (deleteAccount 참고) */
     private val locks = ConcurrentHashMap<String, Any>()
 
     /**
@@ -163,10 +164,12 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
      */
     fun <T> withAccountLock(uuid: String, block: () -> T): T = synchronized(locks.getOrPut(uuid) { Any() }) { block() }
 
-    /** 계정 파일(로그인 정보)을 지운다 */
+    /**
+     * 계정 파일(로그인 정보)을 지운다. 잠금 객체는 남겨 둔다: 지우면 옛 잠금을 쥔 채 토큰을 갱신하던 쪽과
+     * 새 잠금 객체를 받은 쪽이 같은 계정 파일을 동시에 쓸 수 있다 (방금 지운 계정이 되살아나는 등)
+     */
     fun deleteAccount(uuid: String) {
         withAccountLock(uuid) { store.deleteAccount(uuid) }
-        locks.remove(uuid)
     }
 
     /**
