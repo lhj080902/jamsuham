@@ -175,14 +175,15 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
      */
     @Throws(Exception::class)
     fun credentials(uuid: String, memberId: String, forceRefresh: Boolean): JoinCredentials {
-        val acc = store.account(uuid) ?: throw AuthException("클라우드에 연결된 계정을 찾을 수 없습니다. 다시 연결해 주세요")
-        if (acc.memberId != memberId) throw AuthException("이 계정은 이제 이 회원에 연결돼 있지 않습니다")
-        if (acc.dev) {
-            if (!config.devLogin) throw AuthException("시험용 계정은 쓸 수 없습니다")
-            return JoinCredentials.offline(acc.name)
-        }
-        val sealed = acc.auth ?: throw AuthException("${acc.name} 계정에 다시 로그인해 주세요")
+        // 계정 잠금을 먼저 잡고 그 안에서 읽는다: 기다리는 사이 다른 회원에게 넘어간 계정에 주거나, 7일 정리가 지운 로그인 정보를 되살리지 않게
         synchronized(locks.getOrPut(uuid) { Any() }) {
+            val acc = store.account(uuid) ?: throw AuthException("클라우드에 연결된 계정을 찾을 수 없습니다. 다시 연결해 주세요")
+            if (acc.memberId != memberId) throw AuthException("이 계정은 이제 이 회원에 연결돼 있지 않습니다")
+            if (acc.dev) {
+                if (!config.devLogin) throw AuthException("시험용 계정은 쓸 수 없습니다")
+                return JoinCredentials.offline(acc.name)
+            }
+            val sealed = acc.auth ?: throw AuthException("${acc.name} 계정에 다시 로그인해 주세요")
             val manager = try {
                 JavaAuthManager.fromJson(http(), JsonParser.parseString(vault.open(sealed)).asJsonObject)
             } catch (t: Throwable) {
@@ -199,10 +200,8 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
                 if (!profile.id.toString().equals(uuid, ignoreCase = true)) {
                     throw AuthException("저장된 로그인 정보가 이 계정과 맞지 않습니다. 다시 로그인(연결)해 주세요")
                 }
-                // 갱신된 토큰을 저장 (이 잠금 안에서만 지우고 저장하므로, 그 사이 지워진 계정을 되살리지 않는다)
-                store.account(uuid)?.let { cur ->
-                    store.saveAccount(cur.copy(name = profile.name, auth = vault.seal(JavaAuthManager.toJson(manager).toString())))
-                }
+                // 갱신된 토큰을 저장 (계정을 지우고 저장하는 일은 모두 이 잠금 안에서 하므로, 잠금 안에서 읽은 계정이 지금의 계정이다)
+                store.saveAccount(acc.copy(name = profile.name, auth = vault.seal(JavaAuthManager.toJson(manager).toString())))
                 return JoinCredentials(profile.name, profile.id, token.token)
             } catch (e: IOException) {
                 val msg = e.message ?: ""

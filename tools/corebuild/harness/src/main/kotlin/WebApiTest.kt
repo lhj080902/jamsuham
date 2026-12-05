@@ -1,9 +1,13 @@
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kr.jamsuham.cloud.AccountRec
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.Config
+import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
+import kr.jamsuham.cloud.MsAuth
+import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
@@ -72,11 +76,11 @@ fun webApiTest(): Boolean {
     val apps = ArrayList<CloudApp>()
 
     /** 빈 포트·새 폴더로 클라우드 서버를 켠다 ([prepare] 는 켜기 전에 데이터 폴더를 꾸민다). (서버, 주소) */
-    fun launch(name: String, prepare: (File) -> Unit = {}): Pair<CloudApp, String> {
+    fun launch(name: String, premiumMode: String = "open", prepare: (File) -> Unit = {}): Pair<CloudApp, String> {
         val dir = File(root, name).also { it.mkdirs() }
         prepare(File(dir, "data"))
         val port = ServerSocket(0).use { it.localPort }
-        File(dir, "cloud.properties").writeText("port=$port\npremiumMode=open\nallowPrivateTargets=true\n")
+        File(dir, "cloud.properties").writeText("port=$port\npremiumMode=$premiumMode\nallowPrivateTargets=true\n")
         val app = CloudApp(Config(File(dir, "cloud.properties")))
         app.start()
         apps += app
@@ -161,6 +165,84 @@ fun webApiTest(): Boolean {
                 sessionsOld?.size() == 2 && sessionsOld[0].asJsonObject.get("account")?.asString == uuidA,
         )
         streamOld.stop()
+
+        // 이용 기간 정리(7일)와 로그인 정보 확인: 부품을 직접 부른다. premium.txt 가 없으니 아무도 이용할 수 없다
+        val (lapse, _) = launch("lapse", premiumMode = "allowlist")
+        val ls = lapse.store
+        val now = System.currentTimeMillis()
+        val day = 24 * 3600_000L
+        /** 이용 기간이 끝난 지 8일 된 회원 + 로그인 정보가 저장된 정품 계정 하나 */
+        fun lapsedMember(id: String, name: String): Pair<MemberRec, String> {
+            val m = MemberRec(id = id, createdAt = now - 30 * day, lastLoginAt = now - 20 * day, name = name, lapsedAt = now - 8 * day)
+            ls.saveMember(m)
+            val uuid = offline(name)
+            ls.saveAccount(AccountRec(uuid = uuid, name = name, createdAt = now - 30 * day, lastLoginAt = now - 20 * day, auth = "v1:x", dev = false, memberId = id))
+            return m to uuid
+        }
+        val (back, uuidBack) = lapsedMember("lapseBack01", "Returner")
+        lapse.members.signin(MsAuth.Profile(uuidBack, "Returner"), "v1:y", dev = false)
+        lapse.sessions.putEntry(back.id, CloudEntry(id = "r1", name = "돌아와서 넣은 서버", address = "mc.example.org"), null)
+        val (gone, uuidGone) = lapsedMember("lapseGone01", "Leaver")
+        lapse.sessions.putEntry(gone.id, CloudEntry(id = "g1", name = "남아 있던 서버", address = "mc.example.org"), null)
+        lapse.sessions.sweepLicenses(now)
+        c.check(
+            "다시 로그인한 회원: 7일 정리가 새 로그인 정보·새 서버를 지우지 않고 시계를 새로 시작",
+            ls.account(uuidBack)?.auth == "v1:y" && ls.servers(back.id).entries.containsKey("r1") && ls.member(back.id)?.lapsedAt == now,
+        )
+        c.check(
+            "다시 로그인하지 않은 회원: 7일 정리가 로그인 정보·서버 목록을 지우고 회원·계정은 남김",
+            ls.account(uuidGone)?.auth == null && ls.account(uuidGone) != null && ls.servers(gone.id).entries.isEmpty() && ls.member(gone.id) != null,
+        )
+        ls.deleteMember(gone.id)
+        c.check(
+            "지운 회원은 updateMember 가 다시 쓰지 않음",
+            ls.updateMember(gone.id) { it.copy(lapsedAt = now) } == null && ls.member(gone.id) == null && !File(lapse.config.dataDir, "members/${gone.id}.json").exists(),
+        )
+
+        // credentials 의 거절 (네트워크 없이 — 마이크로소프트에 묻기 전에 끝난다)
+        val la = lapse.auth
+        fun refusal(block: () -> Unit): String? = try {
+            block()
+            null
+        } catch (e: AuthException) {
+            e.message ?: ""
+        }
+        val owner = MemberRec(id = "credOwner01", createdAt = now, lastLoginAt = now, name = "Owner").also { ls.saveMember(it) }
+        val uuidReal = offline("RealAcc")
+        val uuidDev = offline("DevAcc")
+        val uuidNoAuth = offline("NoAuth")
+        ls.saveAccount(AccountRec(uuid = uuidReal, name = "RealAcc", createdAt = now, lastLoginAt = now, auth = "v1:x", dev = false, memberId = owner.id))
+        ls.saveAccount(AccountRec(uuid = uuidDev, name = "DevAcc", createdAt = now, lastLoginAt = now, auth = null, dev = true, memberId = owner.id))
+        ls.saveAccount(AccountRec(uuid = uuidNoAuth, name = "NoAuth", createdAt = now, lastLoginAt = now, auth = null, dev = false, memberId = owner.id))
+        val notMine = "이 회원에 연결돼 있지 않습니다"
+        val relogin = "계정에 다시 로그인해 주세요"
+        c.check(
+            "credentials: 다른 회원의 계정이면 거절 (시험 계정도)",
+            refusal { la.credentials(uuidReal, "someoneElse", false) }?.contains(notMine) == true &&
+                refusal { la.credentials(uuidDev, "someoneElse", false) }?.contains(notMine) == true &&
+                la.credentials(uuidDev, owner.id, false).name == "DevAcc",
+        )
+        c.check("credentials: 로그인 정보가 없는 계정은 거절", refusal { la.credentials(uuidNoAuth, owner.id, false) }?.contains(relogin) == true)
+
+        /** 계정 잠금을 쥔 채 [call] 을 다른 스레드에서 부르고, 기다리는 사이 [change] 한 뒤 놓는다. 거절 문구 (거절이 아니면 null) */
+        fun whileLocked(uuid: String, change: () -> Unit, call: () -> Unit): String? {
+            var out: String? = "끝나지 않음"
+            val t = Thread { out = refusal(call) }
+            la.withAccountLock(uuid) {
+                t.start()
+                Thread.sleep(300)
+                change()
+            }
+            t.join(5000)
+            return out
+        }
+        val movedAway = whileLocked(uuidDev, { ls.saveAccount(ls.account(uuidDev)!!.copy(memberId = "someoneElse")) }) { la.credentials(uuidDev, owner.id, false) }
+        val wiped = whileLocked(uuidReal, { ls.saveAccount(ls.account(uuidReal)!!.copy(auth = null)) }) { la.credentials(uuidReal, owner.id, false) }
+        println("        → 넘어간 계정: $movedAway / 지워진 로그인 정보: $wiped")
+        c.check(
+            "credentials: 잠금을 기다리는 사이 다른 회원에게 넘어가거나 로그인 정보가 지워진 계정은 거절",
+            movedAway?.contains(notMine) == true && wiped?.contains(relogin) == true,
+        )
     } finally {
         for (app in apps) app.stop()
     }

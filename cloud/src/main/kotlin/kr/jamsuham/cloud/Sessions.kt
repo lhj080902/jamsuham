@@ -1027,42 +1027,62 @@ class SessionManager(
                 store.flush()
                 // 회원이 지워졌는데 남아 있는 것이 있으면 정리한다 (지우는 도중에 시작 요청이 겹친 경우)
                 for (h in hubs.values) if (store.member(h.memberId) == null) dropMember(h.memberId)
-                val now = System.currentTimeMillis()
-                for (m in store.allMembers()) {
-                    if (usable(m.id).active) {
-                        if (m.lapsedAt != null) store.saveMember(m.copy(lapsedAt = null))
-                        continue
-                    }
-                    // 이용 기간이 끝난 회원: 잠수를 멈추고, 그 뒤 7일이 지나도 그대로면 저장된 로그인 정보·서버 목록을 지운다 (회원·프로필은 남긴다)
-                    stopAll(m.id, "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다")
-                    when {
-                        m.lapsedAt == null -> store.saveMember(m.copy(lapsedAt = now))
-                        now - m.lapsedAt > LAPSED_KEEP_MS -> {
-                            var removed = false
-                            for (acc in store.accountsOf(m.id)) {
-                                if (acc.dev) continue
-                                // 토큰 갱신과 같은 잠금 안에서 다시 읽고 지운다 (갱신한 토큰을 다시 저장하지 못하게)
-                                auth.withAccountLock(acc.uuid) {
-                                    val cur = store.account(acc.uuid)
-                                    if (cur != null && cur.auth != null && cur.memberId == m.id) {
-                                        store.saveAccount(cur.copy(auth = null))
-                                        removed = true
-                                    }
-                                }
-                            }
-                            val sf = store.servers(m.id)
-                            if (synchronized(sf) { sf.entries.isNotEmpty() }) {
-                                wipeServers(m.id)
-                                removed = true
-                            }
-                            if (removed) Log.i("프리미엄이 끝난 지 7일이 지난 회원의 로그인 정보·서버 목록을 지웁니다: ${m.name}")
-                        }
-                    }
-                }
+                sweepLicenses(System.currentTimeMillis())
             }
         } catch (t: Throwable) {
             Log.w("주기 작업 오류", t)
         }
+    }
+
+    /**
+     * 이용 기간 정리 (5분마다, 시험은 직접 부른다). "이용 가능" 은 지금은 임시 규칙(usable).
+     * 이용할 수 없는 회원은 잠수를 멈추고 그때부터 7일을 잰다(lapsedAt). 7일이 지나도 그대로면 계정들의 로그인 정보와 서버 목록을 지운다
+     * (회원·계정·기기는 남긴다 — 다음 로그인 때 다시 저장). 다시 로그인하면 lapsedAt 이 지워져 다음 정리 때 시계를 새로 시작한다.
+     */
+    fun sweepLicenses(now: Long) {
+        for (m in store.allMembers()) {
+            if (usable(m.id).active) {
+                if (m.lapsedAt != null) store.updateMember(m.id) { it.copy(lapsedAt = null) }
+                continue
+            }
+            stopAll(m.id, "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다")
+            val since = m.lapsedAt
+            if (since == null) {
+                store.updateMember(m.id) { it.copy(lapsedAt = it.lapsedAt ?: now) }
+                continue
+            }
+            if (now - since <= LAPSED_KEEP_MS) continue
+            var removed = false
+            for (acc in store.accountsOf(m.id)) {
+                if (acc.dev) continue
+                // 로그인·토큰 갱신과 같은 잠금 안에서 다시 읽고 지운다 (갱신한 토큰이 되살아나거나, 그 사이 다시 로그인한 것을 지우지 않게)
+                auth.withAccountLock(acc.uuid) {
+                    val cur = store.account(acc.uuid)
+                    if (cur != null && cur.auth != null && cur.memberId == m.id && lapsedLong(m.id, now)) {
+                        store.saveAccount(cur.copy(auth = null))
+                        removed = true
+                    }
+                }
+            }
+            val sf = store.servers(m.id)
+            if (synchronized(sf) { sf.entries.isNotEmpty() }) {
+                val h = hub(m.id)
+                // 서버 넣기와 같은 잠금 안에서 한 번 더 본다
+                synchronized(h) {
+                    if (lapsedLong(m.id, now) && h.boxes.isNotEmpty()) {
+                        wipeServers(m.id)
+                        removed = true
+                    }
+                }
+            }
+            if (removed) Log.i("프리미엄이 끝난 지 7일이 지난 회원의 로그인 정보·서버 목록을 지웁니다: ${m.name}")
+        }
+    }
+
+    /** 지금 다시 읽어도 이용 기간이 끝난 지 7일이 지났는지 (그 사이 다시 로그인했으면 lapsedAt 이 지워져 있다) */
+    private fun lapsedLong(memberId: String, now: Long): Boolean {
+        val since = store.member(memberId)?.lapsedAt ?: return false
+        return now - since > LAPSED_KEEP_MS
     }
 
     /**

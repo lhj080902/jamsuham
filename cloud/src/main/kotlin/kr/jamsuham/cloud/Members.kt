@@ -13,15 +13,15 @@ class Members(
     /**
      * 로그인: [profile] 계정이 붙어 있는 회원 (없으면 새 회원). [sealed] = 암호화한 로그인 정보 (시험 계정은 쓰지 않음).
      * 이용 기간이 없어도 로그인은 된다 (잠수 시작에서 막는다).
+     * 이용 기간이 끝난 뒤의 7일 시계(lapsedAt)는 지운다 → 다음 정리 때 새로 잰다 (방금 저장한 로그인 정보를 바로 지우지 않게).
      */
     fun signin(profile: MsAuth.Profile, sealed: String?, dev: Boolean): MemberRec {
         val member = synchronized(this) {
             auth.withAccountLock(profile.uuid) {
                 val now = System.currentTimeMillis()
                 val acc = store.account(profile.uuid)
-                val old = acc?.memberId?.let { store.member(it) }
-                val m = old?.copy(lastLoginAt = now) ?: MemberRec(id = randomId(), createdAt = now, lastLoginAt = now, name = profile.name)
-                store.saveMember(m)
+                val m = acc?.memberId?.let { id -> store.updateMember(id) { it.copy(lastLoginAt = now, lapsedAt = null) } }
+                    ?: MemberRec(id = randomId(), createdAt = now, lastLoginAt = now, name = profile.name).also { store.saveMember(it) }
                 val saved = if (dev) null else sealed
                 store.saveAccount(
                     acc?.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev, memberId = m.id)

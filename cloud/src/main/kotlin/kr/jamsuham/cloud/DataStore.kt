@@ -126,9 +126,26 @@ class DataStore(private val dir: File) {
 
     fun allMembers(): List<MemberRec> = members.values.toList()
 
+    /** 회원 파일을 쓰고 지우는 일을 한 번에 하나씩 (밖에서 읽어 둔 옛 값으로 덮어쓰거나, 지운 회원을 되살리지 않게) */
+    private val memberLock = Any()
+
+    /** 새 회원을 저장한다. 있는 회원을 고칠 때는 [updateMember] */
     fun saveMember(m: MemberRec) {
-        members[m.id] = m
-        File(membersDir, "${m.id}.json").writeAtomic(gson.toJson(m))
+        synchronized(memberLock) {
+            members[m.id] = m
+            File(membersDir, "${m.id}.json").writeAtomic(gson.toJson(m))
+        }
+    }
+
+    /** 회원을 잠금 안에서 다시 읽어 [change] 를 적용하고 저장한다. 그 사이 지워졌으면 아무것도 쓰지 않고 null */
+    fun updateMember(id: String, change: (MemberRec) -> MemberRec): MemberRec? {
+        synchronized(memberLock) {
+            val cur = members[id] ?: return null
+            val next = change(cur)
+            members[id] = next
+            File(membersDir, "$id.json").writeAtomic(gson.toJson(next))
+            return next
+        }
     }
 
     /** 그 회원의 마인크래프트 계정들, 만든 순서 */
@@ -136,8 +153,10 @@ class DataStore(private val dir: File) {
 
     /** 회원과 그 회원의 서버 목록·기기를 지운다 (계정 파일은 MsAuth.deleteAccount 로 먼저 지운다) */
     fun deleteMember(id: String) {
-        members.remove(id)
-        File(membersDir, "$id.json").delete()
+        synchronized(memberLock) {
+            members.remove(id)
+            File(membersDir, "$id.json").delete()
+        }
         servers.remove(id)
         File(serversDir, "$id.json").delete()
         if (tokens.values.removeIf { it.memberId == id }) saveTokensNow()
