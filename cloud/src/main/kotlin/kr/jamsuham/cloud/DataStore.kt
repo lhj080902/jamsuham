@@ -21,7 +21,32 @@ data class AccountRec(
     val dev: Boolean = false,
     /** 프리미엄이 아닌 것을 처음 본 시각 (프리미엄이면 null). 이 뒤로 일정 기간이 지나면 로그인 정보를 지운다 */
     val lapsedAt: Long? = null,
+    /** 이 계정이 속한 회원 (v2 에서 옮기기 전에는 null) */
+    val memberId: String? = null,
 )
+
+/** 회원 하나 = 마이크로소프트 로그인 한 사람. 마인크래프트 계정 여러 개를 가진다 */
+data class MemberRec(
+    val id: String,
+    val createdAt: Long,
+    val lastLoginAt: Long,
+    val name: String,
+    val termsVersion: Int = 0,
+    val termsAt: Long? = null,
+    /** "adult" | "minor_consent" */
+    val ageGroup: String? = null,
+    val ageAt: Long? = null,
+    val licenseUntil: Long? = null,
+    val sessions: Int = 0,
+    val suspended: Boolean = false,
+    val suspendReason: String? = null,
+    val lapsedAt: Long? = null,
+    val ledgerSeq: Long = 0,
+) {
+    companion object {
+        const val FOREVER = Long.MAX_VALUE
+    }
+}
 
 /** 로그인한 기기(브라우저·앱) 하나. 토큰 자체는 저장하지 않고 해시만 둔다 */
 data class TokenRec(
@@ -33,10 +58,15 @@ data class TokenRec(
     val label: String,
     val createdAt: Long,
     @Volatile var lastSeenAt: Long,
+    val memberId: String? = null,
 )
 
-/** 한 계정의 서버 목록과 "잠수 중이어야 하는 서버" (서버 컴퓨터가 다시 켜지면 이어서 접속) */
-class ServerFile(val entries: LinkedHashMap<String, CloudEntry> = LinkedHashMap(), val running: LinkedHashSet<String> = LinkedHashSet())
+/** 한 회원(v2 에서는 계정)의 서버 목록과 "잠수 중이어야 하는 서버" (서버 컴퓨터가 다시 켜지면 이어서 접속). [accounts] = 서버 id → 마인크래프트 uuid */
+class ServerFile(
+    val entries: LinkedHashMap<String, CloudEntry> = LinkedHashMap(),
+    val running: LinkedHashSet<String> = LinkedHashSet(),
+    val accounts: HashMap<String, String> = HashMap(),
+)
 
 /**
  * 디스크 저장소. JSON 파일 몇 개로 충분한 규모다 (계정 수백 개).
@@ -49,7 +79,9 @@ class DataStore(private val dir: File) {
     private val accountsDir = File(dir, "accounts").apply { mkdirs() }
     private val serversDir = File(dir, "servers").apply { mkdirs() }
     private val tokensFile = File(dir, "tokens.json")
+    private val membersDir = File(dir, "members").apply { mkdirs() }
 
+    private val members = ConcurrentHashMap<String, MemberRec>()
     private val accounts = ConcurrentHashMap<String, AccountRec>()
     private val tokens = ConcurrentHashMap<String, TokenRec>()
     private val servers = ConcurrentHashMap<String, ServerFile>()
@@ -64,6 +96,14 @@ class DataStore(private val dir: File) {
                 Log.w("계정 파일을 읽지 못했습니다: ${f.name}", t)
             }
         }
+        membersDir.listFiles { f -> f.name.endsWith(".json") }?.forEach { f ->
+            try {
+                val m = gson.fromJson(f.readText(), MemberRec::class.java)
+                if (m?.id != null) members[m.id] = m
+            } catch (t: Throwable) {
+                Log.w("회원 파일을 읽지 못했습니다: ${f.name}", t)
+            }
+        }
         if (tokensFile.exists()) {
             try {
                 for (el in JsonParser.parseString(tokensFile.readText()).asJsonArray) {
@@ -75,6 +115,20 @@ class DataStore(private val dir: File) {
             }
         }
     }
+
+    // ------------------------------------------------------------ 회원
+
+    fun member(id: String): MemberRec? = members[id]
+
+    fun allMembers(): List<MemberRec> = members.values.toList()
+
+    fun saveMember(m: MemberRec) {
+        members[m.id] = m
+        File(membersDir, "${m.id}.json").writeAtomic(gson.toJson(m))
+    }
+
+    /** 그 회원의 마인크래프트 계정들, 만든 순서 */
+    fun accountsOf(memberId: String): List<AccountRec> = accounts.values.filter { it.memberId == memberId }.sortedBy { it.createdAt }
 
     // ------------------------------------------------------------ 계정
 
@@ -148,6 +202,24 @@ class DataStore(private val dir: File) {
 
     fun tokensOf(uuid: String): List<TokenRec> = tokens.values.filter { it.uuid == uuid }
 
+    fun allTokens(): List<TokenRec> = tokens.values.toList()
+
+    /** 기기마다 [f] 로 고치거나(새 값) 지운다(null). 지운 수를 돌려주고 한 번만 저장한다 */
+    fun rewriteTokens(f: (TokenRec) -> TokenRec?): Int {
+        var dropped = 0
+        for (t in tokens.values.toList()) {
+            val n = f(t)
+            if (n == null) {
+                tokens.remove(t.hash)
+                dropped++
+            } else if (n !== t) {
+                tokens[t.hash] = n
+            }
+        }
+        saveTokensNow()
+        return dropped
+    }
+
     @Synchronized
     private fun saveTokensNow() {
         tokensDirty = false
@@ -170,6 +242,7 @@ class DataStore(private val dir: File) {
                 for (el in o.arr("entries")) {
                     val e = (el as? JsonObject)?.let { Wire.parseEntry(it) } ?: continue
                     sf.entries[e.id] = e
+                    (el as JsonObject).get("account")?.takeIf { it.isJsonPrimitive }?.asString?.let { sf.accounts[e.id] = it }
                 }
                 for (el in o.arr("running")) if (el.isJsonPrimitive) sf.running.add(el.asString)
             } catch (t: Throwable) {
@@ -185,13 +258,25 @@ class DataStore(private val dir: File) {
         val entries = JsonArray()
         val running = JsonArray()
         synchronized(sf) {
-            for (e in sf.entries.values) entries.add(Wire.entry(e))
+            for (e in sf.entries.values) {
+                val eo = Wire.entry(e)
+                sf.accounts[e.id]?.let { eo.addProperty("account", it) }
+                entries.add(eo)
+            }
             for (r in sf.running) running.add(r)
         }
         o.add("entries", entries)
         o.add("running", running)
         File(serversDir, "$uuid.json").writeAtomic(o.toString())
     }
+
+    /** 서버 목록 파일 하나를 지우고 캐시에서도 뺀다 (옛 v2 파일 정리용) */
+    fun dropServers(key: String) {
+        servers.remove(key)
+        File(serversDir, "$key.json").delete()
+    }
+
+    fun hasServersFile(key: String): Boolean = File(serversDir, "$key.json").exists()
 
     /** 서버 컴퓨터가 켜질 때: 잠수 중이던 (계정, 서버) 들 */
     fun runningAtBoot(): List<Pair<String, String>> {

@@ -426,6 +426,7 @@ fun main(args: Array<String>) {
         "cloudnode" -> ok = cloudNodeTest(args[1], args[2], args[3])
         "linknet" -> ok = linkNetTest()
         "nodeunit" -> ok = nodeUnitTest()
+        "members" -> ok = membersTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
