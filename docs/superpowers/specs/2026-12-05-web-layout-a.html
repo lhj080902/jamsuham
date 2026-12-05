@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>웹 버전 큰 화면 배치 A — 칸 사이 끌어서 크기 조절 (시안, 2026-12-05)</title>
+<!-- 설계 문서 2026-12-05-web-version-design.md 6.6 의 시안 사본. 브라우저로 열어 칸 사이를 끌어 볼 수 있다. 실제 화면 코드가 아니다 (서버·닉네임은 지어낸 것, 지도는 자리 표시 — 실제는 도트). -->
+<style>
+:root { --bg-primary:#f5f5f7; --bg-secondary:#fff; --border:#d1d1d6; --text-primary:#1d1d1f; --text-secondary:#86868b; --success:#34c759; --error:#ff3b30; }
+body { margin:0; padding:24px; background:var(--bg-primary); color:var(--text-primary); font-family:system-ui,"Malgun Gothic",sans-serif; }
+h2 { font-size:1.4rem; margin:0 0 .5rem; }
+.subtitle { color:var(--text-secondary); }
+</style>
+</head>
+<body>
+<style>
+.jmx { --bg:#0E1621; --card:#172231; --input:#22324A; --text:#E6EDF3; --muted:#8A99AD; --accent:#FFC93C; --ok:#3DDC84; --err:#FF6B6B; --info:#8FB8DE; --div:#24324A;
+  background:var(--bg); color:var(--text); border-radius:10px; width:100%; height:min(700px, calc(100vh - 230px)); min-height:480px; display:flex; flex-direction:column;
+  font:13px/1.45 system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; overflow:hidden; border:1px solid #2a3a52 }
+.jmx [hidden] { display:none !important }
+.jmx .top { display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--card); border-bottom:1px solid var(--div); flex:none }
+.jmx .logo { font-weight:700; color:var(--accent) }
+.jmx .badge { background:var(--input); padding:2px 9px; border-radius:999px; color:var(--muted); font-size:12px }
+.jmx .grow { flex:1 }
+.jmx .body { flex:1; display:flex; min-height:0; padding:8px; position:relative }
+.jmx .side { background:var(--card); border-radius:10px; padding:8px; display:flex; flex-direction:column; gap:6px; flex:none; min-width:0; overflow:hidden }
+.jmx .srv { background:var(--input); border-radius:8px; padding:7px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.jmx .srv small { display:block; color:var(--muted); font-size:11px }
+.jmx .srv.on { outline:1px solid var(--accent) }
+.jmx .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--ok); margin-right:5px }
+.jmx .dot.off { background:var(--muted) }
+.jmx .panel { background:var(--card); border-radius:10px; padding:8px; display:flex; flex-direction:column; min-height:0; min-width:0; overflow:hidden }
+.jmx .ph { color:var(--muted); font-size:12px; margin-bottom:6px; display:flex; gap:6px; align-items:center; flex:none }
+.jmx .tabs span { padding:2px 9px; border-radius:7px; background:var(--input); color:var(--muted); cursor:pointer; user-select:none }
+.jmx .tabs span.sel { background:var(--accent); color:#14181F; font-weight:700 }
+.jmx .chat { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:3px; overflow:hidden; min-height:0 }
+.jmx .chat div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.jmx .t { color:var(--muted) }
+.jmx .inp { margin-top:6px; background:var(--input); border-radius:8px; padding:8px 10px; color:var(--muted); display:flex; gap:8px; flex:none }
+.jmx .rightcol { display:flex; flex-direction:column; flex:none; min-width:0 }
+.jmx .mapbox { flex:1; min-height:0; border-radius:8px; overflow:hidden }
+.jmx .mapbox svg { display:block; width:100%; height:100% }
+.jmx .cap { color:var(--muted); font-size:11.5px; margin-top:5px; display:flex; justify-content:space-between; flex:none; gap:8px; white-space:nowrap }
+.jmx .bar { height:7px; border-radius:4px; background:var(--input); overflow:hidden; margin:3px 0 6px }
+.jmx .bar i { display:block; height:100% }
+.jmx .keys { color:var(--muted); font-size:11.5px; margin-top:6px; flex:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.jmx kbd { background:var(--input); border-radius:4px; padding:0 5px; color:var(--text); font:inherit; border-bottom:1px solid #0a1018 }
+.jmx .btns { display:flex; gap:6px; margin-top:6px; flex:none }
+.jmx .btn { flex:1; background:var(--input); border-radius:8px; padding:6px 8px; text-align:center; white-space:nowrap }
+.jmx .btn.acc { background:var(--accent); color:#14181F; font-weight:700 }
+.jmx .pl div { display:flex; justify-content:space-between; padding:2px 0 }
+.jmx .pl em { font-style:normal; color:var(--ok); font-size:11px }
+.jmx .slots { display:grid; grid-template-columns:repeat(9,1fr); gap:3px }
+.jmx .slots b { aspect-ratio:1/1; background:var(--input); border-radius:4px; font-weight:400; font-size:9.5px; display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.1; overflow:hidden }
+.jmx .slots b.sel { outline:1px solid var(--accent) }
+.jmx .slots b.empty { color:transparent }
+/* 끌어서 크기를 바꾸는 막대 */
+.jmx .handle { flex:none; position:relative; touch-action:none; z-index:2 }
+.jmx .handle.v { width:10px; cursor:col-resize }
+.jmx .handle.h { height:10px; cursor:row-resize }
+.jmx .handle::after { content:''; position:absolute; background:var(--div); border-radius:2px; transition:background .12s }
+.jmx .handle.v::after { left:4px; width:2px; top:30%; bottom:30% }
+.jmx .handle.h::after { top:4px; height:2px; left:30%; right:30% }
+.jmx .handle:hover::after, .jmx .handle.on::after { background:var(--accent) }
+.jmx .handle.v:hover::after, .jmx .handle.v.on::after { top:6px; bottom:6px }
+.jmx .handle.h:hover::after, .jmx .handle.h.on::after { left:6px; right:6px }
+.jmx .reopen { flex:none; width:26px; margin-left:8px; background:var(--card); border-radius:10px; color:var(--muted); writing-mode:vertical-rl; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:12px; user-select:none }
+.jmx .reopen:hover { color:var(--accent) }
+.jhint { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:0 0 .75rem; font-size:.85rem; color:var(--text-secondary) }
+.jhint b { color:var(--text-primary) }
+.jhint button { font:inherit; border:1px solid var(--border); background:var(--bg-secondary); color:var(--text-primary); border-radius:8px; padding:3px 10px; cursor:pointer }
+</style>
+
+<h2>A — 사이를 끌어서 크기 조절 (직접 끌어 보세요)</h2>
+<div class="jhint">
+  <span>노란 막대가 뜨는 <b>칸 사이</b>를 잡고 끌기</span>
+  <span>막대를 <b>두 번 누르면</b> 원래 크기</span>
+  <span>오른쪽 칸을 <b>끝까지 밀면 접힘</b> → 오른쪽 끝 "◀ 지도·상태"로 다시 열기</span>
+  <span>크기는 <b>이 브라우저에 기억</b> (다시 열어도 그대로)</span>
+  <button id="jreset" type="button">모두 원래대로</button>
+</div>
+
+<div class="jmx">
+  <div class="top"><span class="logo">잠수크래프트</span><span class="badge">이용권 12월 31일까지</span><span class="grow"></span><span class="badge">동시 잠수 1/2</span><span>Jamsu_Diver ▾</span></div>
+  <div class="body" id="jbody">
+    <div class="side" id="jside">
+      <div class="srv on"><span class="dot"></span>바다마을 야생<small>잠수 중 · 3시간 12분</small></div>
+      <div class="srv"><span class="dot off"></span>하늘섬 서버<small>꺼짐</small></div>
+      <div class="srv" style="color:var(--muted);text-align:center">＋ 서버 추가</div>
+    </div>
+    <div class="handle v" id="hSide" title="끌어서 크기 조절 · 두 번 누르면 원래대로"></div>
+    <div class="panel" style="flex:1">
+      <div class="ph">채팅 <span class="grow"></span>🔍 💾</div>
+      <div class="chat">
+        <div><span class="t">19:27</span> 문어발: 오징어 낚는 곳 아는 사람 있어요?</div>
+        <div><span class="t">19:28</span> 고래상어: 동쪽 바다 끝 쪽이요</div>
+        <div><span class="t">19:29</span> <span style="color:#8FB8DE">[상점]</span> 해파리님이 낚싯대를 팔았습니다</div>
+        <div><span class="t">19:30</span> <span style="color:#FFC93C">[공지]</span> 오늘 밤 9시 낚시 대회가 열립니다 — 참가는 광장 게시판에서</div>
+        <div><span class="t">19:30</span> <span style="color:#8FB8DE">[어부]</span> 물방울: 안녕하세요~</div>
+        <div><span class="t">19:31</span> 고래상어: 낚시하러 같이 갈 사람?</div>
+        <div><span class="t">19:31</span> <span style="color:#3DDC84">* 서버에 들어갔습니다</span></div>
+        <div><span class="t">19:32</span> 나: /home</div>
+        <div><span class="t">19:32</span> 해파리: 바다마을 시장 열었어요 <u style="color:#8FB8DE">[둘러보기]</u></div>
+        <div><span class="t">19:33</span> 물방울: 대회 보상 뭐예요?</div>
+        <div><span class="t">19:33</span> <span style="color:#FFC93C">[공지]</span> 1등 다이아몬드 10개, 2등 금괴 20개, 3등 낚싯대(바다의 행운 III)</div>
+        <div><span class="t">19:34</span> 문어발: 오 3등도 좋네</div>
+      </div>
+      <div class="inp"><span class="grow">채팅 또는 /명령어</span><span>보내기</span></div>
+    </div>
+    <div class="handle v" id="hRight" title="끌어서 크기 조절 · 끝까지 밀면 접힘 · 두 번 누르면 원래대로"></div>
+    <div class="rightcol" id="jright">
+      <div class="panel" id="jmap">
+        <div class="ph">지도 <span class="grow"></span>주변 2명</div>
+        <div class="mapbox">
+          <svg viewBox="0 0 128 128" preserveAspectRatio="xMidYMid slice">
+            <rect width="128" height="128" fill="#5E9C3A"/>
+            <path d="M0 80 Q30 66 56 84 T128 88 V128 H0Z" fill="#D9CC8C"/>
+            <path d="M0 85 Q30 71 56 89 T128 93 V128 H0Z" fill="#3B6FD1"/>
+            <path d="M0 98 Q30 86 56 102 T128 106 V128 H0Z" fill="#3463BE"/>
+            <rect x="61" y="0" width="7" height="86" fill="#C9B27C"/>
+            <rect x="0" y="40" width="128" height="6" fill="#C9B27C"/>
+            <rect x="16" y="8" width="18" height="12" fill="#A8C64B"/><rect x="16" y="11" width="18" height="1.5" fill="#8DAA3A"/><rect x="16" y="15" width="18" height="1.5" fill="#8DAA3A"/>
+            <rect x="40" y="22" width="14" height="12" fill="#8B5A2B"/>
+            <rect x="76" y="20" width="16" height="14" fill="#9A9A9A"/><rect x="79" y="23" width="10" height="8" fill="#B5B5B5"/>
+            <rect x="20" y="52" width="12" height="10" fill="#8B5A2B"/>
+            <rect x="92" y="53" width="14" height="12" fill="#7A4E26"/>
+            <circle cx="10" cy="30" r="3.4" fill="#2F6B22"/><circle cx="36" cy="62" r="3" fill="#2F6B22"/><circle cx="104" cy="34" r="3.4" fill="#2F6B22"/>
+            <circle cx="116" cy="62" r="3" fill="#2F6B22"/><circle cx="50" cy="8" r="3" fill="#2F6B22"/><circle cx="96" cy="8" r="3.2" fill="#2F6B22"/><circle cx="8" cy="66" r="2.8" fill="#2F6B22"/>
+            <circle cx="78" cy="58" r="1.8" fill="#4DABF7" stroke="#fff" stroke-width=".6"/>
+            <circle cx="50" cy="70" r="1.8" fill="#4DABF7" stroke="#fff" stroke-width=".6"/>
+            <path d="M110 9 l3 3 -3 3 -3 -3z" fill="#FFC93C"/>
+            <rect x="63.4" y="58.6" width="2.4" height="1.2" fill="none" stroke="#FFC93C" stroke-width=".55"/>
+            <path d="M64.6 61 l3 7 -3 -2 -3 2z" fill="#fff" stroke="#000" stroke-width=".4"/>
+          </svg>
+        </div>
+        <div class="cap"><span>x 120 · y 64 · z −38</span><span>집 ◆ 58m</span></div>
+        <div class="btns"><span class="btn">웅크리기 Shift</span><span class="btn acc">문 열기 F</span></div>
+        <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 · <kbd>Space</kbd> 점프</div>
+      </div>
+      <div class="handle h" id="hMap" title="끌어서 크기 조절 · 두 번 누르면 원래대로"></div>
+      <div class="panel" style="flex:none">
+        <div class="ph">상태</div>
+        <div>♥ 체력 18 / 20</div><div class="bar"><i style="width:90%;background:#FF6B6B"></i></div>
+        <div>허기 15 / 20</div><div class="bar" style="margin-bottom:0"><i style="width:75%;background:#C8873A"></i></div>
+      </div>
+      <div class="panel" style="flex:1;margin-top:8px">
+        <div class="ph tabs" id="jtabs"><span class="sel" data-t="players">접속자 4</span><span data-t="inv">인벤토리</span></div>
+        <div class="pl" id="jplayers">
+          <div>물방울 <em>●32ms</em></div><div>고래상어 <em>●58ms</em></div><div>해파리 <em>●41ms</em></div><div>문어발 <em style="color:#FFB020">●210ms</em></div>
+        </div>
+        <div id="jinv" hidden>
+          <div class="slots">
+            <b class="sel">낚싯대</b><b>돌 검</b><b>빵 12</b><b>횃불 32</b><b>돌 64</b><b>참나무 20</b><b>대구 7</b><b class="empty">.</b><b class="empty">.</b>
+          </div>
+          <div class="slots" style="margin-top:6px">
+            <b>철 9</b><b>석탄 21</b><b class="empty">.</b><b>연어 3</b><b class="empty">.</b><b class="empty">.</b><b>끈 5</b><b class="empty">.</b><b class="empty">.</b>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="reopen" id="jreopen" hidden title="다시 열기">◀ 지도·상태</div>
+  </div>
+</div>
+
+<p class="subtitle" style="margin-top:1rem">창을 좁히면(노트북 화면 등) 칸들이 알아서 줄어들고, 아주 좁아지면 폰처럼 한 칸씩으로 바뀝니다.</p>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const body = $('jbody'), side = $('jside'), right = $('jright'), mapp = $('jmap'), hR = $('hRight'), reopen = $('jreopen');
+  const DEF = { side: 190, right: 340, map: 330 };
+  const KEY = 'jm-layout-a';
+  let st;
+  try { st = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (_) { st = Object.assign({}, DEF); }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {} };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function apply() {
+    const bw = body.clientWidth;
+    side.style.width = st.side + 'px';
+    const collapsed = st.right === 0;
+    right.hidden = collapsed; hR.hidden = collapsed; reopen.hidden = !collapsed;
+    if (!collapsed) right.style.width = Math.max(200, Math.min(st.right, bw - st.side - 340)) + 'px';
+    const rh = right.clientHeight || 600;
+    mapp.style.height = clamp(st.map, 170, Math.max(170, rh - 190)) + 'px';
+    save();
+  }
+
+  function drag(handle, onMove) {
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('on');
+      document.body.style.userSelect = 'none';
+      const move = (ev) => { onMove(ev); apply(); };
+      const up = () => {
+        handle.classList.remove('on');
+        document.body.style.userSelect = '';
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        handle.removeEventListener('lostpointercapture', up);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+      handle.addEventListener('lostpointercapture', up);
+    });
+  }
+
+  drag($('hSide'), (e) => { const r = body.getBoundingClientRect(); st.side = Math.round(clamp(e.clientX - r.left - 8, 130, 300)); });
+  drag(hR, (e) => {
+    const r = body.getBoundingClientRect();
+    const w = r.right - 8 - e.clientX;
+    st.right = w < 170 ? 0 : Math.round(clamp(w, 200, r.width - st.side - 340));
+  });
+  drag($('hMap'), (e) => { const r = right.getBoundingClientRect(); st.map = Math.round(clamp(e.clientY - r.top, 170, r.height - 190)); });
+
+  $('hSide').addEventListener('dblclick', () => { st.side = DEF.side; apply(); });
+  hR.addEventListener('dblclick', () => { st.right = DEF.right; apply(); });
+  $('hMap').addEventListener('dblclick', () => { st.map = DEF.map; apply(); });
+  reopen.addEventListener('click', () => { st.right = DEF.right; apply(); });
+  $('jreset').addEventListener('click', () => { st = Object.assign({}, DEF); apply(); });
+
+  document.querySelectorAll('#jtabs span').forEach((t) => t.addEventListener('click', () => {
+    document.querySelectorAll('#jtabs span').forEach((x) => x.classList.toggle('sel', x === t));
+    $('jplayers').hidden = t.dataset.t !== 'players';
+    $('jinv').hidden = t.dataset.t !== 'inv';
+  }));
+
+  window.addEventListener('resize', apply);
+  apply();
+})();
+</script>
+
+</body>
+</html>
