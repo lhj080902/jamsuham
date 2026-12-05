@@ -1,7 +1,10 @@
 package kr.jamsuham.cloud
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.Inventory
@@ -34,8 +37,11 @@ fun SessionState.isActive(): Boolean =
 /** 실시간으로 내보내는 이벤트 하나 ([id] 는 채팅 줄의 순번 — 끊겼다 붙을 때 이어 받는 기준) */
 class Event(val type: String, val data: String, val id: Long? = null)
 
-/** 실시간 연결 하나 (브라우저 탭·앱). 받는 쪽이 느려 줄이 밀리면 끊는다 → 다시 붙으면 현재 상태부터 새로 받는다 */
-class Subscriber(val tokenHash: String) {
+/**
+ * 실시간 연결 하나 (브라우저 탭·앱). 받는 쪽이 느려 줄이 밀리면 끊는다 → 다시 붙으면 현재 상태부터 새로 받는다.
+ * [account] = 이 기기가 로그인할 때 쓴 마인크래프트 계정 (hello 의 account, 없으면 회원의 첫 계정)
+ */
+class Subscriber(val tokenHash: String, val account: String? = null) {
     val queue = LinkedBlockingQueue<Event>(4000)
     @Volatile var closed = false
         private set
@@ -70,6 +76,8 @@ class Subscriber(val tokenHash: String) {
 
 /** 서버 하나의 잠수 상태 (세션이 꺼져 있어도 마지막 상태·채팅은 남겨 둔다) */
 class SessionBox(@Volatile var entry: CloudEntry) {
+    /** 이 서버에서 쓸 마인크래프트 계정 uuid (null = 계정을 골라야 함) */
+    @Volatile var account: String? = null
     /** 지금(또는 마지막으로) 이 잠수를 돌린 실행 손잡이와 그 실행기 이름 */
     var run: RunHandle? = null
     var runner: String? = null
@@ -120,12 +128,13 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var stopAsked = false
 }
 
-class AccountHub(val uuid: String) {
+/** 회원 한 명의 서버들과 실시간 연결들 */
+class MemberHub(val memberId: String) {
     val boxes = LinkedHashMap<String, SessionBox>()
     val subs = CopyOnWriteArrayList<Subscriber>()
     private var seq = 0L
 
-    /** 계정 안에서 계속 커지는 줄 순번. 서버를 다시 켜도 뒤로 가지 않게 시각을 바탕으로 한다 */
+    /** 회원 안에서 계속 커지는 줄 순번. 서버를 다시 켜도 뒤로 가지 않게 시각을 바탕으로 한다 */
     fun nextSeq(): Long {
         seq = maxOf(seq + 1, System.currentTimeMillis())
         return seq
@@ -206,13 +215,13 @@ class SessionManager(
     val presence: Presence,
     private val scheduler: Scheduler,
 ) {
-    private val hubs = ConcurrentHashMap<String, AccountHub>()
+    private val hubs = ConcurrentHashMap<String, MemberHub>()
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "cloud-ticker").apply { isDaemon = true } }
     @Volatile private var shuttingDown = false
     private var ticks = 0L
 
     /** 지금 이동 입력이 들어와 있는 세션들 (위치를 자주 알리고, 입력이 끊기면 멈추려고 따로 본다) */
-    private val moving = ConcurrentHashMap<SessionBox, AccountHub>()
+    private val moving = ConcurrentHashMap<SessionBox, MemberHub>()
 
     /** 마지막으로 잠수를 실행기에 맡긴 시각 (자리를 기다리던 잠수들을 한꺼번에 시작하지 않으려고 본다) */
     @Volatile private var lastLaunchAt = 0L
@@ -222,15 +231,15 @@ class SessionManager(
         ticker.scheduleWithFixedDelay({ moveTick() }, 250, 250, TimeUnit.MILLISECONDS)
     }
 
-    fun hub(uuid: String): AccountHub = hubs.getOrPut(uuid) {
-        AccountHub(uuid).also { h ->
-            val sf = store.servers(uuid)
-            synchronized(sf) { for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e) }
+    fun hub(memberId: String): MemberHub = hubs.getOrPut(memberId) {
+        MemberHub(memberId).also { h ->
+            val sf = store.servers(memberId)
+            synchronized(sf) { for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e).also { it.account = sf.accounts[e.id] } }
         }
     }
 
-    // 잠수 중인 세션 수 (전체 / 마인크래프트 서버 주소별). 계정 잠금 없이 읽을 수 있게 따로 센다
-    // (한 계정의 잠금을 든 채 다른 계정들을 훑으면 서로 물릴 수 있다)
+    // 잠수 중인 세션 수 (전체 / 마인크래프트 서버 주소별). 회원 잠금 없이 읽을 수 있게 따로 센다
+    // (한 회원의 잠금을 든 채 다른 회원들을 훑으면 서로 물릴 수 있다)
     private val activeTotal = AtomicInteger()
     private val activeByKey = ConcurrentHashMap<String, AtomicInteger>()
     /** 실제 접속 IP:포트 → 그 서버에 들어가 있는 세션들 */
@@ -278,7 +287,7 @@ class SessionManager(
 
     // ------------------------------------------------------------ 내보내기
 
-    private fun publish(h: AccountHub, type: String, data: JsonObject, id: Long? = null) {
+    private fun publish(h: MemberHub, type: String, data: JsonObject, id: Long? = null) {
         if (h.subs.isEmpty()) return
         val json = data.toString()
         // 서버가 보낸 내용이 비정상적으로 크면 내보내지 않는다 (한 서버가 모든 사용자의 연결을 느리게 만들지 못하게)
@@ -287,9 +296,9 @@ class SessionManager(
         for (s in h.subs) s.offer(e)
     }
 
-    /** 이 계정의 다른 화면들에 알림 하나를 보낸다 (새 기기 로그인 등) */
-    fun notify(uuid: String, type: String, data: JsonObject) {
-        val h = hubs[uuid] ?: return
+    /** 이 회원의 다른 화면들에 알림 하나를 보낸다 (새 기기 로그인 등) */
+    fun notify(memberId: String, type: String, data: JsonObject) {
+        val h = hubs[memberId] ?: return
         synchronized(h) { publish(h, type, data) }
     }
 
@@ -297,12 +306,16 @@ class SessionManager(
     private fun playersJson(list: PlayerList) =
         Wire.players(if (list.players.size > MAX_PLAYERS_SENT) list.copy(players = list.players.sortedBy { it.order }.take(MAX_PLAYERS_SENT)) else list)
 
+    /** 값이 없어도 키는 남긴다 (jsonOf 는 null 인 키를 빼므로 JSON null 로) */
+    private fun orNull(v: String?): JsonElement = if (v != null) JsonPrimitive(v) else JsonNull.INSTANCE
+
     private fun boxJson(b: SessionBox): JsonObject {
         val packs = JsonArray()
         for ((url, hash) in b.packs) packs.add(jsonOf("url" to url, "hash" to hash))
         val t = b.run?.traffic()
         return jsonOf(
             "entry" to Wire.entry(b.entry),
+            "account" to orNull(b.account),
             "status" to Wire.status(b.status),
             "players" to playersJson(b.players),
             "vitals" to Wire.vitals(b.vitals),
@@ -316,49 +329,81 @@ class SessionManager(
         )
     }
 
-    /** 이 계정의 서버들이 지금 어느 매체에서 돌고 있는지 (화면의 "○○에서 실행 중" 표시) */
-    private fun presenceJson(h: AccountHub): JsonArray {
+    /** 이 회원의 서버들이 지금 어느 매체에서 돌고 있는지 (화면의 "○○에서 실행 중" 표시). [account] = 그 접속에 쓰는 마인크래프트 계정 */
+    private fun presenceJson(h: MemberHub): JsonArray {
         val out = JsonArray()
         for (b in h.boxes.values) {
             if (b.status.state.isActive()) {
                 out.add(jsonOf("key" to Wire.addressKey(b.entry.address), "address" to b.entry.address, "holder" to "cloud",
-                    "label" to "클라우드", "state" to b.status.state.name, "since" to b.status.onlineSinceMs, "sid" to b.entry.id))
+                    "label" to "클라우드", "state" to b.status.state.name, "since" to b.status.onlineSinceMs, "sid" to b.entry.id, "account" to b.account))
             } else if (b.duplicateAt > 0 && System.currentTimeMillis() - b.duplicateAt < OTHER_HOLD_MS) {
                 out.add(jsonOf("key" to Wire.addressKey(b.entry.address), "address" to b.entry.address, "holder" to "other",
-                    "label" to "다른 클라이언트(PC 게임 등)", "since" to b.duplicateAt, "sid" to b.entry.id))
+                    "label" to "다른 클라이언트(PC 게임 등)", "since" to b.duplicateAt, "sid" to b.entry.id, "account" to b.account))
             }
         }
-        for (hold in presence.holds(h.uuid)) {
-            out.add(jsonOf("key" to Wire.addressKey(hold.address), "address" to hold.address, "holder" to "app",
-                "label" to hold.label, "state" to hold.state, "since" to hold.since))
+        // 폰 앱의 직접 잠수: 이 회원의 모든 계정 것
+        for (acc in store.accountsOf(h.memberId)) {
+            for (hold in presence.holds(acc.uuid)) {
+                out.add(jsonOf("key" to Wire.addressKey(hold.address), "address" to hold.address, "holder" to "app",
+                    "label" to hold.label, "state" to hold.state, "since" to hold.since, "account" to acc.uuid))
+            }
         }
         return out
     }
 
-    private fun publishPresence(h: AccountHub) = publish(h, "presence", jsonOf("presence" to presenceJson(h)))
+    private fun publishPresence(h: MemberHub) = publish(h, "presence", jsonOf("presence" to presenceJson(h)))
 
-    fun presenceOf(uuid: String): JsonArray = hub(uuid).let { h -> synchronized(h) { presenceJson(h) } }
+    fun presenceOf(memberId: String): JsonArray = hub(memberId).let { h -> synchronized(h) { presenceJson(h) } }
 
     /** 다른 기기에서 앱이 직접 잠수하는 목록이 바뀌었을 때 */
-    fun presenceChanged(uuid: String) {
-        val h = hubs[uuid] ?: return
+    fun presenceChanged(memberId: String) {
+        val h = hubs[memberId] ?: return
         synchronized(h) { publishPresence(h) }
     }
 
-    fun accountJson(acc: AccountRec): JsonObject {
-        val p = premium.status(acc.uuid, acc.name)
+    /**
+     * 클라우드 잠수를 쓸 수 있는지: premiumMode=open 이거나 회원의 계정 하나가 premium.txt 에 있음.
+     * 기한은 그 계정들 가운데 가장 긴 것 (null = 기한 없음)
+     */
+    private fun usable(memberId: String): Premium.Status {
+        if (config.premiumMode == "open") return Premium.Status(true, null)
+        var best = Premium.Status(false, null)
+        for (a in store.accountsOf(memberId)) {
+            val s = premium.status(a.uuid, a.name)
+            if (!s.active) continue
+            if (s.untilMs == null) return s
+            if (!best.active || (best.untilMs ?: 0) < s.untilMs) best = s
+        }
+        return best
+    }
+
+    fun memberJson(m: MemberRec): JsonObject = jsonOf("id" to m.id, "name" to m.name, "createdAt" to m.createdAt)
+
+    fun accountJson(acc: AccountRec, m: MemberRec): JsonObject {
+        val p = usable(m.id)
         return jsonOf("uuid" to acc.uuid, "name" to acc.name, "premium" to p.active, "premiumUntil" to p.untilMs, "dev" to acc.dev.takeIf { it })
     }
 
-    private fun helloJson(h: AccountHub, acc: AccountRec): JsonObject {
+    /** 회원의 마인크래프트 계정들. [needsLogin] = 저장된 로그인 정보가 없어 다시 로그인해야 잠수할 수 있음 */
+    fun accountsJson(memberId: String): JsonArray {
+        val out = JsonArray()
+        for (a in store.accountsOf(memberId)) out.add(jsonOf("uuid" to a.uuid, "name" to a.name, "dev" to a.dev, "needsLogin" to (a.auth == null && !a.dev)))
+        return out
+    }
+
+    /** [accountUuid] = 이 연결이 로그인할 때 쓴 계정 (아직 이 회원 것이면 그것을, 아니면 회원의 첫 계정을 보여 준다) */
+    private fun helloJson(h: MemberHub, member: MemberRec, accountUuid: String?): JsonObject {
         val sessions = JsonArray()
         for (b in h.boxes.values) sessions.add(boxJson(b))
+        val acc = accountUuid?.let { store.account(it) }?.takeIf { it.memberId == member.id } ?: store.accountsOf(member.id).firstOrNull()
         return jsonOf(
             "api" to Wire.API,
             "version" to CLOUD_VERSION,
             "serverTime" to System.currentTimeMillis(),
-            "account" to accountJson(acc),
-            "limits" to jsonOf("sessions" to config.maxSessionsPerAccount, "servers" to config.maxServersPerAccount),
+            "account" to (acc?.let { accountJson(it, member) } ?: JsonNull.INSTANCE),
+            "member" to memberJson(member),
+            "accounts" to accountsJson(member.id),
+            "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember),
             "sessions" to sessions,
             "presence" to presenceJson(h),
         )
@@ -368,12 +413,12 @@ class SessionManager(
      * 실시간 연결을 붙인다. 먼저 현재 상태 전체(hello)를 보내고, [since] 보다 뒤의 채팅 줄을 이어서 보낸 뒤 실시간으로 넘어간다.
      * [since] 가 없으면(처음 여는 웹) 서버마다 최근 300줄.
      */
-    fun attach(acc: AccountRec, sub: Subscriber, since: Long?) {
-        val h = hub(acc.uuid)
+    fun attach(member: MemberRec, sub: Subscriber, since: Long?) {
+        val h = hub(member.id)
         synchronized(h) {
-            // 한 계정에 연결을 너무 많이 쌓지 않는다 (탭을 계속 여는 경우 가장 오래된 것부터 끊음)
+            // 한 회원에 연결을 너무 많이 쌓지 않는다 (탭을 계속 여는 경우 가장 오래된 것부터 끊음)
             while (h.subs.size >= MAX_SUBS) h.subs.removeAt(0).close()
-            sub.offer(Event("hello", helloJson(h, acc).toString()))
+            sub.offer(Event("hello", helloJson(h, member, sub.account).toString()))
             val replay = ArrayList<Pair<Long, String>>()
             for (b in h.boxes.values) {
                 if (since != null) b.lines.filterTo(replay) { it.first > since }
@@ -386,13 +431,13 @@ class SessionManager(
         }
     }
 
-    fun detach(uuid: String, sub: Subscriber) {
-        hubs[uuid]?.subs?.remove(sub)
+    fun detach(memberId: String, sub: Subscriber) {
+        hubs[memberId]?.subs?.remove(sub)
     }
 
     /** 이 기기(토큰)의 실시간 연결을 끊는다 (로그아웃) */
-    fun closeSubs(uuid: String, tokenHash: String?) {
-        val h = hubs[uuid] ?: return
+    fun closeSubs(memberId: String, tokenHash: String?) {
+        val h = hubs[memberId] ?: return
         for (s in h.subs) if (tokenHash == null || s.tokenHash == tokenHash) {
             s.offer(Event("bye", "{}"))
             s.close()
@@ -401,25 +446,31 @@ class SessionManager(
 
     // ------------------------------------------------------------ 서버 목록
 
-    fun putEntry(uuid: String, entry: CloudEntry): String? {
-        val h = hub(uuid)
-        val sf = store.servers(uuid)
+    /** 서버를 넣거나 고친다. [account] = 이 서버에서 쓸 계정 (null 이면 있던 값, 새 서버면 회원의 첫 계정). 안 되면 이유 */
+    fun putEntry(memberId: String, entry: CloudEntry, account: String?): String? {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
         synchronized(h) {
             val existing = h.boxes[entry.id]
-            if (existing == null && h.boxes.size >= config.maxServersPerAccount) return "서버는 ${config.maxServersPerAccount}개까지 저장할 수 있습니다"
+            if (existing == null && h.boxes.size >= config.maxServersPerMember) return "서버는 ${config.maxServersPerMember}개까지 저장할 수 있습니다"
             val box = existing ?: SessionBox(entry).also { h.boxes[entry.id] = it }
             box.entry = entry
-            synchronized(sf) { sf.entries[entry.id] = entry }
-            store.saveServers(uuid)
+            val acc = account ?: if (existing != null) existing.account else store.accountsOf(memberId).firstOrNull()?.uuid
+            box.account = acc
+            synchronized(sf) {
+                sf.entries[entry.id] = entry
+                if (acc != null) sf.accounts[entry.id] = acc else sf.accounts.remove(entry.id)
+            }
+            store.saveServers(memberId)
             publish(h, "entry", jsonOf("session" to boxJson(box)))
             if (existing != null) publishPresence(h)
         }
         return null
     }
 
-    fun deleteEntry(uuid: String, id: String): Boolean {
-        val h = hub(uuid)
-        val sf = store.servers(uuid)
+    fun deleteEntry(memberId: String, id: String): Boolean {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
         synchronized(h) {
             val box = h.boxes.remove(id) ?: return false
             box.gen = null
@@ -432,26 +483,34 @@ class SessionManager(
             synchronized(sf) {
                 sf.entries.remove(id)
                 sf.running.remove(id)
+                sf.accounts.remove(id)
             }
-            store.saveServers(uuid)
+            store.saveServers(memberId)
             publish(h, "entryRemoved", jsonOf("id" to id))
             publishPresence(h)
         }
         return true
     }
 
+    /** 회원의 서버 목록을 모두 지운다 (이용 기간이 끝나고 7일이 지났을 때) */
+    fun wipeServers(memberId: String) {
+        val h = hub(memberId)
+        val ids = synchronized(h) { h.boxes.keys.toList() }
+        for (id in ids) deleteEntry(memberId, id)
+    }
+
     // ------------------------------------------------------------ 시작·끊기
 
-    fun start(acc: AccountRec, id: String, force: Boolean, note: String? = null): StartResult {
-        val h = hub(acc.uuid)
+    fun start(member: MemberRec, id: String, force: Boolean, note: String? = null): StartResult {
+        val h = hub(member.id)
         synchronized(h) {
             val box = h.boxes[id] ?: return StartResult.NotFound
-            if (box.status.state.isActive() && premium.status(acc.uuid, acc.name).active && box.entry.address.isNotBlank()) {
+            if (box.status.state.isActive() && usable(member.id).active && box.entry.address.isNotBlank()) {
                 // 이미 잠수 중(자리를 기다리는 중 포함): 요청한 쪽 화면이 지금 상태로 맞춰지도록 한 번 더 알린다
                 publish(h, "status", jsonOf("sid" to id, "status" to Wire.status(box.status)))
                 return StartResult.Ok
             }
-            startBlock(h, acc, box, force)?.let { return it.result }
+            startBlock(h, member, box, force)?.let { return it.result }
             if (!launch(h, box, note)) return StartResult.Limit(FULL_TEXT)
             return StartResult.Ok
         }
@@ -461,20 +520,26 @@ class SessionManager(
     private class StartBlock(val result: StartResult, val noRoom: Boolean = false)
 
     /** hub 잠금 안에서 부른다. 이 잠수를 지금 시작해도 되는지 확인한다 (되면 null). 직접 시작·이어서 접속·다시 배정이 같이 쓴다 */
-    private fun startBlock(h: AccountHub, acc: AccountRec, box: SessionBox, force: Boolean): StartBlock? {
-        if (!premium.status(acc.uuid, acc.name).active) return StartBlock(StartResult.NotPremium)
+    private fun startBlock(h: MemberHub, member: MemberRec, box: SessionBox, force: Boolean): StartBlock? {
+        if (!usable(member.id).active) return StartBlock(StartResult.NotPremium)
+        // 이 서버에서 쓸 계정: 골라 두었고 아직 이 회원 것이어야 한다
+        val acc = box.account?.let { store.account(it) }?.takeIf { it.memberId == member.id }
+            ?: return StartBlock(StartResult.Bad("이 서버에서 쓸 마인크래프트 계정을 서버 설정에서 골라 주세요"))
+        if (acc.auth == null && !acc.dev) {
+            return StartBlock(StartResult.Bad("${acc.name} 계정의 로그인 정보가 없습니다. 계정 창의 [계정 추가]에서 같은 계정으로 다시 로그인해 주세요"))
+        }
         if (box.entry.address.isBlank()) return StartBlock(StartResult.Bad("서버 주소를 먼저 입력해 주세요"))
         val key = Wire.addressKey(box.entry.address)
         // 같은 서버에 이 계정이 다른 매체로 들어가 있으면 시작하지 않는다 (서로 튕겨 내는 것을 막음)
         presence.holder(acc.uuid, key)?.let { return StartBlock(StartResult.InUse("app", it.label, canForce = false)) }
-        h.boxes.values.firstOrNull { it !== box && it.status.state.isActive() && Wire.addressKey(it.entry.address) == key }
+        h.boxes.values.firstOrNull { it !== box && it.status.state.isActive() && it.account == acc.uuid && Wire.addressKey(it.entry.address) == key }
             ?.let { return StartBlock(StartResult.InUse("cloud", "클라우드 (${it.entry.name.ifBlank { it.entry.address }})", canForce = false)) }
         if (!force && box.duplicateAt > 0 && System.currentTimeMillis() - box.duplicateAt < OTHER_HOLD_MS) {
             return StartBlock(StartResult.InUse("other", "다른 클라이언트(PC 게임 등)", canForce = true))
         }
         val mine = h.boxes.values.count { it !== box && it.status.state.isActive() }
-        if (mine >= config.maxSessionsPerAccount) {
-            return StartBlock(StartResult.Limit("동시에 잠수할 수 있는 서버는 ${config.maxSessionsPerAccount}개까지입니다. 다른 서버를 끊고 다시 시도해 주세요"))
+        if (mine >= config.maxSessionsPerMember) {
+            return StartBlock(StartResult.Limit("동시에 잠수할 수 있는 서버는 ${config.maxSessionsPerMember}개까지입니다. 다른 서버를 끊고 다시 시도해 주세요"))
         }
         if (activeCount() >= config.maxActiveSessions) return StartBlock(StartResult.Limit(FULL_TEXT), noRoom = true)
         // 한 마인크래프트 서버에 클라우드 계정이 너무 많이 들어가지 않게 한다. 접속용 서버를 늘려도 이 합계는 늘지 않는다 (전체 기준)
@@ -485,9 +550,10 @@ class SessionManager(
         return null
     }
 
-    /** hub 잠금 안에서 부른다. 맡길 실행기(자리)가 없으면 false (상태는 바꾸지 않는다) */
-    private fun launch(h: AccountHub, box: SessionBox, note: String?): Boolean {
-        val uuid = h.uuid
+    /** hub 잠금 안에서 부른다 (startBlock 이 계정을 확인한 뒤). 맡길 실행기(자리)가 없으면 false (상태는 바꾸지 않는다) */
+    private fun launch(h: MemberHub, box: SessionBox, note: String?): Boolean {
+        // 이번 실행은 시작할 때의 계정으로 끝까지 접속한다 (도중에 서버 설정의 계정이 바뀌어도 다시 시작할 때까지)
+        val uuid = box.account!!
         val id = box.entry.id
         val runner = scheduler.pick(Wire.addressKey(box.entry.address)) ?: return false
         val gen = Any()
@@ -534,16 +600,16 @@ class SessionManager(
         val hooks = object : LaunchHooks {
             override fun credentials(forceRefresh: Boolean): JoinCredentials {
                 // 지금 돌고 있는 실행에만 준다 (끊었거나 다른 곳으로 옮긴 잠수를 맡았던 접속용 서버가 토큰을 계속 받아 가지 못하게).
-                // 계정 잠금을 잡고 확인한다: 시작 직후에는 "준비 중" 상태가 적히기 전일 수 있다
+                // 회원 잠금을 잡고 확인한다: 시작 직후에는 "준비 중" 상태가 적히기 전일 수 있다
                 val live = synchronized(h) { box.gen === gen && box.status.state.isActive() }
                 if (!live) throw AuthException("이미 끝난 잠수입니다", needsRelogin = false)
-                return auth.credentials(uuid, forceRefresh)
+                return auth.credentials(uuid, h.memberId, forceRefresh)
             }
             override fun claimTarget(connectHost: String, connectPort: Int) {
                 if (box.gen === gen) claimIp(box, "$connectHost:$connectPort", config.targetLimit(Wire.addressKey(box.entry.address)))
             }
         }
-        // 실행기가 바로 접속을 시작하지만, 그쪽 소식은 이 계정의 잠금이 풀린 뒤에야 처리되므로 아래 "준비 중" 이 먼저 나간다
+        // 실행기가 바로 접속을 시작하지만, 그쪽 소식은 이 회원의 잠금이 풀린 뒤에야 처리되므로 아래 "준비 중" 이 먼저 나간다
         box.run = try {
             runner.launch(LaunchRequest(randomId(), uuid, box.entry), listener, hooks)
         } catch (e: IllegalStateException) {
@@ -564,7 +630,7 @@ class SessionManager(
     }
 
     /** hub 잠금 안에서 부른다 */
-    private fun setStatus(h: AccountHub, box: SessionBox, status: SessionStatus) {
+    private fun setStatus(h: MemberHub, box: SessionBox, status: SessionStatus) {
         val wasActive = box.status.state.isActive()
         box.status = status
         val active = status.state.isActive()
@@ -588,14 +654,14 @@ class SessionManager(
     }
 
     /** "잠수 중이어야 하는 서버" 표시를 올리거나 내린다 */
-    private fun mark(h: AccountHub, box: SessionBox, on: Boolean) {
-        val sf = store.servers(h.uuid)
+    private fun mark(h: MemberHub, box: SessionBox, on: Boolean) {
+        val sf = store.servers(h.memberId)
         val changed = synchronized(sf) { if (on) sf.running.add(box.entry.id) else sf.running.remove(box.entry.id) }
-        if (changed) store.saveServers(h.uuid)
+        if (changed) store.saveServers(h.memberId)
     }
 
     /** hub 잠금 안에서 부른다 */
-    private fun addLine(h: AccountHub, box: SessionBox, line: LogLine) {
+    private fun addLine(h: MemberHub, box: SessionBox, line: LogLine) {
         val seq = h.nextSeq()
         var o = Wire.line(line, seq)
         o.addProperty("sid", box.entry.id)
@@ -615,8 +681,8 @@ class SessionManager(
         }
     }
 
-    fun stop(uuid: String, id: String): Boolean {
-        val h = hub(uuid)
+    fun stop(memberId: String, id: String): Boolean {
+        val h = hub(memberId)
         synchronized(h) {
             val box = h.boxes[id] ?: return false
             if (box.queued || box.parked) {
@@ -635,7 +701,7 @@ class SessionManager(
     }
 
     /** hub 잠금 안에서 부른다. 자리를 기다리거나 멈춰 둔 잠수를 완전히 멈춘다 (다시 켜도 이어서 접속하지 않는다) */
-    private fun halt(h: AccountHub, box: SessionBox, message: String, line: LogLine.Kind?) {
+    private fun halt(h: MemberHub, box: SessionBox, message: String, line: LogLine.Kind?) {
         box.queued = false
         box.parked = false
         box.queueNote = null
@@ -648,7 +714,7 @@ class SessionManager(
     // ------------------------------------------------------------ 접속용 서버·자리 대기
 
     /** hub 잠금 안에서 부른다. 자리를 기다리는 줄에 넣는다 ([notBefore] 전에는 시도하지 않는다) */
-    private fun enqueue(h: AccountHub, box: SessionBox, notBefore: Long, message: String, note: String?) {
+    private fun enqueue(h: MemberHub, box: SessionBox, notBefore: Long, message: String, note: String?) {
         box.parked = false
         box.queued = true
         // 기다린 시간은 처음 시도할 수 있는 때부터 잰다
@@ -687,7 +753,7 @@ class SessionManager(
                     try {
                         lostRun(h, b, graceful, now)
                     } catch (e: Exception) {
-                        Log.w("[노드] 끊긴 잠수를 정리하지 못했습니다 (${h.uuid.take(8)}/${b.entry.id})", e)
+                        Log.w("[노드] 끊긴 잠수를 정리하지 못했습니다 (${h.memberId.take(8)}/${b.entry.id})", e)
                     }
                 }
             }
@@ -695,7 +761,7 @@ class SessionManager(
     }
 
     /** hub 잠금 안에서 부른다. 이 잠수를 돌리던 접속용 서버가 끊겼다 */
-    private fun lostRun(h: AccountHub, b: SessionBox, graceful: Boolean, now: Long) {
+    private fun lostRun(h: MemberHub, b: SessionBox, graceful: Boolean, now: Long) {
         b.gen = null
         b.run = null
         moving.remove(b)
@@ -721,7 +787,7 @@ class SessionManager(
     private fun placeQueued() {
         val now = System.currentTimeMillis()
         if (now - lastLaunchAt < PLACE_GAP_MS) return
-        val due = ArrayList<Pair<AccountHub, SessionBox>>()
+        val due = ArrayList<Pair<MemberHub, SessionBox>>()
         for (h in hubs.values) {
             synchronized(h) { for (b in h.boxes.values) if (b.queued && now >= b.notBefore) due.add(h to b) }
         }
@@ -730,13 +796,13 @@ class SessionManager(
         due.sortBy { it.second.notBefore }
         for ((h, b) in due) {
             val started = synchronized(h) {
-                if (hubs[h.uuid] !== h || h.boxes[b.entry.id] !== b || !b.queued) return@synchronized false
-                val acc = store.account(h.uuid)
-                if (acc == null) {
+                if (hubs[h.memberId] !== h || h.boxes[b.entry.id] !== b || !b.queued) return@synchronized false
+                val member = store.member(h.memberId)
+                if (member == null) {
                     b.queued = false
                     return@synchronized false
                 }
-                val block = startBlock(h, acc, b, force = true)
+                val block = startBlock(h, member, b, force = true)
                 when {
                     block == null -> if (launch(h, b, b.queueNote)) return@synchronized true else waitRoom(h, b, now)
                     block.noRoom -> waitRoom(h, b, now)
@@ -749,7 +815,7 @@ class SessionManager(
     }
 
     /** hub 잠금 안에서 부른다. 지금은 자리가 없다: 조금 뒤 다시 보고, 너무 오래되면 멈춰 둔다 */
-    private fun waitRoom(h: AccountHub, b: SessionBox, now: Long) {
+    private fun waitRoom(h: MemberHub, b: SessionBox, now: Long) {
         if (now - b.queuedAt > QUEUE_MAX_MS) {
             val text = "접속할 자리가 없어 멈췄습니다. 자리가 나면 이어서 접속합니다"
             b.queued = false
@@ -772,9 +838,9 @@ class SessionManager(
         else -> "잠수를 이어서 시작하지 못했습니다"
     }
 
-    /** 계정의 잠수를 모두 끊는다 (프리미엄 만료·연결 해제). [why] 는 채팅에 남길 안내 */
-    fun stopAll(uuid: String, why: String?) {
-        val h = hubs[uuid] ?: return
+    /** 회원의 잠수를 모두 끊는다 (프리미엄 만료 등). [why] 는 채팅에 남길 안내 */
+    fun stopAll(memberId: String, why: String?) {
+        val h = hubs[memberId] ?: return
         synchronized(h) {
             for (b in h.boxes.values) {
                 if (b.queued || b.parked) {
@@ -789,9 +855,9 @@ class SessionManager(
         }
     }
 
-    /** 계정을 지울 때: 세션·기록·연결을 모두 정리한다 */
-    fun dropAccount(uuid: String) {
-        val h = hubs.remove(uuid) ?: return
+    /** 회원을 지울 때: 세션·기록·연결을 모두 정리한다 */
+    fun dropMember(memberId: String) {
+        val h = hubs.remove(memberId) ?: return
         synchronized(h) {
             for (b in h.boxes.values) {
                 b.gen = null
@@ -809,17 +875,16 @@ class SessionManager(
             h.subs.clear()
             h.boxes.clear()
         }
-        presence.forgetAccount(uuid)
     }
 
     // ------------------------------------------------------------ 조작
 
     /** 채팅·명령어 보내기. 실패하면 이유를 돌려준다 */
-    fun chat(uuid: String, id: String, text: String): String? {
+    fun chat(memberId: String, id: String, text: String): String? {
         val clean = text.replace(Regex("[\\r\\n\\u0000-\\u001f\\u007f§]"), " ").trim()
         if (clean.isEmpty()) return "보낼 내용이 없습니다"
         if (clean.length > 256) return "한 번에 256자까지 보낼 수 있습니다"
-        val h = hub(uuid)
+        val h = hub(memberId)
         synchronized(h) {
             val box = h.boxes[id] ?: return "서버를 찾을 수 없습니다"
             val now = System.currentTimeMillis()
@@ -839,7 +904,7 @@ class SessionManager(
     }
 
     /** hub 잠금 안에서 부른다. 위치가 바뀌었으면 알린다 */
-    private fun publishPos(h: AccountHub, b: SessionBox) {
+    private fun publishPos(h: MemberHub, b: SessionBox) {
         if (h.subs.isEmpty()) return
         val json = Wire.pos(position(b)).toString()
         if (json == b.lastPos) return
@@ -852,8 +917,8 @@ class SessionManager(
      * 입력은 [MOVE_HOLD_MS] 동안만 유효하다 → 화면이 누르고 있는 동안 계속 다시 보내야 하고,
      * 브라우저를 닫거나 연결이 끊겨 "손 뗌"이 오지 않아도 캐릭터가 혼자 계속 걸어가지 않는다.
      */
-    fun move(uuid: String, id: String, east: Float, south: Float, jump: Boolean): String? {
-        val h = hub(uuid)
+    fun move(memberId: String, id: String, east: Float, south: Float, jump: Boolean): String? {
+        val h = hub(memberId)
         synchronized(h) {
             val box = h.boxes[id] ?: return "서버를 찾을 수 없습니다"
             val s = box.run
@@ -893,18 +958,18 @@ class SessionManager(
         }
     }
 
-    fun menuClick(uuid: String, id: String, slot: Int): Boolean {
-        val h = hub(uuid)
+    fun menuClick(memberId: String, id: String, slot: Int): Boolean {
+        val h = hub(memberId)
         return synchronized(h) { h.boxes[id]?.run?.clickMenu(slot) ?: false }
     }
 
-    fun menuClose(uuid: String, id: String) {
-        val h = hub(uuid)
+    fun menuClose(memberId: String, id: String) {
+        val h = hub(memberId)
         synchronized(h) { h.boxes[id]?.run?.closeMenu() }
     }
 
-    fun clearDeath(uuid: String, id: String) {
-        val h = hub(uuid)
+    fun clearDeath(memberId: String, id: String) {
+        val h = hub(memberId)
         synchronized(h) {
             val box = h.boxes[id] ?: return
             if (box.death == null) return
@@ -914,8 +979,8 @@ class SessionManager(
     }
 
     /** 명령어 자동완성 후보 (최대 3초 기다림) */
-    fun suggest(uuid: String, id: String, text: String): CommandSuggestions? {
-        val h = hub(uuid)
+    fun suggest(memberId: String, id: String, text: String): CommandSuggestions? {
+        val h = hub(memberId)
         val s = synchronized(h) { h.boxes[id]?.run } ?: return null
         val latch = CountDownLatch(1)
         val out = AtomicReference<CommandSuggestions?>(null)
@@ -956,26 +1021,41 @@ class SessionManager(
                 }
             }
             placeQueued()
-            if (ticks % 30 == 0L) for (uuid in presence.sweep()) presenceChanged(uuid)
+            if (ticks % 30 == 0L) for (uuid in presence.sweep()) store.account(uuid)?.memberId?.let { presenceChanged(it) }
             if (ticks % 5 == 0L) auth.sweepDevices()
             if (ticks % 300 == 0L) {
                 store.flush()
-                // 계정이 지워졌는데 남아 있는 것이 있으면 정리한다 (지우는 도중에 시작 요청이 겹친 경우)
-                for (h in hubs.values) if (store.account(h.uuid) == null) dropAccount(h.uuid)
+                // 회원이 지워졌는데 남아 있는 것이 있으면 정리한다 (지우는 도중에 시작 요청이 겹친 경우)
+                for (h in hubs.values) if (store.member(h.memberId) == null) dropMember(h.memberId)
                 val now = System.currentTimeMillis()
-                for (acc in store.allAccounts()) {
-                    if (premium.status(acc.uuid, acc.name).active) {
-                        if (acc.lapsedAt != null) store.saveAccount(acc.copy(lapsedAt = null))
+                for (m in store.allMembers()) {
+                    if (usable(m.id).active) {
+                        if (m.lapsedAt != null) store.saveMember(m.copy(lapsedAt = null))
                         continue
                     }
-                    // 프리미엄 기간이 끝난 계정: 잠수를 멈추고, 그 뒤 7일이 지나도 그대로면 저장된 로그인 정보·서버 목록을 지운다
-                    stopAll(acc.uuid, "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다")
+                    // 이용 기간이 끝난 회원: 잠수를 멈추고, 그 뒤 7일이 지나도 그대로면 저장된 로그인 정보·서버 목록을 지운다 (회원·프로필은 남긴다)
+                    stopAll(m.id, "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다")
                     when {
-                        acc.lapsedAt == null -> store.saveAccount(acc.copy(lapsedAt = now))
-                        now - acc.lapsedAt > LAPSED_KEEP_MS -> {
-                            Log.i("프리미엄이 끝난 지 7일이 지난 계정의 정보를 지웁니다: ${acc.name}")
-                            auth.deleteAccount(acc.uuid)
-                            dropAccount(acc.uuid)
+                        m.lapsedAt == null -> store.saveMember(m.copy(lapsedAt = now))
+                        now - m.lapsedAt > LAPSED_KEEP_MS -> {
+                            var removed = false
+                            for (acc in store.accountsOf(m.id)) {
+                                if (acc.dev) continue
+                                // 토큰 갱신과 같은 잠금 안에서 다시 읽고 지운다 (갱신한 토큰을 다시 저장하지 못하게)
+                                auth.withAccountLock(acc.uuid) {
+                                    val cur = store.account(acc.uuid)
+                                    if (cur != null && cur.auth != null && cur.memberId == m.id) {
+                                        store.saveAccount(cur.copy(auth = null))
+                                        removed = true
+                                    }
+                                }
+                            }
+                            val sf = store.servers(m.id)
+                            if (synchronized(sf) { sf.entries.isNotEmpty() }) {
+                                wipeServers(m.id)
+                                removed = true
+                            }
+                            if (removed) Log.i("프리미엄이 끝난 지 7일이 지난 회원의 로그인 정보·서버 목록을 지웁니다: ${m.name}")
                         }
                     }
                 }
@@ -994,16 +1074,16 @@ class SessionManager(
         if (list.isEmpty()) return
         Log.i("이어서 접속할 잠수 ${list.size}개")
         var delay = 1L
-        for ((uuid, id) in list) {
+        for ((memberId, id) in list) {
             ticker.schedule({
                 try {
-                    val acc = store.account(uuid) ?: return@schedule
+                    val member = store.member(memberId) ?: return@schedule
                     val note = "클라우드 서버가 다시 켜져서 이어서 접속합니다"
-                    val h = hub(uuid)
+                    val h = hub(memberId)
                     synchronized(h) {
                         val box = h.boxes[id] ?: return@schedule
                         if (box.status.state.isActive()) return@schedule
-                        val block = startBlock(h, acc, box, force = true)
+                        val block = startBlock(h, member, box, force = true)
                         when {
                             block == null -> if (!launch(h, box, note)) enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)
                             block.noRoom -> enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)

@@ -1,9 +1,10 @@
 import com.google.gson.JsonObject
-import kr.jamsuham.cloud.AccountRec
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
 import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
+import kr.jamsuham.cloud.MemberRec
+import kr.jamsuham.cloud.Members
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.Premium
 import kr.jamsuham.cloud.Presence
@@ -79,6 +80,7 @@ class Rig(name: String, extra: String = "") {
     val scheduler = Scheduler()
     val sessions: SessionManager
     private val auth: MsAuth
+    val members: Members
 
     init {
         File(dir, "cloud.properties").writeText("premiumMode=open\nallowPrivateTargets=true\nmaxAccountsPerTarget=0\nmaxSessionsPerAccount=5\n$extra")
@@ -86,24 +88,25 @@ class Rig(name: String, extra: String = "") {
         store = DataStore(config.dataDir)
         auth = MsAuth(config, store, Vault(config.dataDir))
         sessions = SessionManager(config, store, Premium(config), auth, Presence(), scheduler)
+        members = Members(config, store, auth, sessions)
     }
 
-    /** 시험 계정을 만들고 서버 항목 하나(h1)를 넣는다 */
-    fun user(name: String): AccountRec {
-        val acc = auth.devLogin(name)
-        sessions.putEntry(acc.uuid, CloudEntry(id = "h1", name = "시험", address = "mc.example.org"))
-        return acc
+    /** 시험 회원(시험 계정 하나)을 만들고 서버 항목 하나(h1)를 넣는다 */
+    fun user(name: String): MemberRec {
+        val m = members.signin(auth.devProfile(name), null, true)
+        sessions.putEntry(m.id, CloudEntry(id = "h1", name = "시험", address = "mc.example.org"), null)
+        return m
     }
 
-    fun box(acc: AccountRec): SessionBox = sessions.hub(acc.uuid).boxes["h1"]!!
-    fun state(acc: AccountRec): SessionState = box(acc).status.state
+    fun box(m: MemberRec): SessionBox = sessions.hub(m.id).boxes["h1"]!!
+    fun state(m: MemberRec): SessionState = box(m).status.state
 
     /** "잠수 중이어야 하는 서버" 표시가 있는지 */
-    fun marked(acc: AccountRec): Boolean = store.servers(acc.uuid).let { sf -> synchronized(sf) { "h1" in sf.running } }
+    fun marked(m: MemberRec): Boolean = store.servers(m.id).let { sf -> synchronized(sf) { "h1" in sf.running } }
 
-    /** 이 계정의 서버 목록 저장이 실패하게 만든다 (임시 파일 자리에 폴더를 둔다) */
-    fun breakSaving(acc: AccountRec) {
-        File(config.dataDir, "servers/${acc.uuid}.json.tmp").mkdirs()
+    /** 이 회원의 서버 목록 저장이 실패하게 만든다 (임시 파일 자리에 폴더를 둔다) */
+    fun breakSaving(m: MemberRec) {
+        File(config.dataDir, "servers/${m.id}.json.tmp").mkdirs()
     }
 
     /** 접속용 서버 연결이 끊긴 것처럼 (MasterLink 가 하는 순서대로) */
@@ -139,20 +142,22 @@ fun nodeUnitTest(): Boolean {
         val b = r.user("Tester_B")
         r.sessions.start(a, "h1", false)
         r.sessions.start(b, "h1", false)
-        val runA = w1.runs.first { it.req.uuid == a.uuid }
-        val runB = w1.runs.first { it.req.uuid == b.uuid }
+        val uuidA = r.box(a).account
+        val uuidB = r.box(b).account
+        val runA = w1.runs.first { it.req.uuid == uuidA }
+        val runB = w1.runs.first { it.req.uuid == uuidB }
         runA.online()
         runB.online()
         r.scheduler.add(w2)
         // Tester 가 끊기를 눌렀지만 접속용 서버와의 연결이 이미 죽어 있어 전달되지 않는다
         runA.delivers = false
-        r.sessions.stop(a.uuid, "h1")
+        r.sessions.stop(a.id, "h1")
         val before = r.state(a) == SessionState.ONLINE && runA.stops == 1
         r.lose("w1", graceful = false)
         c.check("전달되지 않은 끊기: 접속용 서버가 끊기면 그대로 멈춤", before && r.state(a) == SessionState.STOPPED && !r.marked(a))
-        c.check("끊지 않은 잠수는 다른 곳에서 다시 접속", waitFor(5000) { w2.runs.any { it.req.uuid == b.uuid } } && r.marked(b))
+        c.check("끊지 않은 잠수는 다른 곳에서 다시 접속", waitFor(5000) { w2.runs.any { it.req.uuid == uuidB } } && r.marked(b))
         Thread.sleep(2500)
-        c.check("끊은 잠수는 되살아나지 않음", w2.runs.none { it.req.uuid == a.uuid } && r.state(a) == SessionState.STOPPED)
+        c.check("끊은 잠수는 되살아나지 않음", w2.runs.none { it.req.uuid == uuidA } && r.state(a) == SessionState.STOPPED)
         r.close()
     }
 
@@ -167,7 +172,7 @@ fun nodeUnitTest(): Boolean {
             run.delivers = false
         }
         for (u in users) {
-            r.sessions.stop(u.uuid, "h1")
+            r.sessions.stop(u.id, "h1")
             r.breakSaving(u)
         }
         try {
@@ -215,7 +220,7 @@ fun nodeUnitTest(): Boolean {
         val run1 = w1.runs.last()
         c.check("잠수 중인 실행에는 로그인 정보를 줌", run1.hooks.credentials(false).name == "Tester")
         run1.online()
-        r.sessions.stop(a.uuid, "h1")
+        r.sessions.stop(a.id, "h1")
         c.check("끊은 실행에는 로그인 정보를 주지 않음", r.state(a) == SessionState.STOPPED && throws { run1.hooks.credentials(false) })
         r.sessions.start(a, "h1", false)
         val run2 = w1.runs.last()

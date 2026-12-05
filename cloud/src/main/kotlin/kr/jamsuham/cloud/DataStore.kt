@@ -19,7 +19,7 @@ data class AccountRec(
     val auth: String?,
     /** 시험용 닉네임 로그인 계정 */
     val dev: Boolean = false,
-    /** 프리미엄이 아닌 것을 처음 본 시각 (프리미엄이면 null). 이 뒤로 일정 기간이 지나면 로그인 정보를 지운다 */
+    /** v2 에서 프리미엄이 아닌 것을 처음 본 시각. 옮기기가 회원의 lapsedAt 으로 옮기고, v3 에서는 회원 것을 쓴다 */
     val lapsedAt: Long? = null,
     /** 이 계정이 속한 회원 (v2 에서 옮기기 전에는 null) */
     val memberId: String? = null,
@@ -69,10 +69,11 @@ class ServerFile(
 )
 
 /**
- * 디스크 저장소. JSON 파일 몇 개로 충분한 규모다 (계정 수백 개).
- *   accounts/<uuid>.json  계정 + 암호화한 로그인 정보
- *   servers/<uuid>.json   서버 목록 + 잠수 중 표시
- *   tokens.json           로그인한 기기들 (토큰 해시)
+ * 디스크 저장소. JSON 파일 몇 개로 충분한 규모다 (회원 수백 명).
+ *   members/<id>.json     회원
+ *   accounts/<uuid>.json  마인크래프트 계정 + 암호화한 로그인 정보
+ *   servers/<회원 id>.json 서버 목록 + 서버별 계정 + 잠수 중 표시
+ *   tokens.json           로그인한 기기들 (토큰 해시, 회원 것)
  */
 class DataStore(private val dir: File) {
     private val gson = Gson()
@@ -108,7 +109,10 @@ class DataStore(private val dir: File) {
             try {
                 for (el in JsonParser.parseString(tokensFile.readText()).asJsonArray) {
                     val t = gson.fromJson(el, TokenRec::class.java)
-                    if (t?.hash != null && accounts.containsKey(t.uuid)) tokens[t.hash] = t
+                    if (t?.hash == null) continue
+                    // 회원의 기기는 그 회원이 있을 때만. 회원이 없는 v2 기기는 계정이 있으면 남긴다 (켤 때 옮기기가 회원에 붙이거나 지운다)
+                    val keep = if (t.memberId != null) members.containsKey(t.memberId) else accounts.containsKey(t.uuid)
+                    if (keep) tokens[t.hash] = t
                 }
             } catch (t: Throwable) {
                 Log.w("tokens.json 을 읽지 못했습니다", t)
@@ -130,6 +134,15 @@ class DataStore(private val dir: File) {
     /** 그 회원의 마인크래프트 계정들, 만든 순서 */
     fun accountsOf(memberId: String): List<AccountRec> = accounts.values.filter { it.memberId == memberId }.sortedBy { it.createdAt }
 
+    /** 회원과 그 회원의 서버 목록·기기를 지운다 (계정 파일은 MsAuth.deleteAccount 로 먼저 지운다) */
+    fun deleteMember(id: String) {
+        members.remove(id)
+        File(membersDir, "$id.json").delete()
+        servers.remove(id)
+        File(serversDir, "$id.json").delete()
+        if (tokens.values.removeIf { it.memberId == id }) saveTokensNow()
+    }
+
     // ------------------------------------------------------------ 계정
 
     fun account(uuid: String): AccountRec? = accounts[uuid]
@@ -143,26 +156,23 @@ class DataStore(private val dir: File) {
         File(accountsDir, "${a.uuid}.json").writeAtomic(gson.toJson(a))
     }
 
-    /** 계정과 그 계정의 모든 것(로그인 정보·서버 목록·기기)을 지운다 */
+    /** 계정 파일(로그인 정보)만 지운다. 서버 목록·기기는 회원 것이라 그대로 둔다 */
     fun deleteAccount(uuid: String) {
         accounts.remove(uuid)
         File(accountsDir, "$uuid.json").delete()
-        servers.remove(uuid)
-        File(serversDir, "$uuid.json").delete()
-        if (tokens.values.removeIf { it.uuid == uuid }) saveTokensNow()
     }
 
     // ------------------------------------------------------------ 기기(토큰)
 
     /**
-     * 새 토큰을 만들어 돌려준다 (원문은 이때 한 번만 알 수 있다).
-     * 기기를 너무 많이 쌓아 두지 않으므로(계정당 가장 최근 10개) 밀려난 기기들의 해시도 같이 돌려준다 → 그 기기의 실시간 연결을 끊는다.
+     * 새 토큰을 만들어 돌려준다 (원문은 이때 한 번만 알 수 있다). [uuid] 는 이 기기가 로그인할 때 쓴 마인크래프트 계정.
+     * 기기를 너무 많이 쌓아 두지 않으므로(회원당 가장 최근 10개) 밀려난 기기들의 해시도 같이 돌려준다 → 그 기기의 실시간 연결을 끊는다.
      */
-    fun issueToken(uuid: String, kind: String, label: String): Pair<String, List<String>> {
+    fun issueToken(memberId: String, uuid: String, kind: String, label: String): Pair<String, List<String>> {
         val token = randomToken()
         val now = System.currentTimeMillis()
-        tokens[sha256Hex(token)] = TokenRec(sha256Hex(token), uuid, kind, label.take(60), now, now)
-        val mine = tokens.values.filter { it.uuid == uuid }.sortedByDescending { it.lastSeenAt }
+        tokens[sha256Hex(token)] = TokenRec(sha256Hex(token), uuid, kind, label.take(60), now, now, memberId)
+        val mine = tokens.values.filter { it.memberId == memberId }.sortedByDescending { it.lastSeenAt }
         val evicted = mine.drop(10).map { it.hash }
         for (h in evicted) tokens.remove(h)
         saveTokensNow()
@@ -172,10 +182,10 @@ class DataStore(private val dir: File) {
     /** 이 기기(토큰 해시)가 아직 로그인돼 있는지 */
     fun tokenAlive(hash: String): Boolean = tokens.containsKey(hash)
 
-    /** 기기 하나를 로그아웃시킨다 ([id] = 해시 앞 12자). 로그아웃시킨 해시, 없으면 null */
-    fun revokeDevice(uuid: String, id: String): String? {
+    /** 회원의 기기 하나를 로그아웃시킨다 ([id] = 해시 앞 12자). 로그아웃시킨 해시, 없으면 null */
+    fun revokeDevice(memberId: String, id: String): String? {
         if (id.length < 12) return null
-        val t = tokens.values.firstOrNull { it.uuid == uuid && it.hash.startsWith(id) } ?: return null
+        val t = tokens.values.firstOrNull { it.memberId == memberId && it.hash.startsWith(id) } ?: return null
         revokeToken(t.hash)
         return t.hash
     }
@@ -200,7 +210,7 @@ class DataStore(private val dir: File) {
         if (tokens.remove(hash) != null) saveTokensNow()
     }
 
-    fun tokensOf(uuid: String): List<TokenRec> = tokens.values.filter { it.uuid == uuid }
+    fun tokensOf(memberId: String): List<TokenRec> = tokens.values.filter { it.memberId == memberId }
 
     fun allTokens(): List<TokenRec> = tokens.values.toList()
 
@@ -233,8 +243,9 @@ class DataStore(private val dir: File) {
 
     // ------------------------------------------------------------ 서버 목록
 
-    fun servers(uuid: String): ServerFile = servers.getOrPut(uuid) {
-        val f = File(serversDir, "$uuid.json")
+    /** 서버 목록 ([key] = 회원 id, 옮기기 전의 v2 파일은 계정 uuid) */
+    fun servers(key: String): ServerFile = servers.getOrPut(key) {
+        val f = File(serversDir, "$key.json")
         val sf = ServerFile()
         if (f.exists()) {
             try {
@@ -252,8 +263,8 @@ class DataStore(private val dir: File) {
         sf
     }
 
-    fun saveServers(uuid: String) {
-        val sf = servers[uuid] ?: return
+    fun saveServers(key: String) {
+        val sf = servers[key] ?: return
         val o = JsonObject()
         val entries = JsonArray()
         val running = JsonArray()
@@ -267,7 +278,7 @@ class DataStore(private val dir: File) {
         }
         o.add("entries", entries)
         o.add("running", running)
-        File(serversDir, "$uuid.json").writeAtomic(o.toString())
+        File(serversDir, "$key.json").writeAtomic(o.toString())
     }
 
     /** 서버 목록 파일 하나를 지우고 캐시에서도 뺀다 (옛 v2 파일 정리용) */
@@ -278,12 +289,12 @@ class DataStore(private val dir: File) {
 
     fun hasServersFile(key: String): Boolean = File(serversDir, "$key.json").exists()
 
-    /** 서버 컴퓨터가 켜질 때: 잠수 중이던 (계정, 서버) 들 */
+    /** 서버 컴퓨터가 켜질 때: 잠수 중이던 (회원 id, 서버 id) 들 */
     fun runningAtBoot(): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
-        for (a in accounts.values) {
-            val sf = servers(a.uuid)
-            for (id in sf.running) if (sf.entries.containsKey(id)) out.add(a.uuid to id)
+        for (m in members.values) {
+            val sf = servers(m.id)
+            for (id in sf.running) if (sf.entries.containsKey(id)) out.add(m.id to id)
         }
         return out
     }

@@ -427,6 +427,7 @@ fun main(args: Array<String>) {
         "linknet" -> ok = linkNetTest()
         "nodeunit" -> ok = nodeUnitTest()
         "members" -> ok = membersTest()
+        "webapi" -> ok = webApiTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
@@ -487,11 +488,13 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     check("로그인 전에는 거절(401)", codeOf { app.me() } == "login_required")
     val login = app.loginDev("Tester", "시험폰")
     check("시험 로그인 → 토큰", login.token.length > 30 && login.account.get("name").asString == "Tester")
+    check("me 에 member·accounts", app.me().let { it.getAsJsonObject("member")?.get("id")?.asString?.isNotEmpty() == true && it.getAsJsonArray("accounts")?.size() == 1 })
 
     val seen = Seen()
     val stream = kr.jamsuham.core.cloud.CloudStream(app, { seen.lastSeq.takeIf { it > 0 } }, seen)
     stream.start()
     check("실시간 연결: hello 수신", waitFor(5000) { seen.events.any { it.first == "hello" } })
+    check("hello 에 member", seen.events.firstOrNull { it.first == "hello" }?.second?.has("member") == true)
 
     val entry = kr.jamsuham.core.cloud.CloudEntry(id = "h1", name = "하네스 서버", address = address, joinCommands = listOf("/잠수"))
     app.putEntry(entry)

@@ -40,8 +40,10 @@ class Config(val file: File) {
     val clientIpHeader = str("clientIpHeader", "X-Forwarded-For")
     /** allowlist = premium.txt 에 적힌 계정만 / open = 로그인한 누구나 */
     val premiumMode = str("premiumMode", "allowlist").lowercase()
-    val maxSessionsPerAccount = int("maxSessionsPerAccount", 2).coerceIn(1, 50)
-    val maxServersPerAccount = int("maxServersPerAccount", 20).coerceIn(1, 200)
+    /** 한 회원이 동시에 잠수할 수 있는 서버 수 (예전 이름 maxSessionsPerAccount 도 읽는다) */
+    val maxSessionsPerMember = int("maxSessionsPerMember", int("maxSessionsPerAccount", 2)).coerceIn(1, 50)
+    /** 한 회원이 저장할 수 있는 서버 수 (예전 이름 maxServersPerAccount 도 읽는다) */
+    val maxServersPerMember = int("maxServersPerMember", int("maxServersPerAccount", 20)).coerceIn(1, 200)
     val maxActiveSessions = int("maxActiveSessions", 200).coerceIn(1, 5000)
     /**
      * 같은 마인크래프트 서버에 클라우드에서 동시에 들어갈 수 있는 계정 수 (0 = 제한 없음).
@@ -98,11 +100,11 @@ class Config(val file: File) {
             |# 누가 쓸 수 있는지: allowlist = premium.txt 에 적은 계정만 / open = 로그인한 누구나
             |premiumMode=allowlist
             |
-            |# 한 계정이 동시에 잠수할 수 있는 서버 수
-            |maxSessionsPerAccount=2
+            |# 한 회원이 동시에 잠수할 수 있는 서버 수
+            |maxSessionsPerMember=2
             |
-            |# 한 계정이 저장할 수 있는 서버 수
-            |maxServersPerAccount=20
+            |# 한 회원이 저장할 수 있는 서버 수
+            |maxServersPerMember=20
             |
             |# 이 컴퓨터 전체에서 동시에 돌릴 잠수 수 (컴퓨터 사양에 맞춰 조절. 시험에서는 기본 약 230MB + 잠수 하나당 수 MB,
             |# 실제 서버는 지형 데이터 때문에 더 쓸 수 있음)

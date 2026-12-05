@@ -1,6 +1,7 @@
 package kr.jamsuham.cloud
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpExchange
@@ -9,7 +10,6 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
-import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -22,16 +22,20 @@ import java.util.concurrent.TimeUnit
 class ApiError(val status: Int, val code: String, message: String, val extra: JsonObject? = null) : Exception(message)
 
 /**
+ * 로그인한 요청: 기기(토큰)와 그 회원. [account] = 그 기기가 로그인할 때 쓴 계정이 아직 이 회원 것이면 그것, 아니면 회원의 첫 계정
+ */
+data class Who(val token: TokenRec, val member: MemberRec, val account: AccountRec?, val viaCookie: Boolean)
+
+/**
  * 웹 화면(정적 파일)과 API, 실시간 이벤트(SSE)를 내보내는 HTTP 서버.
  * 인증: 웹은 쿠키(자바스크립트가 읽을 수 없음), 앱은 Authorization: Bearer 토큰.
  */
-class HttpApi(
-    private val config: Config,
-    private val store: DataStore,
-    private val premium: Premium,
-    private val auth: MsAuth,
-    private val sessions: SessionManager,
-) {
+class HttpApi(app: CloudApp) {
+    private val config = app.config
+    private val store = app.store
+    private val auth = app.auth
+    private val sessions = app.sessions
+    private val members = app.members
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -78,8 +82,6 @@ class HttpApi(
     }
 
     // ------------------------------------------------------------ 공통
-
-    private class Who(val token: TokenRec, val account: AccountRec, val viaCookie: Boolean)
 
     private fun handle(ex: HttpExchange) {
         try {
@@ -190,10 +192,11 @@ class HttpApi(
         val bearer = ex.requestHeaders.getFirst("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7)?.trim()
         val raw = bearer ?: cookie(ex, COOKIE) ?: throw ApiError(401, "login_required", "로그인이 필요합니다")
         val token = store.findToken(raw) ?: throw ApiError(401, "login_required", "로그인이 만료됐습니다. 다시 로그인해 주세요")
-        val acc = store.account(token.uuid) ?: throw ApiError(401, "login_required", "계정을 찾을 수 없습니다. 다시 로그인해 주세요")
-        // 시험용(닉네임) 계정은 시험 모드로 켰을 때만 쓸 수 있다
-        if (acc.dev && !config.devLogin) throw ApiError(401, "login_required", "쓸 수 없는 계정입니다")
-        return Who(token, acc, viaCookie = bearer == null)
+        val member = token.memberId?.let { store.member(it) } ?: throw ApiError(401, "login_required", "회원을 찾을 수 없습니다. 다시 로그인해 주세요")
+        val acc = store.account(token.uuid)
+        // 시험용(닉네임) 계정으로 로그인한 기기는 시험 모드로 켰을 때만 쓸 수 있다
+        if (acc?.dev == true && !config.devLogin) throw ApiError(401, "login_required", "쓸 수 없는 계정입니다")
+        return Who(token, member, acc?.takeIf { it.memberId == member.id } ?: store.accountsOf(member.id).firstOrNull(), viaCookie = bearer == null)
     }
 
     /**
@@ -282,69 +285,60 @@ class HttpApi(
                         }
                         auth.forgetDevice(id)
                         ex.responseHeaders.add("Set-Cookie", "$LOGIN_COOKIE=; Max-Age=0; Path=/api/login; HttpOnly; SameSite=Strict")
-                        finishLogin(ex, manager, profile, "web", null)
+                        finishLogin(ex, profile, auth.seal(manager), dev = false, "web", null)
                     }
                 }
             }
-            // ---- 로그인 (앱: 가진 로그인 정보를 넘김)
-            a == "login" && b == "transfer" && method == "POST" -> {
-                limit("login:$ip", 8, 600, "로그인 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요")
-                val o = body(ex, 262_144)
-                val authJson = o.obj("auth") ?: throw ApiError(400, "bad_request", "로그인 정보가 없습니다")
-                val (manager, profile) = try {
-                    auth.fromTransfer(authJson)
-                } catch (e: LoginException) {
-                    throw ApiError(400, e.code, e.message ?: "")
-                }
-                finishLogin(ex, manager, profile, "app", o.str("device"))
-            }
+            // ---- 앱이 가진 로그인 정보를 넘겨받던 길: v3 에서는 받지 않는다 (넘어온 로그인 정보는 읽지도 않는다)
+            a == "login" && b == "transfer" && method == "POST" ->
+                throw ApiError(410, "use_web", "웹에서 로그인해 주세요. 클라우드 잠수는 이제 웹(브라우저)에서 씁니다")
             // ---- 시험 전용 로그인
             a == "login" && b == "dev" && method == "POST" -> {
                 if (!config.devLogin) throw ApiError(404, "not_found", "없는 주소입니다")
                 val o = body(ex)
-                val acc = try {
-                    auth.devLogin(o.str("name") ?: "")
+                val profile = try {
+                    auth.devProfile(o.str("name") ?: "")
                 } catch (e: IllegalArgumentException) {
                     throw ApiError(400, "bad_request", e.message ?: "")
                 }
                 val kind = if (o.str("client") == "app") "app" else "web"
-                issue(ex, acc, kind, o.str("device"))
+                finishLogin(ex, profile, null, dev = true, kind, o.str("device"))
             }
 
             a == "logout" && method == "POST" -> {
                 val w = who(ex)
-                sessions.closeSubs(w.account.uuid, w.token.hash)
-                if (sessions.presence.forget(w.account.uuid, w.token.hash)) sessions.presenceChanged(w.account.uuid)
+                sessions.closeSubs(w.member.id, w.token.hash)
+                if (sessions.presence.forget(w.token.uuid, w.token.hash)) sessions.presenceChanged(w.member.id)
                 store.revokeToken(w.token.hash)
                 setCookie(ex, null)
                 ok(ex)
             }
-            // 연결 해제: 잠수를 끊고 서버에 저장된 이 계정의 모든 정보(로그인 토큰·서버 목록·기기)를 지운다
+            // 회원 탈퇴: 잠수를 끊고 서버에 저장된 이 회원의 모든 정보(계정의 로그인 정보·서버 목록·기기)를 지운다
             a == "account" && b == null && method == "DELETE" -> {
                 val w = who(ex)
-                // 저장된 로그인 정보를 먼저 지운 뒤 세션을 정리한다 (지우는 사이에 온 시작 요청이 토큰을 다시 쓰지 못하게)
-                auth.deleteAccount(w.account.uuid)
-                sessions.dropAccount(w.account.uuid)
+                members.leave(w.member)
                 setCookie(ex, null)
-                Log.i("계정 삭제: ${w.account.name}")
                 ok(ex)
             }
             a == "me" && method == "GET" -> {
                 val w = who(ex)
                 val devices = JsonArray()
-                for (t in store.tokensOf(w.account.uuid).sortedByDescending { it.lastSeenAt }) {
+                for (t in store.tokensOf(w.member.id).sortedByDescending { it.lastSeenAt }) {
                     devices.add(jsonOf("id" to t.hash.take(12), "label" to t.label, "kind" to t.kind, "lastSeenAt" to t.lastSeenAt, "current" to (t.hash == w.token.hash)))
                 }
-                ok(ex, "account" to sessions.accountJson(w.account), "devices" to devices,
-                    "limits" to jsonOf("sessions" to config.maxSessionsPerAccount, "servers" to config.maxServersPerAccount))
+                ok(ex, "member" to sessions.memberJson(w.member),
+                    "account" to (w.account?.let { sessions.accountJson(it, w.member) } ?: JsonNull.INSTANCE),
+                    "accounts" to sessions.accountsJson(w.member.id), "devices" to devices,
+                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember))
             }
 
             // 다른 기기 하나를 로그아웃시킨다 (본인이 한 로그인이 아닌 기기가 보일 때)
             a == "devices" && b != null && c == "revoke" && method == "POST" -> {
                 val w = who(ex)
-                val hash = store.revokeDevice(w.account.uuid, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
-                sessions.closeSubs(w.account.uuid, hash)
-                if (sessions.presence.forget(w.account.uuid, hash)) sessions.presenceChanged(w.account.uuid)
+                val hash = store.revokeDevice(w.member.id, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
+                sessions.closeSubs(w.member.id, hash)
+                // 그 기기가 앱으로 알려 둔 직접 잠수 목록도 지운다 (기기가 로그인할 때 쓴 계정 아래에 있다)
+                if (store.accountsOf(w.member.id).map { sessions.presence.forget(it.uuid, hash) }.any { it }) sessions.presenceChanged(w.member.id)
                 ok(ex)
             }
 
@@ -358,12 +352,12 @@ class HttpApi(
                     val j = el as? JsonObject ?: return@mapNotNull null
                     (j.str("address") ?: return@mapNotNull null) to (j.str("state") ?: "ONLINE")
                 }
-                if (sessions.presence.report(w.account.uuid, w.token.hash, w.token.label, list)) sessions.presenceChanged(w.account.uuid)
-                ok(ex, "presence" to sessions.presenceOf(w.account.uuid))
+                if (sessions.presence.report(w.token.uuid, w.token.hash, w.token.label, list)) sessions.presenceChanged(w.member.id)
+                ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
             a == "presence" && method == "GET" -> {
                 val w = who(ex)
-                ok(ex, "presence" to sessions.presenceOf(w.account.uuid))
+                ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
 
             a == "servers" && b != null -> server(ex, who(ex), b, c, seg.getOrNull(3), method)
@@ -372,41 +366,31 @@ class HttpApi(
         }
     }
 
-    /** 로그인 마무리: 프리미엄 확인 → 저장 → 토큰 발급 */
-    private fun finishLogin(ex: HttpExchange, manager: net.raphimc.minecraftauth.java.JavaAuthManager, profile: MsAuth.Profile, kind: String, device: String?) {
-        if (!premium.status(profile.uuid, profile.name).active) {
-            // 프리미엄이 아닌 계정의 로그인 토큰은 서버에 저장하지 않는다.
-            // 예전에 프리미엄이었을 때 저장해 둔 것이 남아 있으면 그것도 지운다 (본인이 로그인했으므로 본인 확인이 된 것)
-            if (store.account(profile.uuid) != null) {
-                auth.deleteAccount(profile.uuid)
-                sessions.dropAccount(profile.uuid)
-            }
-            Log.i("프리미엄이 아닌 계정의 로그인: ${profile.name} (${profile.uuid})")
-            throw ApiError(402, "not_premium", "${profile.name} 계정은 클라우드 잠수(프리미엄)를 쓸 수 있는 계정이 아닙니다",
-                jsonOf("name" to profile.name, "uuid" to profile.uuid))
-        }
-        val acc = auth.saveLogin(manager, profile)
-        Log.i("로그인: ${acc.name} ($kind)")
-        issue(ex, acc, kind, device)
+    /** 로그인 마무리: 회원에 붙이고(없으면 새 회원) 이 기기에 토큰을 준다. 이용 기간이 없어도 로그인은 된다 */
+    private fun finishLogin(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, kind: String, device: String?) {
+        val member = members.signin(profile, sealed, dev)
+        // 로그인하자마자 같은 회원이 탈퇴한 경우에만 없다
+        val acc = store.account(profile.uuid) ?: throw ApiError(401, "login_required", "다시 로그인해 주세요")
+        issue(ex, member, acc, kind, device)
     }
 
-    private fun issue(ex: HttpExchange, acc: AccountRec, kind: String, device: String?) {
+    private fun issue(ex: HttpExchange, member: MemberRec, acc: AccountRec, kind: String, device: String?) {
         val label = deviceLabel(ex, kind, device)
         // 이미 로그인해 있는 화면들에 알린다 (본인이 한 로그인이 아니면 알아채고 그 기기를 로그아웃시킬 수 있게)
-        sessions.notify(acc.uuid, "newDevice", jsonOf("label" to label, "kind" to kind))
-        val (token, evicted) = store.issueToken(acc.uuid, kind, label)
-        for (h in evicted) sessions.closeSubs(acc.uuid, h)
+        sessions.notify(member.id, "newDevice", jsonOf("label" to label, "kind" to kind))
+        val (token, evicted) = store.issueToken(member.id, acc.uuid, kind, label)
+        for (h in evicted) sessions.closeSubs(member.id, h)
         if (kind == "web") {
             // 웹은 토큰을 쿠키로만 준다 (화면의 자바스크립트가 읽을 수 없어 훔치기 어렵다)
             setCookie(ex, token)
-            send(ex, 200, jsonOf("state" to "done", "account" to sessions.accountJson(acc)))
+            send(ex, 200, jsonOf("state" to "done", "account" to sessions.accountJson(acc, member)))
         } else {
-            send(ex, 200, jsonOf("state" to "done", "token" to token, "account" to sessions.accountJson(acc)))
+            send(ex, 200, jsonOf("state" to "done", "token" to token, "account" to sessions.accountJson(acc, member)))
         }
     }
 
     private fun server(ex: HttpExchange, w: Who, id: String, action: String?, sub: String?, method: String) {
-        val uuid = w.account.uuid
+        val memberId = w.member.id
         if (!Wire.ID_REGEX.matches(id)) throw ApiError(400, "bad_request", "서버 id 가 올바르지 않습니다")
         when {
             action == null && method == "PUT" -> {
@@ -414,16 +398,16 @@ class HttpApi(
                 o.addProperty("id", id)
                 val entry = Wire.parseEntry(o) ?: throw ApiError(400, "bad_request", "서버 설정이 올바르지 않습니다")
                 if (entry.address.isBlank()) throw ApiError(400, "bad_request", "서버 주소를 입력해 주세요")
-                sessions.putEntry(uuid, entry)?.let { throw ApiError(409, "limit", it) }
+                sessions.putEntry(memberId, entry, null)?.let { throw ApiError(409, "limit", it) }
                 ok(ex)
             }
             action == null && method == "DELETE" -> {
-                if (!sessions.deleteEntry(uuid, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                if (!sessions.deleteEntry(memberId, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                 ok(ex)
             }
             action == "start" && method == "POST" -> {
                 val force = body(ex).bool("force") == true
-                when (val r = sessions.start(w.account, id, force)) {
+                when (val r = sessions.start(w.member, id, force)) {
                     is StartResult.Ok -> ok(ex)
                     is StartResult.NotFound -> throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                     is StartResult.NotPremium -> throw ApiError(402, "not_premium", "클라우드 잠수는 프리미엄 계정만 쓸 수 있습니다")
@@ -438,38 +422,38 @@ class HttpApi(
                 }
             }
             action == "stop" && method == "POST" -> {
-                if (!sessions.stop(uuid, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                if (!sessions.stop(memberId, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                 ok(ex)
             }
             action == "chat" && method == "POST" -> {
-                sessions.chat(uuid, id, body(ex).str("text") ?: "")?.let { throw ApiError(409, "not_sent", it) }
+                sessions.chat(memberId, id, body(ex).str("text") ?: "")?.let { throw ApiError(409, "not_sent", it) }
                 ok(ex)
             }
             action == "move" && method == "POST" -> {
                 // 누르고 있는 동안 계속 다시 보내므로 넉넉하게 (1초에 20번까지)
-                limit("move:$uuid", 1200, 60)
+                limit("move:$memberId", 1200, 60)
                 val o = body(ex)
                 fun f(k: String) = o.get(k)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isNumber) it.asFloat else null } ?: 0f
-                sessions.move(uuid, id, f("east"), f("south"), o.bool("jump") == true)?.let { throw ApiError(409, "not_sent", it) }
+                sessions.move(memberId, id, f("east"), f("south"), o.bool("jump") == true)?.let { throw ApiError(409, "not_sent", it) }
                 ok(ex)
             }
             action == "menu" && sub == "click" && method == "POST" -> {
                 val slot = body(ex).int("slot") ?: throw ApiError(400, "bad_request", "칸 번호가 없습니다")
-                if (!sessions.menuClick(uuid, id, slot)) throw ApiError(409, "not_sent", "지금은 누를 수 없습니다 (메뉴가 닫혔거나 접속 중이 아님)")
+                if (!sessions.menuClick(memberId, id, slot)) throw ApiError(409, "not_sent", "지금은 누를 수 없습니다 (메뉴가 닫혔거나 접속 중이 아님)")
                 ok(ex)
             }
             action == "menu" && sub == "close" && method == "POST" -> {
-                sessions.menuClose(uuid, id)
+                sessions.menuClose(memberId, id)
                 ok(ex)
             }
             action == "death" && sub == "clear" && method == "POST" -> {
-                sessions.clearDeath(uuid, id)
+                sessions.clearDeath(memberId, id)
                 ok(ex)
             }
             action == "suggest" && method == "POST" -> {
-                limit("suggest:$uuid", 120, 60)
+                limit("suggest:$memberId", 120, 60)
                 val text = body(ex).str("text") ?: ""
-                val s = sessions.suggest(uuid, id, text)
+                val s = sessions.suggest(memberId, id, text)
                 val matches = JsonArray()
                 s?.matches?.take(50)?.forEach { matches.add(it) }
                 ok(ex, "start" to (s?.start ?: 0), "length" to (s?.length ?: 0), "matches" to matches)
@@ -494,20 +478,20 @@ class HttpApi(
         if (streams.size >= MAX_STREAMS) throw ApiError(503, "busy", "지금 연결이 너무 많습니다. 잠시 뒤 다시 시도해 주세요")
         ex.sendResponseHeaders(200, 0)
         val out = ex.responseBody
-        val sub = Subscriber(w.token.hash)
+        val sub = Subscriber(w.token.hash, w.account?.uuid)
         streams[sub] = ex
         try {
             out.write("retry: 3000\n\n".toByteArray())
             out.flush()
-            sessions.attach(w.account, sub, since)
+            sessions.attach(w.member, sub, since)
             while (!sub.closed) {
                 val e = sub.queue.poll(15, TimeUnit.SECONDS)
                 if (e == null) {
                     // 조용할 때도 연결이 살아 있는지 양쪽이 알 수 있게
                     out.write(": ping\n\n".toByteArray())
                     out.flush()
-                    // 그 사이 로그아웃·기기 정리·계정 삭제됐으면 끊는다
-                    if (!store.tokenAlive(w.token.hash) || store.account(w.account.uuid) == null) break
+                    // 그 사이 로그아웃·기기 정리·회원 탈퇴했으면 끊는다
+                    if (!store.tokenAlive(w.token.hash) || store.member(w.member.id) == null) break
                     continue
                 }
                 if (e === Subscriber.WAKE) continue
@@ -531,7 +515,7 @@ class HttpApi(
         } finally {
             sub.close()
             streams.remove(sub)
-            sessions.detach(w.account.uuid, sub)
+            sessions.detach(w.member.id, sub)
         }
     }
 

@@ -1,0 +1,168 @@
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kr.jamsuham.cloud.CloudApp
+import kr.jamsuham.cloud.Config
+import kr.jamsuham.cloud.Migration
+import kr.jamsuham.core.cloud.CloudClient
+import kr.jamsuham.core.cloud.CloudEntry
+import kr.jamsuham.core.cloud.CloudException
+import kr.jamsuham.core.cloud.CloudStream
+import kr.jamsuham.core.cloud.Wire
+import java.io.File
+import java.net.ServerSocket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.UUID
+
+// 웹 API 시험 — 클라우드 서버(CloudApp)를 이 프로그램 안에서 띄워 회원·로그인을 확인한다 (마인크래프트 서버 불필요).
+// 실행: harness webapi
+
+/** 브라우저처럼 요청한다: 받은 쿠키(Set-Cookie)를 모아 다음 요청에 싣고, 리디렉션은 따라가지 않는다 */
+private class WebBrowser(private val base: String) {
+    private val http: HttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+    val cookies = LinkedHashMap<String, String>()
+
+    class Res(val status: Int, val json: JsonObject?)
+
+    fun call(method: String, path: String, body: JsonObject? = null): Res {
+        val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1")
+        if (cookies.isNotEmpty()) b.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        if (body != null) b.header("Content-Type", "application/json; charset=utf-8")
+        b.method(method, if (body != null) HttpRequest.BodyPublishers.ofString(body.toString()) else HttpRequest.BodyPublishers.noBody())
+        val r = http.send(b.build(), HttpResponse.BodyHandlers.ofString())
+        for (sc in r.headers().allValues("Set-Cookie")) {
+            val pair = sc.substringBefore(';')
+            val name = pair.substringBefore('=').trim()
+            val value = pair.substringAfter('=', "").trim()
+            if (value.isEmpty() || sc.contains("Max-Age=0")) cookies.remove(name) else cookies[name] = value
+        }
+        val json = try {
+            JsonParser.parseString(r.body()) as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+        return Res(r.statusCode(), json)
+    }
+}
+
+/** v2 의 데이터 폴더 모양: 시험(닉네임) 계정 하나 + 그 계정 uuid 로 된 서버 목록 */
+private fun writeV2(data: File, uuid: String, name: String) {
+    File(data, "accounts").mkdirs()
+    File(data, "servers").mkdirs()
+    val acc = JsonObject().apply {
+        addProperty("uuid", uuid)
+        addProperty("name", name)
+        addProperty("createdAt", 1000L)
+        addProperty("lastLoginAt", 1005L)
+        addProperty("dev", true)
+    }
+    File(data, "accounts/$uuid.json").writeText(acc.toString())
+    val entries = JsonArray()
+    for (id in listOf("h1", "h2")) entries.add(Wire.entry(CloudEntry(id = id, name = "옛 서버 $id", address = "$id.example.org")))
+    File(data, "servers/$uuid.json").writeText(JsonObject().apply { add("entries", entries); add("running", JsonArray()) }.toString())
+}
+
+fun webApiTest(): Boolean {
+    System.setProperty("jamsu.devLogin", "true")
+    val c = Checks("webapi")
+    val root = File(TMP, "webapi").also { it.deleteRecursively(); it.mkdirs() }
+    val apps = ArrayList<CloudApp>()
+
+    /** 빈 포트·새 폴더로 클라우드 서버를 켠다 ([prepare] 는 켜기 전에 데이터 폴더를 꾸민다). (서버, 주소) */
+    fun launch(name: String, prepare: (File) -> Unit = {}): Pair<CloudApp, String> {
+        val dir = File(root, name).also { it.mkdirs() }
+        prepare(File(dir, "data"))
+        val port = ServerSocket(0).use { it.localPort }
+        File(dir, "cloud.properties").writeText("port=$port\npremiumMode=open\nallowPrivateTargets=true\n")
+        val app = CloudApp(Config(File(dir, "cloud.properties")))
+        app.start()
+        apps += app
+        return app to "http://127.0.0.1:$port"
+    }
+    fun fail(block: () -> Unit): CloudException? = try {
+        block()
+        null
+    } catch (e: CloudException) {
+        e
+    }
+    fun codeOf(block: () -> Unit): String? = fail(block)?.code
+    fun offline(name: String) = UUID.nameUUIDFromBytes("OfflinePlayer:$name".toByteArray(Charsets.UTF_8)).toString()
+    fun memberOf(o: JsonObject?): String? = o?.getAsJsonObject("member")?.get("id")?.asString
+
+    try {
+        val (server, base) = launch("main")
+        val data = server.config.dataDir
+        val a = CloudClient(base)
+        c.check("info: api 1", a.info().get("api").asInt == 1)
+
+        a.loginDev("ApiUser", "시험폰")
+        val me = a.me()
+        val memberId = memberOf(me) ?: ""
+        c.check("시험 로그인 → 회원", memberId.isNotEmpty() && me.getAsJsonObject("account").get("name").asString == "ApiUser" && me.getAsJsonArray("accounts").size() == 1)
+
+        // 같은 닉네임으로 브라우저(쿠키)에서 한 번 더
+        val web = WebBrowser(base)
+        val login = web.call("POST", "login/dev", JsonObject().apply { addProperty("name", "ApiUser") })
+        val me2 = web.call("GET", "me").json
+        c.check("같은 닉네임 다시 로그인 → 같은 회원, 기기 2개", login.status == 200 && web.cookies.containsKey("jamsu_session") &&
+            memberOf(me2) == memberId && me2?.getAsJsonArray("devices")?.size() == 2)
+
+        val b = CloudClient(base)
+        b.loginDev("ApiUserB", "B")
+        val meB = b.me()
+        c.check("다른 닉네임 → 다른 회원", memberOf(meB).let { it != null && it != memberId })
+
+        val transfer = fail { a.loginTransfer(JsonObject(), "시험폰") }
+        println("        → ${transfer?.status} ${transfer?.code} ${transfer?.message}")
+        c.check("login/transfer → 410 use_web", transfer?.status == 410 && transfer.code == "use_web")
+
+        val seen = NodeSeen()
+        val stream = CloudStream(a, { seen.lastSeq.takeIf { it > 0 } }, seen)
+        stream.start()
+        waitFor(5000) { seen.events.any { it.first == "hello" } }
+        val hello = seen.events.firstOrNull { it.first == "hello" }?.second
+        c.check("hello 에 account·member·accounts", hello != null && hello.has("account") && hello.has("member") && hello.getAsJsonArray("accounts")?.size() == 1)
+
+        val uuidApiUser = offline("ApiUser")
+        a.putEntry(CloudEntry(id = "h1", name = "웹 API 시험", address = "mc.example.org"))
+        waitFor(3000) { seen.events.any { it.first == "entry" } }
+        val entryEvent = seen.events.firstOrNull { it.first == "entry" }?.second
+        c.check("서버 올리기 → 세션 묶음에 account", entryEvent?.getAsJsonObject("session")?.get("account")?.asString == uuidApiUser)
+
+        val memberFile = File(data, "members/$memberId.json")
+        val accountFile = File(data, "accounts/$uuidApiUser.json")
+        val serversFile = File(data, "servers/$memberId.json")
+        val before = memberFile.exists() && accountFile.exists() && serversFile.exists()
+        a.deleteAccount()
+        c.check(
+            "회원 탈퇴 → 401, 회원·계정·서버 파일 없음, 다른 회원은 그대로",
+            before && codeOf { a.me() } == "login_required" && web.call("GET", "me").status == 401 &&
+                !memberFile.exists() && !accountFile.exists() && !serversFile.exists() && codeOf { b.me() } == null,
+        )
+        stream.stop()
+
+        // v2 데이터 폴더로 켜면 옮긴 뒤 그 회원으로 로그인된다
+        val uuidA = offline("Alpha")
+        val (_, baseOld) = launch("v2") { d -> writeV2(d, uuidA, "Alpha") }
+        val old = CloudClient(baseOld)
+        old.loginDev("Alpha", "시험폰")
+        val meOld = old.me()
+        val seenOld = NodeSeen()
+        val streamOld = CloudStream(old, { null }, seenOld)
+        streamOld.start()
+        waitFor(5000) { seenOld.events.any { it.first == "hello" } }
+        val sessionsOld = seenOld.events.firstOrNull { it.first == "hello" }?.second?.getAsJsonArray("sessions")
+        c.check(
+            "v2 데이터로 켜기 → 옮겨진 회원으로 로그인, 서버 목록 그대로",
+            meOld.getAsJsonObject("member").get("name").asString == "Alpha" && memberOf(meOld) == Migration.memberIdFor(uuidA) &&
+                sessionsOld?.size() == 2 && sessionsOld[0].asJsonObject.get("account")?.asString == uuidA,
+        )
+        streamOld.stop()
+    } finally {
+        for (app in apps) app.stop()
+    }
+    return c.done()
+}

@@ -1,6 +1,5 @@
 package kr.jamsuham.cloud
 
-import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.JoinCredentials
@@ -20,10 +19,9 @@ import java.util.concurrent.TimeoutException
 class LoginException(val code: String, message: String) : Exception(message)
 
 /**
- * 마이크로소프트 로그인. 두 가지 길이 있다.
- *  - 웹: 기기 코드 방식 (microsoft.com/link 에 코드를 입력) — 서버가 직접 토큰을 받는다
- *  - 앱: 앱이 이미 가진 로그인 정보를 넘겨받는다 (사용자가 앱에서 "클라우드에 연결"을 눌렀을 때만)
- * 어느 쪽이든 서버가 모장에 직접 물어 본 프로필(UUID·닉네임)만 믿는다.
+ * 마이크로소프트 로그인. 웹의 기기 코드 방식 (microsoft.com/link 에 코드를 입력) — 서버가 직접 토큰을 받는다.
+ * (앱이 가진 로그인 정보를 넘겨받던 길은 v3 에서 받지 않는다 — 클라우드 잠수는 웹에서 쓴다)
+ * 서버가 모장에 직접 물어 본 프로필(UUID·닉네임)만 믿는다. 회원에 붙이는 것은 Members 가 한다.
  */
 class MsAuth(private val config: Config, private val store: DataStore, private val vault: Vault) {
 
@@ -129,36 +127,9 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
         devices.remove(id)
     }
 
-    // ------------------------------------------------------------ 앱: 로그인 정보 넘겨받기
-
-    @Throws(LoginException::class)
-    fun fromTransfer(auth: JsonObject): Pair<JavaAuthManager, Profile> {
-        val cfg = msaConfig ?: throw LoginException("not_configured", "이 서버에는 마이크로소프트 로그인이 설정되어 있지 않습니다")
-        val manager = try {
-            JavaAuthManager.fromJson(http(), auth)
-        } catch (t: Throwable) {
-            throw LoginException("bad_auth", "로그인 정보를 읽지 못했습니다. 앱에서 계정에 다시 로그인한 뒤 연결해 주세요")
-        }
-        // 공식 런처 ID 로 로그인한 예전 계정은 받지 않는다 (서버는 승인받은 자체 ID 만 쓴다)
-        if (!manager.msaApplicationConfig.clientId.equals(cfg.clientId, ignoreCase = true)) {
-            throw LoginException("client_mismatch", "예전 방식으로 로그인한 계정입니다. 앱의 계정 관리에서 이 계정을 지우고 다시 로그인한 뒤 연결해 주세요")
-        }
-        // 넘겨받은 것 중 마이크로소프트 토큰(갱신 토큰)만 쓰고, 나머지는 이 서버의 설정으로 처음부터 다시 받는다.
-        // 중간 단계의 토큰들을 그대로 믿으면 "A 계정의 중간 토큰 + B 계정의 갱신 토큰"처럼 섞어 넣을 수 있다.
-        val msa = manager.msaToken.cached ?: throw LoginException("bad_auth", "로그인 정보가 비어 있습니다. 앱에서 계정에 다시 로그인한 뒤 연결해 주세요")
-        val own = JavaAuthManager.create(http()).msaApplicationConfig(cfg).login(msa)
-        try {
-            // 갱신 토큰이 실제로 통하는지, 그 토큰의 주인이 누구인지부터 확인한다
-            own.msaToken.refresh()
-        } catch (e: IOException) {
-            throw LoginException("bad_auth", "로그인이 만료됐습니다. 앱의 계정 관리에서 다시 로그인한 뒤 연결해 주세요")
-        }
-        return finish(own)
-    }
-
     /** 토큰을 새로 받아 보고(위조·만료 확인) 모장이 알려 준 프로필을 돌려준다 */
     @Throws(LoginException::class)
-    private fun finish(manager: JavaAuthManager): Pair<JavaAuthManager, Profile> {
+    internal fun finish(manager: JavaAuthManager): Pair<JavaAuthManager, Profile> {
         try {
             manager.minecraftToken.refresh()
             val profile = manager.minecraftProfile.refresh()
@@ -172,40 +143,40 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
         }
     }
 
-    /** 로그인 정보를 암호화해 저장한다 */
-    fun saveLogin(manager: JavaAuthManager, profile: Profile): AccountRec {
-        val now = System.currentTimeMillis()
-        val old = store.account(profile.uuid)
-        val rec = AccountRec(profile.uuid, profile.name, old?.createdAt ?: now, now, vault.seal(JavaAuthManager.toJson(manager).toString()))
-        store.saveAccount(rec)
-        return rec
-    }
+    /** 로그인 정보를 암호화한다 (계정 파일의 auth 에 넣는 값) */
+    fun seal(manager: JavaAuthManager): String = vault.seal(JavaAuthManager.toJson(manager).toString())
 
-    /** 시험 전용 (-Djamsu.devLogin=true): 닉네임만으로 계정을 만든다. 비정품 시험 서버에만 들어갈 수 있다 */
-    fun devLogin(name: String): AccountRec {
+    /** 시험 전용 (-Djamsu.devLogin=true): 닉네임만으로 만든 프로필 (오프라인 uuid). 비정품 시험 서버에만 들어갈 수 있다 */
+    fun devProfile(name: String): Profile {
         require(config.devLogin)
         require(name.matches(Regex("^[A-Za-z0-9_]{3,16}$"))) { "닉네임은 영문/숫자/_ 3~16자" }
-        val uuid = UUID.nameUUIDFromBytes("OfflinePlayer:$name".toByteArray(Charsets.UTF_8)).toString()
-        val now = System.currentTimeMillis()
-        val rec = AccountRec(uuid, name, store.account(uuid)?.createdAt ?: now, now, null, dev = true)
-        store.saveAccount(rec)
-        return rec
+        return Profile(UUID.nameUUIDFromBytes("OfflinePlayer:$name".toByteArray(Charsets.UTF_8)).toString(), name)
     }
 
     // ------------------------------------------------------------ 접속할 때마다: 토큰 확인·갱신
 
     private val locks = ConcurrentHashMap<String, Any>()
 
-    /** 계정과 그 계정의 모든 것을 지운다. 토큰 갱신과 같은 잠금을 써서, 갱신 중이던 스레드가 지운 계정을 다시 저장하지 못한다 */
+    /**
+     * 계정 하나의 로그인 정보를 다루는 일을 한 번에 하나씩 (토큰 갱신·계정 지우기·로그인 저장이 같은 잠금을 쓴다).
+     * 그래서 갱신 중이던 스레드가 지운 계정을 다시 저장하거나, 방금 저장한 로그인 정보를 덮어쓰지 못한다.
+     */
+    fun <T> withAccountLock(uuid: String, block: () -> T): T = synchronized(locks.getOrPut(uuid) { Any() }) { block() }
+
+    /** 계정 파일(로그인 정보)을 지운다 */
     fun deleteAccount(uuid: String) {
-        synchronized(locks.getOrPut(uuid) { Any() }) { store.deleteAccount(uuid) }
+        withAccountLock(uuid) { store.deleteAccount(uuid) }
         locks.remove(uuid)
     }
 
-    /** 세션이 접속 직전에 부른다 (세션 스레드). 필요하면 토큰을 갱신하고, 바뀐 토큰을 다시 암호화해 저장한다 */
+    /**
+     * 세션이 접속 직전에 부른다 (세션 스레드). 필요하면 토큰을 갱신하고, 바뀐 토큰을 다시 암호화해 저장한다.
+     * 계정이 [memberId] 회원에 붙어 있지 않으면(다른 회원이 가져갔거나 연결을 해제함) 주지 않는다.
+     */
     @Throws(Exception::class)
-    fun credentials(uuid: String, forceRefresh: Boolean): JoinCredentials {
+    fun credentials(uuid: String, memberId: String, forceRefresh: Boolean): JoinCredentials {
         val acc = store.account(uuid) ?: throw AuthException("클라우드에 연결된 계정을 찾을 수 없습니다. 다시 연결해 주세요")
+        if (acc.memberId != memberId) throw AuthException("이 계정은 이제 이 회원에 연결돼 있지 않습니다")
         if (acc.dev) {
             if (!config.devLogin) throw AuthException("시험용 계정은 쓸 수 없습니다")
             return JoinCredentials.offline(acc.name)
