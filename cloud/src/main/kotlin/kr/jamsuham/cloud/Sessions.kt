@@ -211,7 +211,7 @@ sealed class StartResult {
 sealed class PutResult {
     object Ok : PutResult()
     class Limit(val message: String) : PutResult()
-    /** 잠수 중(자리 대기·멈춰 둠 포함)인 서버의 계정을 바꾸려 함 */
+    /** 잠수 중(자리 대기 포함)인 서버의 계정을 바꾸려 함 */
     object Busy : PutResult()
     /** 고른 계정이 이 회원의 것이 아님 */
     object BadAccount : PutResult()
@@ -464,9 +464,10 @@ class SessionManager(
             if (account != null && store.account(account)?.memberId != memberId) return PutResult.BadAccount
             val existing = h.boxes[entry.id]
             if (existing == null && h.boxes.size >= config.maxServersPerMember) return PutResult.Limit("서버는 ${config.maxServersPerMember}개까지 저장할 수 있습니다")
-            // 잠수 중(자리 대기·멈춰 둠 포함)인 서버의 계정은 바꾸지 않는다: 지금 실행은 시작할 때의 계정으로 접속하고 있다
+            // 잠수 중(자리 대기 포함)인 서버의 계정은 바꾸지 않는다: 지금 실행은 시작할 때의 계정으로 접속하고 있다.
+            // 멈춰 둔(parked) 서버는 실행이 없고, 다시 맡길 때 startBlock 이 새 계정을 확인하므로 바꿀 수 있다
             if (existing != null && account != null && account != existing.account &&
-                (existing.status.state.isActive() || existing.queued || existing.parked)
+                (existing.status.state.isActive() || existing.queued)
             ) return PutResult.Busy
             val box = existing ?: SessionBox(entry).also { h.boxes[entry.id] = it }
             box.entry = entry
@@ -514,7 +515,9 @@ class SessionManager(
 
     /**
      * 계정이 이 회원에게서 떠났을 때 (다른 회원이 연결해 가져감, 연결 해제). 그 계정을 쓰는 서버마다 실행을 그 자리에서 버리고 멈춘 뒤
-     * 계정을 비운다 → 화면에는 "계정 연결 필요", 서버 컴퓨터를 다시 켜도 이어서 접속하지 않는다. [why] 는 채팅·상태에 남길 안내
+     * 계정을 비운다 → 화면에는 "계정 연결 필요", 서버 컴퓨터를 다시 켜도 이어서 접속하지 않는다. [why] 는 채팅·상태에 남길 안내.
+     * 계정 파일이 이미 지워져 있어도 된다 (서버에 적힌 uuid 만 본다). 파일 저장이 실패해도 던지지 않는다:
+     * 계정은 이미 옮겨졌거나 지워졌으므로, 서버 하나의 저장 실패로 나머지 서버의 잠수가 남의 계정으로 이어지면 안 된다.
      */
     fun accountGone(memberId: String, uuid: String, why: String) {
         val h = hub(memberId)
@@ -522,13 +525,25 @@ class SessionManager(
         synchronized(h) {
             val boxes = h.boxes.values.filter { it.account == uuid }
             if (boxes.isEmpty()) return
+            // 먼저 파일을 건드리지 않는 일을 모든 서버에: 실행을 버리고(로그인 정보를 더 받지 못한다) 계정을 비운다
             for (box in boxes) {
                 discardRun(box)
-                halt(h, box, why, LogLine.Kind.ERROR) // 상태 STOPPED + 안내 줄, "잠수 중이어야 하는 서버" 표시도 내린다
                 box.account = null
                 synchronized(sf) { sf.accounts.remove(box.entry.id) }
             }
-            store.saveServers(memberId)
+            // 상태 STOPPED + 안내 줄, "잠수 중이어야 하는 서버" 표시도 내린다 (표시를 내릴 때 파일을 쓰다 실패할 수 있다)
+            for (box in boxes) {
+                try {
+                    halt(h, box, why, LogLine.Kind.ERROR)
+                } catch (e: Exception) {
+                    Log.w("계정이 떠난 잠수를 정리하다 저장하지 못했습니다 (${memberId.take(8)}/${box.entry.id})", e)
+                }
+            }
+            try {
+                store.saveServers(memberId)
+            } catch (e: Exception) {
+                Log.w("계정이 떠난 서버 목록을 저장하지 못했습니다 (${memberId.take(8)})", e)
+            }
             for (box in boxes) publish(h, "entry", jsonOf("session" to boxJson(box)))
             publishPresence(h)
         }

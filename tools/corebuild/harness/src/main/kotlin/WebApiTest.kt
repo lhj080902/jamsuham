@@ -247,6 +247,13 @@ fun webApiTest(): Boolean {
             "다시 로그인하지 않은 회원: 7일 정리가 로그인 정보·서버 목록을 지우고 회원·계정은 남김",
             ls.account(uuidGone)?.auth == null && ls.account(uuidGone) != null && ls.servers(gone.id).entries.isEmpty() && ls.member(gone.id) != null,
         )
+        // 계정 연결도 다시 로그인한 것과 같다 (돌아오는 방식의 로그인은 계정 연결로 온다): 7일 시계를 지운다
+        val (linker, _) = lapsedMember("lapseLink01", "Linker")
+        lapse.members.link(linker, MsAuth.Profile(offline("LinkerAlt"), "LinkerAlt"), "v1:z", dev = false)
+        c.check(
+            "이용 기간이 끝난 회원이 계정 연결 → 7일 시계(lapsedAt) 지움",
+            ls.member(linker.id)?.lapsedAt == null && (ls.member(linker.id)?.lastLoginAt ?: 0) >= now && ls.account(offline("LinkerAlt"))?.auth == "v1:z",
+        )
         ls.deleteMember(gone.id)
         c.check(
             "지운 회원은 updateMember 가 다시 쓰지 않음",

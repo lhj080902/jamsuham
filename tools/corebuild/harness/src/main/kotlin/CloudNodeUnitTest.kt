@@ -261,6 +261,36 @@ fun nodeUnitTest(): Boolean {
         r.close()
     }
 
+    // ---------------- 본 서버: 계정을 가져갈 때 옛 회원의 서버 목록 저장이 실패해도 그 계정의 잠수는 모두 끝 ----------------
+    Rig("movefail").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Two_A")
+        val x = r.box(a).account!!
+        r.sessions.putEntry(a.id, CloudEntry(id = "h2", name = "시험 2", address = "mc2.example.org"), x)
+        val b = r.user("Two_B")
+        r.sessions.start(a, "h1", false)
+        r.sessions.start(a, "h2", false)
+        val runs = w1.runs.filter { it.req.uuid == x }
+        for (run in runs) run.online()
+        val boxes = listOf("h1", "h2").map { r.sessions.hub(a.id).boxes[it]!! }
+        val bothOnline = runs.size == 2 && boxes.all { it.status.state == SessionState.ONLINE }
+        r.breakSaving(a)
+        val res = try {
+            r.link(b, "Two_A")
+        } catch (e: Throwable) {
+            println("        → link 오류: ${e.javaClass.simpleName}")
+            null
+        }
+        println("        → " + boxes.joinToString { "${it.entry.id} ${it.status.state.name} account=${it.account}" })
+        c.check(
+            "계정을 가져갈 때 저장이 실패해도: 그 계정을 쓰던 서버 둘 다 끝",
+            bothOnline && res is LinkResult.Linked && runs.all { it.shutdowns > 0 } &&
+                boxes.none { it.status.state.isActive() } && boxes.all { it.account == null },
+        )
+        r.close()
+    }
+
     // ---------------- 본 서버: 잠수 중인 서버의 계정은 바꾸지 않음 ----------------
     Rig("busy").let { r ->
         val w1 = FakeRunner("w1")
@@ -275,6 +305,34 @@ fun nodeUnitTest(): Boolean {
         c.check(
             "잠수 중 계정 바꾸기 → busy, 계정 그대로",
             r.state(a) == SessionState.ONLINE && res == PutResult.Busy && r.box(a).account == x && r.store.servers(a.id).accounts["h1"] == x,
+        )
+        r.close()
+    }
+
+    // ---------------- 본 서버: 자리가 없어 멈춰 둔(parked) 서버는 계정을 바꿀 수 있음 (실행이 없고, 다시 맡길 때 새 계정으로 시작) ----------------
+    Rig("parked").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Park_A")
+        r.link(a, "Park_A2")
+        val x = r.box(a).account!!
+        val other = r.store.accountsOf(a.id).first { it.uuid != x }.uuid
+        r.sessions.start(a, "h1", false)
+        w1.runs.last().online()
+        // 하나뿐인 접속용 서버가 끊김 → 자리를 기다리다(queueMaxMs 3초) 멈춰 둔다
+        r.lose("w1", graceful = false)
+        val parked = waitFor(10000) { r.box(a).parked }
+        val res = r.sessions.putEntry(a.id, CloudEntry(id = "h1", name = "시험", address = "mc.example.org"), other)
+        println("        → parked=$parked ${r.state(a).name}, ${res.javaClass.simpleName}")
+        // 접속용 서버가 다시 붙으면 멈춰 둔 잠수를 이어서 맡긴다: 바꾼 계정으로 접속해야 한다
+        val w2 = FakeRunner("w2")
+        r.scheduler.add(w2)
+        r.sessions.runnerAttached("w2")
+        val relaunched = waitFor(5000) { w2.runs.isNotEmpty() }
+        c.check(
+            "멈춰 둔(parked) 서버는 계정을 바꿀 수 있음 (다시 맡기면 새 계정으로 접속)",
+            parked && res == PutResult.Ok && r.box(a).account == other && r.store.servers(a.id).accounts["h1"] == other &&
+                relaunched && w2.runs.all { it.req.uuid == other },
         )
         r.close()
     }

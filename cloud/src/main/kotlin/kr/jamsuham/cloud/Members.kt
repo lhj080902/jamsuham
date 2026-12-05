@@ -61,7 +61,7 @@ class Members(
                 val now = System.currentTimeMillis()
                 val acc = store.account(profile.uuid)
                 val saved = if (dev) null else sealed
-                when {
+                val res = when {
                     acc != null && acc.memberId == member.id -> {
                         val next = acc.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev)
                         store.saveAccount(next)
@@ -75,6 +75,10 @@ class Members(
                         LinkResult.Linked(next, acc?.memberId)
                     }
                 }
+                // 다시 로그인한 것과 같다 (signin 과 같게): 이용 기간이 끝난 뒤의 7일 시계를 지운다.
+                // 이 잠금 안에서 해야 7일 정리가 방금 저장한 로그인 정보를 지우지 않는다 (정리도 이 잠금 안에서 다시 확인한다)
+                if (res is LinkResult.Linked) store.updateMember(member.id) { it.copy(lastLoginAt = now, lapsedAt = null) }
+                res
             }
             // 계정 잠금을 놓은 뒤(회원 잠금 안에서): 옛 회원의 실행은 이제 로그인 정보를 받지 못한다. 여기서 그 실행들을 끝낸다
             if (r is LinkResult.Linked && r.movedFrom != null) {
@@ -89,7 +93,7 @@ class Members(
     }
 
     /**
-     * 계정 연결 해제: 그 계정의 잠수를 끝내고 계정 파일(로그인 정보)을 지운다. 그 계정을 쓰던 서버는 계정이 비어 "계정 연결 필요" 가 된다.
+     * 계정 연결 해제: 계정 파일(로그인 정보)을 지우고 그 계정의 잠수를 끝낸다. 그 계정을 쓰던 서버는 계정이 비어 "계정 연결 필요" 가 된다.
      * 이 회원의 계정이 아니면 [UnlinkResult.NotFound], 마지막 계정은 해제하지 않는다(회원 탈퇴로).
      */
     fun unlink(member: MemberRec, uuid: String): UnlinkResult {
@@ -98,8 +102,9 @@ class Members(
             val mine = store.accountsOf(member.id)
             val acc = mine.firstOrNull { it.uuid == uuid } ?: return UnlinkResult.NotFound
             if (mine.size <= 1) return UnlinkResult.LastAccount
-            sessions.accountGone(member.id, uuid, "계정 연결을 해제해서 잠수를 멈췄습니다")
+            // 로그인 정보부터 지운다 (leave 와 같은 이유): 그 사이에 서버에 이 계정을 골라 시작해도 접속하지 못한다
             auth.deleteAccount(uuid)
+            sessions.accountGone(member.id, uuid, "계정 연결을 해제해서 잠수를 멈췄습니다")
             sessions.presence.forgetAccount(uuid)
             acc
         }
