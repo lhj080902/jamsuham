@@ -291,6 +291,60 @@ fun nodeUnitTest(): Boolean {
         r.close()
     }
 
+    // ---------------- 본 서버: 계정을 옮긴 뒤 가져간 회원의 파일 저장(마지막 로그인·7일 시계)이 실패해도 연결은 끝나고 옛 잠수도 끝 ----------------
+    Rig("movemember").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Mem_A")
+        val b = r.user("Mem_B")
+        val x = r.box(a).account!!
+        r.sessions.start(a, "h1", false)
+        val run = w1.runs.first { it.req.uuid == x }
+        run.online()
+        val online = r.state(a) == SessionState.ONLINE
+        // B 의 회원 파일 저장이 실패하게 (임시 파일 자리에 폴더를 둔다)
+        File(r.config.dataDir, "members/${b.id}.json.tmp").mkdirs()
+        val res = try {
+            r.link(b, "Mem_A")
+        } catch (e: Throwable) {
+            println("        → link 오류: ${e.javaClass.simpleName}")
+            null
+        }
+        println("        → ${r.state(a).name}, account=${r.box(a).account}")
+        c.check(
+            "계정을 옮긴 뒤 회원 파일 저장이 실패해도: 연결은 성공, 옛 잠수 끝",
+            online && res is LinkResult.Linked && run.shutdowns > 0 && !r.box(a).status.state.isActive() && r.box(a).account == null,
+        )
+        r.close()
+    }
+
+    // ---------------- 본 서버: 계정 파일 저장이 실패해도 주인이 바뀌었으면(메모리) 옛 잠수는 끝 ----------------
+    Rig("moveaccount").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Acc_A")
+        val b = r.user("Acc_B")
+        val x = r.box(a).account!!
+        r.sessions.start(a, "h1", false)
+        val run = w1.runs.first { it.req.uuid == x }
+        run.online()
+        val online = r.state(a) == SessionState.ONLINE
+        // 계정 파일 저장이 실패하게. DataStore.saveAccount 는 메모리를 먼저 바꾸므로 주인은 이미 B 다
+        File(r.config.dataDir, "accounts/$x.json.tmp").mkdirs()
+        val err = try {
+            r.link(b, "Acc_A")
+            null
+        } catch (e: Throwable) {
+            e
+        }
+        println("        → link: ${err?.javaClass?.simpleName ?: "성공"}, ${r.state(a).name}, account=${r.box(a).account}")
+        c.check(
+            "계정 파일 저장이 실패해도 주인이 바뀌었으면: 옛 잠수 끝 (연결은 오류여도 됨)",
+            online && r.store.account(x)?.memberId == b.id && run.shutdowns > 0 && !r.box(a).status.state.isActive() && r.box(a).account == null,
+        )
+        r.close()
+    }
+
     // ---------------- 본 서버: 잠수 중인 서버의 계정은 바꾸지 않음 ----------------
     Rig("busy").let { r ->
         val w1 = FakeRunner("w1")

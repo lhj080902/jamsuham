@@ -50,41 +50,56 @@ class Members(
     /**
      * 계정 연결: [profile] 계정을 [member] 에 붙인다 ([sealed] = 암호화한 로그인 정보, 시험 계정은 쓰지 않음).
      * 이미 이 회원 것이면 로그인 정보·이름만 새로 저장한다. 다른 회원 것이면 옮긴다 (마이크로소프트 로그인에 성공했다 = 그 계정의 주인):
-     * 계정 파일의 회원을 바꾼 뒤 옛 회원 쪽에서 그 계정의 잠수를 끝낸다. 옛 회원과 그 기기는 그대로 둔다.
+     * 계정 파일의 회원을 바꾼 뒤 옛 회원 쪽에서 그 계정의 잠수를 끝낸다 (그 뒤의 저장이 실패해도). 옛 회원과 그 기기는 그대로 둔다.
      */
     @Throws(LoginException::class)
     fun link(member: MemberRec, profile: MsAuth.Profile, sealed: String?, dev: Boolean): LinkResult {
         val result = synchronized(this) {
             // 그 사이 탈퇴한 회원에 로그인 정보를 남기지 않는다 (탈퇴도 이 잠금 안에서 한다)
             if (store.member(member.id) == null) throw LoginException("login_required", "로그인이 풀렸습니다. 다시 로그인한 뒤 계정을 추가해 주세요")
-            val r = auth.withAccountLock(profile.uuid) {
-                val now = System.currentTimeMillis()
-                val acc = store.account(profile.uuid)
-                val saved = if (dev) null else sealed
-                val res = when {
-                    acc != null && acc.memberId == member.id -> {
-                        val next = acc.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev)
-                        store.saveAccount(next)
-                        LinkResult.Linked(next, null)
+            // 다른 회원에게서 옮겨 올 때 그 회원 (계정을 저장하기 바로 전에 적는다)
+            var oldOwner: String? = null
+            try {
+                auth.withAccountLock(profile.uuid) {
+                    val now = System.currentTimeMillis()
+                    val acc = store.account(profile.uuid)
+                    val saved = if (dev) null else sealed
+                    val res = when {
+                        acc != null && acc.memberId == member.id -> {
+                            val next = acc.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev)
+                            store.saveAccount(next)
+                            LinkResult.Linked(next, null)
+                        }
+                        store.accountsOf(member.id).size >= config.maxAccountsPerMember -> LinkResult.TooMany
+                        else -> {
+                            val next = acc?.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev, memberId = member.id)
+                                ?: AccountRec(profile.uuid, profile.name, now, now, saved, dev = dev, memberId = member.id)
+                            oldOwner = acc?.memberId
+                            store.saveAccount(next)
+                            LinkResult.Linked(next, acc?.memberId)
+                        }
                     }
-                    store.accountsOf(member.id).size >= config.maxAccountsPerMember -> LinkResult.TooMany
-                    else -> {
-                        val next = acc?.copy(name = profile.name, lastLoginAt = now, auth = saved, dev = dev, memberId = member.id)
-                            ?: AccountRec(profile.uuid, profile.name, now, now, saved, dev = dev, memberId = member.id)
-                        store.saveAccount(next)
-                        LinkResult.Linked(next, acc?.memberId)
+                    // 다시 로그인한 것과 같다 (signin 과 같게): 이용 기간이 끝난 뒤의 7일 시계를 지운다.
+                    // 이 잠금 안에서 해야 7일 정리가 방금 저장한 로그인 정보를 지우지 않는다 (정리도 이 잠금 안에서 다시 확인한다).
+                    // 파일 저장이 실패해도 연결은 끝난 것이다: 메모리의 회원은 이미 바뀌어 있고, 정리도 메모리를 본다
+                    if (res is LinkResult.Linked) {
+                        try {
+                            store.updateMember(member.id) { it.copy(lastLoginAt = now, lapsedAt = null) }
+                        } catch (e: Exception) {
+                            Log.w("계정을 연결한 회원의 파일을 저장하지 못했습니다 (${member.id.take(8)})", e)
+                        }
                     }
+                    res
                 }
-                // 다시 로그인한 것과 같다 (signin 과 같게): 이용 기간이 끝난 뒤의 7일 시계를 지운다.
-                // 이 잠금 안에서 해야 7일 정리가 방금 저장한 로그인 정보를 지우지 않는다 (정리도 이 잠금 안에서 다시 확인한다)
-                if (res is LinkResult.Linked) store.updateMember(member.id) { it.copy(lastLoginAt = now, lapsedAt = null) }
-                res
+            } finally {
+                // 계정 잠금을 놓은 뒤(회원 잠금 안에서): 주인이 실제로 바뀌었으면 뒤의 단계가 실패했어도 옛 회원의 그 계정 잠수를 끝낸다.
+                // 옛 실행은 이제 로그인 정보를 받지 못하지만, 남겨 두면 다음에 로그인 정보가 필요할 때까지 남의 계정으로 계속 돈다.
+                // (DataStore.saveAccount 는 메모리를 먼저 바꾸므로 계정 파일 저장이 실패해도 주인은 바뀌어 있다)
+                val old = oldOwner
+                if (old != null && store.account(profile.uuid)?.memberId != old) {
+                    sessions.accountGone(old, profile.uuid, "다른 회원이 이 계정을 연결해서 이 계정의 잠수를 멈췄습니다")
+                }
             }
-            // 계정 잠금을 놓은 뒤(회원 잠금 안에서): 옛 회원의 실행은 이제 로그인 정보를 받지 못한다. 여기서 그 실행들을 끝낸다
-            if (r is LinkResult.Linked && r.movedFrom != null) {
-                sessions.accountGone(r.movedFrom, profile.uuid, "다른 회원이 이 계정을 연결해서 이 계정의 잠수를 멈췄습니다")
-            }
-            r
         }
         if (result is LinkResult.Linked) {
             Log.i("계정 연결: ${profile.name} (${profile.uuid}) → 회원 ${member.id}" + (result.movedFrom?.let { " (회원 $it 에게서 옮김)" } ?: ""))
