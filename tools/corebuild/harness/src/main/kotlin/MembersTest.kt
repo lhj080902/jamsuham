@@ -136,7 +136,9 @@ fun membersTest(): Boolean {
         it.saveServers("memP")
     }
     writeServers(dirP, uuidA, listOf("h1", "h2"), listOf("h1", "h2"))
-    File(dirP, "backup-v2-20260101-000000").mkdirs()
+    // 앞선 실행이 남긴 다 만든 백업 (이름을 바꾼 것)
+    File(dirP, "backup-v2-20260101-000000/accounts").mkdirs()
+    File(dirP, "backup-v2-20260101-000000/accounts/$uuidA.json").writeText(File(dirP, "accounts/$uuidA.json").readText())
     val rp = Migration.run(DataStore(dirP), dirP)
     val pStore = DataStore(dirP)
     val psf = pStore.servers("memP")
@@ -144,6 +146,34 @@ fun membersTest(): Boolean {
         "중간에 꺼진 뒤 다시: 중복 없이 마저",
         psf.entries.keys == setOf("h1", "h2") && psf.accounts == mapOf("h1" to uuidA, "h2" to uuidA) && psf.running == setOf("h1", "h2") &&
             !File(dirP, "servers/$uuidA.json").exists() && pStore.allMembers().size == 1 && rp.members == 0 && rp.backupDir == null,
+    )
+
+    // ---- 만들다 만 백업(.tmp)은 백업이 아님
+    val dirT = File(root, "tmpbackup").also { it.mkdirs() }
+    writeAccount(dirT, uuidA, "Alpha", 1000)
+    writeAccount(dirT, uuidB, "Beta", 2000)
+    writeServers(dirT, uuidA, listOf("h1"), listOf("h1"))
+    File(dirT, "backup-v2-20260101-000000.tmp/accounts").mkdirs()
+    File(dirT, "backup-v2-20260101-000000.tmp/accounts/$uuidA.json").writeText("{}")
+    val rt = Migration.run(DataStore(dirT), dirT)
+    val tb = rt.backupDir
+    c.check(
+        "만들다 만 .tmp 백업은 건너뛰지 않고 다시 만듦",
+        tb != null && !tb.name.endsWith(".tmp") && File(tb, "accounts/$uuidB.json").exists() && File(tb, "servers/$uuidA.json").exists() &&
+            dirT.listFiles { f -> f.name.endsWith(".tmp") }.isNullOrEmpty() && File(dirT, "backup-v2-20260101-000000.tmp").exists().not(),
+    )
+
+    // ---- 회원 파일만 쓰고 꺼진 뒤: 계정에는 memberId 없음 + 정해진 번호의 회원 파일 있음
+    val dirO = File(root, "orphan").also { it.mkdirs() }
+    writeAccount(dirO, uuidA, "Alpha", 1000)
+    val oid = Migration.memberIdFor(uuidA)
+    DataStore(dirO).saveMember(MemberRec(id = oid, createdAt = 1000, lastLoginAt = 1005, name = "Alpha"))
+    val ro = Migration.run(DataStore(dirO), dirO)
+    val oStore = DataStore(dirO)
+    c.check(
+        "회원만 쓰고 꺼진 뒤 다시: 회원은 하나, 계정이 가리킴",
+        oStore.allMembers().size == 1 && File(dirO, "members").listFiles { f -> f.name.endsWith(".json") }!!.size == 1 &&
+            oStore.account(uuidA)?.memberId == oid && ro.members == 1,
     )
 
     c.check("premium.txt 는 건드리지 않음", File(dir, "premium.txt").readText() == premiumBefore)

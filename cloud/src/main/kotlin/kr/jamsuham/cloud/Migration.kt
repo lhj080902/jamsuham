@@ -12,6 +12,12 @@ import java.util.Date
 object Migration {
     data class Report(val members: Int, val serverFiles: Int, val tokensDropped: Int, val backupDir: File?)
 
+    /** 옮기기가 만드는 회원 번호: randomId() 와 같은 모양(12바이트 base64url), 계정 uuid 에서 정해진다 */
+    fun memberIdFor(accountUuid: String): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest("jamsu-member:$accountUuid".toByteArray(Charsets.UTF_8))
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(h.copyOf(12))
+    }
+
     fun run(store: DataStore, dataDir: File): Report {
         val accounts = store.allAccounts().sortedBy { it.createdAt }
         val needMember = accounts.filter { it.memberId == null }
@@ -21,17 +27,23 @@ object Migration {
 
         // 2. 백업 (이미 있으면 처음 돌렸을 때 만든 것을 그대로 둔다)
         var backup: File? = null
+        // 만들다 만 것(.tmp)은 백업이 아니다: 지우고 다시 만든 뒤, 다 만들어서 이름을 바꾼다
+        dataDir.listFiles { f -> f.isDirectory && f.name.startsWith("backup-v2-") && f.name.endsWith(".tmp") }?.forEach { it.deleteRecursively() }
         if (dataDir.listFiles { f -> f.isDirectory && f.name.startsWith("backup-v2-") }.isNullOrEmpty()) {
-            backup = File(dataDir, "backup-v2-" + SimpleDateFormat("yyyyMMdd-HHmmss").format(Date()))
+            val name = "backup-v2-" + SimpleDateFormat("yyyyMMdd-HHmmss").format(Date())
+            val tmp = File(dataDir, "$name.tmp")
             for (n in listOf("accounts", "servers", "tokens.json")) {
                 val src = File(dataDir, n)
-                if (src.exists()) src.copyRecursively(File(backup, n), overwrite = true)
+                if (src.exists()) src.copyRecursively(File(tmp, n), overwrite = true)
             }
+            tmp.mkdirs()
+            backup = File(dataDir, name)
+            check(tmp.renameTo(backup)) { "백업 폴더 이름을 바꾸지 못했습니다" }
         }
 
-        // 3. 계정마다 회원
+        // 3. 계정마다 회원 (번호는 계정에서 정함 → 회원 파일만 쓰고 꺼진 뒤 다시 돌려도 같은 회원을 덮어씀)
         for (a in needMember) {
-            val m = MemberRec(id = randomId(), createdAt = a.createdAt, lastLoginAt = a.lastLoginAt, name = a.name, lapsedAt = a.lapsedAt)
+            val m = MemberRec(id = memberIdFor(a.uuid), createdAt = a.createdAt, lastLoginAt = a.lastLoginAt, name = a.name, lapsedAt = a.lapsedAt)
             store.saveMember(m)
             store.saveAccount(a.copy(memberId = m.id))
         }
