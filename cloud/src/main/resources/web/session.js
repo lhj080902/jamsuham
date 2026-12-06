@@ -103,10 +103,7 @@ export function applyAccounts(me) {
 export function renderAccount() {
   const a = state.account;
   if (!a) { $('acct').textContent = ''; return; } // 계정이 모두 다른 회원에게 옮겨 갔을 때
-  let text = a.name;
-  if (a.premium) text += ' · ' + (a.premiumUntil ? t('프리미엄 ~', 'Premium until ') + new Date(a.premiumUntil - 1).toLocaleDateString() : t('프리미엄', 'Premium'));
-  else text += ' · ' + t('프리미엄 아님', 'No premium');
-  $('acct').textContent = text;
+  $('acct').textContent = a.name;
 }
 
 function statusText(s) {

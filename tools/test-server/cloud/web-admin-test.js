@@ -84,6 +84,20 @@ const BASE = 'http://127.0.0.1:18788/';
   check('키 넣기 → 서버 목록, 머리 줄에 기한', await buyer.isVisible('#list-pane') && firstBadge.includes('이용권 ~') && !(await buyer.isVisible('#license-pane')));
   await buyer.screenshot({ path: S + '/shots/buyer-licensed.png' });
 
+  // ---- #lic 를 누르면 계정 창의 이용권 칸으로 (창이 낮아 스크롤이 필요한 높이로), 옛 '프리미엄' 글은 없음
+  await buyer.setViewportSize({ width: 1280, height: 400 });
+  await buyer.click('#lic');
+  await buyer.waitForSelector('.dialog .lic-section');
+  await buyer.waitForTimeout(300);
+  const scrolled = await buyer.evaluate(() => {
+    const d = document.getElementById('dialog'), s = document.getElementById('lic-section');
+    return d.scrollTop > 0 && s.getBoundingClientRect().top - d.getBoundingClientRect().top < 40;
+  });
+  check('#lic 를 누르면 계정 창의 이용권 칸이 보임', scrolled);
+  check('옛 "프리미엄" 글 없음 (머리 줄·계정 창)', !(await buyer.textContent('#acct')).includes('프리미엄') && !(await buyer.textContent('.dialog')).includes('프리미엄'));
+  await buyer.keyboard.press('Escape');
+  await buyer.setViewportSize({ width: 1280, height: 800 });
+
   // ---- 입금 요청 (계정 창의 이용권 칸)
   await buyer.click('#lic');
   await buyer.waitForSelector('.dialog .lic-deposit');
@@ -118,6 +132,15 @@ const BASE = 'http://127.0.0.1:18788/';
   const ledgerText = await admin.textContent('.dialog');
   check('운영자: 회원 기록에 키·입금', ledgerText.includes('키') && ledgerText.includes('입금'));
   await admin.screenshot({ path: S + '/shots/admin-member.png' });
+  // 연장 버튼을 빠르게 두 번 눌러도 한 번만 (같은 요청 번호 + 누르는 동안 막기)
+  const extended = async () => (await admin.locator('.dialog .ledger-row', { hasText: '운영자 연장' }).count());
+  const before = await extended();
+  await admin.locator('.dialog button', { hasText: /일 연장$/ }).dblclick();
+  await admin.waitForFunction(() => document.getElementById('toast').textContent.length > 0);
+  await admin.waitForTimeout(500);
+  await admin.click('#mem-list .mem-row');
+  await admin.waitForSelector('.dialog .ledger-row');
+  check('연장을 빠르게 두 번 눌러도 한 번만', before === 0 && (await extended()) === 1);
   await admin.locator('.dialog .actions button', { hasText: /^정지$/ }).click();
   await admin.waitForSelector('.dialog .susp-reason');
   await admin.fill('.dialog .susp-reason', '시험 정지');

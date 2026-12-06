@@ -1,5 +1,5 @@
 // 계정 창.
-import { el, t, toast, dialog, actions, confirmBox } from './ui.js';
+import { $, el, t, toast, dialog, actions, confirmBox } from './ui.js';
 import { api, act } from './api.js';
 import { state } from './state.js';
 import { showLogin } from './login.js';
@@ -18,6 +18,7 @@ export async function accountDialog(focus) {
   if (!me) return;
   // 서버 목록의 "계정 연결 필요"·서버 머리의 계정 이름이 이 목록을 본다 (다른 창에서 연결·해제했거나 다른 회원이 가져갔을 수 있다)
   applyAccounts(me);
+  let filled = null;
   dialog((d, close) => {
     d.append(el('h2', null, t('계정', 'Account')));
     const a = me.account;
@@ -25,7 +26,6 @@ export async function accountDialog(focus) {
     if (a) {
       kv.append(el('span', null, t('닉네임', 'Nickname')), el('span', null, a.name));
       kv.append(el('span', null, 'UUID'), el('span', null, a.uuid));
-      kv.append(el('span', null, t('프리미엄', 'Premium')), el('span', null, a.premium ? (a.premiumUntil ? t('사용 중 · ', 'Active · ') + new Date(a.premiumUntil - 1).toLocaleDateString() + t('까지', '') : t('사용 중', 'Active')) : t('아님', 'No')));
     }
     kv.append(el('span', null, t('동시 잠수', 'Concurrent AFK')), el('span', null, t(`서버 ${me.limits.sessions}개까지`, `up to ${me.limits.sessions} server(s)`)));
     d.append(kv);
@@ -34,7 +34,7 @@ export async function accountDialog(focus) {
     const lic = el('div', 'lic-section');
     lic.id = 'lic-section';
     d.append(lic);
-    licenseSection(lic);
+    filled = licenseSection(lic);
 
     // 이 회원에 연결한 마인크래프트 계정들 (서버마다 이 가운데 하나를 골라 잠수한다)
     d.append(el('label', null, t('연결한 계정', 'Linked accounts')));
@@ -99,6 +99,7 @@ export async function accountDialog(focus) {
       [t('회원 탈퇴', 'Delete membership'), 'danger', () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요? 남은 이용 기간은 사라집니다.', 'Stop all AFK sessions and delete all stored data? Your remaining access period will be lost.'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true)],
       [t('로그아웃', 'Sign out'), 'plain', async () => { close(); await act(() => api('POST', 'logout', {})); showLogin(); }],
       [t('닫기', 'Close'), 'primary', close]);
-    if (focus === 'license') lic.scrollIntoView();
   });
+  // 창이 보인 다음에 (숨겨진 동안은 스크롤되지 않는다)
+  if (focus === 'license') { await filled; $('lic-section').scrollIntoView(); }
 }

@@ -50,6 +50,17 @@ const num = (cls, value, min, max) => { const i = el('input', cls); i.type = 'nu
 const text = (cls, value, max) => { const i = el('input', cls); i.value = value || ''; if (max) i.maxLength = max; i.autocomplete = 'off'; return i; };
 /** 요청마다 새 번호 (같은 번호를 다시 보내면 서버가 한 번만 반영한다) */
 const newRef = () => crypto.randomUUID();
+/** 눌려 있는 동안 같은 동작을 다시 받지 않고 버튼도 막는다 (두 번 눌러도 요청은 한 번) */
+const guard = (fn) => {
+  let busy = false;
+  return async (ev) => {
+    if (busy) return;
+    busy = true;
+    const b = ev && ev.currentTarget;
+    if (b) b.disabled = true;
+    try { await fn(); } finally { busy = false; if (b) b.disabled = false; }
+  };
+};
 /** 기간 글자: 무기한 / 없음 / 한국 시각 */
 const untilText = (ms, forever) => (forever ? t('무기한', 'Unlimited') : ms == null ? t('없음', 'None') : kst(ms));
 const planName = (plans, id) => ((plans || []).find((p) => p.id === id) || {}).name || id;
@@ -251,13 +262,15 @@ function memberDialog(m, reload) {
     kv.append(el('span', null, t('동시 잠수', 'Concurrent')), el('span', null, String(m.sessions)));
     kv.append(el('span', null, t('상태', 'Status')), el('span', null, memberStatus(m) + (m.suspended && m.suspendReason ? ' · ' + m.suspendReason : '')));
     box.append(kv);
+    // 요청 번호는 창을 열 때 한 번 만들어 성공할 때까지 다시 쓴다 (오류 뒤 다시 눌러도 같은 번호, 성공하면 창이 닫힌다)
+    const refs = { extend: newRef(), set: newRef(), unsuspend: newRef() };
     const done = (r, msg) => { if (r && !r.duplicate) { toast(msg); close(); reload(); } else if (r) { toast(t('이미 처리한 요청입니다', 'Already processed')); } };
 
     // 연장
     const days = num('', 30, 1, 3650);
-    const extend = btn('', 'plain small', async () => done(await act(() => api('POST', `admin/members/${m.id}/extend`, { days: Number(days.value), ref: newRef() })), t('연장했습니다', 'Extended')));
+    const extend = btn('', 'plain small', guard(async () => done(await act(() => api('POST', `admin/members/${m.id}/extend`, { days: Number(days.value), ref: refs.extend })), t('연장했습니다', 'Extended'))));
     const sync = () => { extend.textContent = t(`${days.value}일 연장`, `Extend ${days.value} days`); };
-    days.oninput = sync;
+    days.oninput = () => { refs.extend = newRef(); sync(); }; // 내용이 바뀌면 다른 요청
     sync();
     const extRow = el('div', 'row');
     extRow.append(days, extend);
@@ -272,8 +285,8 @@ function memberDialog(m, reload) {
     const syncMode = () => { date.hidden = mode.value !== 'date'; };
     mode.onchange = syncMode;
     syncMode();
-    const set = btn(t('기간 지정', 'Set'), 'plain small', async () => {
-      const o = { sessions: Number(sessions.value), ref: newRef() };
+    const set = btn(t('기간 지정', 'Set'), 'plain small', guard(async () => {
+      const o = { sessions: Number(sessions.value), ref: refs.set };
       if (mode.value === 'forever') { o.forever = true; o.until = null; }
       else if (mode.value === 'none') o.until = null;
       else {
@@ -281,7 +294,8 @@ function memberDialog(m, reload) {
         o.until = Date.parse(date.value + 'T23:59:59+09:00'); // 그 날 한국 시간 끝까지
       }
       done(await act(() => api('POST', `admin/members/${m.id}/set`, o)), t('지정했습니다', 'Updated'));
-    });
+    }));
+    for (const c of [mode, date, sessions]) c.addEventListener('input', () => { refs.set = newRef(); });
     const setRow = el('div', 'row wrap');
     setRow.append(mode, date, field(t('동시', 'Concurrent'), sessions), set);
     box.append(el('label', null, t('기간 지정 (한국 시간)', 'Set period (Korea time)')), setRow);
@@ -298,7 +312,7 @@ function memberDialog(m, reload) {
 
     actions(box,
       m.suspended
-        ? [t('정지 풀기', 'Unsuspend'), 'plain', async () => done(await act(() => api('POST', `admin/members/${m.id}/unsuspend`, { ref: newRef() })), t('정지를 풀었습니다', 'Unsuspended'))]
+        ? [t('정지 풀기', 'Unsuspend'), 'plain', guard(async () => done(await act(() => api('POST', `admin/members/${m.id}/unsuspend`, { ref: refs.unsuspend })), t('정지를 풀었습니다', 'Unsuspended')))]
         : [t('정지', 'Suspend'), 'danger', () => suspendDialog(m, reload, close)],
       [t('닫기', 'Close'), 'primary', close]);
   });
@@ -309,11 +323,13 @@ function suspendDialog(m, reload) {
     box.append(el('h2', null, t(`${m.name} 정지`, `Suspend ${m.name}`)));
     box.append(el('p', null, t('정지하면 잠수가 멈추고 회원에게 이용권 화면과 사유가 보입니다.', 'Suspending stops AFK and shows the member the licence screen with the reason.')));
     const reason = text('susp-reason', '', 200);
+    let ref = newRef(); // 이 창에서 성공할 때까지 같은 번호
+    reason.addEventListener('input', () => { ref = newRef(); });
     box.append(field(t('사유 (회원에게 보입니다)', 'Reason (shown to the member)'), reason));
-    actions(box, [t('취소', 'Cancel'), 'ghost', () => memberDialog(m, reload)], [t('정지하기', 'Suspend'), 'danger', async () => {
-      const r = await act(() => api('POST', `admin/members/${m.id}/suspend`, { reason: reason.value.trim(), ref: newRef() }));
+    actions(box, [t('취소', 'Cancel'), 'ghost', () => memberDialog(m, reload)], [t('정지하기', 'Suspend'), 'danger', guard(async () => {
+      const r = await act(() => api('POST', `admin/members/${m.id}/suspend`, { reason: reason.value.trim(), ref }));
       if (r) { toast(t('정지했습니다', 'Suspended')); close(); reload(); }
-    }]);
+    })]);
   });
 }
 
