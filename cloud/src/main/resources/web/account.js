@@ -4,6 +4,7 @@ import { api, act } from './api.js';
 import { state } from './state.js';
 import { showLogin } from './login.js';
 import { applyAccounts } from './session.js';
+import { licenseSection } from './license.js';
 
 /** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
 export function showLinked(name, moved) {
@@ -11,7 +12,8 @@ export function showLinked(name, moved) {
   accountDialog();
 }
 
-export async function accountDialog() {
+/** [focus] = 'license' 면 이용권 칸이 보이게 한다 */
+export async function accountDialog(focus) {
   const me = await act(() => api('GET', 'me'));
   if (!me) return;
   // 서버 목록의 "계정 연결 필요"·서버 머리의 계정 이름이 이 목록을 본다 (다른 창에서 연결·해제했거나 다른 회원이 가져갔을 수 있다)
@@ -27,6 +29,12 @@ export async function accountDialog() {
     }
     kv.append(el('span', null, t('동시 잠수', 'Concurrent AFK')), el('span', null, t(`서버 ${me.limits.sessions}개까지`, `up to ${me.limits.sessions} server(s)`)));
     d.append(kv);
+
+    // 이용권 (기한·동시 수, 키 넣기, 입금 요청)
+    const lic = el('div', 'lic-section');
+    lic.id = 'lic-section';
+    d.append(lic);
+    licenseSection(lic);
 
     // 이 회원에 연결한 마인크래프트 계정들 (서버마다 이 가운데 하나를 골라 잠수한다)
     d.append(el('label', null, t('연결한 계정', 'Linked accounts')));
@@ -88,8 +96,9 @@ export async function accountDialog() {
     }
     d.append(el('p', 'hint', t('회원 탈퇴를 누르면 모든 잠수를 끊고, 서버에 저장된 모든 계정의 로그인 정보·서버 목록·기기를 지웁니다.', 'Delete membership stops all AFK sessions and deletes every account’s sign-in data, the server list and devices from the server.')));
     actions(d,
-      [t('회원 탈퇴', 'Delete membership'), 'danger', () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요?', 'Stop all AFK sessions and delete all stored data?'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true)],
+      [t('회원 탈퇴', 'Delete membership'), 'danger', () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요? 남은 이용 기간은 사라집니다.', 'Stop all AFK sessions and delete all stored data? Your remaining access period will be lost.'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true)],
       [t('로그아웃', 'Sign out'), 'plain', async () => { close(); await act(() => api('POST', 'logout', {})); showLogin(); }],
       [t('닫기', 'Close'), 'primary', close]);
+    if (focus === 'license') lic.scrollIntoView();
   });
 }

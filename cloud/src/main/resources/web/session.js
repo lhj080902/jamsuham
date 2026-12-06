@@ -5,6 +5,7 @@ import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, lineNode, appendSpans } from './chat.js';
 import { moveStop, renderMove } from './move.js';
+import { onLicense, renderLicenseBadge } from './license.js';
 
 let source = null;
 
@@ -37,6 +38,7 @@ export function startStream() {
     }
   };
   on('hello', onHello);
+  on('license', (d) => onLicense(d));
   on('line', (d) => addLine(d));
   on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); if (state.tab === 'move') renderMove(); } if (state.tab === 'status') renderStatus(); } });
   on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (state.tab === 'players') renderPlayers(); } } });
@@ -131,6 +133,7 @@ function holderText(p) {
 }
 
 export function renderList() {
+  renderLicenseBadge(); // 머리 줄의 동시 n/m
   const box = $('servers');
   box.replaceChildren();
   $('no-servers').hidden = state.sessions.size > 0;

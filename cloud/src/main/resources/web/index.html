@@ -64,9 +64,29 @@
       <span id="acct" class="muted"></span>
     </div>
     <span id="conn" class="pill" hidden></span>
+    <button id="lic" class="ghost small lic-badge" hidden></button>
+    <button id="btn-admin" class="ghost small" hidden><span data-t="운영|Admin"></span> <span id="admin-count"></span></button>
     <button id="btn-lang" class="ghost small">EN</button>
     <button id="btn-account" class="ghost small" data-t="계정|Account"></button>
   </header>
+
+  <!-- 이용 기간이 없을 때(운영자 제외)의 이용권 화면 -->
+  <section id="license-pane" class="lic-wrap" hidden></section>
+
+  <!-- 운영자 화면 -->
+  <section id="admin" class="admin" hidden>
+    <div class="admin-head">
+      <button id="admin-back" class="ghost small" type="button">←</button>
+      <b data-t="운영자|Admin"></b>
+    </div>
+    <nav class="admin-tabs">
+      <button class="admin-tab on" data-tab="deposits" data-t="입금 확인|Deposits"></button>
+      <button class="admin-tab" data-tab="keys" data-t="키|Keys"></button>
+      <button class="admin-tab" data-tab="members" data-t="회원|Members"></button>
+      <button class="admin-tab" data-tab="site" data-t="판매 설정|Sales"></button>
+    </nav>
+    <div id="admin-body" class="admin-body"></div>
+  </section>
 
   <div class="layout">
     <aside id="list-pane">

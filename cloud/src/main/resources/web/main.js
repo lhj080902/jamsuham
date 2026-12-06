@@ -8,6 +8,8 @@ import { askTerms, renderFooters } from './terms.js';
 import { wireMove } from './move.js';
 import { sendChat, suggest } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
+import { renderLicensePane } from './license.js';
+import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, openMenu, toggle, editServer } from './session.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
@@ -38,9 +40,14 @@ export async function enter(result) {
   state.account = me.account;
   state.accounts = me.accounts || [];
   state.limits = me.limits;
+  state.license = me.license;
+  state.admin = !!me.member.admin;
+  state.adminOpen = false;
   $('login').hidden = true;
   $('main').hidden = false;
   renderAccount();
+  renderLicensePane();
+  refreshAdminCount();
   startStream();
   // 로그인한 채로 돌아온 결과 (계정 추가)
   if (result && result.error) toast(loginResultText(result.error, me.limits));
@@ -54,9 +61,12 @@ export function wire() {
     setEnglish(!isEnglish());
     try { localStorage.setItem('jamsu_lang', isEnglish() ? 'en' : 'ko'); } catch (_) { /* 저장 못 해도 됨 */ }
     applyLang();
-    renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters();
+    renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane();
+    if (state.adminOpen) showAdminTab();
   };
   $('btn-account').onclick = accountDialog;
+  $('lic').onclick = () => accountDialog('license');
+  wireAdmin();
   $('btn-add').onclick = () => {
     if (state.sessions.size >= state.limits.servers) { toast(t(`서버는 ${state.limits.servers}개까지 저장할 수 있습니다`, `You can save up to ${state.limits.servers} servers`)); return; }
     editServer(null);
@@ -98,6 +108,7 @@ export function wire() {
     renderList();
     renderSessionHead();
   }, 5000);
+  setInterval(() => { if (!$('main').hidden) refreshAdminCount(); }, 30000);
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => renderSession());
 }
 

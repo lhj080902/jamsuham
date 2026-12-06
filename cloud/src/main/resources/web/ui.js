@@ -103,6 +103,13 @@ export function copyText(v) {
 
 export const hhmm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
+// 한국 시간 (이용 기간·입금·기록은 모두 이 시각으로 보인다)
+const KST = { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' };
+const kstFull = new Intl.DateTimeFormat('ko-KR', { ...KST, hour: '2-digit', minute: '2-digit' });
+const kstDay = new Intl.DateTimeFormat('ko-KR', KST);
+export const kst = (ms) => kstFull.format(new Date(ms));
+export const kstDate = (ms) => kstDay.format(new Date(ms));
+
 export function duration(ms) {
   const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
   if (d > 0) return t(`${d}일 ${h % 24}시간`, `${d}d ${h % 24}h`);
