@@ -762,6 +762,12 @@ fun webApiTest(): Boolean {
         c.check("기간 지정 null → 못 씀", setNull.status == 200 && !allowanceOf(buyer).get("active").asBoolean)
         val setForever = admin.call("POST", "admin/members/$userId/set", obj("forever" to true, "sessions" to 3, "ref" to "set-test-0002")).json?.getAsJsonObject("allowance")
         c.check("기간 지정 무기한 → forever true, until null, 동시 3", setForever?.get("forever")?.asBoolean == true && setForever.get("until")?.isJsonNull == true && setForever.get("sessions")?.asInt == 3)
+        val foreverRow = admin.call("GET", "admin/members/$userId/ledger").json?.getAsJsonArray("entries")?.map { it.asJsonObject }.orEmpty().firstOrNull { it.get("ref").asString == "admin:set-test-0002" }
+        c.check(
+            "기록 JSON: 무기한은 untilAfter null + foreverAfter true (자바스크립트가 못 다루는 큰 수를 안 보냄), 그 전 값은 foreverBefore false",
+            foreverRow != null && (foreverRow.get("untilAfter")?.isJsonNull ?: true) && foreverRow.get("foreverAfter").asBoolean && !foreverRow.get("foreverBefore").asBoolean &&
+                !foreverRow.toString().contains("9223372036854775807"),
+        )
         val target = System.currentTimeMillis() + 5 * D
         admin.call("POST", "admin/members/$userId/set", obj("until" to target, "sessions" to 2, "ref" to "set-test-0003"))
         c.check(

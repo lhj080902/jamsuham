@@ -61,6 +61,18 @@ private fun HttpApi.memberRow(m: MemberRec): JsonObject {
     )
 }
 
+/** 기록 한 줄. 웹에서는 무기한(Long.MAX_VALUE 는 자바스크립트가 못 다룸)을 until=null + forever 로 */
+private fun ledgerRow(e: LedgerEntry): JsonObject {
+    val o = gson.toJsonTree(e).asJsonObject
+    for ((key, flag) in listOf("untilBefore" to "foreverBefore", "untilAfter" to "foreverAfter")) {
+        val v = o.get(key)
+        val forever = v != null && !v.isJsonNull && v.asLong == MemberRec.FOREVER
+        if (forever) o.add(key, JsonNull.INSTANCE)
+        o.addProperty(flag, forever)
+    }
+    return o
+}
+
 private fun HttpApi.keyRow(k: KeyRec): JsonObject = jsonOf(
     "key" to k.key, "plan" to k.plan, "days" to k.days, "forever" to k.forever, "sessions" to k.sessions, "createdAt" to k.createdAt,
     "createdBy" to k.createdBy, "memo" to k.memo, "usedBy" to k.usedBy, "usedAt" to k.usedAt,
@@ -157,7 +169,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
 
         a == "members" && b != null && c == "ledger" && d == null && method == "GET" -> {
             memberOrNotFound(b)
-            ok(ex, "entries" to JsonArray().also { arr -> license.ledger.of(b, 200).forEach { arr.add(gson.toJsonTree(it)) } })
+            ok(ex, "entries" to JsonArray().also { arr -> license.ledger.of(b, 200).forEach { arr.add(ledgerRow(it)) } })
         }
 
         a == "members" && b != null && c == "extend" && d == null && method == "POST" -> {
