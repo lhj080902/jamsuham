@@ -775,6 +775,12 @@ fun webApiTest(): Boolean {
             "기간 지정 시각 → 그 시각까지, 범위 밖 sessions 11 은 400",
             untilOf(buyer) == target && admin.call("POST", "admin/members/$userId/set", obj("until" to target, "sessions" to 11, "ref" to "set-test-0004")).status == 400,
         )
+        val setNoUntil = admin.call("POST", "admin/members/$userId/set", obj("sessions" to 2, "ref" to "set-test-0005"))
+        val setNoSessions = admin.call("POST", "admin/members/$userId/set", obj("until" to target, "ref" to "set-test-0006"))
+        c.check(
+            "기간 지정에 until(forever 아닐 때)·sessions 가 없으면 400, 기간 그대로 (until null 은 '이용권 없음'으로 앞에서 확인)",
+            setNoUntil.status == 400 && setNoSessions.status == 400 && untilOf(buyer) == target && allowanceOf(buyer).get("active").asBoolean,
+        )
         val suspend = admin.call("POST", "admin/members/$userId/suspend", obj("reason" to "시험 정지", "ref" to "sus-test-0001"))
         val startSuspended = buyer.call("POST", "servers/s1/start")
         c.check(
@@ -877,6 +883,72 @@ fun webApiTest(): Boolean {
         app3.start()
         apps += app3
         val rec = app3.deposits.find(depCrash)
+
+        // ---- 입금 번호: 입금 파일이 사라지거나 읽을 수 없어도 기록 파일(dep:D<n>)에 있는 번호와 겹치지 않는다
+        fun relaunch(name: String): CloudApp = CloudApp(Config(File(root, "$name/cloud.properties"))).also { it.start(); apps += it }
+        fun login(base: String, name: String, ip: String): WebBrowser = WebBrowser(base).also { it.ip = ip; devLogin(it, name); agree(it) }
+        fun depNumber(id: String): Long = id.removePrefix("D").toLong()
+        val (appN0, baseN) = launch("depnum", premiumMode = "allowlist", extra = { "admins=$adminUuid\n" })
+        var appN = appN0
+        val nAdmin0 = login(baseN, "ApiAdmin", "10.7.0.1")
+        val nBuyer0 = login(baseN, "NumBuyer", "10.7.0.2")
+        val nId = memberOf(nBuyer0.call("GET", "me").json) ?: ""
+        repeat(3) {
+            nBuyer0.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "번호"))
+            nAdmin0.call("POST", "admin/deposits/D${it + 1}/confirm")
+        }
+        c.check("입금 번호 시험 준비: 기록 파일에 dep:D1..D3", (1..3).all { appN.ledger.has("dep:D$it") })
+        val numResults = ArrayList<Boolean>()
+        for ((n, damage) in listOf("지움" to { f: File -> f.delete() }, "읽을 수 없는 내용" to { f: File -> f.writeText("{ 깨진 파일") })) {
+            val dataDirN = appN.config.dataDir
+            appN.stop()
+            apps.remove(appN)
+            damage(File(dataDirN, "deposits.json"))
+            appN = relaunch("depnum")
+            val maxLedger = appN.ledger.entries().filter { it.ref.startsWith("dep:D") }.maxOf { depNumber(it.ref.removePrefix("dep:")) }
+            val nAdmin = login(baseN, "ApiAdmin", "10.7.0.1")
+            val nBuyer = login(baseN, "NumBuyer", "10.7.0.2")
+            val untilPre = appN.store.member(nId)?.licenseUntil ?: 0L
+            val id = nBuyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "번호")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "D0"
+            val conf = nAdmin.call("POST", "admin/deposits/$id/confirm")
+            val untilPost = appN.store.member(nId)?.licenseUntil ?: 0L
+            println("        → 입금 파일 $n: 새 번호 $id (기록의 가장 큰 번호 D$maxLedger), 확인 ${conf.status}, 기간 +${(untilPost - untilPre) / D}일")
+            numResults += depNumber(id) > maxLedger && conf.status == 200 && untilPost == untilPre + 30 * D
+        }
+        c.check("입금 파일을 지운 뒤: 새 번호가 기록의 번호보다 크고, 확인하면 30일이 더해짐", numResults[0])
+        c.check("입금 파일이 읽을 수 없는 내용인 뒤: 새 번호가 기록의 번호보다 크고, 확인하면 30일이 더해짐", numResults[1])
+
+        // 다른 회원의 입금과 번호가 겹치는 입금은 확인하지 않는다 (기록에 있다고 이미 처리한 것으로 보면 낸 사람의 기간이 안 늘어난다)
+        val (appC0, baseC) = launch("depconf", premiumMode = "allowlist", extra = { "admins=$adminUuid\n" })
+        var appC = appC0
+        val cAdmin = login(baseC, "ApiAdmin", "10.7.1.1")
+        val cX = login(baseC, "ConfX", "10.7.1.2")
+        val cY = login(baseC, "ConfY", "10.7.1.3")
+        val xId = memberOf(cX.call("GET", "me").json) ?: ""
+        val yId = memberOf(cY.call("GET", "me").json) ?: ""
+        appC.license.credit(yId, 30, false, 2, "deposit", "dep:D1", "admin:test")
+        val xDep = cX.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "겹침")).json?.getAsJsonObject("deposit")?.get("id")?.asString
+        val conflict = cAdmin.call("POST", "admin/deposits/D1/confirm")
+        c.check(
+            "다른 회원의 dep: 기록과 번호가 겹치는 입금 → 409 deposit_conflict, 기간 안 늘고 대기 그대로",
+            xDep == "D1" && conflict.status == 409 && errOf(conflict) == "deposit_conflict" &&
+                msgOf(conflict) == "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요" &&
+                appC.store.member(xId)?.licenseUntil == null && appC.deposits.find("D1")?.status == "pending",
+        )
+        appC.stop()
+        apps.remove(appC)
+        appC = relaunch("depconf")
+        val yDep = login(baseC, "ConfY", "10.7.1.3").call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "다음")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "D0"
+        c.check(
+            "다시 켜도 겹치는 입금을 확인으로 맞추지 않음 (대기·기간 그대로), 다음 번호는 더 큼",
+            appC.deposits.find("D1")?.status == "pending" && appC.store.member(xId)?.licenseUntil == null && depNumber(yDep) > 1,
+        )
+
+        // 입금 요청은 회원당 1시간에 10번까지 (요청→취소를 되풀이해 입금 파일을 키우지 못하게)
+        val rate = login(baseN, "RateBuyer", "10.7.2.1")
+        val firstTen = (1..10).all { rate.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "횟수")).status == 200 && rate.call("DELETE", "license/deposit").status == 200 }
+        val eleventhDeposit = rate.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "횟수"))
+        c.check("입금 요청 10번(사이에 취소) 뒤 11번째는 429", firstTen && eleventhDeposit.status == 429 && errOf(eleventhDeposit) == "rate_limited")
         val untilNow = app3.store.member(userId)?.licenseUntil
         println("        → 꺼짐 응답 ${crashed.status}, 꺼지기 전 상태 $pendingAfterCrash, 다시 켠 뒤 ${rec?.status} / 기간 +${((untilNow ?: 0) - untilPre) / D}일")
         c.check(

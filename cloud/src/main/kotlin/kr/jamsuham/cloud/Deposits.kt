@@ -26,6 +26,8 @@ data class DepositRec(
 /** 입금 확인의 결과 */
 sealed class Confirm {
     class Done(val deposit: DepositRec) : Confirm()
+    /** 이 입금 번호가 기록 파일에 다른 입금으로 이미 있다 — 대기로 남기고 운영자가 확인한다 */
+    object Conflict : Confirm()
     /** 없거나 이미 처리한 입금 */
     object NotPending : Confirm()
     /** 그 사이 회원이 탈퇴했다 — 입금은 대기로 남겨 운영자가 거절·환불하게 한다 */
@@ -38,6 +40,7 @@ sealed class Confirm {
  * 확인은 이용 기간을 먼저 늘리고(근거 dep:<번호>) 그 뒤 confirmed 로 적는다 — 그 사이 꺼지면 [recover] 가 기록 파일을 보고 맞춘다.
  */
 class Deposits(private val file: File, private val license: License) {
+    private val DEP_REF = Regex("dep:D([0-9]+)")
     private class State(var nextId: Long = 1, val deposits: ArrayList<DepositRec> = ArrayList())
 
     private val gson = Gson()
@@ -93,7 +96,13 @@ class Deposits(private val file: File, private val license: License) {
         val d = state.deposits.getOrNull(i) ?: return Confirm.NotPending
         if (d.status != "pending") return Confirm.NotPending
         when (license.credit(d.member, d.days, false, d.sessions, "deposit", "dep:$id", by, d.plan, null)) {
-            is Credit.Done, Credit.Duplicate -> {}
+            is Credit.Done -> {}
+            // 같은 번호의 기록이 이미 있다: 이 입금의 기록일 때만 확인된 것으로 본다 (입금 파일이 사라졌다 다시 만들어져 번호가 겹쳤다면
+            // 다른 입금의 기록이라, 확인으로 적으면 낸 사람의 기간이 늘지 않는다)
+            Credit.Duplicate -> if (!isOwnEntry(d)) {
+                Log.w("[입금] ${d.id} 의 번호가 기록 파일에 다른 입금으로 이미 있어 확인하지 않았습니다")
+                return Confirm.Conflict
+            }
             Credit.NoMember -> return Confirm.MemberGone
         }
         val done = d.copy(status = "confirmed", decidedAt = System.currentTimeMillis(), decidedBy = by)
@@ -128,12 +137,31 @@ class Deposits(private val file: File, private val license: License) {
     @Synchronized
     fun list(status: String?, limit: Int): List<DepositRec> = state.deposits.asReversed().filter { status == null || it.status == status }.take(limit)
 
-    /** 켤 때 한 번: 기록 파일에 dep:<번호> 가 있는데 아직 대기인 요청은 확인된 것으로 맞춘다 (기록 뒤·이 파일 저장 전에 꺼짐) */
+    /** 기록 파일의 dep:<번호> 가 이 입금의 것인지 (같은 회원의 입금 기록) */
+    private fun isOwnEntry(d: DepositRec): Boolean =
+        license.ledger.entries().firstOrNull { it.ref == "dep:${d.id}" }?.let { it.member == d.member && it.kind == "deposit" } == true
+
+    /**
+     * 켤 때 한 번: 다음 번호를 기록 파일·이 파일의 가장 큰 번호보다 크게 올리고 (입금 파일이 사라졌거나 옛것이어도 번호가 겹치지 않게),
+     * 기록 파일에 dep:<번호> 가 있는데 아직 대기인 요청은 확인된 것으로 맞춘다 (기록 뒤·이 파일 저장 전에 꺼짐).
+     * 기록이 다른 회원·다른 종류의 것이면 맞추지 않고 경고만 한다 (대기로 남아 운영자가 본다)
+     */
     @Synchronized
     fun recover(ledger: Ledger) {
         var changed = false
+        val numbers = ledger.entries().mapNotNull { DEP_REF.matchEntire(it.ref)?.groupValues?.get(1)?.toLongOrNull() } +
+            state.deposits.mapNotNull { it.id.removePrefix("D").toLongOrNull() }
+        val highest = numbers.maxOrNull() ?: 0L
+        if (state.nextId <= highest) {
+            state.nextId = highest + 1
+            changed = true
+        }
         for ((i, d) in state.deposits.withIndex()) {
             if (d.status != "pending" || !ledger.has("dep:${d.id}")) continue
+            if (!isOwnEntry(d)) {
+                Log.w("[입금] ${d.id} 의 번호가 기록 파일에 다른 입금으로 이미 있어 확인으로 맞추지 않았습니다 (대기로 둡니다)")
+                continue
+            }
             val e = ledger.entries().lastOrNull { it.ref == "dep:${d.id}" }
             state.deposits[i] = d.copy(status = "confirmed", decidedAt = e?.at, decidedBy = e?.by)
             changed = true

@@ -80,6 +80,8 @@ internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: S
             val plan = o.str("plan")?.let { site.plan(it) } ?: throw ApiError(400, "bad_request", "요금제를 골라 주세요")
             val depositor = (o.str("depositor") ?: "").replace(Regex("\\p{Cntrl}"), "").trim()
             if (depositor.isEmpty() || depositor.length > 20) throw ApiError(400, "bad_request", "입금자 이름은 1~20자로 적어 주세요")
+            // 요청→취소를 되풀이해 입금 파일을 키우지 못하게 (회원당 1시간에 10번)
+            limit("deposit:${m.id}", 10, 3600)
             val d = deposits.request(m.id, depositor, plan, System.currentTimeMillis())
                 ?: throw ApiError(409, "deposit_pending", "확인을 기다리는 입금 요청이 이미 있습니다")
             Log.i("[입금] ${d.id} 요청 — ${m.name} ${plan.name} (${plan.price}원)")

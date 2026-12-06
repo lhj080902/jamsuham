@@ -189,10 +189,11 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
             val forever = o.get("forever").let { it is JsonPrimitive && it.isBoolean && it.asBoolean }
             val until = when {
                 forever -> MemberRec.FOREVER
-                !o.has("until") || o.get("until") is JsonNull -> null
+                !o.has("until") -> bad("until 이 없습니다 (이용권을 없애려면 until 을 null 로 보내 주세요)")
+                o.get("until") is JsonNull -> null
                 else -> o.long("until")?.takeIf { it > 0 && it < MemberRec.FOREVER } ?: bad("until 은 시각(밀리초)이어야 합니다")
             }
-            val sessions = intIn(o, "sessions", 0..10, "동시 잠수 수") ?: m.sessions
+            val sessions = intIn(o, "sessions", 0..10, "동시 잠수 수") ?: bad("동시 잠수 수(sessions)가 없습니다")
             val note = noteOf(o)
             reply(ex, license.setLicense(m.id, until, sessions, by, ref, note), m.id, "[운영] $who: ${m.name} 기간 지정 (${if (forever) "무기한" else if (until == null) "없음" else "지정"})")
         }
@@ -233,6 +234,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                     ok(ex, "deposit" to depositJson(dep, true, store.member(dep.member)?.name))
                 }
                 Confirm.NotPending -> throw ApiError(409, "not_pending", "이미 처리한 입금입니다")
+                Confirm.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요")
                 Confirm.MemberGone -> throw ApiError(409, "member_gone", "탈퇴한 회원의 입금입니다. 거절로 처리하고 환불해 주세요")
             }
         }
