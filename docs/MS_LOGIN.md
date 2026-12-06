@@ -40,7 +40,8 @@ GitHub 배포에서는 동작하지만, Play 스토어에 올리려면 **우리 
   8. Justification → 앱이 하는 일과 API 가 필요한 이유. **로그인과 게임 소유 확인을 한다는 것**을 보여 준다 (확인을 건너뛰는 앱은 승인하지 않는다고 적혀 있음)
   9. Any other information → 선택 (개인정보처리방침 링크 등)
 - 앱(Jamsucraft)을 신청할 때(2026-11-22) 안내한 글: 앱 이름 잠수크래프트 (Jamsucraft) / 설명 "안드로이드용 마인크래프트 자바 에디션 채팅·잠수(AFK) 클라이언트. 사용자가 고른 서버에 정품 계정으로 접속하고 채팅을 주고받는다. 오픈소스(GPL-3.0)." /
-  개인정보처리방침 https://github.com/lhj080902/jamsuham/blob/main/app/src/main/assets/legal/privacy-policy.md / 메일은 그때의 문의 주소
+  개인정보처리방침 https://github.com/lhj080902/jamsuham/blob/main/app/src/main/assets/legal/privacy-policy.md /
+  결과 메일은 신청서 2번 칸에 적은 주소로 왔다 — 양식이 낸 사람을 기록하지 않아서 Mojang 이 아는 주소는 그 칸뿐이다 (그때 적은 주소는 Azure 를 만든 계정과 다른 주소였는데도 승인됐다)
 - 검토는 일주일 단위다(여러 번 내도 빨라지지 않는다). 앱은 하루 만에 승인됐다. 승인되면 메일이 온다.
 
 ## ③ 승인 후 GitHub 에 등록
