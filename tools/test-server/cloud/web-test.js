@@ -60,6 +60,23 @@ const WALK_PORT = process.argv[3];
   await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes('반가워요')));
   check('채팅 수신', true);
   check('목록에 "클라우드에서 실행 중"', (await page.locator('.server .where.cloud').count()) === 1);
+  // 같은 주소라도 다른 계정으로 저장한 서버 줄에는 이 실행이 안 보인다 (계정 WebTester2 를 연결하고 그 계정으로 같은 주소를 하나 더 넣어 본 뒤 지움)
+  const uuid2 = await page.evaluate(async () => {
+    const call = async (method, path, body) => (await fetch('/api/' + path, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+    const r = await call('POST', 'login/dev', { name: 'WebTester2', mode: 'link' });
+    await call('PUT', 'servers/sameaddr2', { name: '같은 주소 다른 계정', address: '127.0.0.1:25570', account: r.account.uuid });
+    return r.account.uuid;
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.server').length === 2);
+  await page.waitForTimeout(300);
+  console.log('        → "클라우드에서 실행 중" 표시', await page.locator('.server .where.cloud').count() + '줄');
+  check('같은 주소·다른 계정의 서버 줄에는 "실행 중" 이 안 보임', (await page.locator('.server .where.cloud').count()) === 1 &&
+    (await page.locator('.server', { hasText: '같은 주소 다른 계정' }).locator('.where').count()) === 0);
+  await page.evaluate(async (uuid) => {
+    await fetch('/api/servers/sameaddr2', { method: 'DELETE', headers: { 'X-Jamsu': '1' } });
+    await fetch('/api/accounts/' + uuid, { method: 'DELETE', headers: { 'X-Jamsu': '1' } });
+  }, uuid2);
+  await page.waitForFunction(() => document.querySelectorAll('.server').length === 1);
 
   await page.fill('#input', '웹에서 보낸 채팅');
   await page.press('#input', 'Enter');

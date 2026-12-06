@@ -98,10 +98,10 @@ function depositRow(d, reload) {
   }
   row.append(info);
   if (d.status === 'pending') {
-    row.append(btn(t('확인', 'Confirm'), 'primary small dep-confirm', async () => {
+    row.append(btn(t('확인', 'Confirm'), 'primary small dep-confirm', guard(async () => {
       // 탈퇴한 회원·번호 충돌은 서버가 409 와 이유를 준다 (그대로 띄운다)
       if (await act(() => api('POST', `admin/deposits/${d.id}/confirm`, {}))) { toast(t('입금을 확인했습니다', 'Deposit confirmed')); reload(); }
-    }));
+    })));
     row.append(btn(t('거절', 'Reject'), 'plain small dep-reject', () => rejectDialog(d, reload)));
   }
   return row;
@@ -112,10 +112,10 @@ function rejectDialog(d, reload) {
     box.append(el('h2', null, t(`${d.id} 거절`, `Reject ${d.id}`)));
     const reason = text('reject-reason', '', 100);
     box.append(field(t('거절 사유 (회원에게 보입니다)', 'Reason (shown to the member)'), reason));
-    actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('거절하기', 'Reject'), 'danger', async () => {
+    actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('거절하기', 'Reject'), 'danger', guard(async () => {
       if (!reason.value.trim()) { toast(t('사유를 적어 주세요', 'Enter a reason')); return; }
       if (await act(() => api('POST', `admin/deposits/${d.id}/reject`, { reason: reason.value.trim() }))) { close(); reload(); }
-    }]);
+    })]);
   });
 }
 
@@ -164,7 +164,7 @@ async function tabKeys(body) {
     if (!r.keys.length) list.append(el('p', 'muted pad', t('만든 키가 없습니다.', 'No keys yet.')));
     for (const k of r.keys) list.append(keyRow(k, plans, loadList));
   };
-  const make = btn(t('만들기', 'Create'), 'primary', async () => {
+  const make = btn(t('만들기', 'Create'), 'primary', guard(async () => {
     const o = { count: Number(count.value), memo: memo.value.trim() };
     if (sel.value) o.plan = sel.value;
     else if (forever.checked) { o.forever = true; o.sessions = Number(sessions.value); }
@@ -174,7 +174,7 @@ async function tabKeys(body) {
     madeText.textContent = r.keys.map((k) => k.key).join('\n');
     made.hidden = false;
     loadList();
-  });
+  }));
   make.id = 'key-make';
   form.append(field(t('요금제', 'Plan'), sel), customBox, field(t('개수 (1~50)', 'Count (1-50)'), count), field(t('메모', 'Memo'), memo), make);
   body.append(form, made, el('h3', null, t('만든 키', 'Keys')), list);

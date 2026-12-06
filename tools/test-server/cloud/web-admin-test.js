@@ -58,6 +58,14 @@ const BASE = 'http://127.0.0.1:18788/';
   await admin.waitForSelector('#keys-list .key-row');
   check('운영자: 키 목록에 안 쓴 키·메모', (await admin.textContent('#keys-list')).includes(key) && (await admin.textContent('#keys-list')).includes('시험 키') && (await admin.textContent('#keys-list')).includes('안 씀'));
   await admin.screenshot({ path: S + '/shots/admin-keys.png' });
+  // 만들기를 빠르게 두 번 눌러도 키는 한 묶음만 (누르는 동안 막기). 개수는 1 그대로 → 메모가 같은 키가 하나여야 한다
+  await admin.fill('#key-memo', '두 번 누름');
+  await admin.locator('#key-make').dblclick();
+  await admin.waitForFunction(() => document.getElementById('keys-list').textContent.includes('두 번 누름'));
+  await admin.waitForTimeout(800);
+  const twice = await admin.evaluate(async () => (await (await fetch('/api/admin/keys', { headers: { 'X-Jamsu': '1' } })).json()).keys.filter((k) => k.memo === '두 번 누름').length);
+  console.log('        → 메모가 "두 번 누름" 인 키', twice + '개');
+  check('만들기를 빠르게 두 번 눌러도 키는 한 묶음만', twice === 1);
 
   // ---- 이용권 없는 회원
   await login(buyer, 'WebBuyer');
@@ -117,10 +125,20 @@ const BASE = 'http://127.0.0.1:18788/';
   await admin.waitForSelector('#dep-list .dep .dep-confirm');
   const depText = await admin.textContent('#dep-list');
   await admin.screenshot({ path: S + '/shots/admin-deposits.png' });
-  await admin.click('#dep-list .dep .dep-confirm');
+  // 확인도 빠르게 두 번 누른다: 두 번째 요청이 나가면 "이미 처리한 입금입니다" 알림이 뜬다 → 알림 글을 모두 모아 본다
+  await admin.evaluate(() => {
+    const box = document.getElementById('toast');
+    window.toastsSeen = [];
+    new MutationObserver(() => window.toastsSeen.push(box.textContent)).observe(box, { childList: true, characterData: true, subtree: true, attributes: true });
+  });
+  await admin.locator('#dep-list .dep .dep-confirm').dblclick();
   await buyer.waitForFunction((b) => document.getElementById('lic').textContent !== b, firstBadge, { timeout: 10000 });
   const laterBadge = await buyer.textContent('#lic');
   check('운영자: 대기 1건 → 확인 → 구매자 기한이 30일 늘어남 (새로고침 없이)', countText === '(1)' && laterBadge !== firstBadge && depText.includes('D1') && depText.includes('홍길동') && depText.includes('9,900'));
+  await admin.waitForTimeout(800);
+  const toastsSeen = await admin.evaluate(() => window.toastsSeen);
+  console.log('        → 알림 글', JSON.stringify(toastsSeen.filter((x, i) => x && x !== toastsSeen[i - 1])));
+  check('확인을 빠르게 두 번 눌러도 요청은 한 번 ("이미 처리한 입금" 알림 없음)', toastsSeen.some((x) => x.includes('입금을 확인했습니다')) && !toastsSeen.some((x) => x.includes('이미 처리한')));
 
   // ---- 운영자: 회원 찾기·기록·정지
   await admin.click('.admin-tab[data-tab=members]');

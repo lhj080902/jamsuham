@@ -118,10 +118,13 @@ function statusText(s) {
 
 const dotClass = (s) => (s.status.state === 'ONLINE' ? 'online' : isActive(s) ? 'busy' : 'stopped');
 
-/** 이 서버가 지금 어느 매체에서 돌고 있는지 */
+/**
+ * 이 서버가 지금 어느 매체에서 돌고 있는지. 같은 서버 주소라도 계정이 다르면 다른 잠수다 —
+ * 이 줄의 것(sid)이거나, 주소가 같고 계정이 같은 것 (어느 한쪽이라도 계정을 모르면 예전처럼 주소만 본다)
+ */
 function holders(s) {
   const key = addressKey(s.entry.address);
-  return state.presence.filter((p) => p.key === key);
+  return state.presence.filter((p) => p.sid === s.entry.id || (p.key === key && (!p.account || !s.account || p.account === s.account)));
 }
 function holderText(p) {
   if (p.holder === 'cloud') return t('☁ 클라우드에서 실행 중', '☁ Running in the cloud');
