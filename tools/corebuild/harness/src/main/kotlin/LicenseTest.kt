@@ -367,6 +367,37 @@ fun licenseTest(): Boolean {
         rig.close()
     }
 
+    // ---------------- 이미 돌던 삭제 시계 + 정지: 정지 중에는 시계를 지우고, 풀면 새로 7일 ----------------
+    Rig("license-pause", "premiumMode=allowlist\nlapseDeleteDays=7\n").let { rig ->
+        val lic = rig.license
+        val mx = rig.user("Pause_A")
+        val uuid = rig.store.accountsOf(mx.id).single().let { rig.store.saveAccount(it.copy(auth = "v1:x", dev = false)); it.uuid }
+        val now = System.currentTimeMillis()
+        lic.redeem(mx.id, lic.keys.create(1, null, 1, false, 1, null, "admin:test", now).single().key)
+        val t1 = now + 2 * D // 1일 이용권이 끝난 뒤 → 삭제 시계 시작
+        rig.sessions.sweepLicenses(t1)
+        val started = rig.store.member(mx.id)?.lapsedAt == t1
+        lic.setSuspended(mx.id, true, "시험 정지", "admin:test", "admin:sus-pause1")
+        val t2 = t1 + 30 * D
+        rig.sessions.sweepLicenses(t2)
+        c.check(
+            "이미 돌던 7일 시계도 정지하면 지움 (30일 뒤에도 로그인 정보 그대로)",
+            started && rig.store.account(uuid)?.auth != null && rig.store.member(mx.id)?.lapsedAt == null,
+        )
+        lic.setSuspended(mx.id, false, null, "admin:test", "admin:sus-pause2")
+        val t3 = t2 + 1
+        rig.sessions.sweepLicenses(t3)
+        val fresh = rig.store.account(uuid)?.auth != null && rig.store.member(mx.id)?.lapsedAt == t3
+        rig.sessions.sweepLicenses(t3 + 7 * D)
+        val kept7 = rig.store.account(uuid)?.auth != null && rig.store.servers(mx.id).entries.isNotEmpty()
+        rig.sessions.sweepLicenses(t3 + 7 * D + 1)
+        c.check(
+            "정지를 풀면 새로 7일: 바로 안 지우고, 7일이 더 지나야 지움",
+            fresh && kept7 && rig.store.account(uuid)?.auth == null && rig.store.servers(mx.id).entries.isEmpty(),
+        )
+        rig.close()
+    }
+
     // ---------------- 시작 규칙: 이용권 없음·동시 잠수 수·정지 ----------------
     Rig("license-cap", "premiumMode=allowlist\n").let { rig ->
         rig.scheduler.add(FakeRunner("w1"))

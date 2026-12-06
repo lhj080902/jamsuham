@@ -1096,7 +1096,8 @@ class SessionManager(
     /**
      * 이용 기간 정리 (5분마다, 시험은 직접 부른다). 쓸 수 없는 회원(기간 끝·정지)은 잠수·자리 대기·멈춰 둔 것을 모두 멈춘다.
      * 정지가 아니면 그때부터 [Config.lapseDeleteDays]일을 잰다(lapsedAt). 그동안 새 이용권이 없으면 계정들의 로그인 정보와 서버 목록을 지운다
-     * (회원·계정·기기·기록 파일·키는 남긴다 — 다음 로그인 때 다시 저장). 정지 중에는 시계를 재지도 지우지도 않는다.
+     * (회원·계정·기기·기록 파일·키는 남긴다 — 다음 로그인 때 다시 저장). 정지 중에는 지우지 않고 시계도 재지 않는다
+     * (이미 돌던 시계는 지운다 — 정지를 풀면 새로 [Config.lapseDeleteDays]일).
      * 다시 쓸 수 있게 되거나 다시 로그인하면 lapsedAt 이 지워져 다음에 끝날 때 시계를 새로 시작한다.
      */
     fun sweepLicenses(now: Long) {
@@ -1110,7 +1111,11 @@ class SessionManager(
             }
             val suspended = a.source == "suspended"
             stopAll(m.id, if (suspended) "이용이 정지돼 클라우드 잠수를 멈췄습니다" else "이용 기간이 끝나 클라우드 잠수를 멈췄습니다")
-            if (suspended) continue
+            if (suspended) {
+                // 이미 돌던 삭제 시계도 지운다: 정지를 풀면 다음 정리에서 처음부터 새로 잰다 (정지 전의 시계로 바로 지우지 않게)
+                if (m.lapsedAt != null) store.updateMember(m.id) { it.copy(lapsedAt = null) }
+                continue
+            }
             val since = m.lapsedAt
             if (since == null) {
                 store.updateMember(m.id) { it.copy(lapsedAt = it.lapsedAt ?: now) }
