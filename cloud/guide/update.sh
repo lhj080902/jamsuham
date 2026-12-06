@@ -63,9 +63,11 @@ main() {
   TAG=""
   for page in 1 2 3 4 5; do
     LIST="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100&page=$page")" || die "릴리스 목록을 받지 못했습니다 (인터넷 연결·REPO=$REPO 확인)"
-    TAG="$(printf '%s' "$LIST" | grep -o '"tag_name": *"cloud-[0-9][0-9]*"' | head -n 1 | grep -o 'cloud-[0-9][0-9]*' || true)"
+    # 주의: pipefail 아래에서 일찍 끝나는 읽는 쪽(grep -q, head)을 파이프 뒤에 두면 쓰는 쪽이 SIGPIPE(141)로 죽어 큰 쪽에서 오작동한다.
+    # 그래서 읽는 쪽이 끝까지 읽는 것만 쓰고(sed 는 전부 읽음), 있는지 없는지는 case 로 본다
+    TAG="$(grep -o '"tag_name": *"cloud-[0-9][0-9]*"' <<<"$LIST" | sed -n '1s/.*"\(cloud-[0-9][0-9]*\)"$/\1/p' || true)"
     if [ -n "$TAG" ]; then break; fi
-    printf '%s' "$LIST" | grep -q '"tag_name"' || break   # 더 이상 릴리스가 없다
+    case "$LIST" in *'"tag_name"'*) ;; *) break ;; esac   # 더 이상 릴리스가 없다
   done
   [ -n "$TAG" ] || die "cloud-N 릴리스를 찾지 못했습니다 (인터넷 연결·REPO=$REPO 확인)"
   echo "받을 릴리스: $TAG"
