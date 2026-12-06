@@ -10,6 +10,7 @@ import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.PlanRec
+import kr.jamsuham.cloud.SiteRec
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
@@ -810,6 +811,13 @@ fun webApiTest(): Boolean {
             admin.call("PUT", "admin/site", obj("plans" to JsonArray().also { a2 -> a2.add(obj("id" to "m30", "name" to "x", "days" to "서른", "price" to 0, "sessions" to 2)) })),
         )
         c.check("판매 설정 잘못된 값 → 400 (일수 0·가격·id·개수·길이·겹침), 저장 안 됨", badSites.all { it.status == 400 } && sales.site.get().plans.size == 1 && sales.site.get().plans[0].days == 30)
+        val saveRefused = try {
+            sales.site.save(SiteRec(listOf(PlanRec("m30", "x", 0, 0, 2))))
+            false
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+        c.check("Site.save 자체도 잘못된 값은 거절 (저장 안 됨)", saveRefused && sales.site.get().plans[0].days == 30)
 
         // 회원 찾기
         val found = admin.call("GET", "admin/members?q=ApiUser").json?.getAsJsonArray("members")?.map { it.asJsonObject }.orEmpty()
