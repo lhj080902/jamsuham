@@ -59,6 +59,8 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → Variab
    - 리디렉션 URI: 플랫폼 **"퍼블릭 클라이언트/네이티브(모바일 및 데스크톱)"** 에 두 주소를 넣는다
      - `https://<웹 주소>/api/login/callback` (예: `https://jamsu.example.com/api/login/callback`)
      - `http://localhost:18800/api/login/callback` (노트북에 올리기 전에 내 PC 에서 먼저 확인할 때)
+     - **새 등록 양식에는 리디렉션 URI 를 하나만 적을 수 있습니다.** 첫 번째 주소로 등록한 뒤, 두 번째 주소는 등록이 끝난 앱의 **인증(Authentication)** 에서 같은 플랫폼 아래 "URI 추가"로 더합니다.
+     - **포털이 `https://…` 주소를 이 플랫폼("모바일 및 데스크톱")에 넣지 못하게 하면**(오류 문구를 내거나 `http://localhost` 만 허용한다고 하면) **그 안내 문구를 그대로 저장해 두세요.** 공개 클라이언트(비밀값 없는 방식)가 웹 주소로는 안 되는지를 가르는 근거이고, 그렇다면 서버가 비밀값을 쓰는 방식(설계 6.2 의 대안, 아직 만들지 않음)이 필요합니다.
    - **인증 → "퍼블릭 클라이언트 흐름 허용" = 예**. **비밀값(클라이언트 암호)은 만들지 않는다**
    - 나온 애플리케이션(클라이언트) ID 가 웹 전용 client ID
 2. **모장에 그 ID 로 승인 신청** (② 와 같은 양식 https://aka.ms/mce-reviewappid). 설명에 **월 이용료를 받는 웹 서비스**라는 것을 적는다.
@@ -76,6 +78,8 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → Variab
      이 줄에는 HTTP 상태·오류 이름·AADSTS 번호만 찍힌다(코드·토큰은 찍지 않음)
    - 마이크로소프트 페이지에 `AADSTS50011` → 돌아올 주소가 등록한 것과 다르다 → Azure 의 리디렉션 URI 를 고친다
    - 확인이 끝나면 그 폴더의 `data/` 는 지운다
+5. **웹 주소는 `publicUrl` 의 호스트로만 연다.** 로그인은 시작한 주소와 돌아오는 주소(`publicUrl` + `/api/login/callback`)의 호스트가 같아야 쿠키가 이어진다.
+   다른 호스트(IP 주소, `www.` 를 붙인 주소, `127.0.0.1` 대신 `localhost` 등)에서 시작한 로그인은 **항상 `login_error=state` 로 끝난다** — 고장이 아니라 주소가 다른 것이다. 사용자에게도 그 주소만 알린다.
 
 ## 참고
 - 코드: `AccountStore.msaConfig` — 매니페스트 meta-data `kr.jamsuham.MS_CLIENT_ID` 가 UUID 형식이면 자체 ID(엔드포인트 consumers, 범위 `XboxLive.signin offline_access`), 아니면 공식 런처 ID.

@@ -1,0 +1,70 @@
+name: Cloud server
+
+# 클라우드 서버(웹 서비스)는 앱(build.yml)과 따로 릴리스한다: 태그 cloud-N, "최신(latest)" 으로 표시하지 않아서
+# 앱의 업데이트 확인(build-N 중 최신)에는 절대 보이지 않는다. 노트북은 bin/update.sh 로 cloud-N 의 첫 번째를 받는다 (docs/CLOUD.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloud/**'
+      - 'core/**'
+      - '.github/workflows/cloud.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build (서버 프로그램 + 시험 프로그램)
+        run: |
+          chmod +x gradlew
+          ./gradlew -p tools/corebuild --no-daemon --stacktrace :harness:installDist :cloud:distZip
+
+      - name: Tests (서버 없이 도는 시험 — 하나라도 실패하면 릴리스하지 않는다)
+        run: |
+          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi; do
+            echo "::group::harness $mode"
+            tools/corebuild/harness/build/install/harness/bin/harness "$mode" | tee "harness-$mode.log"
+            echo "::endgroup::"
+            grep -qE "^RESULT $mode ([0-9]+)/\1\$" "harness-$mode.log" || { echo "::error::harness $mode 실패"; exit 1; }
+          done
+
+      - name: Package
+        run: |
+          cp cloud/build/distributions/jamsu-cloud.zip .
+          sha256sum jamsu-cloud.zip > jamsu-cloud.zip.sha256
+          cat jamsu-cloud.zip.sha256
+
+      - name: Upload artifact (클라우드 서버)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jamsu-cloud
+          path: |
+            jamsu-cloud.zip
+            jamsu-cloud.zip.sha256
+
+      - name: Publish to Releases
+        # 다른 브랜치에서 수동 실행했을 때는 빌드만 시험하고 릴리스는 내지 않는다
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 보이는 버전(주.부.수)은 gradle.properties 의 jamsucloud.version (앱 버전 jamsuham.version 과 따로)
+          CV=$(grep '^jamsucloud.version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          gh release create "cloud-${{ github.run_number }}" jamsu-cloud.zip jamsu-cloud.zip.sha256 \
+            --latest=false \
+            --target "${{ github.sha }}" \
+            --title "잠수크래프트 클라우드 v$CV (cloud-${{ github.run_number }})" \
+            --notes "노트북(서버 컴퓨터) 운영자용입니다. bin/update.sh 로 업데이트하세요."

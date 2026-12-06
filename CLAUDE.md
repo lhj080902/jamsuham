@@ -76,7 +76,7 @@
 - 주고받는 JSON 은 **`core/cloud/Wire.kt`** 하나로 서버가 만들고 앱이 읽는다(웹 app.js 는 같은 키를 손으로 맞춤 — 키를 바꾸면 함께 고칠 것, `Wire.API` 번호).
   앱 쪽 통신은 `core/cloud/CloudClient.kt`(`CloudStream` 재연결 포함) → PC 하네스 `cloud` 모드로 실제 서버에 붙여 검증한다 (앱은 이 환경에서 못 돌리므로)
 - 서버 파일: `Http.kt`(라우팅·인증: 웹=HttpOnly 쿠키+`X-Jamsu` 헤더, 앱=Bearer / SSE / 정적 파일), `Sessions.kt`(계정별 `AccountHub`·`SessionBox`, 시작·끊기·재시작 시 이어 접속, `Presence`),
-  `MsAuth.kt`(웹=기기 코드 로그인, 앱=로그인 정보 넘겨받기 `login/transfer`, 접속 때 토큰 갱신), `DataStore.kt`(JSON 파일·`Premium` = data/premium.txt 허용 목록), `NetGuard.kt`(내부망 주소 차단), `Util.kt`(`Vault` AES-GCM)
+  `MsAuth.kt`(웹=기기 코드 로그인, 앱=로그인 정보 넘겨받기 `login/transfer` — v3 에서는 `publicUrl` 이 비었을 때만 기기 코드, `login/transfer` 는 410 `use_web`, 접속 때 토큰 갱신), `DataStore.kt`(JSON 파일·`Premium` = data/premium.txt 무료 이용권 명단), `NetGuard.kt`(내부망 주소 차단), `Util.kt`(`Vault` AES-GCM)
 - **중복 접속 규칙** (계정 UUID + `Wire.addressKey(주소)` 기준): 클라우드 잠수 중 → 폰 직접 잠수 차단(앱 `BaseActivity.startServer` 가 `CloudHub.elsewhere` 확인) /
   폰 직접 잠수 중(`AfkService` 가 1분마다 `CloudHub.reportLocal`, TTL 150초) → 클라우드 시작 409 `in_use` / PC 게임이 들어와 밀려남(`SessionListener.onDuplicateLogin`) → 30분 동안 "other" 표시, 다시 시작하면 확인(`force`).
   PC 게임 자체는 막을 수 없음(FastPack 이 접속 전에 클라우드에 묻게 하면 가능 — 미구현)
@@ -109,11 +109,24 @@
   남은 약점(문서에 적음): 기기 코드 방식 자체의 피싱 가능성(인증 코드+PKCE 로 바꾸려면 Azure 앱에 웹 리디렉션 주소 등록 필요), 닉네임으로 준 프리미엄은 닉네임을 넘겨받은 사람에게 넘어감, 윈도우에서 data 폴더 권한
   빌드: `./gradlew -p tools/corebuild :cloud:installDist` → `cloud/build/install/jamsu-cloud/bin/jamsu-cloud <설정파일>`. 주의: 서버가 켜진 채 installDist 하면 jar 가 바뀌어 응답이 깨진다(끄고 빌드)
 - 실제 마이크로소프트 로그인(기기 코드·넘겨받기)은 이 환경에서 시험 못 함(MS 서버 막힘) → 사용자가 서버를 띄운 뒤 확인 필요
-- CI: `build.yml` 이 `:cloud:distZip` 을 릴리스에 `jamsu-cloud.zip` 으로 같이 올림. 앱 기본 주소는 저장소 변수 `CLOUD_URL`
+- CI (v3~): 클라우드는 `.github/workflows/cloud.yml` 이 `cloud-N` 릴리스(`--latest=false` + `jamsu-cloud.zip.sha256`)로 올린다 — **`build.yml` 은 `jamsu-cloud.zip` 을 더 만들지 않는다**. 앱 기본 주소는 저장소 변수 `CLOUD_URL`(v3 서버에는 앱이 연결되지 않음)
 - **zip 안의 안내문 (v2.1.1)**: 원본은 `cloud/guide/README.txt`(처음 설치하는 운영자용 순서 안내 + 자주 겪는 문제)·`cloud/guide/ASK-CLAUDE.txt`(클로드에 붙여 넣는 질문지의 머리말).
   `cloud/build.gradle.kts` 의 `writeGuide` 가 CRLF + UTF-8 BOM 으로 바꾸고(옛 메모장 대비) `@VERSION@` 을 채워 zip 에 `README.txt`·`ASK-CLAUDE.txt`(머리말 + README + docs/CLOUD.md 전문)·`docs/CLOUD.md` 로 넣는다.
   README 는 로그·화면 문구를 그대로 인용하므로 **그 문구·명령·설정 이름을 바꾸면 `cloud/guide/README.txt` 도 같이 고칠 것** (docs/CLOUD.md 는 자동으로 따라 들어감)
 - **v1.7.1 로그인 버그(수정됨 v2.0.0)**: `JavaAuthManager.create(client).login(msaToken)` 에 `.msaApplicationConfig(msaConfig)` 를 안 넘겨 자체 client ID 토큰이 공식 런처 설정으로 처리됨 → 새 계정 추가 실패 가능. 지금은 넘김 (클라우드 `MsAuth` 도 동일)
+
+## 클라우드 v3 웹 서비스 (cloud/, `jamsucloud.version` 3.0.0~, 브랜치 `web-version` — 설계 `docs/superpowers/specs/2026-12-05-web-version-design.md`)
+- 24시간 노트북(리눅스)에서 도는 유료 웹 서비스. **회원**(`MemberRec`, `data/members/`)이 마인크래프트 계정 여러 개(`maxAccountsPerMember`)를 연결하고, 서버 목록·이용 기간은 회원의 것. 설정 이름: `publicUrl`·`admins`·`maxSessionsPerMember`·`maxServersPerMember`(예전 `…PerAccount` 도 읽음, 새 이름이 이김)·`maxAccountsPerMember`·`lapseDeleteDays`.
+  **`Wire.API` 1·`LinkCrypto.LINK_VERSION`·`CloudEntry` 는 그대로**(서버별 계정은 `CloudEntry` 밖). 앱의 클라우드 연결은 v3 에서 안 됨(`login/transfer` 410 `use_web`, 앱 코드는 그대로)
+- 새 파일: `CloudApp.kt`(부품 조립·켜기 순서: `Migration.run` → `license.recover` → `deposits.recover` → 웹 → 링크 → `resumeAtBoot`, `Main` 과 하네스가 같이 씀), `Migration.kt`(v2→v3, `data/backup-v2-*` 남김), `Members.kt`(로그인·계정 연결·옮기기·해제·탈퇴·약관),
+  `LoginFlow.kt`·`HttpLogin.kt`(돌아오는 방식 로그인: 인증 코드+PKCE+state, 공개 클라이언트), `Site.kt`(판매 설정 `site.json`), `Ledger.kt`(`ledger.jsonl` 덧붙이기+fsync)·`Keys.kt`(`keys.json`)·`License.kt`(기간 판단·변경, 잠금 하나)·`Deposits.kt`(`deposits.json`),
+  `HttpLicense.kt`·`HttpAdmin.kt`(이용권·입금 / 운영자 API). 웹은 ES 모듈로 나눔(`web/*.js`: ui·state·api·login·chat·move·session·account·main·terms·license·admin·legal) + 약관·방침 html 4개.
+  로그 줄 `로그인: 이름 (uuid)` 의 UUID 를 `admins=` 에 넣어 운영자가 된다. 켜는 로그 순서: 버전 줄 → (v3 데이터 옮기기·이어서 접속) → 설정 파일/데이터 폴더/웹 주소 → 경고 → `계정 N개` (README.txt 가 이 문구를 인용 — 바꾸면 같이 고칠 것)
+- 새 하네스 모드(서버 없이): `members`(16)·`license`(37)·`webapi`(110: 회원·로그인·약관·키·입금·운영자). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi` 가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`
+- **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
+  `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
+  원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄
+- 다른 컴퓨터로 옮기기(설계 6.9, `docs/CLOUD.md` 18번): 백업 → 새 컴퓨터에 같은 버전 + 되살리기 → 켜기. **두 곳을 동시에 켜지 않는다.** 노트북 실사용·다른 컴퓨터에서의 되살리기는 아직 안 해 봄
 
 ## 체험 서버 · 약관 · 차단/신고 · 버리기 잠금 (v2.3.0, Play 심사 대비)
 설계 `docs/superpowers/specs/2026-11-27-play-review-readiness-design.md`. Play 심사자가 마이크로소프트 로그인(처음 보는 기기의 메일 코드, 끌 수 없음)에 막히지 않게 하고, 채팅 앱에 요구되는 약관 동의·차단·신고를 넣은 것.
@@ -199,9 +212,9 @@
 - 빌드 종류(productFlavors): **github**(GitHub 릴리스 배포, 앱 안 업데이트·배터리 예외 직접 요청·프리미엄 테스트 토글 있음)
   / **play**(Google Play 용, 위 기능 없음). 판별은 `Flavor.PLAY` (`app/src/<flavor>/kotlin/.../Flavor.kt`),
   github 전용 권한·UpdateReceiver 는 `app/src/github/AndroidManifest.xml`
-- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 와 클라우드 서버(`jamsu-cloud.zip`)를 릴리스 `build-N` 으로 올리고(main 에서만. v2.5.0~ Play 판의 R8 맵핑 `play-mapping.txt` 도 같이 — 아티팩트 `jamsuham-play-mapping` 은 모든 빌드에),
+- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 를 릴리스 `build-N` 으로 올리고(`cloud/**`·`docs/**`·`tools/test-server/cloud/**`·`**.md` 만 바뀐 푸시는 `paths-ignore` 로 앱 빌드·릴리스를 만들지 않는다. 클라우드 서버는 `cloud.yml` 이 `cloud-N` 으로 따로 — 아래 "클라우드 v3". main 에서만. v2.5.0~ Play 판의 R8 맵핑 `play-mapping.txt` 도 같이 — 아티팩트 `jamsuham-play-mapping` 은 모든 빌드에),
   Play 판 AAB 는 아티팩트로 만든다. versionCode = 실행 번호. 다른 브랜치는 workflow_dispatch 로 빌드만 시험 가능(릴리스 게시 안 함)
-- **버전 규칙(주.부.수)**: 보이는 버전은 `gradle.properties` 의 `jamsuham.version` 을 직접 고친다. 변경을 올릴 때 함께 올릴 것
+- **버전 규칙(주.부.수)**: 보이는 버전은 `gradle.properties` 의 `jamsuham.version` 을 직접 고친다. 변경을 올릴 때 함께 올릴 것 (클라우드 서버는 따로 `jamsucloud.version` = 3.0.0~, 서버를 고칠 때 함께 올림)
   - 주(맨 앞): 엔진·구조 변경 / 부(가운데): 큰 기능·대규모 패치(수는 0) / 수(맨 뒤): 버그 수정·작은 변경
   - versionCode 는 GitHub Actions 실행 번호(자동). 릴리스 제목 "잠수함 vX.Y.Z (빌드 #N)" 에서 앱이 버전을 읽어 업데이트 배너에 표시
 - 서명: GitHub 판은 저장소의 `app/debug.keystore`(공개). Play 판 release 는 Secrets 업로드 키(`docs/RELEASE_KEY.md`), 없으면 디버그 키

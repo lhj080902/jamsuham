@@ -26,7 +26,7 @@ class Config(val file: File) {
     val port = int("port", 8787)
     val bind = str("bind", "127.0.0.1")
     val dataDir: File = File(str("dataDir", "data")).let { if (it.isAbsolute) it else File(file.absoluteFile.parentFile, it.path) }
-    /** Mojang 이 승인한 자체 Azure 앱 client ID (앱과 같은 값). 비어 있으면 마이크로소프트 로그인을 쓸 수 없다 */
+    /** 웹 서비스 전용 Azure 앱 client ID (잠수크래프트 앱의 것과 다른 앱, docs/MS_LOGIN.md "웹 서비스용 Azure 앱"). 비어 있으면 마이크로소프트 로그인을 쓸 수 없다 */
     val msClientId = str("msClientId", "")
     /**
      * 웹 서비스 주소 (예: https://jamsu.example.com). 있으면 마이크로소프트 로그인이 돌아오는 방식이 되고 돌아올 주소는 이 값 + /api/login/callback,
@@ -120,7 +120,7 @@ class Config(val file: File) {
             |#   0.0.0.0   = 같은 공유기의 다른 기기에서도 (집 안 시험용. HTTPS 없이 인터넷에 그대로 열지 마세요)
             |bind=127.0.0.1
             |
-            |# 마이크로소프트 로그인에 쓰는 client ID (Mojang 승인을 받은 Azure 앱. 잠수크래프트 앱과 같은 값)
+            |# 마이크로소프트 로그인에 쓰는 client ID (이 웹 서비스 전용 Azure 앱 — 잠수크래프트 앱의 것과 다른 값. docs/MS_LOGIN.md "웹 서비스용 Azure 앱")
             |msClientId=
             |
             |# 웹 서비스 주소 (예: https://jamsu.example.com). 적으면 마이크로소프트 로그인이 "돌아오는 방식"이 됩니다.

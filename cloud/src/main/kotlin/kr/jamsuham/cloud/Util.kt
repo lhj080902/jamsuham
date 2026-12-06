@@ -125,7 +125,7 @@ fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject {
     return o
 }
 
-/** 버전 (빌드할 때 gradle.properties 의 jamsuham.version 을 넣는다) */
+/** 버전 (빌드할 때 gradle.properties 의 jamsucloud.version 을 넣는다) */
 val CLOUD_VERSION: String by lazy {
     try {
         Config::class.java.getResourceAsStream("/jamsu-cloud-version.txt")?.use { String(it.readBytes()).trim() } ?: "dev"
