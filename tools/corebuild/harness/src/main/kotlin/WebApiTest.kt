@@ -1114,6 +1114,29 @@ fun webApiTest(): Boolean {
         second?.stop()
         println("        → 같은 JVM 에서 또 만들기: ${if (second == null) "거절 — $secondMsg" else "만들어짐"}")
         c.check("같은 데이터 폴더로 CloudApp 을 또 만들면 거절 (잠금 메시지)", second == null && secondMsg == lockMsg)
+        // 같은 JVM 의 두 번째 시도는 잠금 파일을 열지도 않아야 한다: 리눅스에서는 그 파일의 채널을 하나라도 닫으면 이 JVM 이 건
+        // 잠금이 모두 풀려 켜져 있는 fx 의 잠금이 사라진다 (윈도우에서는 안 보이므로 연 채널 수로 본다). 같은 폴더를 다르게 적어도(../fix/data) 같다
+        val aliasProps = File(root, "fix-alias/cloud.properties").also {
+            it.parentFile.mkdirs()
+            it.writeText(File(root, "fix/cloud.properties").readText() + "dataDir=../fix/data\n")
+        }
+        val opened0 = CloudApp.lockChannelsOpenedForTest.get()
+        val refused = listOf(File(root, "fix/cloud.properties"), aliasProps).map { props ->
+            val cfg = Config(props)
+            val msg = try {
+                CloudApp(cfg).stop()
+                null
+            } catch (e: Exception) {
+                e.message
+            }
+            msg == "다른 jamsu-cloud 가 이 데이터 폴더를 쓰고 있습니다 (${cfg.dataDir.absolutePath}). 그쪽을 먼저 끈 뒤 다시 켜 주세요"
+        }
+        val openedSame = CloudApp.lockChannelsOpenedForTest.get() - opened0
+        println("        → 같은 JVM 의 두 번째 시도 (같은 표기, ../fix/data): 잠금 메시지로 거절 $refused, 잠금 파일을 연 채널 ${openedSame}개")
+        c.check(
+            "같은 JVM 에서 같은 데이터 폴더(다른 표기 포함)로 또 만들면 잠금 파일을 열지 않고 거절 (잠금 메시지, 연 채널 0개)",
+            refused.all { it } && openedSame == 0,
+        )
         val secondLog = File(root, "fix-second-process.log")
         val proc = ProcessBuilder(
             File(System.getProperty("java.home"), "bin/java").path, "-cp", System.getProperty("java.class.path"),

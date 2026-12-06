@@ -5,7 +5,11 @@ import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 접속용 서버 포트를 열지 못했다 (웹 포트를 못 연 것과 안내를 나누려고 따로 둔다) */
 class LinkPortException(cause: Throwable) : Exception(cause)
@@ -19,8 +23,12 @@ class DataLockedException(dataDir: File) :
  * 운영체제가 쥐고 있는 잠금이라 서버가 갑자기 꺼져도 남지 않는다. 파일은 지우지 않는다 (지우면 다른 서버가 새 파일을 잠글 수 있다).
  * 본 서버만 잠근다 — 접속용 서버(worker)와 grant/revoke 명령은 데이터 폴더를 쓰지 않거나 켜진 서버와 같이 쓰는 것이 정상이다
  */
-internal class DataLock private constructor(private val channel: FileChannel, private val lock: FileLock) {
+internal class DataLock private constructor(private val channel: FileChannel, private val lock: FileLock, private val key: Path) {
+    private val released = AtomicBoolean(false)
+
+    /** 여러 번 불러도 한 번만 푼다 (열쇠를 두 번 빼면 그사이 같은 폴더를 다시 잠근 다른 [DataLock] 의 열쇠가 빠진다) */
     fun release() {
+        if (!released.compareAndSet(false, true)) return
         try {
             lock.release()
         } catch (_: Exception) {
@@ -29,25 +37,43 @@ internal class DataLock private constructor(private val channel: FileChannel, pr
             channel.close()
         } catch (_: Exception) {
         }
+        held.remove(key)
     }
 
     companion object {
+        /**
+         * 이 JVM 이 잡고 있는 잠금 파일 (폴더의 실제 경로 + .lock). 같은 JVM 의 두 번째 시도는 파일을 열기 전에 여기서 거절한다 —
+         * 리눅스(POSIX fcntl 잠금)에서는 같은 파일의 채널을 하나라도 닫으면 이 JVM 이 그 파일에 건 잠금이 모두 풀린다 (FileLock 설명)
+         */
+        private val held: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
         fun acquire(dataDir: File): DataLock {
             dataDir.mkdirs()
-            val channel = FileChannel.open(File(dataDir, ".lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-            val lock = try {
-                channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
-                null // 같은 프로그램 안에서 이미 잠갔다 (시험이 한 프로그램에서 서버를 여럿 켤 때)
-            } catch (t: Throwable) {
-                channel.close()
-                throw t
+            // 같은 폴더를 다르게 적어도(상대 경로·..·링크) 같은 열쇠가 되게 폴더의 실제 경로에 .lock 을 붙인다
+            val key = dataDir.toPath().toRealPath().resolve(".lock")
+            if (!held.add(key)) throw DataLockedException(dataDir)
+            var channel: FileChannel? = null
+            var lock: FileLock? = null
+            try {
+                channel = FileChannel.open(key, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+                CloudApp.lockChannelsOpenedForTest.incrementAndGet()
+                lock = try {
+                    channel.tryLock()
+                } catch (_: OverlappingFileLockException) {
+                    null // [held] 가 먼저 거르므로 이 클래스 밖에서 같은 파일을 잠갔을 때만 온다
+                }
+                if (lock == null) throw DataLockedException(dataDir)
+                return DataLock(channel, lock, key)
+            } finally {
+                // 다른 프로그램이 잡고 있거나 오류: 연 채널을 닫은 뒤 열쇠를 뺀다
+                if (lock == null) {
+                    try {
+                        channel?.close()
+                    } catch (_: Exception) {
+                    }
+                    held.remove(key)
+                }
             }
-            if (lock == null) {
-                channel.close()
-                throw DataLockedException(dataDir)
-            }
-            return DataLock(channel, lock)
         }
     }
 }
@@ -58,6 +84,9 @@ internal class DataLock private constructor(private val channel: FileChannel, pr
  */
 class CloudApp private constructor(val config: Config, private val dataLock: DataLock) {
     companion object {
+        /** 시험용: 이 프로그램에서 data/.lock 을 연 채널 수 ([DataLock.acquire]) — 같은 프로그램의 두 번째 시도가 파일을 열지 않는지 본다 */
+        val lockChannelsOpenedForTest = AtomicInteger()
+
         /** 데이터 폴더를 잠근 뒤 부품을 만든다 — 파일을 읽거나 옮기기 전에. 만들다 실패하면 잠금을 푼다 */
         operator fun invoke(config: Config): CloudApp {
             val lock = DataLock.acquire(config.dataDir)
