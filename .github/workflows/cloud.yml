@@ -61,8 +61,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 보이는 버전(주.부.수)은 gradle.properties 의 jamsucloud.version (앱 버전 jamsuham.version 과 따로)
-          CV=$(grep '^jamsucloud.version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          # 보이는 버전(주.부.수)은 cloud/version.properties 의 jamsucloud.version (앱 버전 jamsuham.version 과 따로)
+          CV=$(grep '^jamsucloud.version=' cloud/version.properties | cut -d= -f2 | tr -d '[:space:]')
           gh release create "cloud-${{ github.run_number }}" jamsu-cloud.zip jamsu-cloud.zip.sha256 \
             --latest=false \
             --target "${{ github.sha }}" \

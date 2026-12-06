@@ -328,7 +328,7 @@ sudo journalctl -u jamsu-cloud -f
 ./gradlew :cloud:installDist
 ```
 결과: `cloud/build/install/jamsu-cloud/`. 시험은 `tools/corebuild` 의 `harness` 모드들(CLAUDE.md "테스트" 참고).
-릴리스는 사람이 하지 않습니다: `main` 에 `cloud/**`·`core/**` 가 바뀐 푸시가 올라가면 `.github/workflows/cloud.yml` 이 서버 없이 도는 하네스 시험(`wire chatlimit sched linkcrypto linknet nodeunit members license webapi`)을 통과한 뒤 `cloud-N` 릴리스(`--latest=false`)로 `jamsu-cloud.zip` + `.sha256` 을 올립니다. 보이는 버전은 `gradle.properties` 의 `jamsucloud.version`(앱의 `jamsuham.version` 과 따로)이라 서버를 고칠 때 함께 올립니다.
+릴리스는 사람이 하지 않습니다: `main` 에 `cloud/**`·`core/**` 가 바뀐 푸시가 올라가면 `.github/workflows/cloud.yml` 이 서버 없이 도는 하네스 시험(`wire chatlimit sched linkcrypto linknet nodeunit members license webapi`)을 통과한 뒤 `cloud-N` 릴리스(`--latest=false`)로 `jamsu-cloud.zip` + `.sha256` 을 올립니다. 보이는 버전은 `cloud/version.properties` 의 `jamsucloud.version`(앱의 `jamsuham.version` 과 따로)이라 서버를 고칠 때 함께 올립니다.
 
 ## 16. 접속용 서버 붙이기 (컴퓨터를 여러 대로 늘릴 때)
 컴퓨터 한 대로 모자랄 때(메모리, 또는 한 IP 에 사람이 몰리는 것) **같은 프로그램을 다른 컴퓨터에서 "접속용 서버"로** 띄워 잠수를 나눠 돌립니다.

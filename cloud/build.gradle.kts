@@ -29,11 +29,9 @@ application {
     applicationDefaultJvmArgs = listOf("-XX:+ExitOnOutOfMemoryError", "-Dfile.encoding=UTF-8")
 }
 
-// 클라우드 서버 자신의 버전 번호 (gradle.properties 의 jamsucloud.version — 앱 버전 jamsuham.version 과 따로 올린다)
-val appVersion: String = run {
-    val f = sequenceOf(rootProject.file("gradle.properties"), rootProject.file("../../gradle.properties")).first { it.exists() && it.readText().contains("jamsucloud.version=") }
-    f.readLines().first { it.startsWith("jamsucloud.version=") }.substringAfter('=').trim()
-}
+// 클라우드 서버 자신의 버전 번호 (cloud/version.properties 의 jamsucloud.version — 앱 버전 jamsuham.version 과 따로 올린다).
+// 루트 빌드와 tools/corebuild 빌드가 같은 파일을 본다 (이 프로젝트 폴더 기준)
+val appVersion: String = file("version.properties").readLines().first { it.startsWith("jamsucloud.version=") }.substringAfter('=').trim()
 // 프로젝트 version 은 일부러 두지 않는다 → 압축 파일이 jamsu-cloud.zip, 안의 폴더가 jamsu-cloud/ 로 고정돼 업데이트할 때 덮어쓰기 쉽다
 
 val versionFile = layout.buildDirectory.dir("generated/version")
