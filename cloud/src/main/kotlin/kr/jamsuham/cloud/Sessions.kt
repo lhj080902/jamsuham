@@ -387,7 +387,10 @@ class SessionManager(
         return best
     }
 
-    fun memberJson(m: MemberRec): JsonObject = jsonOf("id" to m.id, "name" to m.name, "createdAt" to m.createdAt)
+    fun memberJson(m: MemberRec): JsonObject = jsonOf(
+        "id" to m.id, "name" to m.name, "createdAt" to m.createdAt,
+        "termsRequired" to (m.termsVersion < TERMS_VERSION), "ageGroup" to m.ageGroup,
+    )
 
     fun accountJson(acc: AccountRec, m: MemberRec): JsonObject {
         val p = usable(m.id)

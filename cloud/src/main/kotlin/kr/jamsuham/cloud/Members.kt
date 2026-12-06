@@ -13,6 +13,16 @@ sealed class UnlinkResult {
     object LastAccount : UnlinkResult()
 }
 
+/** 이용 약관·개인정보처리방침의 버전. 글을 고치면 올린다 → 모든 회원이 다시 동의해야 한다 */
+const val TERMS_VERSION = 1
+
+/** 약관 동의의 결과. [Deleted] = 만 14세 미만이라 회원과 받은 정보를 지웠다 (또는 그 사이 이미 지워졌다) */
+sealed class Agree {
+    object Saved : Agree()
+    object Outdated : Agree()
+    object Deleted : Agree()
+}
+
 /**
  * 회원: 로그인한 사람 하나. 로그인한 마인크래프트 계정이 붙어 있는 회원으로 들어가고, 없으면 새 회원을 만든다.
  * 서버 목록·기기는 회원 것이고, 계정 파일(로그인 정보)은 계정마다 따로 있다.
@@ -125,6 +135,24 @@ class Members(
         }
         Log.i("계정 연결 해제: ${acc.name} (${acc.uuid}) ← 회원 ${member.id}")
         return UnlinkResult.Done
+    }
+
+    /**
+     * 약관 동의: [age] = adult(만 19세 이상) | minor_consent(만 14~18세, 보호자 동의) | under14(만 14세 미만).
+     * 만 14세 미만은 가입하지 않고 회원과 받은 정보를 바로 지운다. 지금 약관 버전이 아니면 [Agree.Outdated].
+     * 회원 파일은 [DataStore.updateMember] 로만 쓴다 (밖에서 읽어 둔 값으로 덮어쓰지 않게).
+     */
+    fun agree(member: MemberRec, version: Int, age: String): Agree {
+        if (age == "under14") {
+            leave(member)
+            Log.i("만 14세 미만 선택 → 회원과 받은 정보를 지웠습니다: ${member.name}")
+            return Agree.Deleted
+        }
+        if (version != TERMS_VERSION) return Agree.Outdated
+        val now = System.currentTimeMillis()
+        store.updateMember(member.id) { it.copy(termsVersion = TERMS_VERSION, termsAt = now, ageGroup = age, ageAt = now) }
+            ?: return Agree.Deleted
+        return Agree.Saved
     }
 
     /**

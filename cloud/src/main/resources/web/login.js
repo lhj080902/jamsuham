@@ -1,5 +1,5 @@
 // 로그인 화면.
-import { $, t, copyText } from './ui.js';
+import { $, el, t, copyText } from './ui.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { stopStream } from './session.js';
@@ -18,6 +18,26 @@ export function showLogin(errorText) {
   $('login-error').hidden = !errorText;
   $('login-error').textContent = errorText || '';
   $('login-dev').hidden = !state.dev;
+}
+
+/** 로그인 화면의 요금제 목록과 공지 (state.site). 가격은 0 보다 클 때만 보인다 */
+export function renderLoginInfo() {
+  const site = state.site;
+  const plans = $('plans');
+  plans.replaceChildren();
+  const list = (site && site.plans) || [];
+  for (const p of list) {
+    const row = el('div', 'plan');
+    row.append(el('b', null, p.name));
+    const parts = [t(`${p.days}일`, `${p.days} days`), t(`동시 잠수 ${p.sessions}개`, `${p.sessions} simultaneous AFK`)];
+    if (p.price > 0) parts.push(t(`${p.price.toLocaleString('ko-KR')}원`, `KRW ${p.price.toLocaleString('en-US')}`));
+    row.append(el('span', 'muted', parts.join(' · ')));
+    plans.append(row);
+  }
+  plans.hidden = list.length === 0;
+  const notice = (site && site.notice) || '';
+  $('site-notice').textContent = notice;
+  $('site-notice').hidden = !notice.trim();
 }
 
 async function startMsLogin() {

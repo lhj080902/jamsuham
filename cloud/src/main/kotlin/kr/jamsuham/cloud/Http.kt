@@ -38,6 +38,7 @@ class HttpApi(app: CloudApp) {
     internal val sessions = app.sessions
     internal val members = app.members
     internal val redirect = app.redirect
+    internal val site = app.site
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -246,7 +247,7 @@ class HttpApi(app: CloudApp) {
             a == "info" && method == "GET" -> send(ex, 200, jsonOf(
                 "name" to "jamsucraft-cloud", "api" to Wire.API, "version" to CLOUD_VERSION,
                 "msLogin" to (auth.msaConfig != null), "dev" to config.devLogin.takeIf { it },
-                "premiumMode" to config.premiumMode,
+                "premiumMode" to config.premiumMode, "termsVersion" to TERMS_VERSION,
                 // 웹의 로그인 버튼: redirect = 돌아오는 방식(publicUrl), device = 기기 코드(publicUrl 없음), none = 마이크로소프트 로그인 없음
                 "loginMode" to when {
                     redirect.enabled -> "redirect"
@@ -254,6 +255,9 @@ class HttpApi(app: CloudApp) {
                     else -> "none"
                 },
             ))
+
+            // 누구나: 요금제·사업자 정보·공지 (계좌 안내는 뺀 것)
+            a == "site" && b == null && method == "GET" -> send(ex, 200, site.publicJson())
 
             // ---- 로그인 (웹: 돌아오는 방식, HttpLogin.kt). 브라우저가 주소를 옮겨 오는 요청이라 GET, 답은 JSON 이 아니라 페이지
             a == "login" && b == "start" && c == null && method == "GET" -> loginStart(ex, ip)
@@ -340,6 +344,22 @@ class HttpApi(app: CloudApp) {
                 setCookie(ex, null)
                 ok(ex)
             }
+            // 약관 동의 (동의 전에도 부를 수 있는 경로). 만 14세 미만을 고르면 회원을 지우므로 세션 쿠키도 지운다
+            a == "terms" && b == null && method == "POST" -> {
+                val w = who(ex)
+                val o = body(ex)
+                val version = o.int("version") ?: throw ApiError(400, "bad_request", "약관 버전이 없습니다")
+                val age = o.str("age")?.takeIf { it == "adult" || it == "minor_consent" || it == "under14" }
+                    ?: throw ApiError(400, "bad_request", "나이를 골라 주세요")
+                when (members.agree(w.member, version, age)) {
+                    Agree.Saved -> ok(ex)
+                    Agree.Outdated -> throw ApiError(409, "terms_outdated", "이용 약관이 바뀌었습니다. 화면을 새로 고쳐 주세요")
+                    Agree.Deleted -> {
+                        setCookie(ex, null)
+                        ok(ex, "deleted" to true)
+                    }
+                }
+            }
             // 회원 탈퇴: 잠수를 끊고 서버에 저장된 이 회원의 모든 정보(계정의 로그인 정보·서버 목록·기기)를 지운다
             a == "account" && b == null && method == "DELETE" -> {
                 val w = who(ex)
@@ -349,7 +369,7 @@ class HttpApi(app: CloudApp) {
             }
             // 마인크래프트 계정 하나의 연결 해제: 그 계정의 잠수를 끊고 로그인 정보를 지운다 (마지막 계정은 회원 탈퇴로)
             a == "accounts" && b != null && c == null && method == "DELETE" -> {
-                val w = who(ex)
+                val w = whoAgreed(ex)
                 when (members.unlink(w.member, b)) {
                     UnlinkResult.Done -> ok(ex)
                     UnlinkResult.NotFound -> throw ApiError(404, "not_found", "계정을 찾을 수 없습니다")
@@ -365,12 +385,13 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "member" to sessions.memberJson(w.member),
                     "account" to (w.account?.let { sessions.accountJson(it, w.member) } ?: JsonNull.INSTANCE),
                     "accounts" to sessions.accountsJson(w.member.id), "devices" to devices,
-                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember))
+                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember),
+                    "termsVersion" to TERMS_VERSION)
             }
 
             // 다른 기기 하나를 로그아웃시킨다 (본인이 한 로그인이 아닌 기기가 보일 때)
             a == "devices" && b != null && c == "revoke" && method == "POST" -> {
-                val w = who(ex)
+                val w = whoAgreed(ex)
                 val hash = store.revokeDevice(w.member.id, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
                 sessions.closeSubs(w.member.id, hash)
                 // 그 기기가 앱으로 알려 둔 직접 잠수 목록도 지운다 (기기가 로그인할 때 쓴 계정 아래에 있다)
@@ -378,11 +399,12 @@ class HttpApi(app: CloudApp) {
                 ok(ex)
             }
 
-            a == "events" && method == "GET" -> events(ex, who(ex))
+            // 약관에 동의하지 않았으면 스트림을 열기 전에 403
+            a == "events" && method == "GET" -> events(ex, whoAgreed(ex))
 
             // ---- 앱이 폰에서 직접 잠수 중인 서버를 알림 (1분마다) + 클라우드 쪽 상태를 받아 감
             a == "presence" && method == "POST" -> {
-                val w = who(ex)
+                val w = whoAgreed(ex)
                 val o = body(ex)
                 val list = o.arr("sessions").mapNotNull { el ->
                     val j = el as? JsonObject ?: return@mapNotNull null
@@ -392,11 +414,11 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
             a == "presence" && method == "GET" -> {
-                val w = who(ex)
+                val w = whoAgreed(ex)
                 ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
 
-            a == "servers" && b != null -> server(ex, who(ex), b, c, seg.getOrNull(3), method)
+            a == "servers" && b != null -> server(ex, whoAgreed(ex), b, c, seg.getOrNull(3), method)
 
             else -> throw ApiError(404, "not_found", "없는 주소입니다")
         }
@@ -603,6 +625,16 @@ class HttpApi(app: CloudApp) {
             "webmanifest" to "application/manifest+json",
         )
     }
+}
+
+/**
+ * 로그인한 요청 + 지금 약관에 동의한 회원인지 확인한다. 동의하지 않았으면 403 terms_required.
+ * info·site·login 아래 경로들·me·terms·logout·DELETE account 말고는 모든 경로가 이것을 쓴다.
+ */
+internal fun HttpApi.whoAgreed(ex: HttpExchange): Who {
+    val w = who(ex)
+    if (w.member.termsVersion < TERMS_VERSION) throw ApiError(403, "terms_required", "이용 약관에 먼저 동의해 주세요")
+    return w
 }
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

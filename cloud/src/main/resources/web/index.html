@@ -16,7 +16,10 @@
   <div class="login-card">
     <img class="banner" src="banner.webp" alt="">
     <h1 data-t="잠수크래프트 클라우드|Jamsucraft Cloud"></h1>
-    <p class="muted" data-t="폰을 꺼도 서버 컴퓨터가 대신 잠수합니다. 웹과 앱에서 같은 화면을 봅니다.|The server keeps you AFK even when your phone is off. Web and app show the same session."></p>
+    <p class="muted" data-t="마인크래프트 서버에 24시간 잠수(AFK)해 주는 웹 서비스입니다. 폰을 꺼도 잠수가 이어지고, 채팅을 보고 보낼 수 있습니다.|A web service that keeps you AFK on a Minecraft server around the clock. It keeps going even when your phone is off, and you can read and send chat."></p>
+
+    <div id="plans" class="plans" hidden></div>
+    <p id="site-notice" class="site-notice" hidden></p>
 
     <div id="login-start">
       <button id="btn-ms" class="primary big" data-t="마이크로소프트 계정으로 로그인|Sign in with Microsoft"></button>
@@ -44,7 +47,11 @@
     </div>
 
     <p id="login-error" class="error" hidden></p>
-    <p class="fine" data-t="마인크래프트 공식 제품이 아니며 Mojang·Microsoft 와 관련이 없습니다.|Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."></p>
+    <footer class="foot">
+      <span data-t="마인크래프트 공식 제품이 아니며 Mojang·Microsoft 와 관련이 없습니다.|Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."></span>
+      <span class="foot-links"><a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
+      <span class="foot-biz" hidden></span>
+    </footer>
   </div>
 </section>
 
@@ -122,6 +129,11 @@
       </div>
     </main>
   </div>
+  <footer class="foot">
+    <span data-t="마인크래프트 공식 제품이 아니며 Mojang·Microsoft 와 관련이 없습니다.|Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."></span>
+    <span class="foot-links"><a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
+    <span class="foot-biz" hidden></span>
+  </footer>
 </section>
 
 <!-- 대화상자 -->

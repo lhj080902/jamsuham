@@ -17,10 +17,18 @@ async function run(browser, label, device, results) {
 
   await page.goto('http://127.0.0.1:18787/');
   await page.waitForSelector('#login:not([hidden])');
+  await page.waitForSelector('#plans .plan');
+  check('로그인 화면에 요금제와 바닥글', (await page.locator('#plans .plan').count()) >= 1 && (await page.textContent('#login .foot')).includes('Mojang') && (await page.locator('#login .foot a').count()) === 2 && (await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)));
   // 시험 로그인 닉네임은 영문·숫자만 된다
   await page.fill('#dev-name', 'Touch_' + results.length);
   await page.tap('#btn-dev');
+  // 약관 동의 창 (폰·태블릿 화면 안에 들어가고 손가락으로 고를 수 있음)
+  await page.waitForSelector('.dialog input[type=radio]');
+  const termsFits = await page.evaluate(() => { const r = document.getElementById('dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1; });
+  await page.locator('.dialog label', { hasText: '만 19세 이상' }).tap();
+  await page.locator('.dialog .actions .primary').tap();
   await page.waitForSelector('#main:not([hidden])');
+  check('약관 동의 창이 화면 안에 들어가고 눌러서 동의', termsFits);
 
   // 가로로 넘치는 것이 없는지 (폰에서 옆으로 스크롤되면 쓰기 불편하다)
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);

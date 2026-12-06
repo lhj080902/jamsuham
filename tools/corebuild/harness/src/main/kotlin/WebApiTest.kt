@@ -8,6 +8,7 @@ import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
 import kr.jamsuham.cloud.MsAuth
+import kr.jamsuham.cloud.PlanRec
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
@@ -137,6 +138,11 @@ fun webApiTest(): Boolean {
     fun codeOf(block: () -> Unit): String? = fail(block)?.code
     fun offline(name: String) = UUID.nameUUIDFromBytes("OfflinePlayer:$name".toByteArray(Charsets.UTF_8)).toString()
     fun memberOf(o: JsonObject?): String? = o?.getAsJsonObject("member")?.get("id")?.asString
+    /** 브라우저로 로그인한 회원이 약관에 동의한다 (만 19세 이상). 약관 관문 앞의 시험들이 뜻을 바꾸지 않고 돌게 */
+    fun agree(br: WebBrowser) = br.call("POST", "terms", JsonObject().apply { addProperty("version", br.call("GET", "info").json?.get("termsVersion")?.asInt ?: 0); addProperty("age", "adult") })
+    fun devLogin(br: WebBrowser, name: String) = br.call("POST", "login/dev", JsonObject().apply { addProperty("name", name) })
+    fun errorOf(r: WebBrowser.Res): String? = r.json?.get("error")?.asString
+    fun ageOf(r: WebBrowser.Res): String? = r.json?.getAsJsonObject("member")?.get("ageGroup")?.asString
 
     try {
         val (server, base) = launch("main")
@@ -145,6 +151,7 @@ fun webApiTest(): Boolean {
         c.check("info: api 1", a.info().get("api").asInt == 1)
 
         a.loginDev("ApiUser", "시험폰")
+        acceptTerms(a)
         val me = a.me()
         val memberId = memberOf(me) ?: ""
         c.check("시험 로그인 → 회원", memberId.isNotEmpty() && me.getAsJsonObject("account").get("name").asString == "ApiUser" && me.getAsJsonArray("accounts").size() == 1)
@@ -152,12 +159,14 @@ fun webApiTest(): Boolean {
         // 같은 닉네임으로 브라우저(쿠키)에서 한 번 더
         val web = WebBrowser(base)
         val login = web.call("POST", "login/dev", JsonObject().apply { addProperty("name", "ApiUser") })
+        agree(web)
         val me2 = web.call("GET", "me").json
         c.check("같은 닉네임 다시 로그인 → 같은 회원, 기기 2개", login.status == 200 && web.cookies.containsKey("jamsu_session") &&
             memberOf(me2) == memberId && me2?.getAsJsonArray("devices")?.size() == 2)
 
         val b = CloudClient(base)
         b.loginDev("ApiUserB", "B")
+        acceptTerms(b)
         val meB = b.me()
         c.check("다른 닉네임 → 다른 회원", memberOf(meB).let { it != null && it != memberId })
 
@@ -190,9 +199,66 @@ fun webApiTest(): Boolean {
         )
         stream.stop()
 
+        // ---- 약관 동의: 동의하기 전에는 info·site·login/*·me·terms·logout·DELETE account 말고는 403 terms_required
+        val br1 = WebBrowser(base)
+        devLogin(br1, "TermsOne")
+        val meT = br1.call("GET", "me").json
+        c.check("동의 전: me 는 되고 termsRequired", meT?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == true && meT.get("termsVersion")?.asInt == 1)
+        val gated = listOf(
+            br1.call("PUT", "servers/t1", Wire.entry(CloudEntry(id = "t1", name = "약관 시험", address = "mc.example.org"))),
+            br1.call("POST", "devices/abcdef123456/revoke", JsonObject()),
+            br1.call("POST", "presence", JsonObject()),
+            br1.call("GET", "events"),
+        )
+        println("        → ${gated.map { "${it.status} ${errorOf(it)}" }}")
+        c.check("동의 전: 서버 올리기·기기·presence·실시간 연결 403 terms_required", gated.all { it.status == 403 && errorOf(it) == "terms_required" })
+        val brOut = WebBrowser(base).also { devLogin(it, "TermsOut") }
+        val logoutOk = brOut.call("POST", "logout", JsonObject()).status == 200
+        val brLeave = WebBrowser(base).also { devLogin(it, "TermsLeave") }
+        val leaveId = memberOf(brLeave.call("GET", "me").json) ?: ""
+        val leaveOk = brLeave.call("DELETE", "account").status == 200
+        c.check("동의 전에도 로그아웃·탈퇴는 됨", logoutOk && leaveOk && server.store.member(leaveId) == null)
+        val outdated = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 2); addProperty("age", "adult") })
+        val badAge = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "teen") })
+        c.check("다른 버전 → 409 terms_outdated, 모르는 나이 → 400 bad_request", errorOf(outdated) == "terms_outdated" && outdated.status == 409 && errorOf(badAge) == "bad_request" && badAge.status == 400)
+        val agreed = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "adult") })
+        val putAfter = br1.call("PUT", "servers/t1", Wire.entry(CloudEntry(id = "t1", name = "약관 시험", address = "mc.example.org")))
+        val meAfter = br1.call("GET", "me")
+        c.check(
+            "만 19세 이상 동의 → 관문 풀림, ageGroup adult",
+            agreed.status == 200 && putAfter.status == 200 && ageOf(meAfter) == "adult" && meAfter.json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false &&
+                server.store.member(memberOf(meAfter.json) ?: "")?.let { it.termsVersion == 1 && it.termsAt != null && it.ageAt != null } == true,
+        )
+        val brTwo = WebBrowser(base)
+        devLogin(brTwo, "TermsOne")
+        c.check("같은 회원의 다른 기기는 다시 묻지 않음", brTwo.call("GET", "me").json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false && brTwo.call("GET", "presence").status == 200)
+        val br2 = WebBrowser(base).also { devLogin(it, "TermsMinor") }
+        br2.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "minor_consent") })
+        c.check("보호자 동의 → minor_consent", ageOf(br2.call("GET", "me")) == "minor_consent")
+        val br3 = WebBrowser(base).also { devLogin(it, "TermsKid") }
+        val kidId = memberOf(br3.call("GET", "me").json) ?: ""
+        val kidFile = File(data, "members/$kidId.json")
+        val kidAccount = File(data, "accounts/${offline("TermsKid")}.json")
+        val kidBefore = kidFile.exists() && kidAccount.exists()
+        val under = br3.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "under14") })
+        c.check(
+            "만 14세 미만 → 회원·계정·기기 지움, 쿠키 지움, 401",
+            kidBefore && under.json?.get("deleted")?.asBoolean == true && !br3.cookies.containsKey("jamsu_session") && !kidFile.exists() && !kidAccount.exists() &&
+                server.store.tokensOf(kidId).isEmpty() && br3.call("GET", "me").status == 401,
+        )
+        val siteRes = WebBrowser(base).call("GET", "site")
+        val plan0 = siteRes.json?.getAsJsonArray("plans")?.firstOrNull()?.let { com.google.gson.Gson().fromJson(it, PlanRec::class.java) }
+        c.check("site: 로그인 없이, 기본 요금제, 계좌 안내 없음", siteRes.status == 200 && plan0 == PlanRec("m30", "월 이용권", 30, 0, 2) && siteRes.json?.has("bank") == false && siteRes.json?.has("business") == true && siteRes.json?.has("notice") == true)
+        val pageHttp = HttpClient.newHttpClient()
+        val pages = listOf("terms-ko.html", "terms-en.html", "privacy-ko.html", "privacy-en.html").map {
+            val r = pageHttp.send(HttpRequest.newBuilder(URI.create("$base/$it")).GET().build(), HttpResponse.BodyHandlers.ofString())
+            Triple(r.statusCode(), r.headers().firstValue("Content-Type").orElse(""), r.body())
+        }
+        c.check("약관·방침 페이지 4개 200 text/html", pages.all { it.first == 200 && it.second.startsWith("text/html") && it.third.contains("data-biz") })
+
         // ---- 회원 한 명에 계정 여러 개: 연결·옮기기·해제·서버별 계정
-        val user = CloudClient(base).also { it.loginDev("LinkUser", "폰") }
-        val user2 = CloudClient(base).also { it.loginDev("LinkUser2", "폰") }
+        val user = CloudClient(base).also { it.loginDev("LinkUser", "폰"); acceptTerms(it) }
+        val user2 = CloudClient(base).also { it.loginDev("LinkUser2", "폰"); acceptTerms(it) }
         val user2Id = memberOf(user2.me())
         fun link(cl: CloudClient, name: String): JsonObject =
             cl.request("POST", "login/dev", JsonObject().apply { addProperty("name", name); addProperty("mode", "link") })
@@ -228,7 +294,7 @@ fun webApiTest(): Boolean {
         c.check("다른 회원이 연결 → 옮겨짐", moved.get("moved")?.asBoolean == true && uuidAlt !in uuids(user) && uuidAlt in uuids(user2))
         waitFor(3000) { lastEntry("h1")?.get("account")?.isJsonNull == true }
         c.check("옮겨진 계정을 쓰던 서버 → account null", lastEntry("h1")?.get("account")?.isJsonNull == true)
-        val alt = CloudClient(base).also { it.loginDev("ApiAlt", "폰") }
+        val alt = CloudClient(base).also { it.loginDev("ApiAlt", "폰"); acceptTerms(it) }
         c.check("옮겨진 계정으로 로그인 → 새 주인 회원", user2Id != null && memberOf(alt.me()) == user2Id)
 
         val uuid3 = offline("ApiAlt3")
@@ -249,6 +315,7 @@ fun webApiTest(): Boolean {
         val (_, baseOld) = launch("v2") { d -> writeV2(d, uuidA, "Alpha") }
         val old = CloudClient(baseOld)
         old.loginDev("Alpha", "시험폰")
+        acceptTerms(old)
         val meOld = old.me()
         val seenOld = NodeSeen()
         val streamOld = CloudStream(old, { null }, seenOld)

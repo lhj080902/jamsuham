@@ -1,6 +1,7 @@
 // 화면 전체가 같이 보는 상태 (객체 하나를 모두가 고친다 — 새로 바꿔 끼우지 않는다).
 export const state = {
   account: null,
+  site: null, // 서버의 판매 설정 { plans, business, notice } (GET site, 로그인 없이)
   accounts: [], // 회원의 마인크래프트 계정들 { uuid, name, dev, needsLogin }
   limits: { sessions: 1, servers: 20 },
   sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }

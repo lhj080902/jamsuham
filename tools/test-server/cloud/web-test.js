@@ -15,10 +15,24 @@ const WALK_PORT = process.argv[3];
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
   await page.goto('http://127.0.0.1:18787/');
   await page.waitForSelector('#login:not([hidden])');
+  await page.waitForSelector('#plans .plan');
+  const loginFoot = await page.textContent('#login .foot');
+  check('로그인 화면에 요금제와 바닥글', (await page.locator('#plans .plan').count()) >= 1 && (await page.textContent('#plans')).includes('월 이용권') && loginFoot.includes('Mojang') &&
+    (await page.locator('#login .foot a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).join() === 'terms-ko.html,privacy-ko.html');
+  await page.screenshot({ path: S + '/shots/00-login.png' });
   await page.fill('#dev-name', 'WebTester');
   await page.click('#btn-dev');
+  // 약관 동의 창: 닫을 수 없고, 나이를 골라야 [동의합니다] 가 켜진다
+  await page.waitForSelector('.dialog input[type=radio]');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 5);
+  const stillOpen = await page.isVisible('.dialog input[type=radio]');
+  const disabledFirst = await page.isDisabled('.dialog .actions .primary');
+  await page.screenshot({ path: S + '/shots/00-terms.png' });
+  await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
+  await page.click('.dialog .actions .primary');
   await page.waitForSelector('#main:not([hidden])');
-  check('로그인 → 본 화면', await page.isVisible('#btn-add'));
+  check('약관 동의 창 → 동의하면 본 화면', stillOpen && disabledFirst && (await page.isVisible('#btn-add')) && (await page.isVisible('#main .foot')));
 
   // 서버 추가
   await page.click('#btn-add');
@@ -92,6 +106,7 @@ const WALK_PORT = process.argv[3];
   await page2.fill('#dev-name', 'WebTester');
   await page2.click('#btn-dev');
   await page2.waitForSelector('#main:not([hidden])');
+  check('같은 회원의 다른 기기는 다시 묻지 않음', !(await page2.isVisible('.dialog input[type=radio]')));
   await page.waitForFunction(() => !document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes('새 기기가 로그인'), null, { timeout: 8000 });
   check('다른 브라우저가 로그인하면 알림', true);
   await page.click('#btn-account');

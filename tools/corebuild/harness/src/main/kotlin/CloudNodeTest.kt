@@ -335,6 +335,7 @@ class NodeUser(base: String, name: String) {
 
     init {
         app.loginDev(name, "시험-$name")
+        acceptTerms(app)
         stream = CloudStream(app, { seen.lastSeq.takeIf { it > 0 } }, seen)
         stream.start()
     }

@@ -453,6 +453,11 @@ fun main(args: Array<String>) {
 fun writeVar(buf: io.netty.buffer.ByteBuf, v0: Int) { var v = v0; while (true) { if (v and 0x7F.inv() == 0) { buf.writeByte(v); return }; buf.writeByte((v and 0x7F) or 0x80); v = v ushr 7 } }
 
 
+/** 약관 동의 (나이는 만 19세 이상): 동의하기 전에는 로그인·me·로그아웃·탈퇴 말고는 403 terms_required 라서, 시험은 로그인 뒤 이것부터 부른다 */
+fun acceptTerms(c: kr.jamsuham.core.cloud.CloudClient) {
+    c.request("POST", "terms", com.google.gson.JsonObject().apply { addProperty("version", c.info().get("termsVersion").asInt); addProperty("age", "adult") })
+}
+
 /**
  * 클라우드 서버(cloud/) 시험: 앱이 쓰는 CloudClient 로 실제 서버에 붙어 본다.
  * 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 <mc포트> stay` (+ 중복 로그인 확인용 `<dupe포트> dupe`),
@@ -488,6 +493,8 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     check("로그인 전에는 거절(401)", codeOf { app.me() } == "login_required")
     val login = app.loginDev("Tester", "시험폰")
     check("시험 로그인 → 토큰", login.token.length > 30 && login.account.get("name").asString == "Tester")
+    check("약관 동의 전 실시간 연결 거절(403)", codeOf { app.stream(null, {}, { true }) { _, _, _ -> } } == "terms_required")
+    acceptTerms(app)
     check("me 에 member·accounts", app.me().let { it.getAsJsonObject("member")?.get("id")?.asString?.isNotEmpty() == true && it.getAsJsonArray("accounts")?.size() == 1 })
 
     val seen = Seen()
@@ -529,7 +536,7 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
 
     // 다른 기기(웹)에서 같은 계정으로 들어오면 같은 상태가 보여야 한다. 끊겼다 붙으면 놓친 줄만 이어 받아야 한다
     val web = kr.jamsuham.core.cloud.CloudClient(base)
-    web.loginDev("Tester", "다른기기")
+    web.loginDev("Tester", "다른기기")  // 같은 회원이라 약관을 다시 묻지 않는다
     val seen2 = Seen()
     val seqBefore = seen.lastSeq
     val t2 = Thread { try { web.stream(seqBefore - 1, {}, { true }) { t, d, id -> seen2.onEvent(t, d, id) } } catch (_: Exception) {} }.apply { isDaemon = true; start() }
@@ -538,8 +545,8 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     web.closeStream(); t2.join(2000)
 
     // 한 서버에 들어갈 수 있는 계정 수 제한 (maxAccountsPerTarget=2): 세 번째 계정은 자리 없음
-    val b = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_B", "B") }
-    val c = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_C", "C") }
+    val b = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_B", "B"); acceptTerms(it) }
+    val c = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_C", "C"); acceptTerms(it) }
     b.putEntry(entry); c.putEntry(entry)
     val bStart = codeOf { b.start("h1") }
     var capErr: kr.jamsuham.core.cloud.CloudException? = null

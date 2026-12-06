@@ -3,7 +3,8 @@
 import { $, t, toast, applyLang, isEnglish, setEnglish, closeDialog } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
-import { showLogin, wireLogin, takeLoginResult, loginResultText } from './login.js';
+import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
+import { askTerms, renderFooters } from './terms.js';
 import { wireMove } from './move.js';
 import { sendChat, suggest } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
@@ -18,6 +19,21 @@ export async function enter(result) {
     // 로그인돼 있지 않으면 로그인 화면에 (돌아오는 방식의 로그인이 실패했으면 그 까닭을)
     showLogin(result && result.error ? loginResultText(result.error) : e.status === 401 ? '' : e.message);
     return;
+  }
+  // 약관에 동의하기 전에는 본 화면을 열지 않는다 (서버도 다른 요청을 403 으로 막는다). 만 14세 미만을 골랐으면 서버가 회원을 지웠다
+  if (me.member.termsRequired) {
+    $('login').hidden = true;
+    $('main').hidden = true;
+    if (await askTerms(me.termsVersion) === 'deleted') {
+      showLogin(t('만 14세 미만은 가입할 수 없어 받은 정보를 모두 지웠습니다', 'Under-14s cannot sign up, so all the information received was deleted'));
+      return;
+    }
+    try {
+      me = await api('GET', 'me');
+    } catch (e) {
+      showLogin(e.status === 401 ? '' : e.message);
+      return;
+    }
   }
   state.account = me.account;
   state.accounts = me.accounts || [];
@@ -38,7 +54,7 @@ export function wire() {
     setEnglish(!isEnglish());
     try { localStorage.setItem('jamsu_lang', isEnglish() ? 'en' : 'ko'); } catch (_) { /* 저장 못 해도 됨 */ }
     applyLang();
-    renderAccount(); renderList(); renderSession();
+    renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters();
   };
   $('btn-account').onclick = accountDialog;
   $('btn-add').onclick = () => {
@@ -91,6 +107,10 @@ export async function boot() {
   wire();
   const result = takeLoginResult();
   try {
+    // 요금제·공지·사업자 정보 (로그인 없이 보임). 못 받아도 화면은 쓸 수 있다
+    state.site = await api('GET', 'site').catch(() => null);
+    renderLoginInfo();
+    renderFooters();
     const info = await api('GET', 'info');
     state.dev = !!info.dev;
     state.loginMode = info.loginMode || null;

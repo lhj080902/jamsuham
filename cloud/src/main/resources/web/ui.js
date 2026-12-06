@@ -20,6 +20,8 @@ let english = (() => {
 export const isEnglish = () => english;
 export const setEnglish = (on) => { english = on; };
 export const t = (ko, en) => (english ? en : ko);
+/** 약관·방침 페이지 주소 (kind = 'terms' | 'privacy'), 지금 언어에 맞는 쪽 */
+export const legalHref = (kind) => `${kind}-${english ? 'en' : 'ko'}.html`;
 export function applyLang() {
   document.documentElement.lang = english ? 'en' : 'ko';
   document.title = t('잠수크래프트 클라우드', 'Jamsucraft Cloud');
@@ -27,6 +29,7 @@ export function applyLang() {
     const [ko, en] = e.dataset.t.split('|');
     e.textContent = t(ko, en);
   }
+  for (const a of document.querySelectorAll('a[data-legal]')) a.href = legalHref(a.dataset.legal);
   $('btn-lang').textContent = english ? '한국어' : 'EN';
   $('input').placeholder = t('채팅 또는 /명령어', 'Chat or /command');
 }
@@ -40,15 +43,20 @@ export function toast(text) {
 }
 
 // ------------------------------------------------------------ 대화상자
+let locked = false; // 닫을 수 없는 창 (약관 동의)
+/** 지금 열려 있는(또는 곧 만들) 창을 닫을 수 없게 한다 — 바깥을 눌러도 Esc 로도 안 닫힘. 다음 dialog() 때 풀림 */
+export const lockDialog = () => { locked = true; };
 export function dialog(build) {
   const d = $('dialog');
   d.replaceChildren();
-  const close = () => { $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; };
+  locked = false;
+  const close = () => { locked = false; $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; };
   build(d, close);
   $('shade').hidden = false;
   return close;
 }
 export function closeDialog() {
+  if (locked) return;
   const f = dialog.onClose;
   $('shade').hidden = true;
   $('dialog').replaceChildren();
