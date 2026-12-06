@@ -13,6 +13,7 @@ class CloudApp(val config: Config) {
     val ledger = Ledger(File(config.dataDir, "ledger.jsonl"))
     val keys = Keys(File(config.dataDir, "keys.json"))
     val license = License(config, store, premium, ledger, keys)
+    val deposits = Deposits(File(config.dataDir, "deposits.json"), license)
     val auth = MsAuth(config, store, Vault(config.dataDir))
     val redirect = RedirectLogin(config, auth)
     val site = Site(File(config.dataDir, "site.json"))
@@ -31,6 +32,7 @@ class CloudApp(val config: Config) {
     fun start() {
         Migration.run(store, config.dataDir)
         license.recover()
+        deposits.recover(ledger)
         http.start()
         try {
             link?.start()

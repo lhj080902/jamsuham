@@ -36,7 +36,9 @@ class Site(private val file: File) {
 
     fun get(): SiteRec = cur
 
+    /** 저장한다. [validate] 에 걸리는 값은 저장하지 않고 IllegalArgumentException */
     fun save(s: SiteRec) {
+        validate(s)?.let { throw IllegalArgumentException(it) }
         file.writeAtomic(gson.toJson(s))
         cur = s
     }
@@ -72,6 +74,27 @@ class Site(private val file: File) {
     }
 
     companion object {
+        private val PLAN_ID = Regex("[a-z0-9_-]{1,20}")
+
+        /** 저장해도 되는 값인지: 맞으면 null, 아니면 운영자에게 보여 줄 이유 */
+        fun validate(s: SiteRec): String? {
+            if (s.plans.size !in 1..10) return "요금제는 1~10개여야 합니다"
+            val ids = HashSet<String>()
+            for (p in s.plans) {
+                if (!PLAN_ID.matches(p.id)) return "요금제 id 는 영문 소문자·숫자·-·_ 1~20자여야 합니다"
+                if (!ids.add(p.id)) return "요금제 id 가 겹칩니다: ${p.id}"
+                if (p.name.isBlank() || p.name.length > 30) return "요금제 이름은 1~30자여야 합니다"
+                if (p.days !in 1..3650) return "요금제 일수는 1~3650 이어야 합니다"
+                if (p.price !in 0..10_000_000) return "요금제 가격은 0~10,000,000 이어야 합니다"
+                if (p.sessions !in 1..10) return "요금제 동시 잠수 수는 1~10 이어야 합니다"
+            }
+            if (s.bank.length > 500) return "계좌 안내는 500자까지입니다"
+            if (s.notice.length > 200) return "공지는 200자까지입니다"
+            val b = s.business
+            if (listOf(b.name, b.owner, b.regNo, b.mailOrderNo, b.address, b.phone, b.email).any { it.length > 100 }) return "사업자 정보는 칸마다 100자까지입니다"
+            return null
+        }
+
         val DEFAULT = SiteRec(plans = listOf(PlanRec("m30", "월 이용권", 30, 0, 2)))
     }
 }

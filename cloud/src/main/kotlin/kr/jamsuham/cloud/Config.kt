@@ -60,6 +60,12 @@ class Config(val file: File) {
     val maxAccountsPerMember = int("maxAccountsPerMember", 5).coerceIn(1, 20)
     /** 이용 기간이 끝난 뒤 이만큼 지나도 새 이용권이 없으면 로그인 정보·서버 목록을 지운다 (회원·기록·키는 남긴다) */
     val lapseDeleteDays = int("lapseDeleteDays", 7).coerceIn(1, 365)
+    /** 운영자: 마인크래프트 UUID 를 쉼표로 (admins=). 소문자·하이픈 없는 한 모양으로 둔다 → [isAdmin] */
+    val admins: Set<String> = str("admins", "").split(',').mapNotNull { canonUuid(it).takeIf { u -> u.isNotEmpty() } }.toSet()
+
+    /** 회원의 마인크래프트 계정 uuid 들 가운데 하나라도 운영자면 */
+    fun isAdmin(uuids: Collection<String>): Boolean = uuids.any { canonUuid(it) in admins }
+
     val maxActiveSessions = int("maxActiveSessions", 200).coerceIn(1, 5000)
     /**
      * 같은 마인크래프트 서버에 클라우드에서 동시에 들어갈 수 있는 계정 수 (0 = 제한 없음).
@@ -89,6 +95,9 @@ class Config(val file: File) {
     val devLogin: Boolean = System.getProperty("jamsu.devLogin") == "true"
 
     companion object {
+        /** uuid 를 비교하는 한 모양: 소문자, 하이픈 없음 (설정에 하이픈이 있든 없든 맞게) */
+        fun canonUuid(s: String): String = s.trim().lowercase().replace("-", "")
+
         /** https://호스트[:포트] 또는 http://127.0.0.1·localhost[:포트] — 경로·물음표·# 뒤·사용자 정보가 없는 것 */
         private fun isTopUrl(v: String): Boolean = try {
             val u = java.net.URI(v)

@@ -39,6 +39,8 @@ class HttpApi(app: CloudApp) {
     internal val members = app.members
     internal val redirect = app.redirect
     internal val site = app.site
+    internal val license = app.license
+    internal val deposits = app.deposits
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -216,6 +218,14 @@ class HttpApi(app: CloudApp) {
         if (!limiter.allow(key, max, windowSec)) throw ApiError(429, "rate_limited", message)
     }
 
+    /** 이 제한 키가 이미 찼는지 (세지 않음) */
+    internal fun isBlocked(key: String, max: Int, windowSec: Int): Boolean = limiter.blocked(key, max, windowSec)
+
+    /** 이 제한 키를 한 번 센다 (틀렸을 때) */
+    internal fun countFailure(key: String, max: Int, windowSec: Int) {
+        limiter.allow(key, max, windowSec)
+    }
+
     private fun deviceLabel(ex: HttpExchange, kind: String, given: String?): String {
         val name = given?.replace(Regex("[\\p{Cntrl}]"), "")?.trim()?.take(40)
         if (kind == "app") return "앱 · " + (name?.ifEmpty { null } ?: "휴대폰")
@@ -383,6 +393,7 @@ class HttpApi(app: CloudApp) {
                     devices.add(jsonOf("id" to t.hash.take(12), "label" to t.label, "kind" to t.kind, "lastSeenAt" to t.lastSeenAt, "current" to (t.hash == w.token.hash)))
                 }
                 ok(ex, "member" to sessions.memberJson(w.member),
+                    "license" to allowanceJson(license.allowance(w.member)),
                     "account" to (w.account?.let { sessions.accountJson(it, w.member) } ?: JsonNull.INSTANCE),
                     "accounts" to sessions.accountsJson(w.member.id), "devices" to devices,
                     "limits" to jsonOf("sessions" to sessions.sessionLimit(w.member.id), "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember),
@@ -417,6 +428,10 @@ class HttpApi(app: CloudApp) {
                 val w = whoAgreed(ex)
                 ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
+
+            // ---- 이용권·입금 (HttpLicense.kt), 운영자 (HttpAdmin.kt)
+            a == "license" -> licenseRoute(ex, ip, b, c, method)
+            a == "admin" -> adminRoute(ex, seg.drop(1), method)
 
             a == "servers" && b != null -> server(ex, whoAgreed(ex), b, c, seg.getOrNull(3), method)
 
@@ -650,6 +665,14 @@ class RateLimiter {
 
     private val map = ConcurrentHashMap<String, Window>()
     @Volatile private var lastSweep = 0L
+
+    /** 세지 않고 보기: 이 창에서 이미 [max] 번 셌으면 true (틀렸을 때만 [allow] 로 세는 제한용) */
+    fun blocked(key: String, max: Int, windowSec: Int): Boolean {
+        val w = map["$key/$windowSec"] ?: return false
+        synchronized(w) {
+            return System.currentTimeMillis() - w.start <= windowSec * 1000L && w.count >= max
+        }
+    }
 
     fun allow(key: String, max: Int, windowSec: Int): Boolean {
         val now = System.currentTimeMillis()

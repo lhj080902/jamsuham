@@ -100,7 +100,7 @@ private fun escapeHtml(s: String): String =
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
 /** 주소의 매개변수 (같은 이름이 여럿이면 처음 것, 잘못 인코딩된 것은 건너뛴다) */
-private fun queryOf(ex: HttpExchange): Map<String, String> {
+internal fun queryOf(ex: HttpExchange): Map<String, String> {
     val out = HashMap<String, String>()
     for (part in (ex.requestURI.rawQuery ?: "").split('&')) {
         val i = part.indexOf('=')

@@ -387,6 +387,7 @@ class SessionManager(
     fun memberJson(m: MemberRec): JsonObject = jsonOf(
         "id" to m.id, "name" to m.name, "createdAt" to m.createdAt,
         "termsRequired" to (m.termsVersion < TERMS_VERSION), "ageGroup" to m.ageGroup,
+        "admin" to config.isAdmin(store.accountsOf(m.id).map { it.uuid }),
     )
 
     fun accountJson(acc: AccountRec, m: MemberRec): JsonObject {

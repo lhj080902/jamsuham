@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import kr.jamsuham.cloud.AccountRec
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.Config
+import kr.jamsuham.cloud.LicenseKeys
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
 import kr.jamsuham.cloud.MsAuth
@@ -28,6 +29,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.abs
 
 // 웹 API 시험 — 클라우드 서버(CloudApp)를 이 프로그램 안에서 띄워 회원·로그인을 확인한다 (마인크래프트 서버 불필요).
 // 실행: harness webapi
@@ -36,6 +38,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 private class WebBrowser(private val base: String) {
     private val http: HttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
     val cookies = LinkedHashMap<String, String>()
+    /** 있으면 모든 요청에 X-Forwarded-For 로 싣는다 (127.0.0.1 에서 온 요청은 이 헤더를 믿는다 → 횟수 제한을 브라우저마다·묶음마다 따로) */
+    var ip: String? = null
 
     class Res(val status: Int, val json: JsonObject?)
 
@@ -47,6 +51,7 @@ private class WebBrowser(private val base: String) {
 
     fun call(method: String, path: String, body: JsonObject? = null): Res {
         val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1")
+        ip?.let { b.header("X-Forwarded-For", it) }
         withCookies(b)
         if (body != null) b.header("Content-Type", "application/json; charset=utf-8")
         b.method(method, if (body != null) HttpRequest.BodyPublishers.ofString(body.toString()) else HttpRequest.BodyPublishers.noBody())
@@ -558,6 +563,312 @@ fun webApiTest(): Boolean {
             "publicUrl: 경로·http 바깥 주소는 안 받음, 끝의 / 는 뗌",
             cfg("https://example.com/jamsu").publicUrl == "" && cfg("http://example.com").publicUrl == "" &&
                 cfg("https://jamsu.example.com/").publicUrl == "https://jamsu.example.com" && cfg("http://localhost:18800").publicUrl == "http://localhost:18800",
+        )
+
+        // ---- 이용권·입금·운영자 API (셋째 서버: 무료 명단 방식, 운영자 = ApiAdmin). admins= 는 하이픈 없는 대문자로 적어 같은 모양으로 맞추는지도 본다.
+        // 틀린 키 횟수 항목만 같은 IP 를 쓰고 나머지는 브라우저마다 다른 IP 로 보낸다
+        val D = 86_400_000L
+        val adminUuid = "a4ed9fc0-9d50-3c57-ba16-6475efd7cda7"
+        c.check("시험 운영자 uuid = ApiAdmin 의 오프라인 uuid", offline("ApiAdmin") == adminUuid)
+        val cfgAdmins = Config(File(root, "cfgAdmins/cloud.properties").also { it.parentFile.mkdirs(); it.writeText("admins=A4ED9FC0-9D50-3C57-BA16-6475EFD7CDA7, 11112222333344445555666677778888\n") })
+        c.check(
+            "admins=: 하이픈·대소문자 상관없이 같은 모양으로 비교",
+            cfgAdmins.isAdmin(listOf(adminUuid)) && cfgAdmins.isAdmin(listOf("11112222-3333-4444-5555-666677778888")) && !cfgAdmins.isAdmin(listOf(offline("ApiUser"))),
+        )
+        val (sales, salesBase) = launch("sales", premiumMode = "allowlist", extra = { "admins=${adminUuid.replace("-", "").uppercase()}\nmaxSessionsPerMember=2\n" })
+        var ipN = 0
+        fun member(name: String, ip: String = "10.8.0.${++ipN}"): WebBrowser = WebBrowser(salesBase).also { it.ip = ip; devLogin(it, name); agree(it) }
+        fun obj(vararg p: Pair<String, Any?>): JsonObject = JsonObject().also { o ->
+            for ((k, v) in p) when (v) {
+                null -> o.add(k, com.google.gson.JsonNull.INSTANCE)
+                is Number -> o.addProperty(k, v)
+                is Boolean -> o.addProperty(k, v)
+                is String -> o.addProperty(k, v)
+                is com.google.gson.JsonElement -> o.add(k, v)
+                else -> error("지원하지 않는 값")
+            }
+        }
+        fun errOf(r: WebBrowser.Res) = errorOf(r)
+        fun msgOf(r: WebBrowser.Res) = r.json?.get("message")?.asString.orEmpty()
+        fun licenseOf(br: WebBrowser): JsonObject = br.call("GET", "license").json ?: JsonObject()
+        fun allowanceOf(br: WebBrowser): JsonObject = licenseOf(br).getAsJsonObject("allowance")
+        fun untilOf(br: WebBrowser): Long? = allowanceOf(br).get("until")?.takeIf { !it.isJsonNull }?.asLong
+        fun makeKeys(adm: WebBrowser, vararg p: Pair<String, Any?>): List<JsonObject> =
+            adm.call("POST", "admin/keys", obj(*p)).json?.getAsJsonArray("keys")?.map { it.asJsonObject } ?: emptyList()
+
+        val admin = member("ApiAdmin")
+        val buyer = member("ApiUser")
+        val userId = memberOf(buyer.call("GET", "me").json) ?: ""
+        val summaryDenied = buyer.call("GET", "admin/summary")
+        c.check("운영자가 아니면 admin API 403", summaryDenied.status == 403 && errOf(summaryDenied) == "forbidden" && msgOf(summaryDenied) == "운영자만 쓸 수 있습니다")
+        val adminRoutes = listOf(
+            "GET" to "admin/keys", "POST" to "admin/keys", "POST" to "admin/keys/JAMSU-0000-0000-0000/revoke", "GET" to "admin/members",
+            "GET" to "admin/members/$userId/ledger", "POST" to "admin/members/$userId/extend", "POST" to "admin/members/$userId/set",
+            "POST" to "admin/members/$userId/suspend", "POST" to "admin/members/$userId/unsuspend", "GET" to "admin/deposits",
+            "POST" to "admin/deposits/D1/confirm", "POST" to "admin/deposits/D1/reject", "GET" to "admin/site", "PUT" to "admin/site",
+        )
+        c.check("운영자 API 14개 경로 모두 비운영자 403", adminRoutes.all { (m, p) -> buyer.call(m, p, if (m == "GET") null else JsonObject()).status == 403 })
+        val meAdmin = admin.call("GET", "me").json
+        val meUser = buyer.call("GET", "me").json
+        c.check(
+            "me 에 member.admin 과 license",
+            meAdmin?.getAsJsonObject("member")?.get("admin")?.asBoolean == true && meUser?.getAsJsonObject("member")?.get("admin")?.asBoolean == false &&
+                meUser.getAsJsonObject("license")?.get("active")?.asBoolean == false && meUser.getAsJsonObject("license").get("source")?.asString == "none",
+        )
+        val s = admin.call("GET", "admin/summary").json!!
+        c.check("운영자 요약", s.get("members").asInt == 2 && s.get("activeMembers").asInt == 0 && s.get("pendingDeposits").asInt == 0)
+
+        // 키 만들기
+        val ks = makeKeys(admin, "plan" to "m30", "count" to 2, "memo" to "시험")
+        c.check("키 만들기 (요금제 m30 ×2)", ks.size == 2 && ks.all { it.get("days").asInt == 30 && it.get("sessions").asInt == 2 && LicenseKeys.normalize(it.get("key").asString) == it.get("key").asString })
+        val foreverKey = makeKeys(admin, "forever" to true, "sessions" to 3, "count" to 1)
+        val dayKey = makeKeys(admin, "days" to 5, "count" to 1)
+        c.check(
+            "plan 없이: 무기한(동시 3)·일수만(동시 수는 설정값 2)",
+            foreverKey.size == 1 && foreverKey[0].get("forever").asBoolean && foreverKey[0].get("sessions").asInt == 3 &&
+                dayKey.size == 1 && dayKey[0].get("days").asInt == 5 && dayKey[0].get("sessions").asInt == 2 && dayKey[0].get("forever").asBoolean == false,
+        )
+        val badKeyBodies = listOf(
+            obj("plan" to "nope"), obj("count" to 1), obj("days" to 0), obj("days" to -3), obj("days" to 3651), obj("days" to 5, "sessions" to 0),
+            obj("days" to 5, "sessions" to 11), obj("days" to 5, "count" to 0), obj("days" to 5, "count" to 51), obj("days" to 5, "memo" to "가".repeat(101)),
+            obj("days" to "많이"), obj("forever" to false),
+        )
+        c.check("키 만들기 입력 검증: 없는 요금제·일수 없음·범위 밖·메모 길이 → 400", badKeyBodies.all { admin.call("POST", "admin/keys", it).status == 400 })
+        val keyList = admin.call("GET", "admin/keys").json?.getAsJsonArray("keys")?.map { it.asJsonObject }.orEmpty()
+        c.check("키 목록에 만든 키 (최근 것 먼저, usedByName 자리)", keyList.size >= 4 && keyList.any { it.get("key").asString == ks[0].get("key").asString } && keyList[0].get("key").asString == dayKey[0].get("key").asString)
+
+        // 이용권 없으면 시작 402, 키 넣으면 license 소식 + 30일·동시 2
+        val cl = CloudClient(salesBase).also { it.loginDev("ApiUser", "시험폰") }
+        val seenL = NodeSeen()
+        val streamL = CloudStream(cl, { null }, seenL).also { it.start() }
+        waitFor(5000) { seenL.events.any { it.first == "hello" } }
+        buyer.call("PUT", "servers/s1", Wire.entry(CloudEntry(id = "s1", name = "이용권 시험", address = "mc.example.org")))
+        val startNoLicense = buyer.call("POST", "servers/s1/start")
+        c.check("이용권 없으면 시작 402 no_license", startNoLicense.status == 402 && errOf(startNoLicense) == "no_license")
+        val t0 = System.currentTimeMillis()
+        val goodKey = ks[1].get("key").asString
+        val firstKey = ks[0].get("key").asString
+        // 키는 사람이 적는 모양(소문자·빈칸)으로도 받는다
+        val redeemed = buyer.call("POST", "license/redeem", obj("key" to firstKey.lowercase().replace("-", " ")))
+        val al = redeemed.json?.getAsJsonObject("allowance")
+        val seenLicense = waitFor(3000) { seenL.events.any { it.first == "license" && it.second.get("active")?.asBoolean == true } }
+        c.check(
+            "키 넣기 → 30일·동시 2, license 이벤트",
+            redeemed.status == 200 && al?.get("active")?.asBoolean == true && al.get("source")?.asString == "license" && al.get("sessions")?.asInt == 2 &&
+                abs((al.get("until")?.asLong ?: 0) - (t0 + 30 * D)) < 60_000 && seenLicense,
+        )
+        streamL.stop()
+        c.check("GET license: 요금제·계좌 안내·공지·입금 목록·대기", licenseOf(buyer).let { it.has("plans") && it.has("bank") && it.has("notice") && it.getAsJsonArray("deposits").size() == 0 && it.get("pending").isJsonNull })
+
+        // 키 오류 (각각 다른 회원·다른 IP: 틀린 횟수가 섞이지 않게)
+        val buyer4 = member("ApiUser4")
+        val revokedKey = makeKeys(admin, "days" to 3, "count" to 1)[0].get("key").asString
+        val revokeOk = admin.call("POST", "admin/keys/$revokedKey/revoke")
+        val usedRevoke = admin.call("POST", "admin/keys/$firstKey/revoke")
+        c.check(
+            "취소한 키 409 key_revoked, 쓴 키 취소 409 key_used, 없는 키 취소 404",
+            revokeOk.status == 200 && errOf(buyer4.call("POST", "license/redeem", obj("key" to revokedKey))) == "key_revoked" &&
+                usedRevoke.status == 409 && errOf(usedRevoke) == "key_used" && admin.call("POST", "admin/keys/JAMSU-0000-0000-0000/revoke").status == 404,
+        )
+        val reuse = buyer4.call("POST", "license/redeem", obj("key" to firstKey))
+        val junk = buyer4.call("POST", "license/redeem", obj("key" to "아무거나"))
+        val none = buyer4.call("POST", "license/redeem", JsonObject())
+        c.check(
+            "쓴 키 409 key_used + 메시지, 엉터리 키·키 없음 400 key_invalid",
+            reuse.status == 409 && errOf(reuse) == "key_used" && msgOf(reuse) == "이미 사용한 키입니다" &&
+                junk.status == 400 && errOf(junk) == "key_invalid" && msgOf(junk) == "올바른 키가 아닙니다" && none.status == 400 && errOf(none) == "key_invalid",
+        )
+
+        // 틀린 키 횟수: 회원당 10번, IP 당 20번 (실패할 때만 센다)
+        val shared = "10.9.9.9"
+        val buyer2 = member("ApiUser2", shared)
+        val buyer3 = member("ApiUser3", shared)
+        buyer.ip = shared
+        fun wrong(br: WebBrowser) = br.call("POST", "license/redeem", obj("key" to "JAMSU-0000-0000-0000"))
+        val tenWrong = (1..10).all { wrong(buyer).status == 400 }
+        val eleventh = buyer.call("POST", "license/redeem", obj("key" to goodKey))
+        println("        → 11번째 ${eleventh.status} ${msgOf(eleventh)}")
+        c.check("틀린 키 10번 → 11번째는 맞는 키여도 429", tenWrong && eleventh.status == 429 && msgOf(eleventh) == "키를 너무 많이 틀렸습니다. 10분 뒤 다시 시도해 주세요")
+        val tenMore = (1..10).all { wrong(buyer2).status == 400 }
+        c.check("IP 당 20번 → 셋째 회원도 429 (맞는 키여도)", tenMore && wrong(buyer3).status == 429 && buyer3.call("POST", "license/redeem", obj("key" to dayKey[0].get("key").asString)).status == 429)
+        c.check("키 넣기가 429 일 때는 키를 쓰지 않음", admin.call("GET", "admin/keys").json?.getAsJsonArray("keys")?.map { it.asJsonObject }.orEmpty().first { it.get("key").asString == goodKey }.get("usedBy") == null)
+        buyer.ip = "10.8.1.1"
+
+        // 입금 요청
+        val plan = sales.site.plan("m30")!!
+        val dep1 = buyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "홍길동"))
+        val d = dep1.json?.getAsJsonObject("deposit")
+        val pendingList = admin.call("GET", "admin/deposits?status=pending").json?.getAsJsonArray("deposits")
+        c.check(
+            "입금 요청 → 대기 목록에 요금제 그대로",
+            dep1.status == 200 && d?.get("id")?.asString == "D1" && d.get("days").asInt == 30 && d.get("sessions").asInt == 2 && d.get("amount").asInt == plan.price &&
+                d.get("status").asString == "pending" && !d.has("decidedBy") && pendingList?.size() == 1 && pendingList[0].asJsonObject.get("memberName").asString == "ApiUser",
+        )
+        val again = buyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "홍길동"))
+        val cancelled = buyer.call("DELETE", "license/deposit")
+        c.check(
+            "대기 중 다시 요청 → 409 deposit_pending, 취소 → 없음, 또 취소 → 404",
+            again.status == 409 && errOf(again) == "deposit_pending" && msgOf(again) == "확인을 기다리는 입금 요청이 이미 있습니다" &&
+                cancelled.status == 200 && licenseOf(buyer).get("pending").isJsonNull && buyer.call("DELETE", "license/deposit").status == 404,
+        )
+        val badDeposits = listOf(
+            obj("plan" to "m30", "depositor" to ""), obj("plan" to "m30", "depositor" to " \u0007 "), obj("plan" to "m30", "depositor" to "가".repeat(21)),
+            obj("plan" to "nope", "depositor" to "홍길동"), obj("depositor" to "홍길동"),
+        )
+        c.check("입금 요청 입력 검증 (입금자 1~20자·없는 요금제) → 400", badDeposits.all { buyer.call("POST", "license/deposit", it).status == 400 })
+        val dep2 = buyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "홍\u0007길동")).json?.getAsJsonObject("deposit")
+        c.check("입금자 이름의 제어 문자는 뺌, 번호는 D2", dep2?.get("id")?.asString == "D2" && dep2.get("depositor").asString == "홍길동")
+        val untilBefore = untilOf(buyer) ?: 0L
+        val confirm = admin.call("POST", "admin/deposits/D2/confirm")
+        val untilAfter = untilOf(buyer) ?: 0L
+        val ledgerU = admin.call("GET", "admin/members/$userId/ledger").json?.getAsJsonArray("entries")?.map { it.asJsonObject }.orEmpty()
+        c.check(
+            "입금 확인 → 기간 +30일, 기록 dep:D2",
+            confirm.status == 200 && untilAfter == untilBefore + 30 * D && ledgerU.any { it.get("ref").asString == "dep:D2" && it.get("kind").asString == "deposit" } &&
+                confirm.json?.getAsJsonObject("deposit")?.get("status")?.asString == "confirmed",
+        )
+        val confirmAgain = admin.call("POST", "admin/deposits/D2/confirm")
+        c.check("이미 처리한 입금 다시 확인 → 409, 기간 그대로, 없는 번호 404", confirmAgain.status == 409 && untilOf(buyer) == untilAfter && admin.call("POST", "admin/deposits/D99/confirm").status == 404)
+        buyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "김거절"))
+        val noReason = admin.call("POST", "admin/deposits/D3/reject", obj("reason" to " "))
+        val rejected = admin.call("POST", "admin/deposits/D3/reject", obj("reason" to "입금 확인 안 됨"))
+        val mine = licenseOf(buyer).getAsJsonArray("deposits").map { it.asJsonObject }
+        c.check(
+            "거절 → 사용자 목록에 거절과 사유 (처리한 운영자는 안 보임)",
+            noReason.status == 400 && rejected.status == 200 && mine.any { it.get("status").asString == "rejected" && it.get("reason").asString == "입금 확인 안 됨" } &&
+                mine.none { it.has("decidedBy") } && admin.call("POST", "admin/deposits/D3/reject", obj("reason" to "또")).status == 409,
+        )
+        c.check(
+            "대기 목록 비었고 전체 목록에 3개 (D2 확인·D3 거절·D1 취소), 요약 대기 0",
+            admin.call("GET", "admin/deposits").json?.getAsJsonArray("deposits")?.size() == 0 && admin.call("GET", "admin/deposits?status=all").json?.getAsJsonArray("deposits")?.size() == 3 &&
+                admin.call("GET", "admin/summary").json?.get("pendingDeposits")?.asInt == 0,
+        )
+
+        // 운영자의 연장·지정·정지
+        val u0 = untilOf(buyer) ?: 0L
+        val extRef = "ext-test-0001"
+        val noRef = admin.call("POST", "admin/members/$userId/extend", obj("days" to 7))
+        val shortRef = admin.call("POST", "admin/members/$userId/extend", obj("days" to 7, "ref" to "short"))
+        val badDays = admin.call("POST", "admin/members/$userId/extend", obj("days" to 0, "ref" to "ext-test-0002"))
+        val extend = admin.call("POST", "admin/members/$userId/extend", obj("days" to 7, "ref" to extRef, "note" to "보상"))
+        val u7 = untilOf(buyer) ?: 0L
+        val extendAgain = admin.call("POST", "admin/members/$userId/extend", obj("days" to 7, "ref" to extRef))
+        c.check(
+            "연장 7일 → +7일, 같은 ref 다시 → duplicate, 그대로 (ref 없음·모양 틀림·일수 0 은 400)",
+            noRef.status == 400 && shortRef.status == 400 && badDays.status == 400 && extend.status == 200 && u7 == u0 + 7 * D &&
+                extendAgain.json?.get("duplicate")?.asBoolean == true && untilOf(buyer) == u7,
+        )
+        val setNull = admin.call("POST", "admin/members/$userId/set", obj("until" to null, "forever" to false, "sessions" to 2, "ref" to "set-test-0001"))
+        c.check("기간 지정 null → 못 씀", setNull.status == 200 && !allowanceOf(buyer).get("active").asBoolean)
+        val setForever = admin.call("POST", "admin/members/$userId/set", obj("forever" to true, "sessions" to 3, "ref" to "set-test-0002")).json?.getAsJsonObject("allowance")
+        c.check("기간 지정 무기한 → forever true, until null, 동시 3", setForever?.get("forever")?.asBoolean == true && setForever.get("until")?.isJsonNull == true && setForever.get("sessions")?.asInt == 3)
+        val target = System.currentTimeMillis() + 5 * D
+        admin.call("POST", "admin/members/$userId/set", obj("until" to target, "sessions" to 2, "ref" to "set-test-0003"))
+        c.check(
+            "기간 지정 시각 → 그 시각까지, 범위 밖 sessions 11 은 400",
+            untilOf(buyer) == target && admin.call("POST", "admin/members/$userId/set", obj("until" to target, "sessions" to 11, "ref" to "set-test-0004")).status == 400,
+        )
+        val suspend = admin.call("POST", "admin/members/$userId/suspend", obj("reason" to "시험 정지", "ref" to "sus-test-0001"))
+        val startSuspended = buyer.call("POST", "servers/s1/start")
+        c.check(
+            "정지 → 시작 402 (사유), 같은 ref 다시 → duplicate",
+            suspend.status == 200 && startSuspended.status == 402 && msgOf(startSuspended).contains("시험 정지") &&
+                admin.call("POST", "admin/members/$userId/suspend", obj("reason" to "시험 정지", "ref" to "sus-test-0001")).json?.get("duplicate")?.asBoolean == true,
+        )
+        admin.call("POST", "admin/members/$userId/unsuspend", obj("ref" to "uns-test-0001"))
+        val afterUnsuspend = allowanceOf(buyer)
+        c.check("정지 풀기 → 다시 씀", afterUnsuspend.get("active").asBoolean && afterUnsuspend.get("source").asString == "license")
+
+        // 판매 설정
+        fun putSite(days: Int = 30, id: String = "m30", price: Int = 9900, plans: Int = 1, bank: String = "국민 000-00-000"): WebBrowser.Res {
+            val arr = JsonArray()
+            for (i in 0 until plans) arr.add(obj("id" to if (i == 0) id else "p$i", "name" to "월 이용권 $i", "days" to days, "price" to price, "sessions" to 2))
+            return admin.call("PUT", "admin/site", obj("plans" to arr, "bank" to bank, "notice" to "점검 안내", "business" to obj("name" to "잠수상점", "owner" to "대표")))
+        }
+        val saved = putSite()
+        val pub = WebBrowser(salesBase).also { it.ip = "10.8.2.1" }.call("GET", "site").json
+        val lic = licenseOf(buyer)
+        c.check(
+            "판매 설정 저장 → site 에 가격·사업자, 계좌는 license 에만",
+            saved.status == 200 && pub?.getAsJsonArray("plans")?.get(0)?.asJsonObject?.get("price")?.asInt == 9900 &&
+                pub.getAsJsonObject("business").get("name").asString == "잠수상점" && !pub.has("bank") && lic.get("bank").asString == "국민 000-00-000" &&
+                admin.call("GET", "admin/site").json?.get("bank")?.asString == "국민 000-00-000",
+        )
+        val badSites = listOf(
+            putSite(days = 0), putSite(days = 3651), putSite(price = -1), putSite(price = 10_000_001), putSite(id = "BAD"), putSite(id = "a".repeat(21)),
+            putSite(plans = 11), putSite(bank = "가".repeat(501)),
+            admin.call("PUT", "admin/site", obj("plans" to JsonArray())),
+            admin.call("PUT", "admin/site", obj("plans" to JsonArray().also { a2 -> repeat(2) { a2.add(obj("id" to "same", "name" to "겹침", "days" to 30, "price" to 0, "sessions" to 2)) } })),
+            admin.call("PUT", "admin/site", obj("plans" to JsonArray().also { a2 -> a2.add(obj("id" to "m30", "name" to "가".repeat(31), "days" to 30, "price" to 0, "sessions" to 2)) })),
+            admin.call("PUT", "admin/site", obj("plans" to JsonArray().also { a2 -> a2.add(obj("id" to "m30", "name" to "x", "days" to 30, "price" to 0, "sessions" to 0)) })),
+            admin.call("PUT", "admin/site", obj("plans" to JsonArray().also { a2 -> a2.add(obj("id" to "m30", "name" to "x", "days" to "서른", "price" to 0, "sessions" to 2)) })),
+        )
+        c.check("판매 설정 잘못된 값 → 400 (일수 0·가격·id·개수·길이·겹침), 저장 안 됨", badSites.all { it.status == 400 } && sales.site.get().plans.size == 1 && sales.site.get().plans[0].days == 30)
+
+        // 회원 찾기
+        val found = admin.call("GET", "admin/members?q=ApiUser").json?.getAsJsonArray("members")?.map { it.asJsonObject }.orEmpty()
+        val me0 = found.firstOrNull { it.get("name").asString == "ApiUser" }
+        val byUuid = admin.call("GET", "admin/members?q=${offline("ApiUser2").replace("-", "").take(12)}").json?.getAsJsonArray("members")?.map { it.asJsonObject }.orEmpty()
+        c.check(
+            "회원 찾기 q=ApiUser (이름·계정·uuid 일부), 칸 모양",
+            me0 != null && found.size >= 4 && me0.getAsJsonArray("accounts").size() == 1 && me0.has("until") && me0.get("active").asBoolean &&
+                me0.get("suspended").asBoolean == false && me0.get("forever").asBoolean == false && me0.get("sessions").asInt == 2 && byUuid.any { it.get("name").asString == "ApiUser2" },
+        )
+
+        // 키 취소는 키 넣기와 같은 잠금 안에서 (한 키가 "취소하고 쓴" 키가 되지 않게)
+        val raceKey = makeKeys(admin, "days" to 1)[0].get("key").asString
+        var revoked = false
+        val revoker = Thread { revoked = sales.license.revoke(raceKey, System.currentTimeMillis()) }
+        var doneWhileLocked = true
+        synchronized(sales.license) {
+            revoker.start()
+            Thread.sleep(400)
+            doneWhileLocked = !revoker.isAlive
+        }
+        revoker.join(5000)
+        c.check("키 취소는 License 잠금을 기다림 (잠금을 쥔 동안은 끝나지 않고, 놓으면 취소됨)", !doneWhileLocked && revoked && sales.keys.find(raceKey)?.revokedAt != null)
+
+        // 탈퇴한 회원의 입금: 대기로 남기고 409 member_gone, 거절은 됨
+        val goner = member("ApiGoner")
+        goner.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "탈퇴자"))
+        val gonerDep = sales.deposits.pendingOf(memberOf(goner.call("GET", "me").json) ?: "")?.id ?: "?"
+        goner.call("DELETE", "account")
+        val goneConfirm = admin.call("POST", "admin/deposits/$gonerDep/confirm")
+        c.check(
+            "탈퇴한 회원의 입금 확인 → 409 member_gone, 대기 그대로, 거절은 됨",
+            goneConfirm.status == 409 && errOf(goneConfirm) == "member_gone" && msgOf(goneConfirm) == "탈퇴한 회원의 입금입니다. 거절로 처리하고 환불해 주세요" &&
+                sales.deposits.find(gonerDep)?.status == "pending" && admin.call("POST", "admin/deposits/$gonerDep/reject", obj("reason" to "탈퇴")).status == 200,
+        )
+        // 기록에는 있는데 입금 파일에는 대기인 입금(입금 파일에 적기 전에 꺼짐)을 확인하면 기간을 다시 늘리지 않고 확인됨으로만 적는다
+        val dupUser = member("ApiDup")
+        val dupId = memberOf(dupUser.call("GET", "me").json) ?: ""
+        val dupDep = dupUser.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "이중")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "?"
+        sales.license.credit(dupId, 30, false, 2, "deposit", "dep:$dupDep", "admin:test")
+        val dupUntil = untilOf(dupUser)
+        val dupConfirm = admin.call("POST", "admin/deposits/$dupDep/confirm")
+        c.check(
+            "기록에 이미 있는 입금 확인 → 확인됨으로 적고 기간·기록은 그대로 (한 번만)",
+            dupConfirm.status == 200 && sales.deposits.find(dupDep)?.status == "confirmed" && untilOf(dupUser) == dupUntil && sales.ledger.entries().count { it.ref == "dep:$dupDep" } == 1,
+        )
+
+        // 입금 확인 뒤 꺼짐 (Review Focus 3): 기록 파일에 쓴 직후 꺼지면 다시 켰을 때 확인됨, 기간은 한 번만
+        val depCrash = buyer.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "꺼짐")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "?"
+        val untilPre = sales.store.member(userId)?.licenseUntil ?: 0L
+        sales.license.crashAfterLedgerForTest = true
+        val crashed = admin.call("POST", "admin/deposits/$depCrash/confirm")
+        val pendingAfterCrash = sales.deposits.find(depCrash)?.status
+        sales.stop()
+        apps.remove(sales)
+        val app3 = CloudApp(Config(File(root, "sales/cloud.properties")))
+        app3.start()
+        apps += app3
+        val rec = app3.deposits.find(depCrash)
+        val untilNow = app3.store.member(userId)?.licenseUntil
+        println("        → 꺼짐 응답 ${crashed.status}, 꺼지기 전 상태 $pendingAfterCrash, 다시 켠 뒤 ${rec?.status} / 기간 +${((untilNow ?: 0) - untilPre) / D}일")
+        c.check(
+            "입금 확인 뒤 꺼짐 → 다시 켜면 확인됨, 기간 한 번만",
+            crashed.status == 500 && pendingAfterCrash == "pending" && rec?.status == "confirmed" && untilNow == untilPre + 30 * D &&
+                app3.ledger.entries().count { it.ref == "dep:$depCrash" } == 1 && app3.ledger.has("dep:$depCrash"),
         )
     } finally {
         for (app in apps) app.stop()
