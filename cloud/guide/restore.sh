@@ -40,7 +40,7 @@ cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 umask 077
-if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$BACKUP_PASS_FILE" -in "$FILE" | tar xzf - -C "$STAGE"; then
+if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$BACKUP_PASS_FILE" -in "$FILE" | tar xzf - --no-same-owner -C "$STAGE"; then
   die "복호화하지 못했습니다 (비밀번호가 백업할 때와 다르거나 파일이 깨졌습니다)"
 fi
 [ -d "$STAGE/data" ] || die "백업 안에 data 폴더가 없습니다"
@@ -51,6 +51,20 @@ if [ -e "$TARGET/data" ]; then
   echo "옛 data 는 $OLD 로 옮겨 두었습니다 (필요 없으면 직접 지우세요)"
 fi
 mv "$STAGE/data" "$TARGET/data"
+
+# 소유자: 백업 안의 숫자 uid 를 따르지 않고(--no-same-owner) 되살리는 사람의 것이 됩니다. root 로 실행했다면 서비스 계정이 data 를 쓸 수 있게
+# 되살릴 폴더의 소유자로 맞춥니다 (새 컴퓨터에서는 jamsu 의 uid 가 옛 컴퓨터와 다를 수 있음). 폴더 소유자가 root 면 맞출 수 없으니 안내만 합니다
+if [ "$(id -u)" = "0" ]; then
+  OWNER="$(stat -c '%u:%g' "$TARGET")"
+  if [ "$OWNER" = "0:0" ]; then
+    echo "[주의] $TARGET 의 소유자가 root 입니다. 서비스 계정이 data 를 쓸 수 있게 직접 맞추세요:  sudo chown -R jamsu $TARGET"
+  else
+    chown -R "$OWNER" "$TARGET/data" || die "data 의 소유자를 바꾸지 못했습니다: sudo chown -R jamsu $TARGET/data"
+    echo "data 의 소유자를 $TARGET 의 소유자($OWNER)로 맞췄습니다"
+  fi
+else
+  echo "소유자: 지금 계정($(id -un))입니다. 서비스를 다른 계정(예: jamsu)으로 돌린다면 sudo -u jamsu 로 실행했어야 합니다 — 아니면:  sudo chown -R jamsu $TARGET/data"
+fi
 
 echo "[되살리기 완료] $TARGET/data"
 echo

@@ -211,9 +211,11 @@ jamsu.example.com {
 ```bash
 sudo /opt/jamsu-cloud/bin/update.sh
 ```
-1. GitHub 의 `…/releases?per_page=50` 에서 `cloud-N` 태그 가운데 **첫 번째(가장 새것)** 를 찾고 `jamsu-cloud.zip` 과 `.sha256` 을 받아 **SHA-256 이 맞는지 확인**합니다 (안 맞으면 아무것도 바꾸지 않고 멈춤).
+1. GitHub 릴리스 목록(최신이 먼저, 100개씩 최대 5쪽)에서 `cloud-N` 태그 가운데 **처음 나오는 것(가장 새것)** 을 찾고(앱의 `build-N` 릴리스가 아무리 많이 쌓여도 찾습니다) `jamsu-cloud.zip` 과 `.sha256` 을 받아 **SHA-256 이 맞는지 확인**합니다 (안 맞으면 아무것도 바꾸지 않고 멈춤).
 2. **`backup.sh` 로 백업을 먼저** 만듭니다 (실패하면 업데이트하지 않음).
-3. `systemctl stop jamsu-cloud` → `bin/`·`lib/`·`README.txt`·`ASK-CLAUDE.txt`·`docs/` **만** 새것으로 바꿈 (`cloud.properties`·`data/`·`backup.pass`·`ops.env` 는 그대로) → `systemctl start jamsu-cloud` → 상태 몇 줄 표시.
+3. 새 파일을 모두 설치 폴더 옆(`bin.new` 등)에 **먼저 준비**합니다 — 여기서 디스크 부족 등으로 실패하면 서비스는 켜진 채 그대로이고 아무것도 바뀌지 않습니다. 준비가 끝나고 백업이 되면 `systemctl stop jamsu-cloud` → `bin/`·`lib/`·`README.txt`·`ASK-CLAUDE.txt`·`docs/` **만** 이름을 바꿔 새것으로 교체 (`cloud.properties`·`data/`·`backup.pass`·`ops.env` 는 그대로) → `systemctl start jamsu-cloud` → 상태 몇 줄 표시.
+   서비스를 끈 뒤에 실패하면 옛 파일을 되돌리고 서비스를 다시 켜 본 다음, 무슨 일이 있었는지·직접 켜는 명령(`sudo systemctl start jamsu-cloud`)·방금 만든 백업 파일 이름을 한국어로 알려 줍니다.
+   **파일 소유자**: `sudo` 로 돌리면 새 `bin/`·`lib/` 등은 root 소유가 되지만 서비스 계정은 읽고 실행만 하면 되므로(`rwxr-xr-x`) 상관없습니다. 서비스가 쓰는 `data/`·`cloud.properties` 는 건드리지 않습니다.
 - 스크립트 머리의 변수(`INSTALL_DIR=/opt/jamsu-cloud`, `SERVICE=jamsu-cloud`, `REPO=lhj080902/jamsuham`, `BACKUP_DIR`, `BACKUP_PASS_FILE`, `KEEP`)는 환경 변수로 덮어쓸 수 있고, **`$INSTALL_DIR/ops.env` 파일에 `BACKUP_DIR=/mnt/usb/jamsu` 처럼 적어 두면 세 스크립트가 같이 읽습니다.** (스크립트 파일 자체를 고치면 업데이트가 `bin/` 을 새 파일로 바꿀 때 사라집니다.)
 - 설치 폴더·서비스 이름이 다르면 `INSTALL_DIR`·`SERVICE` 를 `ops.env` 에 적습니다.
 - 잘못된 버전이 올라가 문제가 되면 17번의 백업을 되살리고 이전 `jamsu-cloud.zip` 을 같은 자리에 덮어 풉니다 (이전 릴리스는 GitHub 에 그대로 남아 있습니다).
@@ -261,11 +263,28 @@ data/
 ### 파일이 망가졌을 때
 - **이용 기간**: 회원 파일(`members/<회원 id>.json`)이 사라지거나 망가지면 그 사람의 **돈 낸 기간은 `ledger.jsonl` 에만 남습니다** (줄마다 회원 id·바뀌기 전/후 기간이 적혀 있음). 그 사람이 다음에 로그인하면 **새 회원이 만들어지고 기간은 0** 이 됩니다. 되살리는 길:
   1. 백업이 있으면 그 백업의 `members/` 파일을 되살리는 것이 가장 쉽습니다 (17번).
-  2. 없으면: 새 회원이 로그인한 뒤 운영 → 회원 탭에서 그 사람을 찾고, `ledger.jsonl` 에서 그 사람의 옛 회원 id(또는 이름·마인크래프트 계정으로 찾은 `"member":"…"` 줄)의 **마지막 줄의 `untilAfter`** (밀리초) 와 `sessionsAfter` 를 확인해 **기간 지정**으로 같은 날짜·동시 잠수 수를 넣습니다 (무기한은 `forever`). 이 일도 기록 파일에 한 줄로 남습니다.
-  ```bash
-  grep '"name":' data/ledger.jsonl | head -1   # 한 줄 모양 확인
-  grep '"member":"옛회원id"' data/ledger.jsonl | tail -1
-  ```
+  2. 백업이 없으면 기록 파일로 되살립니다. **기록 파일에는 이름이 없고 회원 id 만 있습니다**(줄마다 `"member":"<회원 id>"`). 옛 회원 id 는 이렇게 찾습니다 (`jq` 없이 `grep`·`cut` 만 씁니다):
+     - **그 사람이 다시 로그인하기 전이라면**: 계정 프로필 `data/accounts/<마인크래프트 UUID>.json` 의 `memberId` 가 옛 회원 id 그대로 남아 있습니다. 그 사람이 로그인하면 서버가 새 회원을 만들면서 **이 값을 새 id 로 덮어쓰므로** 그 전에 읽어 두세요.
+       ```bash
+       cd /opt/jamsu-cloud/data
+       grep -il '"name":"닉네임"' accounts/*.json                        # 닉네임으로 계정 파일 찾기 (파일 이름 = UUID)
+       grep -o '"memberId":"[^"]*"' accounts/<UUID>.json | cut -d'"' -f4   # 옛 회원 id
+       ```
+     - **이미 다시 로그인했다면**: 계정 프로필은 새 id 로 바뀌었으니, 기록 파일에는 있는데 `members/` 에는 파일이 없는 회원 id(= 파일이 사라진 회원)를 찾습니다.
+       ```bash
+       for id in $(grep -o '"member":"[^"]*"' ledger.jsonl | cut -d'"' -f4 | sort -u); do [ -f "members/$id.json" ] || echo "$id"; done
+       ```
+       여러 개면 누구의 것인지 입금 요청(`deposits.json` 의 `"member":"<id>"` 줄에 입금자 이름 `depositor` 가 있음)·키(`keys.json` 의 `usedBy` 가 그 id, `memo`)·기록 줄의 `at`(밀리초 시각)·`days`·`plan` 을 그 사람에게 들은 결제 내용과 맞춰 고릅니다.
+  3. 그 회원 id 의 **마지막 기록 줄**에서 기간을 읽습니다.
+     ```bash
+     ID=옛회원id
+     LAST=$(grep -F '"member":"'"$ID"'"' ledger.jsonl | tail -1)
+     echo "$LAST" | grep -o '"untilAfter":[0-9]*'      # 끝나는 때 (밀리초). 9223372036854775807 이면 무기한, 이 줄이 없으면 이용권 없음
+     echo "$LAST" | grep -o '"sessionsAfter":[0-9]*'   # 동시 잠수 수
+     echo "$LAST" | grep -o '"suspendedAfter":[a-z]*'  # true 면 정지 상태였음
+     TZ=Asia/Seoul date -d @$(( 1799138888160 / 1000 ))  # 위 untilAfter 값(예시)을 한국 시간 날짜로
+     ```
+  4. 그 사람이 (다시) 로그인해 **새 회원**이 생기면, 웹 운영 → **회원** 탭에서 닉네임으로 찾아 **기간 지정**에 위에서 읽은 날짜(한국 시간)와 동시 잠수 수를 넣습니다 (무기한이면 "무기한"). 이 일도 `ledger.jsonl` 에 한 줄로 남습니다. 정지 상태였다면 **정지**도 다시 누릅니다.
 - **`keys.json` 을 읽지 못했다는 줄** (`키 파일(keys.json)을 읽지 못했습니다. 원본을 keys.json.broken-<시각> 으로 남겨 둡니다`): 서버가 망가진 파일을 **옆에 복사해 두고 빈 키 목록으로** 켜졌다는 뜻입니다 (판 키를 덮어쓰지 않으려고). 이 상태로 두면 이미 만든 키는 없는 키가 됩니다. 되살리려면 **서버를 끄고** `data/keys.json.broken-…` 을 고쳐 읽을 수 있게 되면 `data/keys.json` 으로 복사하거나, 가장 가까운 백업의 `keys.json` 을 가져온 뒤 다시 켭니다. 다시 켜면 서버가 `ledger.jsonl` 에 쓴 키를 "사용함"으로 맞춰 줍니다 (쓴 키가 다시 쓰이지 않게).
 - 기록 파일(`ledger.jsonl`)의 끝 줄이 깨졌다면(쓰다 꺼짐) 서버가 원본을 `ledger.jsonl.broken-<시각>` 으로 복사해 두고 온전한 줄만 남깁니다. 입금 파일(`deposits.json`)도 같은 방식입니다.
 - 회원 파일에 반영되지 않은 기간 변경(기록 파일에 쓴 직후 꺼짐)은 켤 때 `기록 파일에 있는데 회원 파일에 반영되지 않은 이용권 변경 N건을 맞췄습니다` 로 서버가 알아서 맞춥니다.
@@ -425,10 +444,12 @@ cron 을 쓴다면 `30 4 * * * jamsu /opt/jamsu-cloud/bin/backup.sh >> /var/log/
 
 ### 되살리기 (`bin/restore.sh`)
 ```bash
-bin/restore.sh /mnt/backup/jamsu/jamsu-backup-20261206-0430.tar.gz.enc /opt/jamsu-restore
+sudo -u jamsu /opt/jamsu-cloud/bin/restore.sh /mnt/backup/jamsu/jamsu-backup-20261206-0430.tar.gz.enc /opt/jamsu-restore
 ```
+(서비스 계정 `jamsu` 로 실행하세요. 그러면 풀린 `data/` 가 그 계정의 것이 됩니다.)
 - 먼저 같은 이름의 `.sha256` 을 확인하고(안 맞으면 풀지 않음), 비밀번호 파일(`BACKUP_PASS_FILE`, 백업할 때와 같은 비밀번호)로 복호화해 **그 폴더 안의 `data/`** 에 풉니다.
 - 그 폴더에 이미 `data/` 가 있으면 **`--force` 없이는 멈춥니다.** `--force` 면 옛 것을 `data.replaced-<시각>` 으로 옮겨 두고(지우지 않음) 되살립니다.
+- 풀린 파일의 소유자는 백업 안의 숫자 uid 가 아니라 **되살리는 사람**의 것입니다(`tar --no-same-owner`). `sudo` 로 root 로 실행했다면 스크립트가 되살릴 폴더의 소유자로 `data/` 를 맞춰 줍니다 (폴더 소유자가 root 면 `sudo chown -R jamsu <폴더>` 를 안내만 합니다). 서비스가 `data/` 에 쓰지 못해 "Permission denied" 가 나면 이것부터 확인하세요.
 - 끝나면 "같은 버전의 프로그램으로 켜고, 옛 컴퓨터는 켜지 마세요" 를 안내합니다.
 - 실제 서버(`/opt/jamsu-cloud`)에 되살릴 때는 **서비스를 먼저 끄고**(`systemctl stop jamsu-cloud`) 하세요.
 - 되살린 `data/` 로 켜면 운영 → 회원에서 기한이, 기록 보기에서 `ledger.jsonl` 이 백업 때와 같은지 봅니다.
@@ -439,7 +460,7 @@ bin/restore.sh /mnt/backup/jamsu/jamsu-backup-20261206-0430.tar.gz.enc /opt/jams
 > **두 곳을 동시에 켜지 마세요.** 같은 마인크래프트 계정이 두 컴퓨터에서 접속해 서로를 밀어내고, 이용 기간·키·입금 기록이 두 갈래로 갈라져 합칠 수 없게 됩니다. 새 컴퓨터를 켜기 전에 옛 컴퓨터의 서비스가 **꺼져 있는지** 확인하세요.
 
 1. 옛 컴퓨터: `sudo systemctl stop jamsu-cloud` → `bin/backup.sh` 로 **마지막 백업** → 백업 파일(`.enc` + `.sha256`)과 비밀번호를 새 컴퓨터로 가져갑니다.
-2. 새 컴퓨터: 자바 17 + **같은 버전**의 `jamsu-cloud.zip`(릴리스 `cloud-N`)을 `/opt/jamsu-cloud` 에 풉니다. `backup.pass` 에 백업 비밀번호를 적고(`chmod 600`) `bin/restore.sh <백업 파일> /opt/jamsu-cloud` 로 되살립니다.
+2. 새 컴퓨터: 자바 17 + **같은 버전**의 `jamsu-cloud.zip`(릴리스 `cloud-N`)을 `/opt/jamsu-cloud` 에 풀고, 서비스 계정을 만들어 폴더를 그 계정 것으로 합니다 (`sudo useradd -r -s /usr/sbin/nologin jamsu`, `sudo chown -R jamsu /opt/jamsu-cloud` — 새 컴퓨터의 `jamsu` uid 는 옛 컴퓨터와 다를 수 있습니다). `backup.pass` 에 백업 비밀번호를 적고(`chmod 600`, `chown jamsu`) **서비스 계정으로** 되살립니다: `sudo -u jamsu /opt/jamsu-cloud/bin/restore.sh <백업 파일> /opt/jamsu-cloud` (root 로 해도 폴더 소유자 `jamsu` 로 맞춰 줍니다). 그 뒤 `ls -l /opt/jamsu-cloud/data` 로 소유자가 `jamsu` 인지 확인하세요.
 3. `cloud.properties` 를 옛 컴퓨터의 것과 같게 만듭니다 (`msClientId`·`publicUrl`·`admins`·한도들 — 이 파일은 백업에 들어 있지 않으니 따로 복사하세요).
 4. 웹 주소(하위 도메인)가 새 컴퓨터를 가리키게 돌립니다 (Cloudflare 터널·Caddy·DNS). **주소가 같으면** Azure 의 돌아올 주소·모장 승인·사용자의 로그인 쿠키가 그대로 이어집니다. 주소가 바뀌면 Azure 앱에 새 돌아올 주소를 더하고 `publicUrl` 을 바꾸세요(사용자는 다시 로그인).
 5. 켭니다 (`systemctl enable --now jamsu-cloud`). 잠수 중이던 것은 2초 간격으로 다시 접속합니다. 켜질 때 서버가 이용 기간을 기록 파일에 맞춰 줍니다.
