@@ -91,15 +91,15 @@
     끊기를 시켰는데(`stopAsked`) 그 말이 닿기 전에 접속용 서버가 끊기면 다시 배정하지 않고 멈춤. 정상 종료(`bye`)로 옮긴 것은 `ReplaceBudget` 에 세지 않음. 끊긴 잠수 정리는 잠수마다 따로(`lostRun`, 하나가 실패해도 나머지 계속). 로그인 정보는 지금 도는 실행(`box.gen` 일치 + 활성 상태)에만 줌
   - **원칙: 서버별 계정 수 제한은 노드를 늘려도 전체 합계** (본 서버가 센다. 노드·IP 별로 따로 세게 바꾸지 말 것 — IP 를 나눠 제한을 피하는 용도가 됨). 사용자·잠수를 특정 노드에 고정하는 설정도 없음
   - core·app·웹은 그대로 (`Wire.API` 변화 없음). 설정을 안 바꾸면 한 대짜리 설치는 전과 같게 동작 (`localWorker=true`, `workerPort=0`)
-  - 시험: `harness sched`(13)·`harness linkcrypto`(12)·`harness linknet`(10, 접속용 서버 포트의 인증 전 방어: 프레임 한도 16KB → 인증 뒤 4MB, 잘못된 접속·버전이 다른 접속 차단, 처리 중 오류에도 연결 유지, 15초 무응답 끊김)·`harness nodeunit`(19, 가짜 실행기 `FakeRunner` 로 본 서버 `SessionManager`·접속용 서버 `Worker` 의 판단만: 닿지 않은 끊기, 정리 중 오류, 다시 배정 횟수, 로그인 정보, 모아 보내기, 끌 때) 는 서버 없이. `harness cloudnode <jamsu-cloud 설치 폴더> <stay포트> <walk포트>`(35, 약 6분, `NODE_VERBOSE=1` 이면 각 프로세스 로그)는
+  - 시험: `harness sched`(13)·`harness linkcrypto`(12)·`harness linknet`(10, 접속용 서버 포트의 인증 전 방어: 프레임 한도 16KB → 인증 뒤 4MB, 잘못된 접속·버전이 다른 접속 차단, 처리 중 오류에도 연결 유지, 15초 무응답 끊김)·`harness nodeunit`(27, 가짜 실행기 `FakeRunner` 로 본 서버 `SessionManager`·접속용 서버 `Worker` 의 판단만: 닿지 않은 끊기, 정리 중 오류, 다시 배정 횟수, 로그인 정보, 모아 보내기, 끌 때) 는 서버 없이. `harness cloudnode <jamsu-cloud 설치 폴더> <stay포트> <walk포트>`(35, 약 6분, `NODE_VERBOSE=1` 이면 각 프로세스 로그)는
     본 서버 1(18790, 링크 18791) + 접속용 서버 2 를 스스로 띄우고 프로세스를 강제로 죽여 본다. **한 PC 안에서만 확인함 — 실제 다른 컴퓨터·다른 IP 로는 아직 안 돌려 봄.** 본 서버를 정상 종료(Ctrl+C)할 때의 순서는 시험이 없음(윈도우에서 신호를 못 보냄)
 - 앱: `CloudHub`(연결 기록 prefs `jamsuham_cloud`, 계정별 SSE — 앱이 앞에 있을 때만, 이벤트 → `SessionHub.remote*`), `CloudSection`(설정 카드), `ServerEntry.cloud`.
   `SessionHub.activeIds()/anyActive` 는 **폰 잠수만**(서비스·알림·이어서 잠수·무료 동시 제한), `isActive` 는 둘 다. 앱의 클라우드 잠수 화면에서는 지도·이동·아이템 사용 불가(미구현)
 - **웹 이동 (v2.0.1)**: `POST /api/servers/{id}/move {east, south, jump}` → `SessionManager.move` 가 `setStick`·`setMovement(16)`. 입력은 1.5초만 유효(`MOVE_HOLD_MS`) → 화면이 누르는 동안 0.45초마다 다시 보냄,
   끊기면 `moveTick`(0.25초)이 멈춤. 위치는 `pos` 이벤트(`Wire.Pos`, 소수 1자리). 웹은 이동 탭(조이스틱·점프·WASD), 메뉴 창의 "＋ 자동 클릭에 추가"(`addRule`). 앱 쪽은 `CloudClient.move` 만 있고 화면에는 안 붙임
 - 시험: 시험 MC 서버 2개(`stay`, `dupe`) + 클라우드 서버(`JAVA_OPTS=-Djamsu.devLogin=true`, 설정 `premiumMode=open allowPrivateTargets=true maxAccountsPerTarget=2`)를 띄우고
-  `harness cloud http://127.0.0.1:<포트> <stay포트> <dupe포트> [walk포트]` (walk 까지 주면 38개 항목), 서버 없이 `harness wire`(JSON 왕복 15개)·`harness chatlimit`(악의적 채팅 한도 10개).
-  웹은 `node tools/test-server/cloud/web-test.js <스크린샷 폴더> [walk포트]` (Playwright, 주소 127.0.0.1:18787 고정, 닉네임 시험 로그인 — `-Djamsu.devLogin=true` 일 때만 보임. walk 까지 23개 항목).
+  `harness cloud http://127.0.0.1:<포트> <stay포트> <dupe포트> [walk포트]` (walk 까지 주면 41개 항목), 서버 없이 `harness wire`(JSON 왕복 15개)·`harness chatlimit`(악의적 채팅 한도 10개).
+  웹은 `node tools/test-server/cloud/web-test.js <스크린샷 폴더> [walk포트]` (Playwright, 주소 127.0.0.1:18787 고정, 닉네임 시험 로그인 — `-Djamsu.devLogin=true` 일 때만 보임. walk 까지 27개 항목).
   폰·태블릿 터치는 `node tools/test-server/cloud/web-touch-test.js <스크린샷 폴더> <walk포트>` (Galaxy S9+·Galaxy Tab S4 흉내, 조이스틱+점프 동시 터치. 2026-11-27 폰·태블릿 통과 확인.
   계정 수 제한에 안 걸리게 끝에 계정을 지우도록 고친 뒤로는 다시 돌려 보지 않았음). 실제 폰 브라우저에서는 아직 안 봄 — 주소창 때문에 아래쪽 입력창이 가려지면 `#main` 높이를 `100dvh` 로
 - 보안 검토(2026-11-27, 별도 에이전트)에서 고친 것: 채팅 해석 한도(`ChatText` Budget: 노드 2만·글자 6만·깊이 48, 400KB 넘는 JSON 은 해석 안 함), 메뉴 칸 256·접속자 2000·청크 상한(`World.maxChunks`, 클라우드는 200),
@@ -122,10 +122,11 @@
   `LoginFlow.kt`·`HttpLogin.kt`(돌아오는 방식 로그인: 인증 코드+PKCE+state, 공개 클라이언트), `Site.kt`(판매 설정 `site.json`), `Ledger.kt`(`ledger.jsonl` 덧붙이기+fsync)·`Keys.kt`(`keys.json`)·`License.kt`(기간 판단·변경, 잠금 하나)·`Deposits.kt`(`deposits.json`),
   `HttpLicense.kt`·`HttpAdmin.kt`(이용권·입금 / 운영자 API). 웹은 ES 모듈로 나눔(`web/*.js`: ui·state·api·login·chat·move·session·account·main·terms·license·admin·legal) + 약관·방침 html 4개.
   로그 줄 `로그인: 이름 (uuid)` 의 UUID 를 `admins=` 에 넣어 운영자가 된다. 켜는 로그 순서: 버전 줄 → (v3 데이터 옮기기·이어서 접속) → 설정 파일/데이터 폴더/웹 주소 → 경고 → `계정 N개` (README.txt 가 이 문구를 인용 — 바꾸면 같이 고칠 것)
-- 새 하네스 모드(서버 없이): `members`(16)·`license`(42)·`webapi`(121: 회원·로그인·약관·키·입금·운영자). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi` 가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(21)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
+- 새 하네스 모드(서버 없이): `members`(16)·`license`(42)·`webapi`(122: 회원·로그인·약관·키·입금·운영자). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi` 가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(21)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
-  원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄
+  원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄.
+  스크립트를 고치면 Git Bash 에서 `tools/test-server/cloud/ops/roundtrip.sh`(24: 백업→되살리기→켜기, 포트 18801)·`update-stub.sh`(13: 가짜 curl·systemctl 로 update.sh, 300KB 넘는 릴리스 목록 쪽 포함)를 돌린다 (준비물은 각 파일 머리말, CI 에는 없음)
 - 다른 컴퓨터로 옮기기(설계 6.9, `docs/CLOUD.md` 18번): 백업 → 새 컴퓨터에 같은 버전 + 되살리기 → 켜기. **두 곳을 동시에 켜지 않는다.** (한 컴퓨터 안에서는 `data/.lock` 이 막는다 — 같은 `data/` 로 하나 더 켜면 아무것도 고치기 전에 "다른 jamsu-cloud 가 이 데이터 폴더를 쓰고 있습니다" 를 남기고 멈춤. 다른 컴퓨터에 되살린 사본끼리는 못 막음) 노트북 실사용·다른 컴퓨터에서의 되살리기는 아직 안 해 봄
 
 ## 체험 서버 · 약관 · 차단/신고 · 버리기 잠금 (v2.3.0, Play 심사 대비)
