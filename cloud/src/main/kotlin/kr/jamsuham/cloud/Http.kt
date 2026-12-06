@@ -31,11 +31,13 @@ data class Who(val token: TokenRec, val member: MemberRec, val account: AccountR
  * 인증: 웹은 쿠키(자바스크립트가 읽을 수 없음), 앱은 Authorization: Bearer 토큰.
  */
 class HttpApi(app: CloudApp) {
-    private val config = app.config
-    private val store = app.store
-    private val auth = app.auth
-    private val sessions = app.sessions
-    private val members = app.members
+    // 경로 묶음마다 파일을 나눈다 (HttpLogin.kt …): 그 파일들의 확장 함수가 아래 부품·도우미를 쓴다
+    internal val config = app.config
+    internal val store = app.store
+    internal val auth = app.auth
+    internal val sessions = app.sessions
+    internal val members = app.members
+    internal val redirect = app.redirect
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -110,7 +112,7 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    private fun send(ex: HttpExchange, status: Int, body: JsonObject) {
+    internal fun send(ex: HttpExchange, status: Int, body: JsonObject) {
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
         ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
         ex.responseHeaders.set("Cache-Control", "no-store")
@@ -118,10 +120,10 @@ class HttpApi(app: CloudApp) {
         ex.responseBody.use { it.write(bytes) }
     }
 
-    private fun ok(ex: HttpExchange, vararg pairs: Pair<String, Any?>) = send(ex, 200, jsonOf("ok" to true, *pairs))
+    internal fun ok(ex: HttpExchange, vararg pairs: Pair<String, Any?>) = send(ex, 200, jsonOf("ok" to true, *pairs))
 
     /** 요청 본문(JSON 객체). 64KB 넘으면 거절 ([max] 로 바꿀 수 있음) */
-    private fun body(ex: HttpExchange, max: Int = 65_536): JsonObject {
+    internal fun body(ex: HttpExchange, max: Int = 65_536): JsonObject {
         val bytes = ex.requestBody.readNBytes(max + 1)
         if (bytes.size > max) throw ApiError(413, "too_large", "요청이 너무 큽니다")
         if (bytes.isEmpty()) return JsonObject()
@@ -137,7 +139,7 @@ class HttpApi(app: CloudApp) {
      * IP 모양이 아닌 값은 버리고(접속자가 아무 글자나 넣어 보낼 수 있다), IPv6 는 앞 64비트로 묶는다
      * (IPv6 사용자는 주소를 수없이 바꿀 수 있어서 주소 하나하나로 세면 제한이 소용없다).
      */
-    private fun clientIp(ex: HttpExchange): String {
+    internal fun clientIp(ex: HttpExchange): String {
         val remote = ex.remoteAddress.address
         if (config.trustProxy && remote != null && (remote.isLoopbackAddress || remote.isSiteLocalAddress)) {
             val raw = when (config.clientIpHeader.lowercase()) {
@@ -168,10 +170,10 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    private fun isHttps(ex: HttpExchange): Boolean =
+    internal fun isHttps(ex: HttpExchange): Boolean =
         config.trustProxy && ex.requestHeaders.getFirst("X-Forwarded-Proto")?.equals("https", ignoreCase = true) == true
 
-    private fun cookie(ex: HttpExchange, name: String): String? {
+    internal fun cookie(ex: HttpExchange, name: String): String? {
         for (h in ex.requestHeaders["Cookie"] ?: emptyList()) {
             for (part in h.split(';')) {
                 val i = part.indexOf('=')
@@ -181,14 +183,14 @@ class HttpApi(app: CloudApp) {
         return null
     }
 
-    private fun setCookie(ex: HttpExchange, token: String?) {
+    internal fun setCookie(ex: HttpExchange, token: String?) {
         val secure = if (isHttps(ex)) "; Secure" else ""
         val v = if (token != null) "$COOKIE=$token; Max-Age=${90 * 86400}" else "$COOKIE=; Max-Age=0"
         ex.responseHeaders.add("Set-Cookie", "$v; Path=/; HttpOnly; SameSite=Strict$secure")
     }
 
     /** 로그인한 요청인지 확인한다. 아니면 401 */
-    private fun who(ex: HttpExchange): Who {
+    internal fun who(ex: HttpExchange): Who {
         val bearer = ex.requestHeaders.getFirst("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7)?.trim()
         val raw = bearer ?: cookie(ex, COOKIE) ?: throw ApiError(401, "login_required", "로그인이 필요합니다")
         val token = store.findToken(raw) ?: throw ApiError(401, "login_required", "로그인이 만료됐습니다. 다시 로그인해 주세요")
@@ -209,7 +211,7 @@ class HttpApi(app: CloudApp) {
         if (!hasBearer && ex.requestHeaders.getFirst("X-Jamsu") == null) throw ApiError(403, "forbidden", "허용되지 않은 요청입니다")
     }
 
-    private fun limit(key: String, max: Int, windowSec: Int, message: String = "요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요") {
+    internal fun limit(key: String, max: Int, windowSec: Int, message: String = "요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요") {
         if (!limiter.allow(key, max, windowSec)) throw ApiError(429, "rate_limited", message)
     }
 
@@ -245,7 +247,19 @@ class HttpApi(app: CloudApp) {
                 "name" to "jamsucraft-cloud", "api" to Wire.API, "version" to CLOUD_VERSION,
                 "msLogin" to (auth.msaConfig != null), "dev" to config.devLogin.takeIf { it },
                 "premiumMode" to config.premiumMode,
+                // 웹의 로그인 버튼: redirect = 돌아오는 방식(publicUrl), device = 기기 코드(publicUrl 없음), none = 마이크로소프트 로그인 없음
+                "loginMode" to when {
+                    redirect.enabled -> "redirect"
+                    config.publicUrl.isEmpty() && auth.msaConfig != null -> "device"
+                    else -> "none"
+                },
             ))
+
+            // ---- 로그인 (웹: 돌아오는 방식, HttpLogin.kt). 브라우저가 주소를 옮겨 오는 요청이라 GET, 답은 JSON 이 아니라 페이지
+            a == "login" && b == "start" && c == null && method == "GET" -> loginStart(ex, ip)
+            a == "login" && b == "callback" && c == null && method == "GET" -> loginCallback(ex, ip)
+            // 기기 코드 로그인은 publicUrl 이 없을 때(집 안 시험)만 연다
+            a == "login" && b == "device" && config.publicUrl.isNotEmpty() -> throw ApiError(404, "not_found", "없는 주소입니다")
 
             // ---- 로그인 (웹: 기기 코드)
             a == "login" && b == "device" && c == null && method == "POST" -> {
@@ -351,7 +365,7 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "member" to sessions.memberJson(w.member),
                     "account" to (w.account?.let { sessions.accountJson(it, w.member) } ?: JsonNull.INSTANCE),
                     "accounts" to sessions.accountsJson(w.member.id), "devices" to devices,
-                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember))
+                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember))
             }
 
             // 다른 기기 하나를 로그아웃시킨다 (본인이 한 로그인이 아닌 기기가 보일 때)
@@ -388,27 +402,29 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    /** 로그인 마무리: 회원에 붙이고(없으면 새 회원) 이 기기에 토큰을 준다. 이용 기간이 없어도 로그인은 된다 */
+    /** 기기 코드·시험 로그인의 마무리: [logIn] 한 뒤 JSON 으로 답한다 (토큰 원문은 앱에게만 — 웹은 쿠키로 받았다) */
     private fun finishLogin(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, kind: String, device: String?) {
+        val (member, acc, token) = logIn(ex, profile, sealed, dev, kind, device)
+        send(ex, 200, jsonOf("state" to "done", "token" to token.takeIf { kind != "web" }, "account" to sessions.accountJson(acc, member)))
+    }
+
+    /** 로그인: 회원에 붙이고(없으면 새 회원) 이 기기에 토큰을 준다 (웹은 쿠키로). 이용 기간이 없어도 로그인은 된다. (회원, 계정, 토큰 원문) */
+    internal fun logIn(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, kind: String, device: String?): Triple<MemberRec, AccountRec, String> {
         val member = members.signin(profile, sealed, dev)
         // 로그인하자마자 같은 회원이 탈퇴한 경우에만 없다
         val acc = store.account(profile.uuid) ?: throw ApiError(401, "login_required", "다시 로그인해 주세요")
-        issue(ex, member, acc, kind, device)
+        return Triple(member, acc, issue(ex, member, acc, kind, device))
     }
 
-    private fun issue(ex: HttpExchange, member: MemberRec, acc: AccountRec, kind: String, device: String?) {
+    /** 이 기기에 토큰을 준다. 웹은 토큰을 쿠키로만 준다 (화면의 자바스크립트가 읽을 수 없어 훔치기 어렵다). 토큰 원문 */
+    internal fun issue(ex: HttpExchange, member: MemberRec, acc: AccountRec, kind: String, device: String?): String {
         val label = deviceLabel(ex, kind, device)
         // 이미 로그인해 있는 화면들에 알린다 (본인이 한 로그인이 아니면 알아채고 그 기기를 로그아웃시킬 수 있게)
         sessions.notify(member.id, "newDevice", jsonOf("label" to label, "kind" to kind))
         val (token, evicted) = store.issueToken(member.id, acc.uuid, kind, label)
         for (h in evicted) sessions.closeSubs(member.id, h)
-        if (kind == "web") {
-            // 웹은 토큰을 쿠키로만 준다 (화면의 자바스크립트가 읽을 수 없어 훔치기 어렵다)
-            setCookie(ex, token)
-            send(ex, 200, jsonOf("state" to "done", "account" to sessions.accountJson(acc, member)))
-        } else {
-            send(ex, 200, jsonOf("state" to "done", "token" to token, "account" to sessions.accountJson(acc, member)))
-        }
+        if (kind == "web") setCookie(ex, token)
+        return token
     }
 
     private fun server(ex: HttpExchange, w: Who, id: String, action: String?, sub: String?, method: String) {

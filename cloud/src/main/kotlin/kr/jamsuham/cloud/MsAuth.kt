@@ -36,7 +36,7 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
             )
         }
 
-    private fun http(): HttpClient = MinecraftAuth.createHttpClient("JamsucraftCloud/$CLOUD_VERSION")
+    internal fun http(): HttpClient = MinecraftAuth.createHttpClient("JamsucraftCloud/$CLOUD_VERSION")
 
     data class Profile(val uuid: String, val name: String)
 

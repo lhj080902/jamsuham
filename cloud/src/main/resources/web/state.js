@@ -8,7 +8,7 @@ export const state = {
   selected: null,
   tab: 'chat',
   dev: false,
-  loginMode: null, // 서버 info 의 loginMode ('redirect' 면 계정 창에 [계정 추가])
+  loginMode: null, // 서버 info 의 loginMode ('redirect' = 돌아오는 방식: 로그인 버튼과 계정 창의 [계정 추가] / 'device' = 기기 코드 / 'none')
 };
 
 export const ACTIVE = new Set(['PREPARING', 'CONNECTING', 'ONLINE', 'WAITING_RECONNECT']);

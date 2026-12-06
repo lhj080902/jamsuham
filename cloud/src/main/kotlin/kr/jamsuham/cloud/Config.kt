@@ -28,6 +28,18 @@ class Config(val file: File) {
     val dataDir: File = File(str("dataDir", "data")).let { if (it.isAbsolute) it else File(file.absoluteFile.parentFile, it.path) }
     /** Mojang 이 승인한 자체 Azure 앱 client ID (앱과 같은 값). 비어 있으면 마이크로소프트 로그인을 쓸 수 없다 */
     val msClientId = str("msClientId", "")
+    /**
+     * 웹 서비스 주소 (예: https://jamsu.example.com). 있으면 마이크로소프트 로그인이 돌아오는 방식이 되고 돌아올 주소는 이 값 + /api/login/callback,
+     * 비어 있으면 기기 코드 로그인(집 안 시험). https:// 이거나 이 컴퓨터(http://127.0.0.1·http://localhost)인 호스트의 맨 위만 받는다
+     * (웹 화면·쿠키·콜백이 / 에서 시작하므로 경로가 붙은 주소는 안 된다 — 설계 6.2). 못 쓰는 값은 경고하고 비운다. 끝의 / 는 뗀다
+     */
+    val publicUrl: String = str("publicUrl", "").trimEnd('/').let { v ->
+        if (v.isEmpty() || isTopUrl(v)) v
+        else {
+            Log.w("publicUrl=$v 은 쓸 수 없어 비워 둡니다 (https:// 로 시작하는 호스트의 맨 위 주소만. 예: https://jamsu.example.com)")
+            ""
+        }
+    }
     /** 앞에 리버스 프록시(Caddy·Cloudflare 터널)를 두었는지. 켜면 이 컴퓨터 안에서 온 요청의 X-Forwarded-Proto 와 아래 헤더를 믿는다 */
     val trustProxy = bool("trustProxy", true)
     /**
@@ -75,6 +87,16 @@ class Config(val file: File) {
     val devLogin: Boolean = System.getProperty("jamsu.devLogin") == "true"
 
     companion object {
+        /** https://호스트[:포트] 또는 http://127.0.0.1·localhost[:포트] — 경로·물음표·# 뒤·사용자 정보가 없는 것 */
+        private fun isTopUrl(v: String): Boolean = try {
+            val u = java.net.URI(v)
+            val local = u.scheme == "http" && (u.host == "127.0.0.1" || u.host == "localhost")
+            (u.scheme == "https" || local) && !u.host.isNullOrEmpty() && u.rawUserInfo == null &&
+                u.rawPath.isNullOrEmpty() && u.rawQuery == null && u.rawFragment == null
+        } catch (_: java.net.URISyntaxException) {
+            false
+        }
+
         private val DEFAULT = """
             |# 잠수크래프트 클라우드 서버 설정
             |# 바꾼 뒤에는 서버를 다시 켜야 적용됩니다. (# 으로 시작하는 줄은 설명입니다)
@@ -89,6 +111,11 @@ class Config(val file: File) {
             |
             |# 마이크로소프트 로그인에 쓰는 client ID (Mojang 승인을 받은 Azure 앱. 잠수크래프트 앱과 같은 값)
             |msClientId=
+            |
+            |# 웹 서비스 주소 (예: https://jamsu.example.com). 적으면 마이크로소프트 로그인이 "돌아오는 방식"이 됩니다.
+            |# Azure 앱에 이 주소 + /api/login/callback 을 돌아올 주소로 등록해야 합니다 (docs/MS_LOGIN.md "웹 서비스용 Azure 앱").
+            |# 경로 없이 호스트의 맨 위 주소만 (https://도메인/jamsu 는 안 됨). 비워 두면 기기 코드 로그인(집 안 시험용)
+            |publicUrl=
             |
             |# 앞에 리버스 프록시(Caddy, Cloudflare 터널 등)가 있으면 true
             |trustProxy=true

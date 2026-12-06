@@ -21,6 +21,8 @@ export function showLogin(errorText) {
 }
 
 async function startMsLogin() {
+  // 돌아오는 방식: 서버가 마이크로소프트 로그인 페이지로 보내고, 끝나면 첫 화면으로 돌아온다 (결과는 주소의 # 뒤)
+  if (state.loginMode === 'redirect') { location.href = '/api/login/start?mode=signin'; return; }
   $('login-error').hidden = true;
   $('btn-ms').disabled = true;
   try {
@@ -63,6 +65,39 @@ export function loginErrorText(e) {
       `The account ${e.data.name} doesn't have cloud AFK (premium).\nSend this nickname to the operator.\n\nNickname: ${e.data.name}\nUUID: ${e.data.uuid}`);
   }
   return e.message;
+}
+
+/**
+ * 돌아오는 방식 로그인의 결과: 콜백이 첫 화면 주소의 # 뒤에 적어 보낸다 (login_error=코드 / linked=닉네임[&moved=1]).
+ * 읽고 나면 주소에서 지운다 (새로 고침해도 다시 뜨지 않게). 결과가 없으면 null
+ */
+export function takeLoginResult() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const error = p.get('login_error');
+  const linked = p.get('linked');
+  if (error === null && linked === null) return null;
+  history.replaceState(null, '', '/');
+  if (error !== null) return { error };
+  // 닉네임 모양이 아니면(누가 주소를 꾸며 보냈으면) 알리지 않는다
+  return /^[A-Za-z0-9_]{1,16}$/.test(linked) ? { linked, moved: p.get('moved') === '1' } : null;
+}
+
+/** 돌아오는 방식 로그인의 오류 코드 → 문구. [limits] = me 의 limits (계정 수 문구에 씀, 없으면 숫자 없이). 모르는 코드는 ms_error 문구 */
+export function loginResultText(code, limits) {
+  switch (code) {
+    case 'access_denied': return t('로그인을 취소했습니다', 'Sign-in was cancelled');
+    case 'state': return t('로그인 시간이 지났거나 다른 브라우저에서 시작한 로그인입니다. 처음부터 다시 해 주세요', 'The sign-in expired or was started in another browser. Please start over');
+    case 'no_minecraft': return t('이 마이크로소프트 계정에서 마인크래프트 자바 에디션을 찾지 못했습니다', 'Minecraft: Java Edition was not found on this Microsoft account');
+    case 'limit_accounts':
+      return limits && limits.accounts
+        ? t(`마인크래프트 계정은 회원 한 명에 ${limits.accounts}개까지 연결할 수 있습니다`, `You can link up to ${limits.accounts} Minecraft accounts per member`)
+        : t('연결할 수 있는 마인크래프트 계정 수를 모두 썼습니다', 'You have already linked as many Minecraft accounts as allowed');
+    case 'login_required': return t('로그인이 풀렸습니다. 다시 로그인한 뒤 계정을 추가해 주세요', 'You were signed out. Sign in again, then add the account');
+    case 'not_configured': return t('이 서버에는 마이크로소프트 로그인이 설정되어 있지 않습니다', 'Microsoft sign-in is not set up on this server');
+    case 'rate_limited': return t('로그인 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요', 'Too many sign-in attempts. Please try again in 10 minutes');
+    case 'busy': return t('로그인 요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요', 'Too many sign-in requests. Please try again shortly');
+    default: return t('마이크로소프트 로그인에 실패했습니다. 잠시 뒤 다시 시도해 주세요', 'Microsoft sign-in failed. Please try again shortly');
+  }
 }
 
 async function devLogin() {

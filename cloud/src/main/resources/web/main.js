@@ -3,19 +3,20 @@
 import { $, t, toast, applyLang, isEnglish, setEnglish, closeDialog } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
-import { showLogin, wireLogin } from './login.js';
+import { showLogin, wireLogin, takeLoginResult, loginResultText } from './login.js';
 import { wireMove } from './move.js';
 import { sendChat, suggest } from './chat.js';
-import { accountDialog } from './account.js';
+import { accountDialog, showLinked } from './account.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, openMenu, toggle, editServer } from './session.js';
 
-/** 로그인돼 있으면 본 화면으로 */
-export async function enter() {
+/** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
+export async function enter(result) {
   let me;
   try {
     me = await api('GET', 'me');
   } catch (e) {
-    showLogin(e.status === 401 ? '' : e.message);
+    // 로그인돼 있지 않으면 로그인 화면에 (돌아오는 방식의 로그인이 실패했으면 그 까닭을)
+    showLogin(result && result.error ? loginResultText(result.error) : e.status === 401 ? '' : e.message);
     return;
   }
   state.account = me.account;
@@ -25,6 +26,9 @@ export async function enter() {
   $('main').hidden = false;
   renderAccount();
   startStream();
+  // 로그인한 채로 돌아온 결과 (계정 추가)
+  if (result && result.error) toast(loginResultText(result.error, me.limits));
+  else if (result && result.linked) showLinked(result.linked, result.moved);
 }
 
 export function wire() {
@@ -85,6 +89,7 @@ export async function boot() {
   onLoginRequired(() => showLogin());
   applyLang();
   wire();
+  const result = takeLoginResult();
   try {
     const info = await api('GET', 'info');
     state.dev = !!info.dev;
@@ -99,7 +104,7 @@ export async function boot() {
     showLogin(e.message);
     return;
   }
-  await enter();
+  await enter(result);
 }
 
 boot();

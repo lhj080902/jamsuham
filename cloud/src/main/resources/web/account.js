@@ -5,6 +5,12 @@ import { state } from './state.js';
 import { showLogin } from './login.js';
 import { applyAccounts } from './session.js';
 
+/** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
+export function showLinked(name, moved) {
+  toast(moved ? t(`${name} 계정을 다른 회원에게서 옮겨 왔습니다`, `Moved ${name} from another member`) : t(`${name} 계정을 연결했습니다`, `Linked ${name}`));
+  accountDialog();
+}
+
 export async function accountDialog() {
   const me = await act(() => api('GET', 'me'));
   if (!me) return;
@@ -61,9 +67,7 @@ export async function accountDialog() {
         const name = nick.value.trim();
         if (!name) return;
         const r = await act(() => api('POST', 'login/dev', { name, mode: 'link' }));
-        if (!r) return;
-        toast(r.moved ? t(`${r.account.name} 계정을 다른 회원에게서 옮겨 왔습니다`, `Moved ${r.account.name} from another member`) : t(`${r.account.name} 계정을 연결했습니다`, `Linked ${r.account.name}`));
-        accountDialog();
+        if (r) showLinked(r.account.name, r.moved);
       };
       row.append(nick, add);
       d.append(row);

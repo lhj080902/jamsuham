@@ -1,6 +1,7 @@
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.sun.net.httpserver.HttpServer
 import kr.jamsuham.cloud.AccountRec
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.Config
@@ -14,12 +15,18 @@ import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.Wire
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 // 웹 API 시험 — 클라우드 서버(CloudApp)를 이 프로그램 안에서 띄워 회원·로그인을 확인한다 (마인크래프트 서버 불필요).
 // 실행: harness webapi
@@ -31,18 +38,19 @@ private class WebBrowser(private val base: String) {
 
     class Res(val status: Int, val json: JsonObject?)
 
+    /** 주소창으로 연 것처럼 받은 응답: 상태·본문·Location·Set-Cookie 줄들 */
+    class Page(val status: Int, val body: String, val location: String?, val setCookies: List<String>) {
+        /** 이 응답이 준 [name] 쿠키 줄 (없으면 null) */
+        fun cookie(name: String): String? = setCookies.firstOrNull { it.startsWith("$name=") }
+    }
+
     fun call(method: String, path: String, body: JsonObject? = null): Res {
         val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1")
-        if (cookies.isNotEmpty()) b.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        withCookies(b)
         if (body != null) b.header("Content-Type", "application/json; charset=utf-8")
         b.method(method, if (body != null) HttpRequest.BodyPublishers.ofString(body.toString()) else HttpRequest.BodyPublishers.noBody())
         val r = http.send(b.build(), HttpResponse.BodyHandlers.ofString())
-        for (sc in r.headers().allValues("Set-Cookie")) {
-            val pair = sc.substringBefore(';')
-            val name = pair.substringBefore('=').trim()
-            val value = pair.substringAfter('=', "").trim()
-            if (value.isEmpty() || sc.contains("Max-Age=0")) cookies.remove(name) else cookies[name] = value
-        }
+        remember(r)
         val json = try {
             JsonParser.parseString(r.body()) as? JsonObject
         } catch (_: Exception) {
@@ -50,7 +58,38 @@ private class WebBrowser(private val base: String) {
         }
         return Res(r.statusCode(), json)
     }
+
+    /** 주소창으로 여는 것처럼 GET 한다 (X-Jamsu 없음). [ip] = X-Forwarded-For (127.0.0.1 에서 온 요청은 이 헤더를 믿는다 → 횟수 제한을 묶음마다 따로) */
+    fun page(path: String, ip: String): Page {
+        val b = HttpRequest.newBuilder(URI.create(base + path)).header("X-Forwarded-For", ip)
+        withCookies(b)
+        val r = http.send(b.GET().build(), HttpResponse.BodyHandlers.ofString())
+        remember(r)
+        return Page(r.statusCode(), r.body(), r.headers().firstValue("Location").orElse(null), r.headers().allValues("Set-Cookie"))
+    }
+
+    private fun withCookies(b: HttpRequest.Builder) {
+        if (cookies.isNotEmpty()) b.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+    }
+
+    private fun remember(r: HttpResponse<*>) {
+        for (sc in r.headers().allValues("Set-Cookie")) {
+            val pair = sc.substringBefore(';')
+            val name = pair.substringBefore('=').trim()
+            val value = pair.substringAfter('=', "").trim()
+            if (value.isEmpty() || sc.contains("Max-Age=0")) cookies.remove(name) else cookies[name] = value
+        }
+    }
 }
+
+/** a=1&b=2 → 맵 (주소의 매개변수·폼 본문) */
+private fun formOf(s: String): Map<String, String> = s.split('&').filter { it.contains('=') }.associate { kv ->
+    URLDecoder.decode(kv.substringBefore('='), Charsets.UTF_8) to URLDecoder.decode(kv.substringAfter('='), Charsets.UTF_8)
+}
+
+/** PKCE S256: base64url(SHA-256(verifier)), 패딩 없음 */
+private fun s256(verifier: String): String =
+    Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
 
 /** v2 의 데이터 폴더 모양: 시험(닉네임) 계정 하나 + 그 계정 uuid 로 된 서버 목록 */
 private fun writeV2(data: File, uuid: String, name: String) {
@@ -74,13 +113,16 @@ fun webApiTest(): Boolean {
     val c = Checks("webapi")
     val root = File(TMP, "webapi").also { it.deleteRecursively(); it.mkdirs() }
     val apps = ArrayList<CloudApp>()
+    var fakeMs: HttpServer? = null
 
-    /** 빈 포트·새 폴더로 클라우드 서버를 켠다 ([prepare] 는 켜기 전에 데이터 폴더를 꾸민다). (서버, 주소) */
-    fun launch(name: String, premiumMode: String = "open", prepare: (File) -> Unit = {}): Pair<CloudApp, String> {
+    /**
+     * 빈 포트·새 폴더로 클라우드 서버를 켠다 ([extra] = 설정 파일에 더 적을 줄 (포트를 받음), [prepare] 는 켜기 전에 데이터 폴더를 꾸민다). (서버, 주소)
+     */
+    fun launch(name: String, premiumMode: String = "open", extra: (port: Int) -> String = { "" }, prepare: (File) -> Unit = {}): Pair<CloudApp, String> {
         val dir = File(root, name).also { it.mkdirs() }
         prepare(File(dir, "data"))
         val port = ServerSocket(0).use { it.localPort }
-        File(dir, "cloud.properties").writeText("port=$port\npremiumMode=$premiumMode\nallowPrivateTargets=true\n")
+        File(dir, "cloud.properties").writeText("port=$port\npremiumMode=$premiumMode\nallowPrivateTargets=true\n" + extra(port))
         val app = CloudApp(Config(File(dir, "cloud.properties")))
         app.start()
         apps += app
@@ -304,8 +346,138 @@ fun webApiTest(): Boolean {
             "credentials: 잠금을 기다리는 사이 다른 회원에게 넘어가거나 로그인 정보가 지워진 계정은 거절",
             movedAway?.contains(notMine) == true && wiped?.contains(relogin) == true,
         )
+
+        // ---- 돌아오는 방식의 마이크로소프트 로그인 (인증 코드 + PKCE, 공개 클라이언트).
+        // 가짜 마이크로소프트 토큰 서버를 띄우고, publicUrl·client ID 를 둔 서버를 시험 모드의 가짜 주소로 켠다 (속성은 켜기 전에).
+        // 묶음마다 X-Forwarded-For 로 다른 IP 를 보내 횟수 제한이 섞이지 않게 한다
+        val cid = "11111111-2222-3333-4444-555555555555"
+        val forms = CopyOnWriteArrayList<Map<String, String>>()
+        val ms = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { fakeMs = it }
+        ms.createContext("/token") { ex ->
+            val f = formOf(String(ex.requestBody.readAllBytes(), Charsets.UTF_8))
+            forms += f
+            // code-<닉네임> → 시험 모드의 토큰 "dev:<닉네임>", code-bad → 토큰 서버 오류
+            val code = f["code"].orEmpty()
+            val good = code.startsWith("code-") && code != "code-bad"
+            val bytes = (if (good) "{\"access_token\":\"dev:${code.removePrefix("code-")}\",\"refresh_token\":\"r1\",\"expires_in\":3600}" else "{\"error\":\"invalid_grant\"}").toByteArray()
+            ex.responseHeaders.set("Content-Type", "application/json")
+            ex.sendResponseHeaders(if (good) 200 else 400, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        ms.start()
+        val fakeAuthorize = "http://127.0.0.1:${ms.address.port}/authorize"
+        System.setProperty("jamsu.msAuthorizeUrl", fakeAuthorize)
+        System.setProperty("jamsu.msTokenUrl", "http://127.0.0.1:${ms.address.port}/token")
+        val (app2, publicUrl) = launch("redirect", extra = { port -> "publicUrl=http://127.0.0.1:$port\nmsClientId=$cid\n" })
+        fun enc(v: String): String = URLEncoder.encode(v, Charsets.UTF_8)
+        /** [br] 에서 로그인을 시작한다 → (응답, 마이크로소프트로 보내는 주소의 매개변수) */
+        fun start(br: WebBrowser, ip: String, mode: String = "signin"): Pair<WebBrowser.Page, Map<String, String>> {
+            val r = br.page("/api/login/start?mode=$mode", ip)
+            return r to formOf(r.location?.substringAfter('?', "").orEmpty())
+        }
+        fun callback(br: WebBrowser, ip: String, query: String): WebBrowser.Page = br.page("/api/login/callback?$query", ip)
+
+        val probe = WebBrowser(publicUrl)
+        c.check("loginMode redirect, 기기 코드 404", probe.call("GET", "info").json?.get("loginMode")?.asString == "redirect" && probe.call("POST", "login/device", JsonObject()).status == 404)
+
+        // 로그인 (signin)
+        val ipS = "10.5.0.1"
+        val br = WebBrowser(publicUrl)
+        val (started, q) = start(br, ipS)
+        println("        → start ${started.status} ${started.location?.substringBefore('?')}")
+        c.check(
+            "start → 302 + 매개변수",
+            started.status == 302 && started.location.orEmpty().startsWith(fakeAuthorize) && q["client_id"] == cid && q["response_type"] == "code" &&
+                q["response_mode"] == "query" && q["redirect_uri"] == "$publicUrl/api/login/callback" && q["scope"] == "XboxLive.signin offline_access" &&
+                q["code_challenge_method"] == "S256" && q["prompt"] == "select_account" && q["state"].orEmpty().length >= 22 && q["code_challenge"]?.length == 43,
+        )
+        val oauth = started.cookie("jamsu_oauth").orEmpty()
+        c.check("state 쿠키: HttpOnly·Lax·/api/login·600초", oauth.contains("HttpOnly") && oauth.contains("SameSite=Lax") && oauth.contains("Path=/api/login") && oauth.contains("Max-Age=600"))
+        val nonce = br.cookies["jamsu_oauth"].orEmpty()
+        val okQuery = "code=code-ApiUser&state=${enc(q["state"].orEmpty())}"
+        val noCookie = callback(WebBrowser(publicUrl), ipS, okQuery)
+        c.check("쿠키 없이 콜백 → state 오류, 로그인 안 됨", noCookie.body.contains("login_error=state") && noCookie.cookie("jamsu_session") == null)
+        // 다른 브라우저: 자기 로그인을 시작해서 받은 (진짜) 쿠키로 남의 콜백 주소를 연다
+        val other = WebBrowser(publicUrl).also { start(it, ipS) }
+        val wrong = callback(other, ipS, okQuery)
+        val right = callback(br, ipS, okQuery)
+        val session = right.cookie("jamsu_session").orEmpty()
+        println("        → callback ${right.status} ${right.body.substringAfter("url=", "").substringBefore('"')} / 다른 쿠키 ${wrong.body.substringAfter("url=", "").substringBefore('"')}")
+        c.check("다른 쿠키로 콜백 → state 오류, 진짜 로그인은 그대로 끝낼 수 있음", wrong.body.contains("login_error=state") && wrong.cookie("jamsu_session") == null && session.isNotEmpty())
+        c.check("콜백 → 세션 쿠키(Strict) + 첫 화면으로", right.status == 200 && right.body.contains("url=/\"") && session.contains("SameSite=Strict"))
+        val f = forms.lastOrNull { it["code"] == "code-ApiUser" }.orEmpty()
+        c.check(
+            "토큰 요청: grant·code·redirect_uri·client_id, 비밀값 없음",
+            f["grant_type"] == "authorization_code" && f["code"] == "code-ApiUser" && f["redirect_uri"] == "$publicUrl/api/login/callback" && f["client_id"] == cid && "client_secret" !in f,
+        )
+        val verifier = f["code_verifier"]
+        c.check("토큰 요청: PKCE S256 이 맞음", verifier != null && s256(verifier) == q["code_challenge"])
+        c.check("세션 쿠키로 me → 그 회원", br.call("GET", "me").json?.getAsJsonObject("member")?.get("name")?.asString == "ApiUser")
+        // 콜백이 지운 쿠키를 다시 실어 보내도 기록은 한 번만 쓴다
+        br.cookies["jamsu_oauth"] = nonce
+        c.check("같은 콜백 다시 → state 오류", callback(br, ipS, okQuery).body.contains("login_error=state"))
+        val late = WebBrowser(publicUrl)
+        val stateLate = start(late, ipS).second["state"].orEmpty()
+        app2.redirect.ageForTest(stateLate, 601_000)
+        val expired = callback(late, ipS, "code=code-ApiUser&state=${enc(stateLate)}")
+        c.check("만료된 state → state 오류", expired.body.contains("login_error=state") && expired.cookie("jamsu_session") == null)
+        val cancel = WebBrowser(publicUrl)
+        val stateCancel = start(cancel, ipS).second["state"].orEmpty()
+        val denied = callback(cancel, ipS, "error=access_denied&error_description=cancelled&state=${enc(stateCancel)}")
+        c.check("취소(access_denied) → access_denied", denied.body.contains("login_error=access_denied"))
+        val broken = WebBrowser(publicUrl)
+        val stateBad = start(broken, ipS).second["state"].orEmpty()
+        c.check("토큰 서버 오류 → ms_error", callback(broken, ipS, "code=code-bad&state=${enc(stateBad)}").body.contains("login_error=ms_error"))
+
+        // 계정 추가 (link): br 은 위에서 로그인한 ApiUser
+        val ipL = "10.5.0.2"
+        fun linkVia(b: WebBrowser, name: String): WebBrowser.Page {
+            val state = start(b, ipL, "link").second["state"].orEmpty()
+            return callback(b, ipL, "code=code-$name&state=${enc(state)}")
+        }
+        fun accountCount(b: WebBrowser): Int? = b.call("GET", "me").json?.getAsJsonArray("accounts")?.size()
+        val linkedPage = linkVia(br, "ApiAlt")
+        c.check("link → 계정 추가, #linked", linkedPage.body.contains("#linked=ApiAlt") && accountCount(br) == 2)
+        val noLogin = WebBrowser(publicUrl).page("/api/login/start?mode=link", ipL)
+        c.check("link 를 로그인 없이 → login_required (MS 로 안 보냄)", noLogin.status == 200 && noLogin.body.contains("login_error=login_required") && noLogin.location == null)
+        val leaver = WebBrowser(publicUrl)
+        leaver.call("POST", "login/dev", JsonObject().apply { addProperty("name", "LinkLeaver") })
+        val stateLeave = start(leaver, ipL, "link").second["state"].orEmpty()
+        leaver.call("POST", "logout", JsonObject())
+        val afterLogout = callback(leaver, ipL, "code=code-ApiAlt2&state=${enc(stateLeave)}")
+        c.check("link 중 그 기기 로그아웃 → login_required", afterLogout.body.contains("login_error=login_required") && app2.store.account(offline("ApiAlt2")) == null)
+        for (n in listOf("ApiAlt3", "ApiAlt4", "ApiAlt5")) linkVia(br, n)
+        val sixthPage = linkVia(br, "ApiAlt6")
+        c.check("link 6번째 → limit_accounts", sixthPage.body.contains("login_error=limit_accounts") && accountCount(br) == 5)
+        c.check("me 의 limits.accounts = 회원당 계정 수 (화면의 limit_accounts 문구용)", br.call("GET", "me").json?.getAsJsonObject("limits")?.get("accounts")?.asInt == 5)
+
+        // 시작 횟수: 대기 중인 로그인은 IP 당 10개, 시작 요청은 IP 당 10분에 20번
+        val ipR = "10.5.0.3"
+        val flood = WebBrowser(publicUrl)
+        val tries = (1..21).map { flood.page("/api/login/start?mode=signin", ipR) }
+        c.check("대기 중인 로그인 IP 당 10개 → 11번째는 busy", tries[9].status == 302 && tries[10].body.contains("login_error=busy"))
+        c.check("start 21번째 → rate_limited", tries[19].body.contains("login_error=busy") && tries[20].body.contains("login_error=rate_limited"))
+
+        // publicUrl 이 없는 서버 (client ID 는 있음): 기기 코드 로그인
+        val (_, baseDevice) = launch("device", extra = { "msClientId=$cid\n" })
+        val device = WebBrowser(baseDevice)
+        val infoDevice = device.call("GET", "info").json
+        val nc = device.page("/api/login/start?mode=signin", "10.5.0.4")
+        c.check("publicUrl 없음 → loginMode device, start 는 not_configured", infoDevice?.get("loginMode")?.asString == "device" && nc.body.contains("login_error=not_configured"))
+
+        var cfgN = 0
+        /** 그 값만 적은 cloud.properties 로 Config */
+        fun cfg(v: String): Config = Config(File(root, "cfg${cfgN++}/cloud.properties").also { it.parentFile.mkdirs(); it.writeText("publicUrl=$v\n") })
+        c.check(
+            "publicUrl: 경로·http 바깥 주소는 안 받음, 끝의 / 는 뗌",
+            cfg("https://example.com/jamsu").publicUrl == "" && cfg("http://example.com").publicUrl == "" &&
+                cfg("https://jamsu.example.com/").publicUrl == "https://jamsu.example.com" && cfg("http://localhost:18800").publicUrl == "http://localhost:18800",
+        )
     } finally {
         for (app in apps) app.stop()
+        fakeMs?.stop(0)
+        System.clearProperty("jamsu.msAuthorizeUrl")
+        System.clearProperty("jamsu.msTokenUrl")
     }
     return c.done()
 }

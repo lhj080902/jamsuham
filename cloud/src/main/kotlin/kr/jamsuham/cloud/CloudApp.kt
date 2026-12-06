@@ -11,6 +11,7 @@ class CloudApp(val config: Config) {
     val store = DataStore(config.dataDir)
     val premium = Premium(config)
     val auth = MsAuth(config, store, Vault(config.dataDir))
+    val redirect = RedirectLogin(config, auth)
     val scheduler = Scheduler().also {
         if (config.localWorker) it.add(LocalRunner("local", config.localCapacity, File(config.dataDir, "engine"), config.allowPrivateTargets, cloudCoreLog))
     }

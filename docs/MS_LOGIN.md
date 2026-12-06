@@ -49,6 +49,34 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → Variab
 - 이미 저장된 계정은 저장할 때의 ID 로 계속 갱신되므로 그대로 쓸 수 있다. 문제가 있으면 계정을 지우고 다시 로그인.
 - 확인: 새로 받은 앱에서 계정 추가 → 로그인 화면 주소가 `login.microsoftonline.com/consumers` 로 시작하면 자체 ID 로 로그인 중.
 
+## 웹 서비스용 Azure 앱 (돌아오는 방식)
+클라우드 웹 서비스(jamsu-cloud v3)는 앱과 **다른 Azure 앱(웹 전용 client ID)** 을 쓴다 — 모장이 유료 웹 이용을 문제 삼아 이 ID 를 막더라도 앱·Play 판 로그인은 그대로 남게.
+로그인은 **돌아오는 방식**(인증 코드 + PKCE, 비밀값 없는 공개 클라이언트)이다: 웹의 [마이크로소프트 계정으로 로그인] → 마이크로소프트 로그인 페이지(계정 고르기) → `publicUrl` + `/api/login/callback` 으로 돌아옴. 계정 창의 [계정 추가]도 같은 길이다.
+
+1. **Azure 에 새 앱 등록** (① 과 같은 디렉터리에서 **새 등록**)
+   - 이름: `Jamsucraft Web`
+   - 지원되는 계정 유형: **개인 Microsoft 계정만**
+   - 리디렉션 URI: 플랫폼 **"퍼블릭 클라이언트/네이티브(모바일 및 데스크톱)"** 에 두 주소를 넣는다
+     - `https://<웹 주소>/api/login/callback` (예: `https://jamsu.example.com/api/login/callback`)
+     - `http://localhost:18800/api/login/callback` (노트북에 올리기 전에 내 PC 에서 먼저 확인할 때)
+   - **인증 → "퍼블릭 클라이언트 흐름 허용" = 예**. **비밀값(클라이언트 암호)은 만들지 않는다**
+   - 나온 애플리케이션(클라이언트) ID 가 웹 전용 client ID
+2. **모장에 그 ID 로 승인 신청** (② 와 같은 양식 https://aka.ms/mce-reviewappid). 설명에 **월 이용료를 받는 웹 서비스**라는 것을 적는다.
+   승인 전에는 로그인이 마인크래프트 단계에서 403 "Invalid app registration" 으로 실패한다
+3. **서버 설정** (`cloud.properties`, 바꾼 뒤 서버를 다시 켠다)
+   - `msClientId=<웹 전용 client ID>`
+   - `publicUrl=https://<웹 주소>` — 브라우저 주소창에 보이는 그대로, **호스트의 맨 위**(경로 없이). 끝의 `/` 는 떼어 읽는다.
+     `https://도메인/jamsu` 처럼 경로가 붙은 주소는 받지 않는다(웹 화면·쿠키·콜백이 모두 `/` 에서 시작한다 — 하위 도메인을 쓸 것).
+     `http://` 는 이 컴퓨터 안에서 시험할 때만(`http://localhost:포트`, `http://127.0.0.1:포트`). 못 쓰는 값이면 서버 기록에 경고를 남기고 비운 것으로 본다
+   - Azure 에 등록한 돌아올 주소 = `publicUrl` + `/api/login/callback` (글자 하나라도 다르면 마이크로소프트가 AADSTS50011 로 막는다)
+   - `publicUrl` 을 적으면 기기 코드 로그인은 닫힌다(`/api/login/device` 404). 비워 두면 예전처럼 기기 코드 로그인(집 안 시험용)
+4. **확인 (내 PC 에서 먼저)**: 빈 폴더에 `port=18800`, `publicUrl=http://localhost:18800`, `msClientId=<웹 전용 ID>`, `premiumMode=open` 으로 서버를 켜고(시험 모드 아님) 브라우저로 `http://localhost:18800` → 로그인
+   - 로그인이 되거나, 서버 기록에 `마이크로소프트 로그인 실패 (마인크래프트 단계)` 가 찍히면(모장 승인 전) → 코드 → 토큰 교환은 된 것 = **공개 클라이언트로 된다**
+   - 서버 기록의 `마이크로소프트 로그인 실패 (토큰 요청): HTTP … invalid_client AADSTS7000218` → Azure 가 비밀값을 요구한다 → 비밀값 방식이 필요하다(설계 6.2 의 대안, 아직 만들지 않음).
+     이 줄에는 HTTP 상태·오류 이름·AADSTS 번호만 찍힌다(코드·토큰은 찍지 않음)
+   - 마이크로소프트 페이지에 `AADSTS50011` → 돌아올 주소가 등록한 것과 다르다 → Azure 의 리디렉션 URI 를 고친다
+   - 확인이 끝나면 그 폴더의 `data/` 는 지운다
+
 ## 참고
 - 코드: `AccountStore.msaConfig` — 매니페스트 meta-data `kr.jamsuham.MS_CLIENT_ID` 가 UUID 형식이면 자체 ID(엔드포인트 consumers, 범위 `XboxLive.signin offline_access`), 아니면 공식 런처 ID.
 - 빌드: `app/build.gradle.kts` 의 `manifestPlaceholders["msClientId"]` ← 환경 변수 `JAMSUHAM_MS_CLIENT_ID` ← 워크플로의 `vars.MS_CLIENT_ID || secrets.MS_CLIENT_ID`.
