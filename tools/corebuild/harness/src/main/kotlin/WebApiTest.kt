@@ -330,7 +330,7 @@ fun webApiTest(): Boolean {
         streamOld.stop()
 
         // 이용 기간 정리(7일)와 로그인 정보 확인: 부품을 직접 부른다. premium.txt 가 없으니 아무도 이용할 수 없다
-        val (lapse, _) = launch("lapse", premiumMode = "allowlist")
+        val (lapse, lapseBase) = launch("lapse", premiumMode = "allowlist")
         val ls = lapse.store
         val now = System.currentTimeMillis()
         val day = 24 * 3600_000L
@@ -367,6 +367,25 @@ fun webApiTest(): Boolean {
         c.check(
             "지운 회원은 updateMember 가 다시 쓰지 않음",
             ls.updateMember(gone.id) { it.copy(lapsedAt = now) } == null && ls.member(gone.id) == null && !File(lapse.config.dataDir, "members/${gone.id}.json").exists(),
+        )
+        // 이용권이 없거나 정지된 회원의 시작 거절 (402 no_license, 정지면 사유), me 의 limits.sessions 는 이용권의 동시 수
+        val brKey = WebBrowser(lapseBase).also { devLogin(it, "NoKey"); agree(it) }
+        val keyId = memberOf(brKey.call("GET", "me").json) ?: ""
+        lapse.sessions.putEntry(keyId, CloudEntry(id = "k1", name = "이용권 시험", address = "mc.example.org"), null)
+        val noKey = brKey.call("POST", "servers/k1/start")
+        lapse.license.setSuspended(keyId, true, "규칙 위반", "admin:test", "admin:sus-web1")
+        val suspendedStart = brKey.call("POST", "servers/k1/start")
+        c.check(
+            "이용권 없음 → 시작 402 no_license, 정지 → 사유를 붙여 402",
+            noKey.status == 402 && errorOf(noKey) == "no_license" && noKey.json?.get("message")?.asString == "이용권이 필요합니다. 계정 창에서 이용권을 확인해 주세요" &&
+                suspendedStart.status == 402 && errorOf(suspendedStart) == "no_license" && suspendedStart.json?.get("message")?.asString == "이용이 정지됐습니다: 규칙 위반",
+        )
+        lapse.license.setSuspended(keyId, false, null, "admin:test", "admin:sus-web2")
+        lapse.license.credit(keyId, 30, false, 1, "admin_extend", "admin:ext-web1", "admin:test")
+        val meKey = brKey.call("GET", "me").json
+        c.check(
+            "me: limits.sessions·account.premium 은 이용권대로 (동시 1)",
+            meKey?.getAsJsonObject("limits")?.get("sessions")?.asInt == 1 && meKey.getAsJsonObject("account")?.get("premium")?.asBoolean == true,
         )
 
         // credentials 의 거절 (네트워크 없이 — 마이크로소프트에 묻기 전에 끝난다)

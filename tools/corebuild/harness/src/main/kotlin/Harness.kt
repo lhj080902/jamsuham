@@ -428,6 +428,7 @@ fun main(args: Array<String>) {
         "nodeunit" -> ok = nodeUnitTest()
         "members" -> ok = membersTest()
         "webapi" -> ok = webApiTest()
+        "license" -> ok = licenseTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()

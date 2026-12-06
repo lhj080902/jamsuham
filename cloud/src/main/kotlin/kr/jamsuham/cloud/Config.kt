@@ -58,6 +58,8 @@ class Config(val file: File) {
     val maxServersPerMember = int("maxServersPerMember", int("maxServersPerAccount", 20)).coerceIn(1, 200)
     /** 회원 한 명에 연결할 수 있는 마인크래프트 계정 수 */
     val maxAccountsPerMember = int("maxAccountsPerMember", 5).coerceIn(1, 20)
+    /** 이용 기간이 끝난 뒤 이만큼 지나도 새 이용권이 없으면 로그인 정보·서버 목록을 지운다 (회원·기록·키는 남긴다) */
+    val lapseDeleteDays = int("lapseDeleteDays", 7).coerceIn(1, 365)
     val maxActiveSessions = int("maxActiveSessions", 200).coerceIn(1, 5000)
     /**
      * 같은 마인크래프트 서버에 클라우드에서 동시에 들어갈 수 있는 계정 수 (0 = 제한 없음).
@@ -137,6 +139,9 @@ class Config(val file: File) {
             |
             |# 한 회원에 연결할 수 있는 마인크래프트 계정 수 (1~20)
             |maxAccountsPerMember=5
+            |
+            |# 이용 기간이 끝난 뒤 이 날 수가 지나도 새 이용권이 없으면 로그인 정보·서버 목록을 지웁니다 (회원·이용 기록·키는 남음)
+            |lapseDeleteDays=7
             |
             |# 이 컴퓨터 전체에서 동시에 돌릴 잠수 수 (컴퓨터 사양에 맞춰 조절. 시험에서는 기본 약 230MB + 잠수 하나당 수 MB,
             |# 실제 서버는 지형 데이터 때문에 더 쓸 수 있음)

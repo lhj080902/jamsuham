@@ -1,8 +1,11 @@
 import com.google.gson.JsonObject
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
+import kr.jamsuham.cloud.Keys
 import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
+import kr.jamsuham.cloud.Ledger
+import kr.jamsuham.cloud.License
 import kr.jamsuham.cloud.LinkResult
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Members
@@ -88,13 +91,15 @@ class Rig(name: String, extra: String = "") {
     val sessions: SessionManager
     private val auth: MsAuth
     val members: Members
+    val license: License
 
     init {
         File(dir, "cloud.properties").writeText("premiumMode=open\nallowPrivateTargets=true\nmaxAccountsPerTarget=0\nmaxSessionsPerAccount=5\n$extra")
         config = Config(File(dir, "cloud.properties"))
         store = DataStore(config.dataDir)
         auth = MsAuth(config, store, Vault(config.dataDir))
-        sessions = SessionManager(config, store, Premium(config), auth, Presence(), scheduler)
+        license = License(config, store, Premium(config), Ledger(File(config.dataDir, "ledger.jsonl")), Keys(File(config.dataDir, "keys.json")))
+        sessions = SessionManager(config, store, license, auth, Presence(), scheduler)
         members = Members(config, store, auth, sessions)
     }
 

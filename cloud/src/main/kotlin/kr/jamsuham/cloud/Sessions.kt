@@ -200,7 +200,8 @@ class Presence {
 sealed class StartResult {
     object Ok : StartResult()
     object NotFound : StartResult()
-    object NotPremium : StartResult()
+    /** 이용권이 없음(기간 끝·가입만 함) 또는 정지. [reason] = 정지 사유 (정지가 아니면 null) */
+    class NotLicensed(val reason: String?) : StartResult()
     class Limit(val message: String) : StartResult()
     /** 다른 매체가 이 서버에 접속 중. [kind] app = 폰 앱에서 직접 잠수 중 / other = 다른 클라이언트(PC 게임 등)가 방금 들어옴 */
     class InUse(val kind: String, val label: String, val canForce: Boolean) : StartResult()
@@ -220,7 +221,7 @@ sealed class PutResult {
 class SessionManager(
     private val config: Config,
     private val store: DataStore,
-    private val premium: Premium,
+    private val license: License,
     private val auth: MsAuth,
     val presence: Presence,
     private val scheduler: Scheduler,
@@ -372,20 +373,16 @@ class SessionManager(
     }
 
     /**
-     * 클라우드 잠수를 쓸 수 있는지: premiumMode=open 이거나 회원의 계정 하나가 premium.txt 에 있음.
-     * 기한은 그 계정들 가운데 가장 긴 것 (null = 기한 없음)
+     * 클라우드 잠수를 쓸 수 있는지 (License.allowance). 회원 값은 지금 저장된 것으로 다시 읽는다
+     * (넘겨받은 회원 값은 요청을 받을 때 읽은 것이라 그 사이 이용권이 바뀌었을 수 있다). 지워진 회원은 쓸 수 없음
      */
-    private fun usable(memberId: String): Premium.Status {
-        if (config.premiumMode == "open") return Premium.Status(true, null)
-        var best = Premium.Status(false, null)
-        for (a in store.accountsOf(memberId)) {
-            val s = premium.status(a.uuid, a.name)
-            if (!s.active) continue
-            if (s.untilMs == null) return s
-            if (!best.active || (best.untilMs ?: 0) < s.untilMs) best = s
-        }
-        return best
-    }
+    private fun usable(memberId: String): Allowance =
+        store.member(memberId)?.let { license.allowance(it) } ?: Allowance(false, "none", null, false, 0)
+
+    /** 동시에 잠수할 수 있는 서버 수: 이용권에 적힌 수 (0 이면 설정값). 화면의 limits.sessions 와 시작할 때 세는 수가 같다 */
+    fun sessionLimit(memberId: String): Int = sessionLimit(usable(memberId))
+
+    private fun sessionLimit(a: Allowance): Int = if (a.sessions > 0) a.sessions else config.maxSessionsPerMember
 
     fun memberJson(m: MemberRec): JsonObject = jsonOf(
         "id" to m.id, "name" to m.name, "createdAt" to m.createdAt,
@@ -394,7 +391,7 @@ class SessionManager(
 
     fun accountJson(acc: AccountRec, m: MemberRec): JsonObject {
         val p = usable(m.id)
-        return jsonOf("uuid" to acc.uuid, "name" to acc.name, "premium" to p.active, "premiumUntil" to p.untilMs, "dev" to acc.dev.takeIf { it })
+        return jsonOf("uuid" to acc.uuid, "name" to acc.name, "premium" to p.active, "premiumUntil" to p.until, "dev" to acc.dev.takeIf { it })
     }
 
     /** 회원의 마인크래프트 계정들. [needsLogin] = 저장된 로그인 정보가 없어 다시 로그인해야 잠수할 수 있음 */
@@ -416,7 +413,7 @@ class SessionManager(
             "account" to (acc?.let { accountJson(it, member) } ?: JsonNull.INSTANCE),
             "member" to memberJson(member),
             "accounts" to accountsJson(member.id),
-            "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember),
+            "limits" to jsonOf("sessions" to sessionLimit(member.id), "servers" to config.maxServersPerMember),
             "sessions" to sessions,
             "presence" to presenceJson(h),
         )
@@ -581,7 +578,8 @@ class SessionManager(
 
     /** hub 잠금 안에서 부른다. 이 잠수를 지금 시작해도 되는지 확인한다 (되면 null). 직접 시작·이어서 접속·다시 배정이 같이 쓴다 */
     private fun startBlock(h: MemberHub, member: MemberRec, box: SessionBox, force: Boolean): StartBlock? {
-        if (!usable(member.id).active) return StartBlock(StartResult.NotPremium)
+        val allow = usable(member.id)
+        if (!allow.active) return StartBlock(StartResult.NotLicensed(if (allow.source == "suspended") allow.reason.orEmpty() else null))
         // 이 서버에서 쓸 계정: 골라 두었고 아직 이 회원 것이어야 한다
         val acc = box.account?.let { store.account(it) }?.takeIf { it.memberId == member.id }
             ?: return StartBlock(StartResult.Bad("이 서버에서 쓸 마인크래프트 계정을 서버 설정에서 골라 주세요"))
@@ -598,8 +596,9 @@ class SessionManager(
             return StartBlock(StartResult.InUse("other", "다른 클라이언트(PC 게임 등)", canForce = true))
         }
         val mine = h.boxes.values.count { it !== box && it.status.state.isActive() }
-        if (mine >= config.maxSessionsPerMember) {
-            return StartBlock(StartResult.Limit("동시에 잠수할 수 있는 서버는 ${config.maxSessionsPerMember}개까지입니다. 다른 서버를 끊고 다시 시도해 주세요"))
+        val limit = sessionLimit(allow)
+        if (mine >= limit) {
+            return StartBlock(StartResult.Limit("동시에 잠수할 수 있는 서버는 ${limit}개까지입니다. 다른 서버를 끊고 다시 시도해 주세요"))
         }
         if (activeCount() >= config.maxActiveSessions) return StartBlock(StartResult.Limit(FULL_TEXT), noRoom = true)
         // 한 마인크래프트 서버에 클라우드 계정이 너무 많이 들어가지 않게 한다. 접속용 서버를 늘려도 이 합계는 늘지 않는다 (전체 기준)
@@ -891,14 +890,14 @@ class SessionManager(
 
     /** 기다리던 잠수를 시작할 수 없게 됐을 때 화면에 남길 문구 */
     private fun refusal(r: StartResult): String = when (r) {
-        is StartResult.NotPremium -> "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다"
+        is StartResult.NotLicensed -> if (r.reason != null) "이용이 정지돼 클라우드 잠수를 멈췄습니다" else "이용 기간이 끝나 클라우드 잠수를 멈췄습니다"
         is StartResult.InUse -> "${r.label}에서 이 서버에 접속 중이라 클라우드 잠수를 멈췄습니다"
         is StartResult.Limit -> r.message
         is StartResult.Bad -> r.message
         else -> "잠수를 이어서 시작하지 못했습니다"
     }
 
-    /** 회원의 잠수를 모두 끊는다 (프리미엄 만료 등). [why] 는 채팅에 남길 안내 */
+    /** 회원의 잠수를 모두 끊는다 (이용 기간 끝·정지 등). [why] 는 채팅에 남길 안내 */
     fun stopAll(memberId: String, why: String?) {
         val h = hubs[memberId] ?: return
         synchronized(h) {
@@ -1095,23 +1094,29 @@ class SessionManager(
     }
 
     /**
-     * 이용 기간 정리 (5분마다, 시험은 직접 부른다). "이용 가능" 은 지금은 임시 규칙(usable).
-     * 이용할 수 없는 회원은 잠수를 멈추고 그때부터 7일을 잰다(lapsedAt). 7일이 지나도 그대로면 계정들의 로그인 정보와 서버 목록을 지운다
-     * (회원·계정·기기는 남긴다 — 다음 로그인 때 다시 저장). 다시 로그인하면 lapsedAt 이 지워져 다음 정리 때 시계를 새로 시작한다.
+     * 이용 기간 정리 (5분마다, 시험은 직접 부른다). 쓸 수 없는 회원(기간 끝·정지)은 잠수·자리 대기·멈춰 둔 것을 모두 멈춘다.
+     * 정지가 아니면 그때부터 [Config.lapseDeleteDays]일을 잰다(lapsedAt). 그동안 새 이용권이 없으면 계정들의 로그인 정보와 서버 목록을 지운다
+     * (회원·계정·기기·기록 파일·키는 남긴다 — 다음 로그인 때 다시 저장). 정지 중에는 시계를 재지도 지우지도 않는다.
+     * 다시 쓸 수 있게 되거나 다시 로그인하면 lapsedAt 이 지워져 다음에 끝날 때 시계를 새로 시작한다.
      */
     fun sweepLicenses(now: Long) {
-        for (m in store.allMembers()) {
-            if (usable(m.id).active) {
+        for (snap in store.allMembers()) {
+            // 목록을 받은 뒤 그 사이 키를 넣었을 수 있어 지금 값으로 본다
+            val m = store.member(snap.id) ?: continue
+            val a = license.allowance(m, now)
+            if (a.active) {
                 if (m.lapsedAt != null) store.updateMember(m.id) { it.copy(lapsedAt = null) }
                 continue
             }
-            stopAll(m.id, "프리미엄 기간이 끝나 클라우드 잠수를 멈췄습니다")
+            val suspended = a.source == "suspended"
+            stopAll(m.id, if (suspended) "이용이 정지돼 클라우드 잠수를 멈췄습니다" else "이용 기간이 끝나 클라우드 잠수를 멈췄습니다")
+            if (suspended) continue
             val since = m.lapsedAt
             if (since == null) {
                 store.updateMember(m.id) { it.copy(lapsedAt = it.lapsedAt ?: now) }
                 continue
             }
-            if (now - since <= LAPSED_KEEP_MS) continue
+            if (now - since <= lapseKeepMs()) continue
             var removed = false
             for (acc in store.accountsOf(m.id)) {
                 if (acc.dev) continue
@@ -1135,14 +1140,20 @@ class SessionManager(
                     }
                 }
             }
-            if (removed) Log.i("프리미엄이 끝난 지 7일이 지난 회원의 로그인 정보·서버 목록을 지웁니다: ${m.name}")
+            if (removed) Log.i("이용 기간이 끝난 지 ${config.lapseDeleteDays}일이 지난 회원의 로그인 정보·서버 목록을 지웁니다: ${m.name}")
         }
     }
 
-    /** 지금 다시 읽어도 이용 기간이 끝난 지 7일이 지났는지 (그 사이 다시 로그인했으면 lapsedAt 이 지워져 있다) */
+    private fun lapseKeepMs(): Long = config.lapseDeleteDays * 86_400_000L
+
+    /**
+     * 지우기 바로 전에 다시 읽어 본다: 이용 기간이 끝난 지 [Config.lapseDeleteDays]일이 지났고, 그 사이 다시 로그인(lapsedAt 지워짐)·
+     * 새 이용권·정지가 없었는지
+     */
     private fun lapsedLong(memberId: String, now: Long): Boolean {
-        val since = store.member(memberId)?.lapsedAt ?: return false
-        return now - since > LAPSED_KEEP_MS
+        val cur = store.member(memberId) ?: return false
+        val since = cur.lapsedAt ?: return false
+        return now - since > lapseKeepMs() && !cur.suspended && !license.allowance(cur, now).active
     }
 
     /**
@@ -1202,8 +1213,6 @@ class SessionManager(
         private const val MAX_PLAYERS_SENT = 500
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
-        /** 프리미엄이 끝난 뒤 로그인 정보를 남겨 두는 기간 (그 안에 다시 결제하면 그대로 이어 쓴다) */
-        private const val LAPSED_KEEP_MS = 7L * 86_400_000
         /** 다른 클라이언트(PC 게임)에 밀려난 뒤 이 시간 동안은 "다른 곳에서 접속 중일 수 있음"으로 표시하고 확인을 받는다 */
         const val OTHER_HOLD_MS = 30 * 60_000L
         private const val FULL_TEXT = "지금 클라우드 서버가 가득 찼습니다. 잠시 뒤 다시 시도해 주세요"

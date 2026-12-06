@@ -385,7 +385,7 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "member" to sessions.memberJson(w.member),
                     "account" to (w.account?.let { sessions.accountJson(it, w.member) } ?: JsonNull.INSTANCE),
                     "accounts" to sessions.accountsJson(w.member.id), "devices" to devices,
-                    "limits" to jsonOf("sessions" to config.maxSessionsPerMember, "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember),
+                    "limits" to jsonOf("sessions" to sessions.sessionLimit(w.member.id), "servers" to config.maxServersPerMember, "accounts" to config.maxAccountsPerMember),
                     "termsVersion" to TERMS_VERSION)
             }
 
@@ -475,7 +475,14 @@ class HttpApi(app: CloudApp) {
                 when (val r = sessions.start(w.member, id, force)) {
                     is StartResult.Ok -> ok(ex)
                     is StartResult.NotFound -> throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
-                    is StartResult.NotPremium -> throw ApiError(402, "not_premium", "클라우드 잠수는 프리미엄 계정만 쓸 수 있습니다")
+                    is StartResult.NotLicensed -> throw ApiError(
+                        402, "no_license",
+                        when {
+                            r.reason == null -> "이용권이 필요합니다. 계정 창에서 이용권을 확인해 주세요"
+                            r.reason.isBlank() -> "이용이 정지됐습니다"
+                            else -> "이용이 정지됐습니다: ${r.reason}"
+                        },
+                    )
                     is StartResult.Limit -> throw ApiError(409, "limit", r.message)
                     is StartResult.Bad -> throw ApiError(400, "bad_request", r.message)
                     is StartResult.InUse -> throw ApiError(

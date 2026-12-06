@@ -10,20 +10,27 @@ class LinkPortException(cause: Throwable) : Exception(cause)
 class CloudApp(val config: Config) {
     val store = DataStore(config.dataDir)
     val premium = Premium(config)
+    val ledger = Ledger(File(config.dataDir, "ledger.jsonl"))
+    val keys = Keys(File(config.dataDir, "keys.json"))
+    val license = License(config, store, premium, ledger, keys)
     val auth = MsAuth(config, store, Vault(config.dataDir))
     val redirect = RedirectLogin(config, auth)
     val site = Site(File(config.dataDir, "site.json"))
     val scheduler = Scheduler().also {
         if (config.localWorker) it.add(LocalRunner("local", config.localCapacity, File(config.dataDir, "engine"), config.allowPrivateTargets, cloudCoreLog))
     }
-    val sessions = SessionManager(config, store, premium, auth, Presence(), scheduler)
+    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler)
     val members = Members(config, store, auth, sessions)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)
 
-    /** v2 데이터 옮기기 → 웹 → 접속용 서버 포트 → 잠수 중이던 서버 이어서 접속. 웹 포트를 못 열면 BindException, 접속용 서버 포트는 [LinkPortException] */
+    /**
+     * v2 데이터 옮기기 → 이용권 기록 맞추기 → 웹 → 접속용 서버 포트 → 잠수 중이던 서버 이어서 접속.
+     * 웹 포트를 못 열면 BindException, 접속용 서버 포트는 [LinkPortException]
+     */
     fun start() {
         Migration.run(store, config.dataDir)
+        license.recover()
         http.start()
         try {
             link?.start()
