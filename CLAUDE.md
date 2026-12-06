@@ -122,11 +122,11 @@
   `LoginFlow.kt`·`HttpLogin.kt`(돌아오는 방식 로그인: 인증 코드+PKCE+state, 공개 클라이언트), `Site.kt`(판매 설정 `site.json`), `Ledger.kt`(`ledger.jsonl` 덧붙이기+fsync)·`Keys.kt`(`keys.json`)·`License.kt`(기간 판단·변경, 잠금 하나)·`Deposits.kt`(`deposits.json`),
   `HttpLicense.kt`·`HttpAdmin.kt`(이용권·입금 / 운영자 API). 웹은 ES 모듈로 나눔(`web/*.js`: ui·state·api·login·chat·move·session·account·main·terms·license·admin·legal) + 약관·방침 html 4개.
   로그 줄 `로그인: 이름 (uuid)` 의 UUID 를 `admins=` 에 넣어 운영자가 된다. 켜는 로그 순서: 버전 줄 → (v3 데이터 옮기기·이어서 접속) → 설정 파일/데이터 폴더/웹 주소 → 경고 → `계정 N개` (README.txt 가 이 문구를 인용 — 바꾸면 같이 고칠 것)
-- 새 하네스 모드(서버 없이): `members`(16)·`license`(37)·`webapi`(110: 회원·로그인·약관·키·입금·운영자). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi` 가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`
+- 새 하네스 모드(서버 없이): `members`(16)·`license`(42)·`webapi`(121: 회원·로그인·약관·키·입금·운영자). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi` 가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(21)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
   원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄
-- 다른 컴퓨터로 옮기기(설계 6.9, `docs/CLOUD.md` 18번): 백업 → 새 컴퓨터에 같은 버전 + 되살리기 → 켜기. **두 곳을 동시에 켜지 않는다.** 노트북 실사용·다른 컴퓨터에서의 되살리기는 아직 안 해 봄
+- 다른 컴퓨터로 옮기기(설계 6.9, `docs/CLOUD.md` 18번): 백업 → 새 컴퓨터에 같은 버전 + 되살리기 → 켜기. **두 곳을 동시에 켜지 않는다.** (한 컴퓨터 안에서는 `data/.lock` 이 막는다 — 같은 `data/` 로 하나 더 켜면 아무것도 고치기 전에 "다른 jamsu-cloud 가 이 데이터 폴더를 쓰고 있습니다" 를 남기고 멈춤. 다른 컴퓨터에 되살린 사본끼리는 못 막음) 노트북 실사용·다른 컴퓨터에서의 되살리기는 아직 안 해 봄
 
 ## 체험 서버 · 약관 · 차단/신고 · 버리기 잠금 (v2.3.0, Play 심사 대비)
 설계 `docs/superpowers/specs/2026-11-27-play-review-readiness-design.md`. Play 심사자가 마이크로소프트 로그인(처음 보는 기기의 메일 코드, 끌 수 없음)에 막히지 않게 하고, 채팅 앱에 요구되는 약관 동의·차단·신고를 넣은 것.
@@ -212,9 +212,9 @@
 - 빌드 종류(productFlavors): **github**(GitHub 릴리스 배포, 앱 안 업데이트·배터리 예외 직접 요청·프리미엄 테스트 토글 있음)
   / **play**(Google Play 용, 위 기능 없음). 판별은 `Flavor.PLAY` (`app/src/<flavor>/kotlin/.../Flavor.kt`),
   github 전용 권한·UpdateReceiver 는 `app/src/github/AndroidManifest.xml`
-- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 를 릴리스 `build-N` 으로 올리고(`cloud/**`·`docs/**`·`tools/test-server/cloud/**`·`**.md` 만 바뀐 푸시는 `paths-ignore` 로 앱 빌드·릴리스를 만들지 않는다. 클라우드 서버는 `cloud.yml` 이 `cloud-N` 으로 따로 — 아래 "클라우드 v3". main 에서만. v2.5.0~ Play 판의 R8 맵핑 `play-mapping.txt` 도 같이 — 아티팩트 `jamsuham-play-mapping` 은 모든 빌드에),
+- `main` 에 푸시하면 GitHub Actions(`.github/workflows/build.yml`)가 GitHub 판 APK 를 릴리스 `build-N` 으로 올리고(`cloud/**`·`docs/**`·`tools/test-server/cloud/**`·`tools/corebuild/**`·`.github/workflows/cloud.yml`·맨 위 폴더의 `*.md` 만 바뀐 푸시는 `paths-ignore` 로 앱 빌드·릴리스를 만들지 않는다 — `app/src/main/assets/legal/*.md` 는 APK 에 들어가므로 빌드한다. 클라우드 서버는 `cloud.yml` 이 `cloud-N` 으로 따로 — 아래 "클라우드 v3". main 에서만. v2.5.0~ Play 판의 R8 맵핑 `play-mapping.txt` 도 같이 — 아티팩트 `jamsuham-play-mapping` 은 모든 빌드에),
   Play 판 AAB 는 아티팩트로 만든다. versionCode = 실행 번호. 다른 브랜치는 workflow_dispatch 로 빌드만 시험 가능(릴리스 게시 안 함)
-- **버전 규칙(주.부.수)**: 보이는 버전은 `gradle.properties` 의 `jamsuham.version` 을 직접 고친다. 변경을 올릴 때 함께 올릴 것 (클라우드 서버는 따로 `jamsucloud.version` = 3.0.0~, 서버를 고칠 때 함께 올림)
+- **버전 규칙(주.부.수)**: 보이는 버전은 `gradle.properties` 의 `jamsuham.version` 을 직접 고친다. 변경을 올릴 때 함께 올릴 것 (클라우드 서버는 따로 `cloud/version.properties` 의 `jamsucloud.version` = 3.0.0~, 서버를 고칠 때 함께 올림 — `cloud/` 안이라 버전만 올려도 `cloud.yml` 이 돌고 앱 빌드는 안 돈다)
   - 주(맨 앞): 엔진·구조 변경 / 부(가운데): 큰 기능·대규모 패치(수는 0) / 수(맨 뒤): 버그 수정·작은 변경
   - versionCode 는 GitHub Actions 실행 번호(자동). 릴리스 제목 "잠수함 vX.Y.Z (빌드 #N)" 에서 앱이 버전을 읽어 업데이트 배너에 표시
 - 서명: GitHub 판은 저장소의 `app/debug.keystore`(공개). Play 판 release 는 Secrets 업로드 키(`docs/RELEASE_KEY.md`), 없으면 디버그 키
