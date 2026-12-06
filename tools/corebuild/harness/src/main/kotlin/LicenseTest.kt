@@ -108,9 +108,14 @@ fun licenseTest(): Boolean {
         f.active && f.forever && f.until == null && f.sessions == 1 && afterTimed.licenseUntil == MemberRec.FOREVER && afterTimed.sessions == 3,
     )
 
+    // 같은 회원이 자기가 쓴 키를 다시 넣으면 성공으로 답한다 (기록 뒤 오류가 나서 다시 누른 경우 — 기간은 그대로), 다른 회원은 used
+    val untilBeforeAgain = s.store.member(m.id)!!.licenseUntil
     val again1 = s.license.redeem(m.id, k1, now0)
     val again2 = s.license.redeem(m2.id, k1, now0)
-    c.check("쓴 키 다시 → used (같은 회원·다른 회원), 기록 줄 하나", again1 is Redeem.Used && again2 is Redeem.Used && s.ledger.entries().count { it.ref == "key:$k1" } == 1)
+    c.check(
+        "쓴 키 다시 → 같은 회원은 성공(기간 그대로), 다른 회원은 used, 기록 줄 하나",
+        again1 is Redeem.Ok && s.store.member(m.id)!!.licenseUntil == untilBeforeAgain && again2 is Redeem.Used && s.ledger.entries().count { it.ref == "key:$k1" } == 1,
+    )
     val kr = s.key(30, 2)
     val revoked = s.keys.revoke(kr, now0)
     val r = s.license.redeem(m.id, kr, now0)
@@ -171,6 +176,12 @@ fun licenseTest(): Boolean {
         "기록에 있고 키 파일에 없는 키 → 다른 회원도 used, 키는 기록의 회원 것으로",
         dup is Redeem.Used && cs.keys.find(ck2)!!.usedBy == cb.id && cs.store.member(cc.id)!!.licenseUntil == null && cs.ledger.entries().count { it.ref == "key:$ck2" } == 1,
     )
+    // 기록을 쓴 그 회원이 다시 넣으면 (오류가 나서 다시 누름) 성공으로 답한다 — 기록은 한 줄 그대로
+    val retryOwn = cs.license.redeem(cb.id, ck2, now0)
+    c.check(
+        "기록 뒤 오류 (꺼지지 않음): 기록의 회원이 다시 넣으면 성공, 기록 한 줄",
+        retryOwn is Redeem.Ok && cs.keys.find(ck2)!!.usedBy == cb.id && cs.ledger.entries().count { it.ref == "key:$ck2" } == 1,
+    )
     // 정지 중인 회원의 연장이 기록 뒤 꺼짐: 다시 켜면 기간은 기록대로, 정지 사유는 정지할 때의 것 그대로
     val cd = cs.member("c4", "CrashD")
     cs.license.setSuspended(cd.id, true, "도배", "admin:uuid-op", "admin:sus-cd01")
@@ -191,9 +202,41 @@ fun licenseTest(): Boolean {
             DataStore(cs.config.dataDir).member(cm.id)!!.licenseUntil == now0 + 30 * D && Keys(File(cs.config.dataDir, "keys.json")).find(ck)!!.usedBy == cm.id,
     )
     c.check(
-        "기록 뒤 꺼짐: 다시 넣어도 두 번 안 들어감",
-        cs2.license.redeem(cm.id, ck, now0) is Redeem.Used && cs2.ledger.entries().count { it.ref == "key:$ck" } == 1 && cs2.store.member(cm.id)!!.licenseUntil == now0 + 30 * D,
+        "기록 뒤 꺼짐: 다시 켠 뒤 같은 회원이 다시 넣으면 성공으로 답하고 두 번 안 들어감",
+        cs2.license.redeem(cm.id, ck, now0) is Redeem.Ok && cs2.ledger.entries().count { it.ref == "key:$ck" } == 1 && cs2.store.member(cm.id)!!.licenseUntil == now0 + 30 * D,
     )
+    // 키 파일 저장이 실패한 뒤 (기간은 늘었고 키는 메모리에서만 쓴 것으로 적힘): 같은 회원이 다시 넣으면 성공, 기간은 한 번만
+    val kss = shop(root, "keysave")
+    val ksm = kss.member("k1", "KeySave")
+    val ksk = kss.key(30, 2)
+    val ksTmp = File(kss.config.dataDir, "keys.json.tmp").also { it.mkdirs() }
+    val ksThrew = try {
+        kss.license.redeem(ksm.id, ksk, now0)
+        false
+    } catch (_: Exception) {
+        true
+    }
+    ksTmp.delete()
+    val ksAgain = kss.license.redeem(ksm.id, ksk, now0)
+    c.check(
+        "키 파일 저장 실패 뒤 같은 회원이 다시 넣음 → 성공, 기간 30일 한 번, 기록 한 줄",
+        ksThrew && ksAgain is Redeem.Ok && kss.store.member(ksm.id)!!.licenseUntil == now0 + 30 * D && kss.ledger.entries().count { it.ref == "key:$ksk" } == 1,
+    )
+    // 키 파일을 읽는 것 자체가 안 되면 (권한·디스크 — 여기서는 파일 자리에 폴더) 빈 목록으로 켜지 않고 멈춘다: 켜지면 다음 저장이 팔린 키가 빠진 파일로 덮어쓴다
+    val kdir = File(root, "keysdir").also { it.deleteRecursively(); it.mkdirs() }
+    File(kdir, "keys.json").mkdirs()
+    val readStops = try {
+        Keys(File(kdir, "keys.json"))
+        false
+    } catch (_: Exception) {
+        true
+    }
+    c.check("키 파일을 읽을 수 없으면 (파일 자리에 폴더) 멈춤, 옆 복사본도 만들지 않음", readStops && kdir.listFiles { f -> f.name.startsWith("keys.json.broken-") }.isNullOrEmpty())
+    // 내용이 망가진 것이면 예전처럼 옆에 복사해 두고 빈 목록으로 켠다
+    val kbad = File(root, "keysbad").also { it.deleteRecursively(); it.mkdirs() }
+    File(kbad, "keys.json").writeText("[{ 깨진 파일")
+    val badKeys = Keys(File(kbad, "keys.json"))
+    c.check("키 파일 내용이 망가졌으면 옆에 복사해 두고 빈 목록으로 (예전 그대로)", badKeys.list().isEmpty() && kbad.listFiles { f -> f.name.startsWith("keys.json.broken-") }?.size == 1)
     val md = cs2.store.member(cd.id)!!
     val de = cs2.ledger.entries().single { it.ref == "admin:ext-cd01" }
     c.check("기록 뒤 꺼짐: 정지 중인 회원 — 기간은 기록대로, 정지 사유는 그대로", md.licenseUntil == de.untilAfter && md.suspended && md.suspendReason == "도배" && md.ledgerSeq == de.seq)
@@ -424,6 +467,38 @@ fun licenseTest(): Boolean {
         rig.license.setSuspended(mc.id, true, "규칙 위반", "admin:test", "admin:sus-cap1")
         val susStart = rig.sessions.start(rig.store.member(mc.id)!!, "h2", false)
         c.check("정지면 시작 거절에 사유", susStart is StartResult.NotLicensed && susStart.reason == "규칙 위반")
+        rig.close()
+    }
+
+    // ---------------- 이용 기간이 시간으로 끝나면 열려 있는 화면에 license 소식 한 번 ----------------
+    Rig("license-notify", "premiumMode=allowlist\n").let { rig ->
+        val lic = rig.license
+        val now = System.currentTimeMillis()
+        val ma = rig.user("Notify_A")
+        lic.redeem(ma.id, lic.keys.create(1, null, 1, false, 1, null, "admin:test", now).single().key, now)
+        val mb = rig.user("Notify_B") // 이용권이 없던 회원
+        rig.sessions.sweepLicenses(now) // 정리가 A 를 "쓸 수 있음"으로 본다
+        val subA = Subscriber("notify-a")
+        val subB = Subscriber("notify-b")
+        rig.sessions.attach(rig.store.member(ma.id)!!, subA, null)
+        rig.sessions.attach(rig.store.member(mb.id)!!, subB, null)
+        fun licenseEvents(sub: Subscriber) =
+            generateSequence { sub.queue.poll() }.filter { it.type == "license" }.map { JsonParser.parseString(it.data).asJsonObject }.toList()
+        licenseEvents(subA)
+        licenseEvents(subB)
+        val t = now + 2 * D // 1일 이용권이 끝난 뒤
+        rig.sessions.sweepLicenses(t)
+        val first = licenseEvents(subA)
+        rig.sessions.sweepLicenses(t + 1)
+        rig.user("Notify_A") // 다시 로그인 (lapsedAt 이 지워진다)
+        rig.sessions.sweepLicenses(t + 2)
+        val later = licenseEvents(subA)
+        val newbie = licenseEvents(subB)
+        println("        → A: 끝날 때 ${first.size}번 ${first.firstOrNull() ?: ""}, 그 뒤 ${later.size}번 / 이용권 없던 B: ${newbie.size}번")
+        c.check(
+            "이용 기간이 시간으로 끝나면 열려 있는 화면에 license 소식 한 번 (active=false), 다음 정리·다시 로그인 뒤에는 다시 안 보냄, 이용권 없던 회원에게는 안 보냄",
+            first.size == 1 && first[0].get("active")?.asBoolean == false && first[0].get("source")?.asString == "none" && later.isEmpty() && newbie.isEmpty(),
+        )
         rig.close()
     }
     return c.done()

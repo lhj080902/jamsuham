@@ -237,7 +237,16 @@ class SessionManager(
     /** 마지막으로 잠수를 실행기에 맡긴 시각 (자리를 기다리던 잠수들을 한꺼번에 시작하지 않으려고 본다) */
     @Volatile private var lastLaunchAt = 0L
 
+    /**
+     * 이용 기간을 쓸 수 있던 회원들. 정리([sweepLicenses])가 시간이 지나 끝난 것을 알아보고 열려 있는 화면에 license 소식을 한 번만 보내려고 둔다.
+     * 바꾸는 곳은 둘뿐이고 [seenLock] 안에서 지금 값을 다시 읽는다: 정리와 [licenseChanged] (키·입금 확인·운영자의 변경)
+     */
+    private val activeSeen: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val seenLock = Any()
+
     init {
+        val now = System.currentTimeMillis()
+        for (m in store.allMembers()) if (license.allowance(m, now).active) activeSeen.add(m.id)
         ticker.scheduleWithFixedDelay({ tick() }, 1, 1, TimeUnit.SECONDS)
         ticker.scheduleWithFixedDelay({ moveTick() }, 250, 250, TimeUnit.MILLISECONDS)
     }
@@ -311,6 +320,25 @@ class SessionManager(
     fun notify(memberId: String, type: String, data: JsonObject) {
         val h = hubs[memberId] ?: return
         synchronized(h) { publish(h, type, data) }
+    }
+
+    /** 요청이 이용 기간을 바꿨다 (키·입금 확인·운영자): 그 회원의 열려 있는 화면들에 지금 값을 알린다. 정리가 같은 바뀜을 또 알리지 않게 맞춘다 */
+    fun licenseChanged(memberId: String) {
+        synchronized(seenLock) {
+            val m = store.member(memberId) ?: return
+            val a = license.allowance(m)
+            if (a.active) activeSeen.add(memberId) else activeSeen.remove(memberId)
+            notify(memberId, "license", allowanceJson(a))
+        }
+    }
+
+    /** 정리에서: 쓸 수 있던 회원이 이제 쓸 수 없으면 (기간 끝남·명단에서 빠짐) 열려 있는 화면에 한 번 알린다 — 화면이 이용권 칸으로 바뀐다 */
+    private fun noteLicense(memberId: String, now: Long) {
+        synchronized(seenLock) {
+            val m = store.member(memberId) ?: return
+            val a = license.allowance(m, now)
+            if (a.active) activeSeen.add(memberId) else if (activeSeen.remove(memberId)) notify(memberId, "license", allowanceJson(a))
+        }
     }
 
     /** 접속자 목록은 앞에서부터 [MAX_PLAYERS_SENT] 명까지만 내보낸다 */
@@ -917,6 +945,7 @@ class SessionManager(
 
     /** 회원을 지울 때: 세션·기록·연결을 모두 정리한다 */
     fun dropMember(memberId: String) {
+        activeSeen.remove(memberId)
         val h = hubs.remove(memberId) ?: return
         synchronized(h) {
             for (b in h.boxes.values) {
@@ -1105,6 +1134,7 @@ class SessionManager(
         for (snap in store.allMembers()) {
             // 목록을 받은 뒤 그 사이 키를 넣었을 수 있어 지금 값으로 본다
             val m = store.member(snap.id) ?: continue
+            noteLicense(m.id, now)
             val a = license.allowance(m, now)
             if (a.active) {
                 if (m.lapsedAt != null) store.updateMember(m.id) { it.copy(lapsedAt = null) }

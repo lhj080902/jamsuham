@@ -36,7 +36,13 @@ fun main(args: Array<String>) {
     Log.i("잠수크래프트 클라우드 서버 v$CLOUD_VERSION")
     // 클라우드는 지도를 그리지 않으므로 발밑 주변 청크만 담아 둔다 (여러 사람의 잠수가 한 프로그램에서 도니 메모리를 아낀다)
     kr.jamsuham.core.world.World.maxChunks = 200
-    val app = CloudApp(config)
+    // 데이터 폴더를 잠근다: 다른 jamsu-cloud 가 같은 폴더를 쓰고 있으면 아무것도 읽거나 옮기기 전에 멈춘다
+    val app = try {
+        CloudApp(config)
+    } catch (e: DataLockedException) {
+        Log.w(e.message ?: "")
+        exitProcess(1)
+    }
     try {
         app.start()
     } catch (e: java.net.BindException) {

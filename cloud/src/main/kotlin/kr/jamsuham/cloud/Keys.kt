@@ -1,6 +1,7 @@
 package kr.jamsuham.cloud
 
 import com.google.gson.Gson
+import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import java.io.File
 import java.nio.file.Files
@@ -60,13 +61,17 @@ class Keys(private val file: File) {
 
     init {
         if (file.exists()) {
+            // 읽는 것 자체가 안 되면 (권한·디스크) 켜지 않는다 — 빈 목록으로 켜면 다음 저장이 팔린 키가 빠진 파일로 덮어쓴다 (기록 파일과 같게)
+            val text = file.readText(Charsets.UTF_8)
             try {
-                for (el in JsonParser.parseString(file.readText(Charsets.UTF_8)).asJsonArray) {
+                for (el in JsonParser.parseString(text).asJsonArray) {
                     val k = gson.fromJson(el, KeyRec::class.java)
                     @Suppress("SENSELESS_COMPARISON")
                     if (k?.key != null) keys[k.key] = k
                 }
-            } catch (t: Throwable) {
+            } catch (t: RuntimeException) {
+                // 내용이 망가진 것만 (JSON 이 아니거나 목록이 아님) 아래처럼 넘어간다. 다른 오류는 그대로 멈춘다
+                if (t !is JsonParseException && t !is IllegalStateException) throw t
                 // 다음 저장이 읽지 못한 파일을 덮어쓰지 않게 따로 남겨 둔다 (팔린 키가 들어 있다)
                 val copy = File(file.absoluteFile.parentFile, "${file.name}.broken-" + SimpleDateFormat("yyyyMMdd-HHmmss-SSS").format(Date()))
                 Files.copy(file.toPath(), copy.toPath())

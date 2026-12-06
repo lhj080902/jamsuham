@@ -27,10 +27,7 @@ internal fun depositJson(d: DepositRec, admin: Boolean = false, memberName: Stri
 )
 
 /** 기간이 바뀐 회원의 열려 있는 화면들에 지금의 이용 가능 여부를 알린다 */
-internal fun HttpApi.licenseChanged(memberId: String) {
-    val m = store.member(memberId) ?: return
-    sessions.notify(memberId, "license", allowanceJson(license.allowance(m)))
-}
+internal fun HttpApi.licenseChanged(memberId: String) = sessions.licenseChanged(memberId)
 
 internal fun HttpApi.isAdmin(m: MemberRec): Boolean = config.isAdmin(store.accountsOf(m.id).map { it.uuid })
 
@@ -59,7 +56,9 @@ internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: S
             when (val r = license.redeem(m.id, input)) {
                 is Redeem.Ok -> {
                     val k = r.key
-                    Log.i("[이용권] ${m.name}: 키 사용 (${if (k.forever) "무기한" else "${k.days}일"})")
+                    // 다시 넣기 = 이 회원이 이미 넣은 키 (넣다가 오류가 나서 다시 누름) — 기간은 그대로, 틀린 키로 세지 않는다
+                    if (r.repeat) Log.i("[이용권] ${m.name}: 이미 넣은 키를 다시 넣음 (기간 그대로)")
+                    else Log.i("[이용권] ${m.name}: 키 사용 (${if (k.forever) "무기한" else "${k.days}일"})")
                     licenseChanged(m.id)
                     ok(ex, "allowance" to allowanceJson(license.allowance(store.member(m.id) ?: r.member)))
                 }
@@ -89,8 +88,16 @@ internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: S
         }
 
         b == "deposit" && c == null && method == "DELETE" -> {
-            if (!deposits.cancel(m.id)) throw ApiError(404, "not_found", "대기 중인 입금 요청이 없습니다")
-            ok(ex)
+            when (deposits.cancel(m.id)) {
+                is Decline.Done -> ok(ex)
+                // 확인하다 기록 파일에 쓴 뒤 오류가 났던 입금: 기간은 이미 늘었다 (확인됨으로 맞춤)
+                is Decline.AlreadyCredited -> {
+                    licenseChanged(m.id)
+                    throw ApiError(409, "already_credited", "이 입금은 이미 확인돼 기간이 반영됐습니다. 취소할 수 없습니다")
+                }
+                Decline.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 요청은 지금 취소할 수 없습니다. 운영자에게 문의해 주세요")
+                Decline.NotPending -> throw ApiError(404, "not_found", "대기 중인 입금 요청이 없습니다")
+            }
         }
 
         else -> throw ApiError(404, "not_found", "없는 주소입니다")

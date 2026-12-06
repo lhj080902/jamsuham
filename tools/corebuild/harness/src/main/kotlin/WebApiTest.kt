@@ -10,7 +10,9 @@ import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.PlanRec
+import kr.jamsuham.cloud.RateLimiter
 import kr.jamsuham.cloud.SiteRec
+import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
@@ -955,6 +957,177 @@ fun webApiTest(): Boolean {
             "입금 확인 뒤 꺼짐 → 다시 켜면 확인됨, 기간 한 번만",
             crashed.status == 500 && pendingAfterCrash == "pending" && rec?.status == "confirmed" && untilNow == untilPre + 30 * D &&
                 app3.ledger.entries().count { it.ref == "dep:$depCrash" } == 1 && app3.ledger.has("dep:$depCrash"),
+        )
+
+        // ================= 최종 검토 고침 (입금 거절·취소, 디스크 오류 500, 키 다시 넣기, 데이터 폴더 잠금) =================
+        // 서버 기록에 남기는 경로 모양: 경로 이름만 남기고 값(키·서버 번호·입금 번호·UUID)은 {…} 로, 정적 파일은 묶어서
+        val routeCases = listOf(
+            "/api/admin/keys/JAMSU-ABCD-EFGH-JKMN/revoke" to "/api/admin/keys/{…}/revoke",
+            "/api/servers/srv-1/menu/click" to "/api/servers/{…}/menu/click",
+            "/api/admin/deposits/D12/reject" to "/api/admin/deposits/{…}/reject",
+            "/api/accounts/2e29bd9a-905d-35db-b7b8-31712a2aa81e" to "/api/accounts/{…}",
+            "/api/login/callback" to "/api/login/callback",
+            "/app.js" to "(정적 파일)",
+        )
+        val routeWrong = routeCases.filter { (path, want) -> routeForLog(path) != want }.map { (path, _) -> "$path → ${routeForLog(path)}" }
+        if (routeWrong.isNotEmpty()) println("        → 경로 모양이 다름: $routeWrong")
+        c.check("서버 기록의 경로 모양: 키·번호는 {…}, 경로 이름은 그대로, 정적 파일은 묶음", routeWrong.isEmpty())
+
+        // 요청 횟수 제한: 창마다 적힌 길이대로 (정리가 창이 끝나기 전에 지우지 않는다). 표는 Http.kt·HttpLicense.kt·HttpLogin.kt 의 값 그대로
+        var fakeNow = 1_000_000_000_000L
+        val lim = RateLimiter { fakeNow }
+        // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
+        val limits = listOf(
+            listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
+            listOf("suggest:", 120, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
+            listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
+        )
+        val limitWrong = ArrayList<String>()
+        for (row in limits) {
+            val key = "${row[0]}x"
+            val max = row[1] as Int
+            val win = row[2] as Int
+            val t0 = fakeNow
+            val ok = if (row[3] as Boolean) {
+                repeat(max - 1) { lim.allow(key, max, win) }
+                val notYet = !lim.blocked(key, max, win)
+                lim.allow(key, max, win)
+                val blockedNow = lim.blocked(key, max, win)
+                fakeNow = t0 + (win - 1) * 1000L
+                lim.allow("sweep:${row[0]}", 1, 1) // 정리를 부른다
+                val stillBlocked = lim.blocked(key, max, win)
+                fakeNow = t0 + (win + 1) * 1000L
+                lim.allow("sweep2:${row[0]}", 1, 1)
+                val freed = !lim.blocked(key, max, win)
+                notYet && blockedNow && stillBlocked && freed
+            } else {
+                val firstMax = (1..max).all { lim.allow(key, max, win) }
+                val over = !lim.allow(key, max, win)
+                fakeNow = t0 + (win - 1) * 1000L
+                val stillOver = !lim.allow(key, max, win) // 이 호출이 정리도 부른다 (1분이 지났으면)
+                fakeNow = t0 + (win + 1) * 1000L
+                val freed = lim.allow(key, max, win)
+                firstMax && over && stillOver && freed
+            }
+            if (!ok) limitWrong += "${row[0]} $max/${win}s"
+            fakeNow += 2 * 3600_000L
+        }
+        if (limitWrong.isNotEmpty()) println("        → 창 길이대로 동작하지 않는 제한: $limitWrong")
+        c.check("요청 횟수 제한 표 전체: 최대만큼 받고 넘으면 거절, 창이 끝나기 1초 전에도 거절(정리 뒤), 끝나면 다시 받음", limitWrong.isEmpty())
+        val lim2 = RateLimiter { fakeNow }
+        repeat(10) { lim2.allow("deposit:m", 10, 3600) }
+        fakeNow += 16 * 60_000L
+        lim2.allow("ip:other", 600, 60) // 15분 넘은 항목을 지우던 정리
+        val hourHolds = !lim2.allow("deposit:m", 10, 3600)
+        c.check("1시간 창(입금 요청 10번)은 15분마다 하던 정리 뒤에도 남음 (16분 뒤 11번째도 거절)", hourHolds)
+
+        val (fx, fxBase) = launch("fix", premiumMode = "allowlist", extra = { "admins=$adminUuid\n" })
+        val fData = fx.config.dataDir
+        val fAdmin = login(fxBase, "ApiAdmin", "10.6.0.1")
+        val fUser = login(fxBase, "FixUser", "10.6.0.2")
+        /** 응답을 받지 못하고 연결이 끊기면 null */
+        fun tryCall(block: () -> WebBrowser.Res): WebBrowser.Res? = try {
+            block()
+        } catch (_: java.io.IOException) {
+            null
+        }
+        fun shown(r: WebBrowser.Res?) = if (r == null) "응답 없이 연결 끊김" else "${r.status} ${errOf(r)} ${msgOf(r)}"
+
+        // 확인하다 기록 파일에 쓴 뒤 오류가 난 입금(기간은 이미 반영됨)은 거절·취소하지 않는다 — 켤 때처럼 확인됨으로 맞추고 409
+        fun crashConfirm(): String {
+            val id = fUser.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "오류")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "?"
+            fx.license.crashAfterLedgerForTest = true
+            val r = tryCall { fAdmin.call("POST", "admin/deposits/$id/confirm") }
+            fx.license.crashAfterLedgerForTest = false
+            println("        → $id 확인하다 기록 뒤 오류: ${shown(r)}")
+            return id
+        }
+        val depR = crashConfirm()
+        val rejCredited = fAdmin.call("POST", "admin/deposits/$depR/reject", obj("reason" to "입금 확인 안 됨"))
+        println("        → $depR 거절: ${shown(rejCredited)} / 상태 ${fx.deposits.find(depR)?.status}")
+        c.check(
+            "확인하다 기록 뒤 오류가 난 입금을 거절 → 409 already_credited, 확인됨으로 맞춤 (기록 한 줄)",
+            rejCredited.status == 409 && errOf(rejCredited) == "already_credited" && fx.deposits.find(depR)?.status == "confirmed" &&
+                fx.ledger.entries().count { it.ref == "dep:$depR" } == 1,
+        )
+        val depC = crashConfirm()
+        val cancelCredited = fUser.call("DELETE", "license/deposit")
+        println("        → $depC 회원이 취소: ${shown(cancelCredited)} / 상태 ${fx.deposits.find(depC)?.status}")
+        c.check(
+            "확인하다 기록 뒤 오류가 난 입금을 회원이 취소 → 409 already_credited, 확인됨으로 맞춤",
+            cancelCredited.status == 409 && errOf(cancelCredited) == "already_credited" && fx.deposits.find(depC)?.status == "confirmed",
+        )
+        // 다른 회원의 기록과 번호가 겹치는 입금(depconf 의 D1)은 거절·취소도 하지 않는다 (대기 그대로)
+        val conflictReject = login(baseC, "ApiAdmin", "10.7.1.1").call("POST", "admin/deposits/D1/reject", obj("reason" to "겹침"))
+        val conflictCancel = login(baseC, "ConfX", "10.7.1.2").call("DELETE", "license/deposit")
+        println("        → 겹치는 D1 거절: ${shown(conflictReject)} / 취소: ${shown(conflictCancel)} / 상태 ${appC.deposits.find("D1")?.status}")
+        c.check(
+            "다른 회원의 기록과 번호가 겹치는 입금 → 거절·취소 모두 409 deposit_conflict, 대기 그대로",
+            conflictReject.status == 409 && errOf(conflictReject) == "deposit_conflict" && conflictCancel.status == 409 && errOf(conflictCancel) == "deposit_conflict" &&
+                appC.deposits.find("D1")?.status == "pending",
+        )
+
+        // 응답 전에 난 디스크 오류는 500 + 오류 JSON (예전에는 아무 기록 없이 연결만 끊겼다). 임시 파일 자리에 폴더를 두어 저장이 실패하게 한다
+        val depTmp = File(fData, "deposits.json.tmp").also { it.mkdirs() }
+        val diskDeposit = tryCall { fUser.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "디스크")) }
+        depTmp.delete()
+        println("        → 입금 파일 저장 실패: ${shown(diskDeposit)}")
+        c.check("입금 파일 저장 실패 → 500 server_error (연결을 그냥 끊지 않음)", diskDeposit?.status == 500 && diskDeposit.json?.get("error")?.asString == "server_error")
+        // 키가 든 주소(admin/keys/<키>/revoke)에서 난 오류: 서버 기록에는 경로 모양만 남는다 (이 실행의 출력에 키가 없어야 한다 — 키는 아래 파일에만)
+        val secretKey = fAdmin.call("POST", "admin/keys", obj("days" to 3, "count" to 1)).json?.getAsJsonArray("keys")?.get(0)?.asJsonObject?.get("key")?.asString ?: "?"
+        File(root, "fix-secret-key.txt").writeText(secretKey)
+        val keysTmp = File(fData, "keys.json.tmp").also { it.mkdirs() }
+        val diskRevoke = tryCall { fAdmin.call("POST", "admin/keys/$secretKey/revoke") }
+        keysTmp.delete()
+        println("        → 키 파일 저장 실패 (키 취소): ${shown(diskRevoke)}")
+        c.check("키 파일 저장 실패 (키 취소) → 500 server_error", diskRevoke?.status == 500 && diskRevoke.json?.get("error")?.asString == "server_error")
+
+        // 키를 넣다 기록 뒤 오류(회원 파일 저장 실패)가 났으면, 같은 회원이 다시 넣을 때 성공으로 답하고 틀린 키로 세지 않는다
+        val rUser = login(fxBase, "FixRedeem", "10.6.1.1")
+        val rId = memberOf(rUser.call("GET", "me").json) ?: ""
+        val rKey = fAdmin.call("POST", "admin/keys", obj("days" to 30, "count" to 1)).json?.getAsJsonArray("keys")?.get(0)?.asJsonObject?.get("key")?.asString ?: "?"
+        val nineWrong = (1..9).all { rUser.call("POST", "license/redeem", obj("key" to "JAMSU-0000-0000-0000")).status == 400 }
+        val memberTmp = File(fData, "members/$rId.json.tmp").also { it.mkdirs() }
+        val rT0 = System.currentTimeMillis()
+        val rBroken = tryCall { rUser.call("POST", "license/redeem", obj("key" to rKey)) }
+        memberTmp.delete()
+        val rRetry = rUser.call("POST", "license/redeem", obj("key" to rKey))
+        val rAllow = rRetry.json?.getAsJsonObject("allowance")
+        val rNextWrong = rUser.call("POST", "license/redeem", obj("key" to "JAMSU-0000-0000-0000"))
+        println("        → 틀린 키 9번=$nineWrong, 회원 파일 저장 실패: ${shown(rBroken)}, 다시 넣기: ${shown(rRetry)}, 그다음 틀린 키: ${shown(rNextWrong)}")
+        c.check(
+            "키 넣기가 기록 뒤 오류 → 같은 회원이 다시 넣으면 200 (기간 30일 한 번, 기록 한 줄), 틀린 키로 세지 않음 (다음 틀린 키는 400)",
+            nineWrong && rBroken?.status == 500 && rRetry.status == 200 && rAllow?.get("active")?.asBoolean == true &&
+                abs((rAllow.get("until")?.asLong ?: 0) - (rT0 + 30 * D)) < 60_000 && fx.ledger.entries().count { it.ref == "key:$rKey" } == 1 &&
+                rNextWrong.status == 400 && errOf(rNextWrong) == "key_invalid",
+        )
+
+        // 같은 데이터 폴더로 두 번째 서버를 켜면 데이터를 읽거나 고치기 전에 멈춘다 (data/.lock)
+        val lockMsg = "다른 jamsu-cloud 가 이 데이터 폴더를 쓰고 있습니다 (${fData.absolutePath}). 그쪽을 먼저 끈 뒤 다시 켜 주세요"
+        var secondMsg: String? = null
+        val second = try {
+            CloudApp(Config(File(root, "fix/cloud.properties")))
+        } catch (e: Exception) {
+            secondMsg = e.message
+            null
+        }
+        second?.stop()
+        println("        → 같은 JVM 에서 또 만들기: ${if (second == null) "거절 — $secondMsg" else "만들어짐"}")
+        c.check("같은 데이터 폴더로 CloudApp 을 또 만들면 거절 (잠금 메시지)", second == null && secondMsg == lockMsg)
+        val secondLog = File(root, "fix-second-process.log")
+        val proc = ProcessBuilder(
+            File(System.getProperty("java.home"), "bin/java").path, "-cp", System.getProperty("java.class.path"),
+            "kr.jamsuham.cloud.MainKt", File(root, "fix/cloud.properties").absolutePath,
+        ).redirectErrorStream(true).redirectOutput(secondLog).start()
+        val finished = proc.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+        if (!finished) proc.destroyForcibly().waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+        val outBytes = secondLog.readBytes()
+        // 자식 프로그램의 출력은 UTF-8 (콘솔이 아니면). 혹시 콘솔 글자 형식(윈도우 CP949)으로 찍혔으면 그것으로 읽는다
+        val outText = String(outBytes, Charsets.UTF_8).let { if (it.contains("클라우드 서버")) it else String(outBytes, java.nio.charset.Charset.forName("MS949")) }
+        println("        → 다른 프로그램으로 켜기: 끝남=$finished, 종료 코드 ${if (finished) proc.exitValue() else "-"}, 마지막 줄: ${outText.lines().lastOrNull { it.isNotBlank() }}")
+        c.check(
+            "같은 데이터 폴더로 서버 프로그램을 또 켜면 잠금 메시지를 남기고 1 로 끝남 (포트 오류보다 먼저)",
+            finished && proc.exitValue() == 1 && outText.contains(lockMsg) && !outText.contains("포트"),
         )
     } finally {
         for (app in apps) app.stop()

@@ -243,9 +243,20 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
             val dep0 = deposits.find(b) ?: throw ApiError(404, "not_found", "입금 요청을 찾을 수 없습니다")
             val reason = (body(ex).str("reason") ?: "").replace(Regex("\\p{Cntrl}"), " ").trim()
             if (reason.isEmpty() || reason.length > 100) bad("거절 사유를 1~100자로 적어 주세요")
-            val dep = deposits.reject(b, by, reason) ?: throw ApiError(409, "not_pending", "이미 처리한 입금입니다")
-            Log.i("[입금] ${dep.id} 거절 — ${store.member(dep0.member)?.name ?: dep0.member} ($who)")
-            ok(ex, "deposit" to depositJson(dep, true, store.member(dep.member)?.name))
+            when (val r = deposits.reject(b, by, reason)) {
+                is Decline.Done -> {
+                    val dep = r.deposit
+                    Log.i("[입금] ${dep.id} 거절 — ${store.member(dep0.member)?.name ?: dep0.member} ($who)")
+                    ok(ex, "deposit" to depositJson(dep, true, store.member(dep.member)?.name))
+                }
+                // 확인하다 기록 파일에 쓴 뒤 오류가 났던 입금: 기간은 이미 늘었다 (확인됨으로 맞춤)
+                is Decline.AlreadyCredited -> {
+                    licenseChanged(r.deposit.member)
+                    throw ApiError(409, "already_credited", "이 입금은 기간이 이미 반영돼 있어 거절할 수 없습니다. 확인된 것으로 맞췄습니다")
+                }
+                Decline.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요")
+                Decline.NotPending -> throw ApiError(409, "not_pending", "이미 처리한 입금입니다")
+            }
         }
 
         a == "site" && b == null && method == "GET" -> {

@@ -16,7 +16,8 @@ sealed class Credit {
 
 /** 키 넣기의 결과 */
 sealed class Redeem {
-    class Ok(val member: MemberRec, val key: KeyRec) : Redeem()
+    /** [repeat] = 이 회원이 이미 넣은 키를 다시 넣음 (기간은 그대로) */
+    class Ok(val member: MemberRec, val key: KeyRec, val repeat: Boolean = false) : Redeem()
     object Invalid : Redeem()
     object Used : Redeem()
     object Revoked : Redeem()
@@ -141,19 +142,24 @@ class License(
         val key = LicenseKeys.normalize(input) ?: return Redeem.Invalid
         synchronized(this) {
             val k = keys.find(key) ?: return Redeem.Invalid
+            val ref = "key:$key"
+            // 기록 파일에 이미 있는 키: 같은 회원이 넣은 것이면 (넣다가 기록 뒤 오류가 나서 다시 누름) 성공으로 답한다 — 기간은 그대로.
+            // 키 파일이 아직 모르면 기록대로 적는다 (취소 표시가 늦게 붙었어도 기록이 먼저다)
+            if (ledger.has(ref)) {
+                val first = ledger.entries().lastOrNull { it.ref == ref }
+                keys.markUsedIfUnused(key, first?.member ?: memberId, first?.at ?: now)
+                if (first == null || first.member != memberId || first.kind != "key") return Redeem.Used
+                return Redeem.Ok(store.member(memberId) ?: return Redeem.Invalid, keys.find(key) ?: k, repeat = true)
+            }
             if (k.revokedAt != null) return Redeem.Revoked
             if (k.usedBy != null) return Redeem.Used
-            val ref = "key:$key"
             return when (val c = creditAt(memberId, k.days, k.forever, k.sessions, "key", ref, "member:$memberId", k.plan, null, now)) {
                 is Credit.Done -> {
                     keys.markUsed(key, memberId, now)
                     Redeem.Ok(c.member, keys.find(key) ?: k)
                 }
-                Credit.Duplicate -> {
-                    val first = ledger.entries().lastOrNull { it.ref == ref }
-                    keys.markUsedIfUnused(key, first?.member ?: memberId, first?.at ?: now)
-                    Redeem.Used
-                }
+                // 기록에 있는 키는 위에서 이미 걸렀다 (같은 잠금 안)
+                Credit.Duplicate -> Redeem.Used
                 Credit.NoMember -> Redeem.Invalid
             }
         }

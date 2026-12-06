@@ -2,8 +2,12 @@ package kr.jamsuham.cloud
 
 import com.google.gson.JsonObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -41,15 +45,29 @@ object Log {
     fun say(msg: String) = out.println(msg)
 }
 
-/** 파일을 통째로 바꿔 쓴다 (쓰다가 꺼져도 예전 파일이 남도록 임시 파일에 쓴 뒤 바꿔치기) */
+/**
+ * 파일을 통째로 바꿔 쓴다 (쓰다가 꺼져도 예전 파일이 남도록 임시 파일에 쓴 뒤 바꿔치기).
+ * 바꾸기 전에 임시 파일을 디스크까지 내려 쓴다 — 안 그러면 전원이 나갔을 때 바꿔치기만 남고 내용이 빈 파일이 될 수 있다.
+ */
 fun File.writeAtomic(text: String) {
-    absoluteFile.parentFile?.mkdirs()
-    val tmp = File(absoluteFile.parentFile, "$name.tmp")
-    tmp.writeText(text, Charsets.UTF_8)
+    val dir = absoluteFile.parentFile
+    dir?.mkdirs()
+    val tmp = File(dir, "$name.tmp")
+    FileOutputStream(tmp).use {
+        it.write(text.toByteArray(Charsets.UTF_8))
+        it.fd.sync()
+    }
     try {
         Files.move(tmp.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     } catch (_: Exception) {
         Files.move(tmp.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+    // 바꿔치기(폴더 항목)도 디스크에 남긴다. 리눅스에서만 되고, 폴더를 열 수 없는 윈도우에서는 건너뛴다
+    if (dir != null) {
+        try {
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: IOException) {
+        }
     }
 }
 

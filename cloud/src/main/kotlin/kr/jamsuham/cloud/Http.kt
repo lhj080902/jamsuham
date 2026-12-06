@@ -102,17 +102,33 @@ class HttpApi(app: CloudApp) {
             val o = jsonOf("error" to e.code, "message" to e.message)
             e.extra?.entrySet()?.forEach { (k, v) -> o.add(k, v) }
             send(ex, e.status, o)
-        } catch (_: IOException) {
-            // 상대가 연결을 끊음
+        } catch (e: IOException) {
+            // 응답을 보내기 전이면 우리 쪽 오류 (디스크에 못 씀 등) → 500 으로 알린다. 보낸 뒤라면 상대가 연결을 끊은 것
+            if (ex.responseCode == -1) serverError(ex, e)
         } catch (t: Throwable) {
-            Log.w("요청 처리 오류 ${ex.requestMethod} ${ex.requestURI.path}", t)
-            try {
-                send(ex, 500, jsonOf("error" to "server_error", "message" to "서버 오류가 났습니다"))
-            } catch (_: Throwable) {
-            }
+            serverError(ex, t)
         } finally {
             ex.close()
         }
+    }
+
+    /**
+     * 처리하다 난 오류: 서버 기록에 남기고 500 으로 답한다 (보내지 못하면 그냥 닫는다).
+     * 기록에는 요청 방식과 경로 모양만 — 주소에 키가 든 경로가 있고 (admin/keys/<키>/revoke), 오류 글에는 요청 내용이 들어갈 수 있다.
+     */
+    private fun serverError(ex: HttpExchange, t: Throwable) {
+        Log.w("요청 처리 오류 ${ex.requestMethod} ${routeForLog(ex.requestURI.path ?: "/")} (${errorForLog(t)})")
+        try {
+            send(ex, 500, jsonOf("error" to "server_error", "message" to "서버 오류가 났습니다"))
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 오류 종류와 그것이 난 우리 코드의 자리. 글은 입출력 오류(파일 경로 등)일 때만 붙인다 */
+    private fun errorForLog(t: Throwable): String {
+        val at = t.stackTrace.firstOrNull { it.className.startsWith("kr.jamsuham.") }?.let { " ${it.fileName}:${it.lineNumber}" } ?: ""
+        val msg = if (t is IOException && t.message != null) ": ${t.message}" else ""
+        return t.javaClass.simpleName + msg + at
     }
 
     internal fun send(ex: HttpExchange, status: Int, body: JsonObject) {
@@ -659,9 +675,27 @@ internal fun HttpApi.whoAgreed(ex: HttpExchange): Who {
     return w
 }
 
+/**
+ * 서버 기록에 남길 경로 모양: 경로 이름만 그대로 두고 나머지(키·서버 번호·입금 번호·UUID …)는 {…} 로 바꾼다. 정적 파일은 묶어서.
+ * 예: /api/admin/keys/JAMSU-…/revoke → /api/admin/keys/{…}/revoke
+ */
+fun routeForLog(path: String): String {
+    if (!path.startsWith("/api/")) return "(정적 파일)"
+    return "/api/" + path.removePrefix("/api/").trim('/').split('/').joinToString("/") { if (it.isEmpty() || it in ROUTE_WORDS) it else "{…}" }
+}
+
+/** API 경로에 쓰는 이름들 (여기에 없는 조각은 값으로 보고 가린다) */
+private val ROUTE_WORDS = setOf(
+    "account", "accounts", "admin", "callback", "chat", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
+    "dev", "device", "devices", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "me", "members",
+    "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
+    "summary", "suspend", "terms", "transfer", "unsuspend",
+)
+
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */
-class RateLimiter {
-    private class Window(var start: Long, var count: Int)
+class RateLimiter(private val clock: () -> Long = System::currentTimeMillis) {
+    /** [lengthMs] = 이 창의 길이 (정리할 때 창마다 자기 길이로 본다) */
+    private class Window(val lengthMs: Long, var start: Long, var count: Int)
 
     private val map = ConcurrentHashMap<String, Window>()
     @Volatile private var lastSweep = 0L
@@ -670,20 +704,21 @@ class RateLimiter {
     fun blocked(key: String, max: Int, windowSec: Int): Boolean {
         val w = map["$key/$windowSec"] ?: return false
         synchronized(w) {
-            return System.currentTimeMillis() - w.start <= windowSec * 1000L && w.count >= max
+            return clock() - w.start <= windowSec * 1000L && w.count >= max
         }
     }
 
     fun allow(key: String, max: Int, windowSec: Int): Boolean {
-        val now = System.currentTimeMillis()
+        val now = clock()
         if (now - lastSweep > 60_000 || map.size > 50_000) {
             lastSweep = now
-            map.entries.removeIf { now - it.value.start > 900_000 }
+            // 창이 끝난 것만 지운다 (창 길이는 제한마다 다르다 — 1시간 창을 15분 만에 지우면 그 제한은 15분짜리가 된다)
+            map.entries.removeIf { now - it.value.start > it.value.lengthMs }
             // 그래도 너무 크면(수없이 많은 주소에서 두드리는 경우) 비운다 — 표 자체가 메모리를 다 쓰는 것보다 낫다
             if (map.size > 50_000) map.clear()
         }
         val k = "$key/$windowSec"
-        val w = map.getOrPut(k) { Window(now, 0) }
+        val w = map.getOrPut(k) { Window(windowSec * 1000L, now, 0) }
         synchronized(w) {
             if (now - w.start > windowSec * 1000L) {
                 w.start = now

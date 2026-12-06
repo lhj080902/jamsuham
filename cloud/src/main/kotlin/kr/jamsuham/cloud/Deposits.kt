@@ -34,6 +34,17 @@ sealed class Confirm {
     object MemberGone : Confirm()
 }
 
+/** 입금 거절·취소의 결과 */
+sealed class Decline {
+    class Done(val deposit: DepositRec) : Decline()
+    /** 없거나 이미 처리한 입금 (취소면 대기 중인 요청이 없음) */
+    object NotPending : Decline()
+    /** 확인하다 기록 파일에 쓴 뒤 오류가 나 대기로 남아 있던 입금 — 기간이 이미 반영돼 있어 거절·취소하지 않고 확인됨으로 맞췄다 */
+    class AlreadyCredited(val deposit: DepositRec) : Decline()
+    /** 이 입금 번호가 기록 파일에 다른 입금으로 이미 있다 — 그대로 대기로 두고 운영자가 확인한다 */
+    object Conflict : Decline()
+}
+
 /**
  * 입금 요청 `data/deposits.json` (통째로 다시 쓴다). 번호는 "D" + 파일 안의 nextId (1부터).
  * 상태를 바꾸는 일은 모두 이 객체의 잠금 안에서 한다 (이용 기간 쪽 잠금은 [License] 가 따로 잡는다: 잠금 순서는 늘 Deposits → License).
@@ -76,14 +87,16 @@ class Deposits(private val file: File, private val license: License) {
         return rec
     }
 
-    /** 회원이 대기 중인 자기 요청을 취소한다. 없으면 false */
+    /** 회원이 대기 중인 자기 요청을 취소한다. 기간이 이미 반영된 입금이면 취소하지 않는다 ([credited]) */
     @Synchronized
-    fun cancel(memberId: String): Boolean {
+    fun cancel(memberId: String): Decline {
         val i = state.deposits.indexOfFirst { it.member == memberId && it.status == "pending" }
-        if (i < 0) return false
-        state.deposits[i] = state.deposits[i].copy(status = "cancelled", decidedAt = System.currentTimeMillis(), decidedBy = "member:$memberId")
+        if (i < 0) return Decline.NotPending
+        credited(i, state.deposits[i])?.let { return it }
+        val done = state.deposits[i].copy(status = "cancelled", decidedAt = System.currentTimeMillis(), decidedBy = "member:$memberId")
+        state.deposits[i] = done
         save()
-        return true
+        return Decline.Done(done)
     }
 
     /**
@@ -111,16 +124,36 @@ class Deposits(private val file: File, private val license: License) {
         return Confirm.Done(done)
     }
 
-    /** 거절 (사유는 요청한 회원에게 보인다). 대기 중이 아니면 null */
+    /** 거절 (사유는 요청한 회원에게 보인다). 기간이 이미 반영된 입금이면 거절하지 않는다 ([credited]) */
     @Synchronized
-    fun reject(id: String, by: String, reason: String): DepositRec? {
+    fun reject(id: String, by: String, reason: String): Decline {
         val i = state.deposits.indexOfFirst { it.id == id }
-        val d = state.deposits.getOrNull(i) ?: return null
-        if (d.status != "pending") return null
+        val d = state.deposits.getOrNull(i) ?: return Decline.NotPending
+        if (d.status != "pending") return Decline.NotPending
+        credited(i, d)?.let { return it }
         val done = d.copy(status = "rejected", decidedAt = System.currentTimeMillis(), decidedBy = by, reason = reason)
         state.deposits[i] = done
         save()
-        return done
+        return Decline.Done(done)
+    }
+
+    /**
+     * 거절·취소하기 전에: 기록 파일에 이 입금의 dep:<번호> 가 이미 있으면 (확인하다 기록 뒤 오류) 기간은 이미 늘어난 것이다 —
+     * 켤 때([recover])처럼 확인된 것으로 맞추고 [Decline.AlreadyCredited]. 다른 입금의 기록이면 아무것도 바꾸지 않고 [Decline.Conflict].
+     * 기록이 없으면 null (거절·취소해도 된다)
+     */
+    private fun credited(i: Int, d: DepositRec): Decline? {
+        if (!license.ledger.has("dep:${d.id}")) return null
+        if (!isOwnEntry(d)) {
+            Log.w("[입금] ${d.id} 의 번호가 기록 파일에 다른 입금으로 이미 있어 거절·취소하지 않았습니다 (대기로 둡니다)")
+            return Decline.Conflict
+        }
+        val e = license.ledger.entries().lastOrNull { it.ref == "dep:${d.id}" }
+        val done = d.copy(status = "confirmed", decidedAt = e?.at, decidedBy = e?.by)
+        state.deposits[i] = done
+        save()
+        Log.w("[입금] ${d.id} 는 기간이 이미 반영돼 있어 거절·취소하지 않고 확인된 것으로 맞췄습니다")
+        return Decline.AlreadyCredited(done)
     }
 
     @Synchronized
