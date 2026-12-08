@@ -110,6 +110,13 @@ async function run(browser, label, device, results, wide = false) {
   else await page.tap('[data-tab=move]');
   await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 30000 });
   check('이동 탭이 화면 폭 안에 들어감', await fits());
+  // 지도 (3.4.0): 이동 칸 맨 위 — 남는 자리만 쓰고 조이스틱을 밀어내지 않는다
+  const mb = await page.locator('#map').boundingBox().catch(() => null);
+  const sb = await page.locator('#stick').boundingBox();
+  const pm = await page.locator('#p-move').boundingBox();
+  console.log('        지도', mb && Math.round(mb.y) + '+' + Math.round(mb.height), '· 조이스틱', Math.round(sb.y) + '+' + Math.round(sb.height), '· 이동 칸', Math.round(pm.y) + '+' + Math.round(pm.height));
+  if (label === '폰') check('지도가 조이스틱 위에 160px 넘게 보임', !!mb && mb.height > 160 && mb.y >= pm.y && mb.y + mb.height <= sb.y);
+  if (wide) check('지도가 100px 넘게 보이고 조이스틱은 스크롤 없이 칸 안에', !!mb && mb.height > 100 && sb.y + sb.height <= pm.y + pm.height + 1);
   const coord = async () => { const t = (await page.textContent('#pos')).split('·'); return { x: parseFloat(t[0].replace('X', '')), z: parseFloat(t[2].replace('Z', '')) }; };
   const p0 = await coord();
   const box = await page.locator('#stick').boundingBox();

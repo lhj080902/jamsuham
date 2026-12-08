@@ -87,6 +87,7 @@ export function upsertSession(snap) {
   s.inventory = snap.inventory || null;
   s.locked = snap.locked || [];
   s.door = snap.door || null;
+  s.waypoints = snap.waypoints || [];
   state.sessions.set(snap.entry.id, s);
   return s;
 }

@@ -133,7 +133,7 @@
           <button data-tab="chat" class="tab on" data-t="채팅|Chat"></button>
           <button data-tab="players" class="tab" id="tab-players"></button>
           <button data-tab="inv" class="tab" data-t="인벤토리|Inventory"></button>
-          <button data-tab="move" class="tab" data-t="이동|Move"></button>
+          <button data-tab="move" class="tab" data-t="지도|Map"></button>
           <button data-tab="status" class="tab" data-t="상태|Status"></button>
         </nav>
         <!-- 넓은 화면: 채팅 | 막대 | 오른쪽 칸(지도 자리 / 막대 / 상태·[접속자][인벤토리]). 좁은 화면에서는 오른쪽 칸의 상자들이 display: contents 로 풀려 패널이 한 줄로 선다 -->
@@ -149,16 +149,26 @@
         <div id="h-right" class="handle v"></div>
         <div id="rightcol">
         <div id="p-move" class="panel" hidden>
+          <div class="map-box">
+            <canvas id="map"></canvas>
+            <div class="map-zoom">
+              <button id="map-out" class="plain" type="button" aria-label="−">−</button>
+              <button id="map-in" class="plain" type="button" aria-label="+">+</button>
+            </div>
+            <p id="map-msg" class="map-msg" hidden></p>
+          </div>
           <div id="pos" class="pos"></div>
           <div class="pad-row">
-            <div id="stick" class="stick"><div id="knob" class="knob"></div></div>
-            <button id="btn-jump" class="jump" type="button" data-t="점프|Jump"></button>
+            <div id="stick" class="stick touch-only"><div id="knob" class="knob"></div></div>
+            <div class="pad-side">
+              <button id="btn-jump" class="jump touch-only" type="button" data-t="점프|Jump"></button>
+              <div class="act-row">
+                <button id="btn-sneak" class="plain" type="button"></button>
+                <button id="btn-door" class="plain" type="button"></button>
+              </div>
+            </div>
           </div>
-          <div class="act-row">
-            <button id="btn-sneak" class="plain" type="button"></button>
-            <button id="btn-door" class="plain" type="button"></button>
-          </div>
-          <p class="hint center touch-only" data-t="조이스틱 위쪽 = 북쪽 · 웅크리기는 눌러서 켜고 끕니다|Joystick up = north · Tap Sneak to turn it on or off"></p>
+          <p class="hint center touch-only roomy" data-t="조이스틱 위쪽 = 북쪽 · 웅크리기는 눌러서 켜고 끕니다|Joystick up = north · Tap Sneak to turn it on or off"></p>
           <p class="hint center keys-only" data-t="WASD·방향키 이동 · Space 점프 · Shift 웅크리기 · F 문|WASD·arrow keys move · Space jump · Shift sneak · F door"></p>
           <p id="move-msg" class="hint warn center" hidden></p>
         </div>

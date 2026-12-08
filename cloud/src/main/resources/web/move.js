@@ -6,6 +6,7 @@ import { $, t, toast } from './ui.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { showLogin } from './login.js';
+import { renderMap, nearbyCount } from './map.js';
 
 export const mv = { east: 0, south: 0, jump: false, sneak: false, sentKey: '0.00,0.00,false,false', sentAt: 0, loop: null, sid: null, stick: [0, 0], keys: new Set(), jumpHeld: false, sneakOn: false, pointer: null };
 const mvKey = () => mv.east.toFixed(2) + ',' + mv.south.toFixed(2) + ',' + mv.jump + ',' + mv.sneak;
@@ -123,6 +124,12 @@ export async function pressDoor() {
   }
 }
 
+/** 지도에 보이는 주변 플레이어 수 (내 발 높이 위아래 5칸, 앱과 같은 글자) */
+function nearbyText() {
+  const n = nearbyCount();
+  return n === null ? '' : t(`주변 ${n}명`, `${n} nearby`);
+}
+
 export function renderMove() {
   const s = state.sessions.get(state.selected);
   const online = !!s && s.status.state === 'ONLINE';
@@ -134,8 +141,10 @@ export function renderMove() {
   const p = s && s.pos;
   $('pos').textContent = !online ? t('서버에 접속하면 움직일 수 있습니다', 'Connect to the server to move')
     : !p ? t('주변 지형을 받는 중… (잠시 뒤 움직일 수 있습니다)', 'Receiving terrain… (you can move in a moment)')
-      : `X ${p.x.toFixed(1)}  ·  Y ${p.y.toFixed(1)}  ·  Z ${p.z.toFixed(1)}` + (p.world ? '  ·  ' + p.world.replace(/^minecraft:/, '') : '');
+      // 두 줄 (앱과 같음): 좌표 / 월드 · 주변 N명 — 늘 두 줄 자리를 잡아서 글이 길어져도 지도 크기가 흔들리지 않는다
+      : `X ${p.x.toFixed(1)}  ·  Y ${p.y.toFixed(1)}  ·  Z ${p.z.toFixed(1)}\n` + [p.world ? p.world.replace(/^minecraft:/, '') : '', nearbyText()].filter(Boolean).join('  ·  ');
   if (!online) { $('move-msg').hidden = true; moveStop(); }
+  renderMap();
 }
 
 export function wireMove() {

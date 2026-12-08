@@ -6,6 +6,7 @@ import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
 import { askTerms, renderFooters } from './terms.js';
 import { wireMove } from './move.js';
+import { wireMap } from './map.js';
 import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
@@ -58,6 +59,7 @@ export async function enter(result) {
 
 export function wire() {
   wireMove();
+  wireMap();
   wireChat();
   wireLogin();
   $('btn-lang').onclick = () => {

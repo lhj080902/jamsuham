@@ -113,7 +113,7 @@ body.legal { height: auto; }
 .sess-body { flex: 1; min-height: 0; display: flex; padding: 0 14px 14px; }
 .sess-body .panel { margin: 0; }
 #rightcol { width: var(--right, 340px); flex: none; min-width: 0; display: flex; flex-direction: column; }
-#rightcol > #p-move { height: var(--map, 330px); flex: none; }
+#rightcol > #p-move { height: var(--map, 420px); flex: none; }
 #right-low { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 #right-low > #p-status { flex: none; max-height: 50%; }
 .side-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -181,23 +181,35 @@ body.legal { height: auto; }
 @media (pointer: coarse) { .chat { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 
 /* 이동 */
-#p-move { padding: 12px; align-items: center; justify-content: safe center; gap: 14px; overflow-y: auto; }
+/* 위에서부터 지도(남는 자리만 — 조이스틱·버튼을 밀어내지 않는다)·위치·조이스틱 줄. 조이스틱 줄은 앱처럼 [조이스틱][점프·웅크리기·문] */
+#p-move { padding: 10px 12px; align-items: center; justify-content: safe center; gap: 8px; overflow-y: auto; }
+.map-box { flex: 1 1 0; min-height: 0; align-self: stretch; position: relative; border-radius: 10px; overflow: hidden; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: manipulation; }
+.map-zoom { position: absolute; top: 6px; right: 6px; display: flex; gap: 6px; }
+.map-zoom button { width: 34px; height: 30px; padding: 0; font-size: 18px; line-height: 1; opacity: .92; }
+.map-msg { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); margin: 0; padding: 0 12px; text-align: center; font-size: 13px; color: var(--text); text-shadow: 0 0 3px var(--bg); pointer-events: none; }
 .center { text-align: center; }
-.pos { font-variant-numeric: tabular-nums; font-size: 15px; text-align: center; min-height: 22px; }
-.pad-row { display: flex; align-items: center; justify-content: center; gap: 36px; flex-wrap: wrap; }
-.stick { width: 180px; height: 180px; border-radius: 50%; background: var(--input); border: 2px solid var(--divider); position: relative; touch-action: none; user-select: none; cursor: grab; flex: none; }
-.knob { width: 72px; height: 72px; border-radius: 50%; background: var(--accent); position: absolute; left: 54px; top: 54px; pointer-events: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+.pos { font-variant-numeric: tabular-nums; font-size: 13px; line-height: 1.35; text-align: center; min-height: 2.7em; white-space: pre-line; flex: none; }
+.pad-row { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; flex: none; }
+.pad-side { display: flex; flex-direction: column; align-items: center; gap: 8px; flex: 1; min-width: 0; max-width: 200px; }
+.stick { width: 150px; height: 150px; border-radius: 50%; background: var(--input); border: 2px solid var(--divider); position: relative; touch-action: none; user-select: none; cursor: grab; flex: none; }
+.knob { width: 60px; height: 60px; border-radius: 50%; background: var(--accent); position: absolute; left: 43px; top: 43px; pointer-events: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
 .stick.off, .jump:disabled { opacity: .45; }
-.jump { width: 96px; height: 96px; border-radius: 50%; font-weight: 700; font-size: 16px; touch-action: none; user-select: none; }
+.jump { width: 64px; height: 64px; border-radius: 50%; padding: 0; font-weight: 700; font-size: 15px; touch-action: none; user-select: none; flex: none; }
 .jump.on { background: var(--accent); color: var(--on-accent); }
-.act-row { display: flex; gap: 10px; width: 100%; max-width: 360px; }
-.act-row button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.act-row { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.act-row button { height: 34px; padding: 0 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #btn-sneak.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .keys-only { display: none; }
-/* 마우스·키보드가 주 입력이면 조이스틱·점프 대신 키 안내 (move.js 의 keyboardMode 와 같은 조건) */
+/* 세로 자리가 모자라면(폰·가로 태블릿) 터치 안내는 뺀다 — 지도의 "N ↑" 와 버튼 글자가 같은 것을 알려 준다 */
+@media (max-height: 820px) { .hint.roomy { display: none; } }
+/* 마우스·키보드가 주 입력이면 조이스틱·점프 대신 키 안내 (move.js 의 keyboardMode 와 같은 조건) — 웅크리기·문은 한 줄에 나란히 */
 @media (hover: hover) and (pointer: fine) {
-  .pad-row, .touch-only { display: none; }
+  .touch-only { display: none !important; }
   .keys-only { display: block; }
+  .pad-side { max-width: 360px; }
+  .act-row { flex-direction: row; }
+  .act-row button { flex: 1; }
 }
 
 /* 인벤토리 */

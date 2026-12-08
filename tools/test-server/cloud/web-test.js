@@ -3,6 +3,8 @@
 // 실행: node web-test.js <스크린샷 폴더> [walk 시나리오 MC 서버 포트 — 주면 이동도 시험]
 const { chromium } = require('playwright');
 const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
 const S = process.argv[2];
 const WALK_PORT = process.argv[3];
 (async () => {
@@ -244,6 +246,7 @@ const WALK_PORT = process.argv[3];
   await page.setViewportSize({ width: 700, height: 800 });
   await page.waitForTimeout(300);
   const narrowTabs = (await vis('nav.tabs')) && !(await vis('#h-right')) && !(await vis('.side-tabs'));
+  check("지도: 좁은 화면 탭 글자 '지도'", (await page.textContent('[data-tab=move]')) === '지도');
   await page.click('[data-tab=move]');
   const narrowMove = (await vis('#p-move')) && !(await vis('#p-chat'));
   await page.screenshot({ path: S + '/shots/23-narrow.png' });
@@ -297,7 +300,8 @@ const WALK_PORT = process.argv[3];
     await page.waitForTimeout(150);
     const m2 = (await box('#p-move')).h;
     console.log('        → 지도 칸', m1, m2);
-    check('지도 칸 170px 부터, 두 번 누르면 330', near(m1, 170) && near(m2, 330));
+    // 기본 420 (3.4.0 — 지도가 들어가서), 창이 작으면 아래 칸이 190px 남게 줄어든다
+    check('지도 칸 170px 부터, 두 번 누르면 420 (창이 작으면 한도까지)', near(m1, 170) && near(m2, Math.min(420, rc.h - 200)));
   }
   {
     const h = await box('#h-right');
@@ -412,6 +416,94 @@ const WALK_PORT = process.argv[3];
     await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 30000 });
     // 넓은 화면은 접속자 칸이 늘 보인다 — 접속 상태가 바뀌면 그 칸도 다시 그려야 한다 (걷기 장면은 접속자 목록을 보내지 않음)
     check('넓은 화면: 접속하면 접속자 칸의 "접속 중이 아닙니다" 가 사라짐', !(await page.innerText('#p-players')).includes('접속 중이 아닙니다'));
+
+    // ---- 지도 (3.4.0): 오른쪽 칸 맨 위의 도트 지도. 걷기 장면은 청크 (-2..2, -2..2) 가 모두 돌(y 63 까지), 나는 (10.5, 64, -3.5)
+    const colors = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, '../../../core/src/main/resources/jamsuham/colors-1.21.4.bin')));
+    const stone = colors.readUInt32BE(8) & 0xFFFFFF; // [개수][0번][1번 = 돌] — 발밑(dy −1)은 그늘 없이 그 색 그대로
+    const mapPx = (cells) => page.evaluate((cells) => {
+      const c = document.getElementById('map');
+      if (!c || !c.width || !c.clientWidth) return null;
+      const cell = Number(localStorage.getItem('jamsu_map_cell') || 6);
+      const dpr = c.width / c.clientWidth;
+      // 지도 캔버스를 직접 여러 번 읽으면 크롬이 경고를 남긴다 — 읽기 전용 새 캔버스에 옮겨 읽는다
+      const copy = document.createElement('canvas');
+      copy.width = c.width; copy.height = c.height;
+      const g = copy.getContext('2d', { willReadFrequently: true });
+      g.drawImage(c, 0, 0);
+      const d = g.getImageData(Math.round((c.clientWidth / 2 + cells * cell) * dpr), Math.round((c.clientHeight / 2) * dpr), 1, 1).data;
+      return (d[0] << 16) | (d[1] << 8) | d[2];
+    }, cells);
+    const waitPx = async (want, ms = 8000) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await mapPx(3.5); if (v === want) break; await page.waitForTimeout(200); } return v; };
+    const mapBg = await page.evaluate(() => (window.matchMedia('(prefers-color-scheme: light)').matches ? 0xE9EEF4 : 0x101720));
+    const px0 = await waitPx(stone);
+    console.log('        → 돌 색', stone.toString(16), '· 지도 동쪽 3.5칸', px0 === null ? null : px0.toString(16));
+    await page.screenshot({ path: S + '/shots/30-map.png' });
+    check('지도: 접속하면 돌 색 도트', px0 === stone);
+    const mapH = (await box('#map') || { h: 0 }).h;
+    check('지도: 넓은 화면 기본 크기에서 지도 높이 200px 넘음', mapH > 200);
+
+    const mapReqs = [];
+    const onMapReq = (r) => { if (r.method() === 'POST' && r.url().endsWith('/map')) mapReqs.push(JSON.parse(r.postData() || '{}')); };
+    page.on('request', onMapReq);
+    await page.waitForTimeout(1300);
+    const rBefore = mapReqs.length ? mapReqs[mapReqs.length - 1].r : null;
+    const zoomIn = await page.isVisible('#map-in');
+    if (zoomIn) await page.click('#map-in');
+    await page.waitForTimeout(800);
+    const rAfter = mapReqs.length ? mapReqs[mapReqs.length - 1].r : null;
+    const cellSaved = await page.evaluate(() => localStorage.getItem('jamsu_map_cell'));
+    await page.reload();
+    await page.waitForSelector('#main:not([hidden])');
+    await page.locator('.server', { hasText: '걷기 서버' }).click();
+    await page.waitForSelector('#session:not([hidden])');
+    const nReload = mapReqs.length;
+    const endR = Date.now() + 5000;
+    while (mapReqs.length === nReload && Date.now() < endR) await page.waitForTimeout(100);
+    const rReload = mapReqs.length > nReload ? mapReqs[mapReqs.length - 1].r : null;
+    console.log('        → 반경', rBefore, '→ [+]', rAfter, '→ 새로고침', rReload, '· 저장', cellSaved);
+    check('지도: [+] 를 누르면 다음 요청의 r 이 줄고 새로고침해도 칸 크기 그대로', zoomIn && rBefore !== null && rAfter < rBefore && rReload === rAfter && cellSaved === '8');
+
+    // 응답이 느려도 겹쳐 보내지 않는다 (2.5초 늦춤 — 그동안 1초 주기는 건너뜀)
+    let inflight = 0, maxInflight = 0, delayed = 0;
+    const slow = async (route) => { inflight++; delayed++; maxInflight = Math.max(maxInflight, inflight); await new Promise((r) => setTimeout(r, 2500));
+      try { await route.continue(); } catch (_) { /* 페이지가 닫힘 */ } inflight--; };
+    await page.route('**/api/servers/*/map', slow);
+    await page.waitForTimeout(6000);
+    await page.unroute('**/api/servers/*/map', slow);
+    await page.waitForTimeout(2700);
+    console.log('        → 늦춘 지도 요청', delayed, '· 동시에 가장 많이', maxInflight);
+    check('지도: 응답을 2.5초 늦춰도 동시에 나간 지도 요청은 하나', delayed >= 2 && maxInflight === 1);
+
+    // 다른 월드의 격자 (월드를 옮긴 직후 옛 격자가 남아 있는 경우): 그리지 않는다. 격자가 새로 오게 칸 크기를 바꾼다
+    const otherWorld = async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      if (body.view && body.view.grid) body.view.grid.world = 'minecraft:the_nether';
+      await route.fulfill({ status: res.status(), contentType: 'application/json', body: JSON.stringify(body) });
+    };
+    await page.route('**/api/servers/*/map', otherWorld);
+    if (await page.isVisible('#map-out')) await page.click('#map-out');
+    const pxOther = await waitPx(mapBg, 5000);
+    await page.unroute('**/api/servers/*/map', otherWorld);
+    check('지도: 다른 월드의 격자는 그리지 않음', pxOther === mapBg);
+    if (await page.isVisible('#map-in')) { await page.click('#map-in'); await page.waitForTimeout(1500); await page.click('#map-out'); }
+    const pxBack = await waitPx(stone, 5000);
+    console.log('        → 다른 월드', pxOther === null ? null : pxOther.toString(16), '· 되돌린 뒤', pxBack === null ? null : pxBack.toString(16));
+
+    // 오른쪽 칸을 접으면(지도가 안 보이면) 묻지 않는다 (펼쳐 둔 동안은 1초마다 물었어야 한다)
+    const nOpen = mapReqs.length;
+    await page.waitForTimeout(2200);
+    const askedOpen = mapReqs.length - nOpen;
+    await dragTo('#h-right', 1279);
+    const foldedMap = await page.isHidden('#rightcol');
+    const nFold = mapReqs.length;
+    await page.waitForTimeout(2600);
+    const askedFolded = mapReqs.length - nFold;
+    await page.click('#reopen');
+    await page.waitForTimeout(300);
+    console.log('        → 펼친 동안 지도 요청', askedOpen, '· 접은 동안', askedFolded);
+    check('지도: 오른쪽 칸을 접으면 지도 요청이 멈춤', askedOpen >= 1 && foldedMap && askedFolded === 0);
+    page.off('request', onMapReq);
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
     await page.keyboard.down('d');

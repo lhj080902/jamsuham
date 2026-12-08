@@ -3,7 +3,7 @@
 const NARROW = '(max-width: 760px)';
 const KEY = 'jamsu_layout';
 // 기본 크기와 한도 (설계 6.6 — 시안 docs/superpowers/specs/2026-12-05-web-layout-a.html 의 값)
-const DEF = { side: 190, right: 340, map: 330 };
+const DEF = { side: 190, right: 340, map: 420 }; // 지도 칸 420 (3.4.0 — 지도가 조이스틱 위에 들어가서)
 const SIDE_MIN = 130, SIDE_MAX = 300; // 서버 목록
 const RIGHT_MIN = 200, RIGHT_FOLD = 170, CHAT_MIN = 340; // 오른쪽 칸 (170px 밑으로 밀면 접힘, 채팅은 340px 남김)
 const MAP_MIN = 170, LOW_MIN = 190; // 지도 칸 (그 아래 상태·접속자 칸은 190px 남김)
