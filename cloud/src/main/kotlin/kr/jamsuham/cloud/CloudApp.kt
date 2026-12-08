@@ -112,7 +112,9 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
         if (config.localWorker) it.add(LocalRunner("local", config.localCapacity, File(config.dataDir, "engine"), config.allowPrivateTargets, cloudCoreLog))
     }
     val chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
-    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs)
+    /** 리소스팩 그림 글자 (3.5.0). 데이터 폴더 옆 pack-cache — 백업(data/)에 넣지 않는 캐시 */
+    val packs = Packs(File(config.dataDir.absoluteFile.parentFile, "pack-cache"), config.allowPrivateTargets)
+    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs, packs)
     val members = Members(config, store, auth, sessions)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)
@@ -132,6 +134,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
             throw LinkPortException(e)
         }
         chatLogs.start()
+        packs.start(sessions::packsInUse)
         sessions.resumeAtBoot()
     }
 
@@ -143,6 +146,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
             link?.stop()
             // 남은 채팅 기록 줄을 적는다 (잠수를 정리한 뒤에)
             chatLogs.close()
+            packs.close()
         } finally {
             dataLock.release()
         }

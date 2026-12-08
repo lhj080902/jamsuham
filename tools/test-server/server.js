@@ -459,8 +459,9 @@ function openPackMenu (client) {
   }
 }
 
-// 리소스팩 주소 (PACK_URL 환경변수로 바꿀 수 있음 — pack 시나리오에서 시험용 팩 서버를 가리킴)
-const PACK_URL = process.env.PACK_URL || 'https://example.com/pack.zip'
+// 리소스팩 주소 (PACK_URL 환경변수로 바꿀 수 있음 — pack 시나리오에서 시험용 팩 서버를 가리킴).
+// 기본은 받을 수 없는 내 컴퓨터의 9번 포트: 클라우드(3.5.0~)가 그림 글자를 받으러 바깥 주소(example.com)로 나가지 않게
+const PACK_URL = process.env.PACK_URL || 'http://127.0.0.1:9/pack.zip'
 const PACK_HASH = process.env.PACK_HASH || 'a'.repeat(40)
 
 function sendResourcePack (client) {

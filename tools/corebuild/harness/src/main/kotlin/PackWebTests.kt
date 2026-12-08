@@ -1,24 +1,37 @@
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kr.jamsuham.cloud.CloudApp
+import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.NetGuard
 import kr.jamsuham.cloud.Packs
+import kr.jamsuham.core.cloud.CloudClient
+import kr.jamsuham.core.cloud.CloudEntry
+import kr.jamsuham.core.cloud.CloudStream
+import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.CoreLog
 import kr.jamsuham.core.pack.PackFonts
 import kr.jamsuham.core.pack.PackNet
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.ServerSocket
+import java.net.URI
 import java.net.URL
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 import javax.imageio.ImageIO
 
 // 웹 칭호 그림 시험 (`harness packweb`, 서버 없이). 계획: docs/superpowers/plans/2026-12-09-web-phase5-glyphs.md
-// 묶음: 엔진(PackNet) — Task 1 · 팩 저장(Packs) — Task 2
+// 묶음: 엔진(PackNet) — Task 1 · 팩 저장(Packs) — Task 2 · 세션·REST — Task 3
 
 /** 그림 글자 둘(U+E001·U+E002, 16×8 그림의 두 칸)이 든 작은 팩 */
 internal fun tinyPack(): ByteArray = craftZip(
@@ -121,6 +134,7 @@ fun packWebTest(): Boolean {
     val servers = ArrayList<RangeServer>()
     fun server() = RangeServer().also { servers += it }
     val stores = ArrayList<Packs>()
+    val apps = ArrayList<CloudApp>()
     fun attempt(name: String, body: () -> Boolean) {
         c.check(name, try {
             body()
@@ -169,7 +183,11 @@ fun packWebTest(): Boolean {
 
         // ---- 팩 저장 (Packs)
         storeTests(c, ::attempt, ::fresh, ::server, stores)
+
+        // ---- 세션·REST
+        sessionTests(c, ::attempt, ::fresh, ::server, apps)
     } finally {
+        apps.forEach { try { it.stop() } catch (_: Throwable) {} }
         stores.forEach { it.close() }
         servers.forEach { it.stop() }
         dirs.forEach { it.deleteRecursively() }
@@ -334,5 +352,185 @@ private fun storeTests(
         val gone = !File(capRoot, ids[2]).exists()
         println("    → 7일: $aged · 합계: $kept → 마지막 $gone")
         aged && kept == listOf(false, false, true) && gone
+    }
+}
+
+/** 세션·설정·REST·SSE (Task 3): 가짜 실행기로 접속한 잠수가 리소스팩 소식을 받으면 본 서버가 그림 글자를 받아 소식·스냅샷·REST 로 내준다 */
+private fun sessionTests(
+    c: Checks,
+    attempt: (String, () -> Boolean) -> Unit,
+    fresh: (String) -> File,
+    server: () -> RangeServer,
+    apps: MutableList<CloudApp>,
+) {
+    System.setProperty("jamsu.devLogin", "true")
+    val dir = fresh("app").also { it.mkdirs() }
+    val port = ServerSocket(0).use { it.localPort }
+    val base = "http://127.0.0.1:$port"
+    File(dir, "cloud.properties").writeText("port=$port\npremiumMode=open\nallowPrivateTargets=true\nlocalWorker=false\n")
+    fun open(): Pair<CloudApp, FakeRunner> {
+        val app = CloudApp(Config(File(dir, "cloud.properties")))
+        val runner = FakeRunner("wp")
+        app.scheduler.add(runner)
+        app.start()
+        apps += app
+        return app to runner
+    }
+    var (app, runner) = open()
+    val p = CloudClient(base).also { it.loginDev("PackP", "시험폰"); acceptTerms(it) }
+    val o = CloudClient(base).also { it.loginDev("PackO", "시험폰"); acceptTerms(it) }
+    val pid = p.me().getAsJsonObject("member").get("id").asString
+    val events = CopyOnWriteArrayList<Pair<String, JsonObject>>()
+    val stream = CloudStream(p, { null }, object : CloudStream.Listener {
+        override fun onEvent(type: String, data: JsonObject, id: Long?) {
+            events += type to data
+        }
+    })
+    stream.start()
+    waitFor(5000) { events.any { it.first == "hello" } }
+    val http = HttpClient.newHttpClient()
+    fun get(cl: CloudClient?, path: String, gzip: Boolean = false): HttpResponse<ByteArray> {
+        val b = HttpRequest.newBuilder(URI.create("$base/api/$path"))
+        cl?.token?.let { b.header("Authorization", "Bearer $it") }
+        if (gzip) b.header("Accept-Encoding", "gzip")
+        return http.send(b.GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+    }
+    /** 따로 붙은 실시간 연결의 처음 hello (지금 상태 전체) */
+    fun hello(): JsonObject? {
+        val probe = CloudClient(base, p.token)
+        val got = AtomicReference<JsonObject?>()
+        val t = Thread {
+            try {
+                probe.stream(null, {}) { type, data, _ ->
+                    if (type == "hello" && got.compareAndSet(null, data)) probe.closeStream()
+                }
+            } catch (_: Exception) {
+            }
+        }.apply { isDaemon = true; start() }
+        t.join(5000)
+        probe.closeStream()
+        return got.get()
+    }
+    fun sessionOf(h: JsonObject?, sid: String): JsonObject? =
+        h?.getAsJsonArray("sessions")?.map { it.asJsonObject }?.firstOrNull { it.getAsJsonObject("entry")?.get("id")?.asString == sid }
+    fun packEvents(sid: String): List<JsonArray> =
+        events.filter { it.first == "pack" && it.second.get("sid")?.asString == sid }.mapNotNull { it.second.getAsJsonArray("packs") }
+    fun packIn(list: JsonArray?, id: String): JsonObject? = list?.map { it.asJsonObject }?.firstOrNull { it.get("id")?.asString == id }
+    fun lineTexts(sid: String): List<String> = events.filter { it.first == "line" && it.second.get("sid")?.asString == sid }
+        .map { e -> e.second.getAsJsonArray("spans").joinToString("") { it.asJsonObject.get("t").asString } }
+    fun put(id: String, glyphs: Boolean? = null) = p.request("PUT", "servers/$id", Wire.entry(CloudEntry(id = id, name = "팩 시험 $id", address = "mc.example.org")).apply {
+        glyphs?.let { addProperty("packGlyphs", it) }
+    })
+
+    val b1 = server().apply { body = tinyPack(); delayMs = 300 }
+    val b2 = server().apply { body = packOf(listOf(0xE00B), realPng(8, 8)) }
+    val id1 = Packs.id(b1.url, "h1")
+    val id2 = Packs.id(b2.url, "h2")
+    put("p1")
+    p.start("p1")
+    waitFor(3000) { runner.runs.isNotEmpty() }
+    val run = runner.runs.last()
+    run.online()
+    run.events.onResourcePack(b1.url, "h1")
+
+    attempt("pack 소식: loading → ready(글자 2)") {
+        waitFor(8000) { packIn(packEvents("p1").lastOrNull(), id1)?.get("state")?.asString == "ready" }
+        val all = packEvents("p1")
+        val first = packIn(all.firstOrNull(), id1)
+        val last = packIn(all.lastOrNull(), id1)
+        println("    → 소식 ${all.size}개: ${all.map { l -> l.map { it.asJsonObject.get("state")?.asString } }} 마지막 $last")
+        first?.get("state")?.asString == "loading" && last?.get("state")?.asString == "ready" && last.get("glyphs")?.asInt == 2 &&
+            last.get("url")?.asString == b1.url && last.get("hash")?.asString == "h1" && (last.get("gen")?.asLong ?: 0) > 0
+    }
+    attempt("SYSTEM 줄: 리소스팩 그림 글자 2개를 불러왔습니다") {
+        waitFor(3000) { lineTexts("p1").any { it == "리소스팩 그림 글자 2개를 불러왔습니다" } }
+    }
+    attempt("hello 의 세션에 packs·packGlyphs") {
+        val s1 = sessionOf(hello(), "p1")
+        println("    → packGlyphs ${s1?.get("packGlyphs")} packs ${s1?.get("packs")}")
+        s1?.get("packGlyphs")?.asBoolean == true && packIn(s1.getAsJsonArray("packs"), id1)?.get("state")?.asString == "ready"
+    }
+    attempt("표·그림 받기 + 오래 캐시") {
+        val gen = packIn(packEvents("p1").lastOrNull(), id1)?.get("gen")?.asLong
+        val fonts = get(p, "pack/$id1/fonts?g=$gen")
+        val cache = fonts.headers().firstValue("Cache-Control").orElse("")
+        val images = try {
+            JsonParser.parseString(fonts.body().toString(Charsets.UTF_8)).asJsonObject.getAsJsonArray("images").map { e -> e.asJsonArray.map { it.asInt } }
+        } catch (e: Exception) {
+            null
+        }
+        val zipped = get(p, "pack/$id1/fonts?g=$gen", gzip = true)
+        val unzipped = try {
+            java.util.zip.GZIPInputStream(zipped.body().inputStream()).readBytes()
+        } catch (e: Exception) {
+            null
+        }
+        val img = get(p, "pack/$id1/img/0?g=$gen")
+        val sig = img.body().take(4).map { it.toInt() and 0xFF }
+        println("    → 표 ${fonts.statusCode()} $images [$cache] · gzip ${zipped.headers().firstValue("Content-Encoding").orElse(null)} · 그림 ${img.statusCode()} ${img.headers().firstValue("Content-Type").orElse(null)} $sig")
+        fonts.statusCode() == 200 && images == listOf(listOf(16, 8)) && cache.contains("immutable") && cache.contains("private") &&
+            fonts.headers().firstValue("Content-Type").orElse("").startsWith("application/json") &&
+            zipped.headers().firstValue("Content-Encoding").orElse(null) == "gzip" && unzipped?.contentEquals(fonts.body()) == true &&
+            img.statusCode() == 200 && img.headers().firstValue("Content-Type").orElse(null) == "image/png" && sig == listOf(0x89, 0x50, 0x4E, 0x47) &&
+            img.headers().firstValue("Cache-Control").orElse("").contains("immutable")
+    }
+    attempt("그 팩이 없는 회원·없는 그림·이상한 id 는 404") {
+        val other = get(o, "pack/$id1/fonts")
+        val noImg = get(p, "pack/$id1/img/5")
+        val badId = get(p, "pack/xyz/fonts")
+        val noLogin = get(null, "pack/$id1/fonts")
+        fun err(r: HttpResponse<ByteArray>) = try {
+            JsonParser.parseString(r.body().toString(Charsets.UTF_8)).asJsonObject.get("error")?.asString
+        } catch (e: Exception) {
+            null
+        }
+        println("    → 다른 회원 ${other.statusCode()} ${err(other)} · 없는 그림 ${noImg.statusCode()} · 이상한 id ${badId.statusCode()} · 로그인 없음 ${noLogin.statusCode()}")
+        other.statusCode() == 404 && err(other) == "not_found" && noImg.statusCode() == 404 && badId.statusCode() == 404 && noLogin.statusCode() == 401
+    }
+    attempt("설정 끄기 → 소식 off, 표 404, 다시 받지 않음") {
+        val before = packEvents("p1").size
+        put("p1", glyphs = false)
+        val offSeen = waitFor(3000) { packEvents("p1").drop(before).any { l -> packIn(l, id1)?.get("state")?.asString == "off" } }
+        val fonts = get(p, "pack/$id1/fonts")
+        run.events.onResourcePack(b2.url, "h2")
+        Thread.sleep(700)
+        val s1 = sessionOf(hello(), "p1")
+        println("    → off 소식 $offSeen · 표 ${fonts.statusCode()} · B2 요청 ${b2.requests.get()} · hello packGlyphs ${s1?.get("packGlyphs")} ${s1?.get("packs")}")
+        offSeen && fonts.statusCode() == 404 && b2.requests.get() == 0 && s1?.get("packGlyphs")?.asBoolean == false &&
+            packIn(s1.getAsJsonArray("packs"), id2)?.get("state")?.asString == "off"
+    }
+    attempt("설정 켜기 → 이미 받은 소식의 팩을 받음") {
+        put("p1", glyphs = true)
+        val ready = waitFor(8000) { packIn(packEvents("p1").lastOrNull(), id2)?.get("state")?.asString == "ready" }
+        val s1 = sessionOf(hello(), "p1")
+        println("    → B2 요청 ${b2.requests.get()} · ready $ready · hello packGlyphs ${s1?.get("packGlyphs")}")
+        b2.requests.get() > 0 && ready && s1?.get("packGlyphs")?.asBoolean == true && get(p, "pack/$id1/fonts").statusCode() == 200
+    }
+    attempt("서버를 지우면 packOff 도 지움") {
+        put("p1", glyphs = false)
+        val file = File(app.config.dataDir, "servers/$pid.json")
+        fun offOnDisk() = try {
+            JsonParser.parseString(file.readText()).asJsonObject.getAsJsonArray("packOff")?.map { it.asString }
+        } catch (e: Exception) {
+            null
+        }
+        val before = offOnDisk()
+        p.deleteEntry("p1")
+        val after = offOnDisk()
+        println("    → 지우기 전 $before · 지운 뒤 $after")
+        before == listOf("p1") && after == emptyList<String>()
+    }
+    attempt("다시 켜도 그림 글자 끈 서버는 끈 채") {
+        put("p2", glyphs = false)
+        put("p3")
+        stream.stop()
+        app.stop()
+        apps.remove(app)
+        val reopened = open()
+        app = reopened.first
+        runner = reopened.second
+        val h = hello()
+        println("    → p2 ${sessionOf(h, "p2")?.get("packGlyphs")} · p3 ${sessionOf(h, "p3")?.get("packGlyphs")}")
+        sessionOf(h, "p2")?.get("packGlyphs")?.asBoolean == false && sessionOf(h, "p3")?.get("packGlyphs")?.asBoolean == true
     }
 }

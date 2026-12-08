@@ -75,6 +75,8 @@ class ServerFile(
     val blocks: ArrayList<BlockRec> = ArrayList(),
     /** 서버 id → 웨이포인트 (3.4.0, 서버를 지우면 함께 지운다) */
     val waypoints: HashMap<String, ArrayList<WaypointRec>> = HashMap(),
+    /** 리소스팩 그림 글자를 끈 서버 id (3.5.0, 기본은 켜짐 — 서버를 지우면 함께 지운다) */
+    val packOff: LinkedHashSet<String> = LinkedHashSet(),
 )
 
 /** 웨이포인트 하나 (3.4.0). [world] 가 비면 어느 월드에서나 보인다(앱의 "월드 미지정"), [color] = 0xRRGGBB */
@@ -370,6 +372,7 @@ class DataStore(private val dir: File) {
                     if (set.isNotEmpty()) sf.locks[id] = set
                 }
                 for (el in o.arr("chatLog")) if (el.isJsonPrimitive && el.asString in sf.entries) sf.chatLog.add(el.asString)
+                for (el in o.arr("packOff")) if (el.isJsonPrimitive && el.asString in sf.entries) sf.packOff.add(el.asString)
                 // 웨이포인트: 남은 서버의 것만, 서버마다 100개·같은 id 하나
                 (o.get("waypoints") as? JsonObject)?.entrySet()?.forEach { (id, v) ->
                     if (id !in sf.entries || !v.isJsonArray) return@forEach
@@ -403,6 +406,7 @@ class DataStore(private val dir: File) {
         val running = JsonArray()
         val locks = JsonObject()
         val chatLog = JsonArray()
+        val packOff = JsonArray()
         val blocks = JsonArray()
         val waypoints = JsonObject()
         synchronized(sf) {
@@ -414,6 +418,7 @@ class DataStore(private val dir: File) {
             for (r in sf.running) running.add(r)
             for ((id, set) in sf.locks) if (set.isNotEmpty() && id in sf.entries) locks.add(id, JsonArray().also { a -> set.forEach { a.add(it) } })
             for (id in sf.chatLog) if (id in sf.entries) chatLog.add(id)
+            for (id in sf.packOff) if (id in sf.entries) packOff.add(id)
             for (b in sf.blocks) blocks.add(JsonObject().apply { addProperty("name", b.name); b.uuid?.let { addProperty("uuid", it) }; addProperty("at", b.at) })
             for ((id, list) in sf.waypoints) if (list.isNotEmpty() && id in sf.entries) waypoints.add(id, JsonArray().also { a -> list.forEach { a.add(waypointJson(it)) } })
         }
@@ -421,6 +426,7 @@ class DataStore(private val dir: File) {
         o.add("running", running)
         o.add("locks", locks)
         o.add("chatLog", chatLog)
+        o.add("packOff", packOff)
         o.add("blocks", blocks)
         o.add("waypoints", waypoints)
         File(serversDir, "$key.json").writeAtomic(o.toString())

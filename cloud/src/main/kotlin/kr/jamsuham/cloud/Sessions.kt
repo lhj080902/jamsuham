@@ -99,8 +99,10 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     /** 지난 moveTick 때의 위치 (손을 뗀 뒤 몸이 멈췄는지 보려고) */
     var moveRaw: Wire.Pos? = null
     var death: DeathInfo? = null
-    /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 앱이 그림 글자를 직접 받아 그린다 */
+    /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 본 서버가 그림 글자를 받아 웹에 내준다 (3.5.0, [Packs]) */
     val packs = LinkedHashMap<String, String>()
+    /** 리소스팩 그림 글자를 받아 보여 주는지 (3.5.0, 서버 파일의 packOff 에 없으면 켜짐) */
+    @Volatile var packGlyphs = true
     /** 최근 채팅 줄 */
     val lines = ArrayDeque<BufLine>()
     /** 이 서버의 채팅을 채팅 기록(ChatLogs)에 남기는지 (3.3.0, 서버 파일의 chatLog) */
@@ -242,6 +244,8 @@ class SessionManager(
     private val scheduler: Scheduler,
     /** 채팅 기록 (3.3.0). 켜고 끄는 것(start·close)은 CloudApp 이 한다 */
     val chatLogs: ChatLogs,
+    /** 리소스팩 그림 글자 (3.5.0). 없으면 그림 글자를 받지 않는다. 켜고 끄는 것은 CloudApp 이 한다 */
+    private val packs: Packs? = null,
 ) {
     private val hubs = ConcurrentHashMap<String, MemberHub>()
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "cloud-ticker").apply { isDaemon = true } }
@@ -272,7 +276,11 @@ class SessionManager(
         MemberHub(memberId).also { h ->
             val sf = store.servers(memberId)
             synchronized(sf) {
-                for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e).also { it.account = sf.accounts[e.id]; it.chatLog = e.id in sf.chatLog }
+                for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e).also {
+                    it.account = sf.accounts[e.id]
+                    it.chatLog = e.id in sf.chatLog
+                    it.packGlyphs = e.id !in sf.packOff
+                }
                 h.blocked = sf.blocks.map { it.name }
             }
         }
@@ -369,8 +377,6 @@ class SessionManager(
     private fun orNull(v: String?): JsonElement = if (v != null) JsonPrimitive(v) else JsonNull.INSTANCE
 
     private fun boxJson(h: MemberHub, b: SessionBox): JsonObject {
-        val packs = JsonArray()
-        for ((url, hash) in b.packs) packs.add(jsonOf("url" to url, "hash" to hash))
         val t = b.run?.traffic()
         return jsonOf(
             "entry" to Wire.entry(b.entry),
@@ -384,7 +390,8 @@ class SessionManager(
             "waypoints" to waypointsJson(h.memberId, b.entry.id),
             "door" to doorAimOf(b),
             "death" to Wire.death(b.death),
-            "packs" to packs,
+            "packGlyphs" to b.packGlyphs,
+            "packs" to packsJson(b),
             "traffic" to t?.let { jsonOf("rx" to it.received, "tx" to it.sent, "onlineMs" to it.onlineMs) },
             "pos" to Wire.pos(position(b)),
             "duplicateAt" to b.duplicateAt.takeIf { it > 0 },
@@ -550,6 +557,7 @@ class SessionManager(
                 sf.locks.remove(id)
                 sf.chatLog.remove(id)
                 sf.waypoints.remove(id)
+                sf.packOff.remove(id)
             }
             store.saveServers(memberId)
             // 그 서버의 채팅 기록 (아직 안 적은 줄도 버린다 — 실행은 위에서 버려서 새 줄이 오지 않는다)
@@ -707,9 +715,12 @@ class SessionManager(
                 publish(h, "death", jsonOf("sid" to id, "death" to Wire.death(death)))
             }
             override fun onResourcePack(url: String, hash: String) = mine {
-                if (url.startsWith("http") && box.packs.size < 8) {
+                if (url.startsWith("http") && (box.packs.size < 8 || url in box.packs)) {
+                    // 이번 실행에서 처음 온 주소면 이미 받아 둔(또는 받지 못하는) 팩도 채팅 창에 한 줄 알린다
+                    val first = url !in box.packs
                     box.packs[url] = hash
-                    publish(h, "pack", jsonOf("sid" to id, "url" to url, "hash" to hash))
+                    requestPack(h, box, url, hash, announce = first)
+                    publishPacks(h, box)
                 }
             }
             override fun onDuplicateLogin() = mine { box.duplicateAt = System.currentTimeMillis() }
@@ -1077,6 +1088,94 @@ class SessionManager(
             store.saveServers(memberId)
             publish(h, "blocks", jsonOf("blocks" to blocksJson(memberId)))
         }
+    }
+
+    // ------------------------------------------------------------ 리소스팩 그림 글자 (3.5.0)
+
+    /** box.packs 차례대로 팩마다 상태. 그림 글자를 껐거나 [packs] 가 없으면 "off", [Packs] 가 아직 모르면 "loading" */
+    private fun packsJson(b: SessionBox): JsonArray {
+        val out = JsonArray()
+        for ((url, hash) in b.packs) {
+            val st = if (b.packGlyphs) packs?.state(url, hash) else null
+            val state = when {
+                !b.packGlyphs || packs == null -> "off"
+                st == null -> "loading"
+                else -> st.state
+            }
+            out.add(jsonOf("id" to Packs.id(url, hash), "url" to url, "hash" to hash, "state" to state,
+                "glyphs" to st?.glyphs, "fonts" to st?.fonts, "note" to st?.note, "report" to st?.report, "gen" to st?.gen?.takeIf { it > 0 }))
+        }
+        return out
+    }
+
+    /** hub 잠금 안에서 부른다 */
+    private fun publishPacks(h: MemberHub, b: SessionBox) = publish(h, "pack", jsonOf("sid" to b.entry.id, "packs" to packsJson(b)))
+
+    /**
+     * hub 잠금 안에서 부른다. 그림 글자가 켜져 있으면 그 팩을 받게 한다 (이미 받았으면 바로 ready).
+     * [announce] = 바로 돌아온 ready·failed 를 채팅 창에 알릴지. 받기가 끝나면(done) 그 실행이 그대로이고 그 팩이 아직 있으면 늘 알린다
+     */
+    private fun requestPack(h: MemberHub, box: SessionBox, url: String, hash: String, announce: Boolean) {
+        val p = packs ?: return
+        if (!box.packGlyphs) return
+        val gen = box.gen
+        val st = p.request(h.memberId, url, hash) { done ->
+            if (shuttingDown) return@request
+            synchronized(h) {
+                if (box.gen !== gen || box.packs[url] != hash || !box.packGlyphs || h.boxes[box.entry.id] !== box) return@request
+                publishPacks(h, box)
+                addLine(h, box, packLine(done))
+            }
+        }
+        if (announce && st.state != "loading") addLine(h, box, packLine(st))
+    }
+
+    /** 앱의 SessionHub 와 같은 글 */
+    private fun packLine(st: Packs.State): LogLine {
+        val text = when {
+            st.state == "ready" && st.glyphs > 0 -> "리소스팩 그림 글자 ${st.glyphs}개를 불러왔습니다"
+            st.state == "ready" -> "이 서버의 리소스팩에는 그림 글자가 없습니다"
+            else -> "리소스팩 그림 글자를 불러오지 못했습니다: ${st.note ?: "알 수 없는 오류"}"
+        }
+        return LogLine(System.currentTimeMillis(), LogLine.Kind.SYSTEM, ChatText.of(text))
+    }
+
+    /** 이 서버의 리소스팩 그림 글자를 켰는지 (없는 서버 false) */
+    fun packGlyphsOn(memberId: String, id: String): Boolean {
+        val h = hub(memberId)
+        synchronized(h) { return h.boxes[id]?.packGlyphs ?: false }
+    }
+
+    /** 리소스팩 그림 글자를 켜거나 끈다. 켜면 이번(마지막) 접속의 팩을 다시 받게 하고, 끄면 소식만. 없는 서버면 false */
+    fun setPackGlyphs(memberId: String, id: String, on: Boolean): Boolean {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return false
+            if (box.packGlyphs == on) return true
+            box.packGlyphs = on
+            synchronized(sf) { if (on) sf.packOff.remove(id) else sf.packOff.add(id) }
+            store.saveServers(memberId)
+            if (on) for ((url, hash) in box.packs.entries.toList()) requestPack(h, box, url, hash, announce = false)
+            publishPacks(h, box)
+            publish(h, "entry", jsonOf("session" to boxJson(h, box)))
+        }
+        return true
+    }
+
+    /** 이 회원이 그 팩의 표·그림을 받아도 되는지: 그림 글자를 켠 이 회원의 서버가 이번(마지막) 접속에서 그 팩을 받았다 */
+    fun packAllowed(memberId: String, packId: String): Boolean {
+        val h = hub(memberId)
+        synchronized(h) {
+            return h.boxes.values.any { b -> b.packGlyphs && b.packs.entries.any { (url, hash) -> Packs.id(url, hash) == packId } }
+        }
+    }
+
+    /** 지금 세션들이 쓰는 팩 id (캐시 정리에서 지우지 않을 것). 회원마다 따로 잠근다 */
+    fun packsInUse(): Set<String> {
+        val out = HashSet<String>()
+        for (h in hubs.values) synchronized(h) { for (b in h.boxes.values) for ((url, hash) in b.packs) out.add(Packs.id(url, hash)) }
+        return out
     }
 
     /** 이 서버의 채팅 기록을 켰는지 (없는 서버 null) */

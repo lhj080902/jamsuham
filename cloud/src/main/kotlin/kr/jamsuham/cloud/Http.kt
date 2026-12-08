@@ -43,6 +43,7 @@ class HttpApi(app: CloudApp) {
     internal val site = app.site
     internal val license = app.license
     internal val deposits = app.deposits
+    private val packs = app.packs
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -527,8 +528,45 @@ class HttpApi(app: CloudApp) {
 
             a == "servers" && b != null -> server(ex, whoAgreed(ex), b, c, seg.getOrNull(3), method)
 
+            // ---- 리소스팩 그림 글자 (3.5.0): 표·그림. <img> 가 쿠키만 싣고 오므로 GET 이고, 그 팩을 받은 서버의 회원에게만
+            a == "pack" && b != null && method == "GET" -> pack(ex, whoAgreed(ex), b, c, seg.getOrNull(3), seg.size)
+
             else -> throw ApiError(404, "not_found", "없는 주소입니다")
         }
+    }
+
+    /** `pack/{id}/fonts` · `pack/{id}/img/{n}`. 주소에 ?g=<적은 시각> 이 붙으므로 오래 캐시한다 (다시 받으면 시각이 바뀐다) */
+    private fun pack(ex: HttpExchange, w: Who, id: String, what: String?, n: String?, parts: Int) {
+        val file = when {
+            !PACK_ID.matches(id) || !sessions.packAllowed(w.member.id, id) -> null
+            what == "fonts" && parts == 3 -> packs.fonts(id)
+            what == "img" && parts == 4 && n != null && PACK_IMAGE.matches(n) -> packs.image(id, n.toInt())
+            else -> null
+        } ?: throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
+        val bytes = try {
+            file.readBytes()
+        } catch (e: IOException) {
+            // 정리가 방금 지운 경우
+            throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
+        }
+        ex.responseHeaders.set("Cache-Control", "private, max-age=31536000, immutable")
+        if (what == "img") {
+            ex.responseHeaders.set("Content-Type", "image/png")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+            return
+        }
+        ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+        ex.responseHeaders.set("Vary", "Accept-Encoding")
+        val accepts = ex.requestHeaders["Accept-Encoding"].orEmpty().any { h -> h.split(',').any { it.substringBefore(';').trim().equals("gzip", ignoreCase = true) } }
+        val out = if (accepts) {
+            ex.responseHeaders.set("Content-Encoding", "gzip")
+            java.io.ByteArrayOutputStream(bytes.size / 4 + 64).also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(bytes) } }.toByteArray()
+        } else {
+            bytes
+        }
+        ex.sendResponseHeaders(200, out.size.toLong())
+        ex.responseBody.use { it.write(out) }
     }
 
     /** 기기 코드·시험 로그인의 마무리: [logIn] 한 뒤 JSON 으로 답한다 (토큰 원문은 앱에게만 — 웹은 쿠키로 받았다) */
@@ -567,7 +605,11 @@ class HttpApi(app: CloudApp) {
                 if (entry.address.isBlank()) throw ApiError(400, "bad_request", "서버 주소를 입력해 주세요")
                 // 이 서버에서 쓸 마인크래프트 계정 (없으면 있던 값, 새 서버면 회원의 첫 계정)
                 when (val r = sessions.putEntry(memberId, entry, o.str("account"))) {
-                    PutResult.Ok -> ok(ex)
+                    PutResult.Ok -> {
+                        // 리소스팩 그림 글자 (3.5.0): 본문에 있을 때만 바꾼다
+                        o.bool("packGlyphs")?.let { sessions.setPackGlyphs(memberId, id, it) }
+                        ok(ex)
+                    }
                     is PutResult.Limit -> throw ApiError(409, "limit", r.message)
                     PutResult.Busy -> throw ApiError(409, "busy", "잠수 중에는 계정을 바꿀 수 없습니다. 먼저 끊어 주세요")
                     PutResult.BadAccount -> throw ApiError(400, "bad_account", "이 회원에 연결된 계정이 아닙니다")
@@ -852,11 +894,15 @@ fun routeForLog(path: String): String {
     return "/api/" + path.removePrefix("/api/").trim('/').split('/').joinToString("/") { if (it.isEmpty() || it in ROUTE_WORDS) it else "{…}" }
 }
 
+/** 리소스팩 그림 글자 주소의 팩 id·그림 번호 (3.5.0) */
+private val PACK_ID = Regex("^[0-9a-f]{40}$")
+private val PACK_IMAGE = Regex("^[0-9]{1,5}$")
+
 /** API 경로에 쓰는 이름들 (여기에 없는 조각은 값으로 보고 가린다) */
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
-    "waypoints",
+    "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
