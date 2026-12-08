@@ -10,6 +10,7 @@ export const state = {
   sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
   presence: [],
   selected: null,
+  version: null, // 이 화면을 받은 서버 버전 (GET info)
   tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)
   sideTab: 'players', // 넓은 화면의 오른쪽 칸 아래 탭 (players·inv)
   dev: false,

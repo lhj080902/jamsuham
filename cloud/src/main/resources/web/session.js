@@ -8,6 +8,7 @@ import { moveStop, renderMove, renderDoor } from './move.js';
 import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
 import { isWide } from './layout.js';
+import { checkVersion } from './version.js';
 
 let source = null;
 
@@ -94,6 +95,7 @@ export function onHello(d) {
   renderAccount();
   renderList();
   renderSession();
+  checkVersion(); // 다시 연결됐으면 그동안 서버가 업데이트됐을 수 있다
 }
 
 /** me 의 계정 정보로 화면을 고친다 (계정 창을 열 때, 다른 창에서 연결한 계정이 보일 때) */

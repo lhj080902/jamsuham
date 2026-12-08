@@ -138,6 +138,8 @@ body.legal { height: auto; }
 .notice { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 8px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); font-size: 13px; }
 .notice.death { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
 .notice.menu { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+/* 새 버전 알림: 위 줄 바로 아래, 화면 폭 전체 */
+.notice.update { flex: none; margin: 8px 14px 0; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 .tabs { display: flex; gap: 6px; padding: 0 14px 8px; }
 .tab { flex: 1; min-width: 0; padding: 8px; background: var(--card); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tab.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }

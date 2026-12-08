@@ -325,6 +325,39 @@ const WALK_PORT = process.argv[3];
     check('좁은 화면에는 칸 크기가 남지 않고, 넓히면 기억한 크기', inline === '' && tall > 400 && near(back, 190) && near(backR, 340));
   }
 
+  // 새 버전 알림 (3.2.0): 서버가 업데이트되면 열려 있던 창에 '새로고침' 알림 — 다시 연결(hello)·창으로 돌아올 때(visibilitychange) 버전을 다시 본다
+  const visible = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await visible();
+  await page.waitForTimeout(600);
+  check('버전이 같으면 새 버전 알림 없음', await page.isHidden('#update-bar'));
+  await page.route('**/api/info', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...info, version: '9.9.9' }) }));
+  await visible();
+  const barShown = await page.waitForSelector('#update-bar:not([hidden])', { timeout: 5000 }).then(() => true, () => false);
+  const barText = barShown ? await page.textContent('#update-bar') : '';
+  await page.screenshot({ path: S + '/shots/27-update.png' });
+  if (barShown) await page.click('#btn-reload');
+  await page.waitForSelector('#main:not([hidden])');
+  await page.waitForTimeout(800);
+  const footAfter = await page.textContent('#main .foot .foot-ver');
+  console.log('        → 알림', JSON.stringify(barText), '· 새로고침 뒤 바닥글', footAfter);
+  check('서버 버전이 바뀌면 새로고침 알림 → 누르면 새 버전', barShown && barText.includes('v9.9.9') && footAfter === 'v9.9.9' && (await page.isHidden('#update-bar')));
+  await page.unroute('**/api/info');
+  await page.waitForFunction(() => document.getElementById('toast').hidden, null, { timeout: 10000 }).catch(() => {});
+  {
+    const errorsBefore = problems.filter((p) => p.startsWith('pageerror')).length;
+    const problemsAt = problems.length;
+    await page.route('**/api/info', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+    await visible();
+    await page.waitForTimeout(800);
+    check('버전 확인이 실패해도 조용히', (await page.isHidden('#update-bar')) && (await page.isHidden('#toast')) &&
+      problems.filter((p) => p.startsWith('pageerror')).length === errorsBefore);
+    await page.unroute('**/api/info');
+    // 일부러 만든 500 응답은 브라우저가 콘솔에 'Failed to load resource' 로 찍는다 — 이 단계에서 생긴 그 줄만 뺀다
+    for (let i = problems.length - 1; i >= problemsAt; i--) if (problems[i].includes('status of 500')) problems.splice(i, 1);
+  }
+  await reselect();
+  check('원래 버전으로 돌아오면 알림 없음', (await page.textContent('#main .foot .foot-ver')) === 'v' + info.version && (await page.isHidden('#update-bar')));
+
   // 계정 창: 다른 기기 로그아웃 버튼
   const ctx2 = await browser.newContext({ locale: 'ko-KR' });
   const page2 = await ctx2.newPage();

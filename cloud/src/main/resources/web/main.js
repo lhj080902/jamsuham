@@ -12,6 +12,7 @@ import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
+import { checkVersion, renderUpdateBar } from './version.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -62,7 +63,7 @@ export function wire() {
     setEnglish(!isEnglish());
     try { localStorage.setItem('jamsu_lang', isEnglish() ? 'en' : 'ko'); } catch (_) { /* 저장 못 해도 됨 */ }
     applyLang();
-    renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane();
+    renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane(); renderUpdateBar();
     if (state.adminOpen) showAdminTab();
   };
   $('btn-account').onclick = accountDialog;
@@ -77,6 +78,9 @@ export function wire() {
   $('btn-toggle').onclick = toggle;
   $('btn-menu').onclick = openMenu;
   $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
+  $('btn-reload').onclick = () => location.reload();
+  // 창으로 돌아오면 서버가 그동안 업데이트됐는지 본다 (실시간 연결은 끊기지 않았을 수도 있어서)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
   for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
   for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
   // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
@@ -138,6 +142,7 @@ export async function boot() {
     renderFooters();
     const info = await api('GET', 'info');
     for (const e of document.querySelectorAll('.foot-ver')) e.textContent = 'v' + info.version;
+    state.version = info.version || null; // 이 화면(js·css)을 받은 서버 버전 — 바뀌면 version.js 가 새로고침 알림
     state.dev = !!info.dev;
     state.loginMode = info.loginMode || null;
     if (!info.msLogin && !info.dev) {
