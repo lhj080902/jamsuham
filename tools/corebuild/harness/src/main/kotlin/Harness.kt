@@ -439,6 +439,7 @@ fun main(args: Array<String>) {
         "errorreport" -> ok = errorReportTest()
         "hardening" -> ok = hardeningTest()
         "packlimits" -> ok = packLimitsTest()
+        "packweb" -> ok = packWebTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "knock" -> ok = knockTest(args[1])

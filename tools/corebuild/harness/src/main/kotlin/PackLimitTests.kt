@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.Deflater
 
@@ -269,12 +270,22 @@ fun packLimitsTest(): Boolean {
 
 // ------------------------------------------------------------ 시험용 도구
 
-/** Range 요청에 답하고 보낸 바이트 수를 세는 서버 */
-private class RangeServer {
+/** Range 요청에 답하고 보낸 바이트 수를 세는 서버 (packweb 도 쓴다) */
+internal class RangeServer {
     val served = AtomicLong()
+    /** 받은 요청 수 */
+    val requests = AtomicInteger()
+    /** 부분 다운로드 확인(`Range: bytes=0-0`) 요청 수 */
+    val probes = AtomicInteger()
     @Volatile var body = ByteArray(0)
     /** false 면 Range 를 못 본 척하고 전체를 보낸다 (Range 를 지원하지 않는 서버) */
     @Volatile var ranges = true
+    /** 있으면 302 + Location 으로만 답한다 */
+    @Volatile var redirect: String? = null
+    /** 있으면 그 상태로만 답한다 (본문 없음) */
+    @Volatile var status: Int? = null
+    /** 답하기 전에 기다릴 시간(ms) */
+    @Volatile var delayMs = 0L
     private val pool = Executors.newFixedThreadPool(8)
     private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val url: String get() = "http://127.0.0.1:${http.address.port}/pack.zip"
@@ -282,6 +293,20 @@ private class RangeServer {
     init {
         http.createContext("/") { ex ->
             try {
+                requests.incrementAndGet()
+                if (ex.requestHeaders.getFirst("Range") == "bytes=0-0") probes.incrementAndGet()
+                delayMs.let { if (it > 0) Thread.sleep(it) }
+                val moved = redirect
+                val fixed = status
+                if (moved != null) {
+                    ex.responseHeaders.add("Location", moved)
+                    ex.sendResponseHeaders(302, -1)
+                    return@createContext
+                }
+                if (fixed != null) {
+                    ex.sendResponseHeaders(fixed, -1)
+                    return@createContext
+                }
                 val data = body
                 val range = if (ranges) ex.requestHeaders.getFirst("Range") else null
                 val m = range?.let { Regex("bytes=([0-9]+)-([0-9]+)").matchEntire(it) }
@@ -320,7 +345,7 @@ private class RangeServer {
 }
 
 /** zip 에 넣을 항목. [phantomOffset] 이 있으면 목록에만 그 위치로 적고 실제 내용은 넣지 않는다 */
-private class CraftEntry(
+internal class CraftEntry(
     val name: String,
     val data: ByteArray = ByteArray(0),
     val deflate: Boolean = false,
@@ -329,7 +354,7 @@ private class CraftEntry(
 )
 
 /** zip 을 손으로 만든다 (검사값은 0 — 앱의 부분 다운로드 읽기는 검사값을 보지 않는다) */
-private fun craftZip(entries: List<CraftEntry>): ByteArray {
+internal fun craftZip(entries: List<CraftEntry>): ByteArray {
     val out = ByteArrayOutputStream()
     fun u16(v: Int) { out.write(v and 0xFF); out.write((v ushr 8) and 0xFF) }
     fun u32(v: Long) { u16((v and 0xFFFF).toInt()); u16(((v ushr 16) and 0xFFFF).toInt()) }
@@ -362,7 +387,7 @@ private fun craftZip(entries: List<CraftEntry>): ByteArray {
     return out.toByteArray()
 }
 
-private fun deflateRaw(data: ByteArray): ByteArray {
+internal fun deflateRaw(data: ByteArray): ByteArray {
     val d = Deflater(Deflater.BEST_SPEED, true)
     d.setInput(data)
     d.finish()
@@ -374,9 +399,9 @@ private fun deflateRaw(data: ByteArray): ByteArray {
 }
 
 /** 그림 글자 공급자 하나: [file] 그림에 [codePoints] 글자들 (한 줄에 [perRow] 개) */
-private class Provider(val file: String, val codePoints: List<Int>, val perRow: Int = 1000)
+internal class Provider(val file: String, val codePoints: List<Int>, val perRow: Int = 1000)
 
-private fun fontJson(providers: List<Provider>): ByteArray {
+internal fun fontJson(providers: List<Provider>): ByteArray {
     val sb = StringBuilder("{\"providers\":[")
     providers.forEachIndexed { i, p ->
         if (i > 0) sb.append(',')
@@ -394,14 +419,14 @@ private fun fontJson(providers: List<Provider>): ByteArray {
 }
 
 /** 실제로 풀리는 작은 PNG */
-private fun realPng(w: Int, h: Int): ByteArray {
+internal fun realPng(w: Int, h: Int): ByteArray {
     val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
     for (x in 0 until w) for (y in 0 until h) img.setRGB(x, y, 0xFFFFFFFF.toInt())
     return ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
 }
 
 /** 머리(IHDR)에 가로세로만 적힌 PNG — 앱은 풀기 전에 이 숫자를 본다 */
-private fun fakePng(w: Int, h: Int): ByteArray {
+internal fun fakePng(w: Int, h: Int): ByteArray {
     val out = ByteArrayOutputStream()
     fun be32(v: Int) { out.write(v ushr 24); out.write(v ushr 16); out.write(v ushr 8); out.write(v) }
     out.write(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A))

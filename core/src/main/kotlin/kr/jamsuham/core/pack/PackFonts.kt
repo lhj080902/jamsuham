@@ -185,9 +185,10 @@ object PackFonts {
     /**
      * 리소스팩 [url] 의 그림 글자를 읽는다 (네트워크 사용 - 백그라운드에서 호출).
      * [hash] 서버가 알려 준 SHA-1 (캐시 키, 없으면 주소로 만듦). [maxFullBytes] Range 를 지원하지 않을 때 전체를 받을 상한 (0 = 받지 않음).
+     * [net] 연결마다(리디렉션 포함) 주소를 확인하고 받은 양을 센다 (클라우드). 앱은 기본값.
      */
     @Throws(IOException::class)
-    fun load(url: String, hash: String?, cacheDir: File, maxFullBytes: Long, log: CoreLog = CoreLog.STDOUT): FontSet {
+    fun load(url: String, hash: String?, cacheDir: File, maxFullBytes: Long, log: CoreLog = CoreLog.STDOUT, net: PackNet = PackNet.OPEN): FontSet {
         val key = cacheKey(url, hash)
         // 읽는 방식이 바뀌면 예전 캐시를 쓰지 않도록 판 번호를 붙인다 (v2: 오버레이 폴더 지원)
         val dir = File(cacheDir, cacheName(url, hash))
@@ -195,7 +196,7 @@ object PackFonts {
 
         val started = System.currentTimeMillis()
         val source: ZipSource = try {
-            RangedZip.open(url, maxFullBytes, File(cacheDir, "$key.download"))
+            RangedZip.open(url, maxFullBytes, File(cacheDir, "$key.download"), net)
         } catch (e: IOException) {
             throw e
         } catch (t: Throwable) {
@@ -212,7 +213,7 @@ object PackFonts {
             if (source is RangedZip && source.empty && source.total <= maxFullBytes) {
                 log.i("부분 다운로드로 zip 목록을 읽지 못해 리소스팩을 통째로 받습니다 (${source.total / 1048576}MB)")
                 val full = try {
-                    FullZip.download(open(url, null), maxFullBytes, File(cacheDir, "$key.download"))
+                    FullZip.download(open(url, null, net), maxFullBytes, File(cacheDir, "$key.download"), net)
                 } catch (t: Throwable) {
                     set = FontSet(set.fonts, set.images, spaces = set.spaces, report = set.report + tr("\n통째로 받기 실패: ${t.message ?: t.javaClass.simpleName}", "\nFull download failed: ${t.message ?: t.javaClass.simpleName}"))
                     null
@@ -699,13 +700,13 @@ object PackFonts {
 
         companion object {
             /** 이미 열린 연결(전체 응답)에서 받아 파일로 저장 — 같은 팩을 두 번 받지 않게 */
-            fun download(conn: HttpURLConnection, max: Long, to: File): FullZip {
+            fun download(conn: HttpURLConnection, max: Long, to: File, net: PackNet): FullZip {
                 try {
                     if (conn.responseCode !in 200..299) throw IOException(tr("리소스팩 다운로드 실패 (HTTP ${conn.responseCode})", "Resource pack download failed (HTTP ${conn.responseCode})"))
                     val len = conn.contentLengthLong
                     if (len > max) throw IOException(tr("리소스팩이 너무 큽니다 (${len / 1048576}MB)", "The resource pack is too large (${len / 1048576}MB)"))
                     to.parentFile?.mkdirs()
-                    conn.inputStream.use { input -> to.outputStream().use { out -> copyLimited(input, out, max) } }
+                    conn.inputStream.use { input -> to.outputStream().use { out -> copyLimited(input, out, max, net) } }
                 } finally {
                     conn.disconnect()
                 }
@@ -715,7 +716,7 @@ object PackFonts {
     }
 
     /** HTTP Range 로 필요한 부분만 받는 zip */
-    private class RangedZip(private val url: String, val total: Long) : ZipSource {
+    private class RangedZip(private val url: String, val total: Long, private val net: PackNet) : ZipSource {
         /** [offset] 바로잡은 위치, [rawOffset] 목록에 적힌 위치 (바로잡은 곳에 파일이 없으면 이쪽을 시도) */
         private class Entry(val method: Int, val compSize: Long, val size: Long, val offset: Long, val rawOffset: Long = offset)
 
@@ -823,10 +824,10 @@ object PackFonts {
             inside(from, end)
             requests.incrementAndGet()
             if (fetched.addAndGet(end - from + 1) > MAX_RANGED_BYTES) throw IOException(tr("받을 양이 너무 많습니다", "Too much data to download"))
-            val conn = open(url, "bytes=$from-$end")
+            val conn = open(url, "bytes=$from-$end", net)
             try {
                 if (conn.responseCode != 206) throw IOException(tr("부분 다운로드 실패 (HTTP ${conn.responseCode})", "Partial download failed (HTTP ${conn.responseCode})"))
-                return conn.inputStream.use { readLimited(it, end - from + 1) }
+                return conn.inputStream.use { readLimited(it, end - from + 1, net) }
             } finally {
                 conn.disconnect()
             }
@@ -920,29 +921,32 @@ object PackFonts {
              * Range 를 지원하면 목록까지 읽은 RangedZip. 지원하지 않으면(서버가 전체를 보냄) 그 응답을 그대로
              * [maxFull] 까지 받아 FullZip 으로 (0 이면 받지 않고 실패).
              */
-            fun open(url: String, maxFull: Long, fullFile: File): ZipSource {
-                val conn = open(url, "bytes=0-0")
+            fun open(url: String, maxFull: Long, fullFile: File, net: PackNet): ZipSource {
+                val conn = open(url, "bytes=0-0", net)
                 if (conn.responseCode == 206) {
                     // Content-Range: bytes 0-0/12345
                     val total = conn.getHeaderField("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull()
                     conn.disconnect()
                     if (total == null || total < 22) throw IOException(tr("리소스팩 파일이 이상합니다", "The resource pack file is malformed"))
-                    return RangedZip(url, total).also { it.readDirectory() }
+                    return RangedZip(url, total, net).also { it.readDirectory() }
                 }
                 if (maxFull <= 0) {
                     conn.disconnect()
                     throw NoRangeException(tr("이 리소스팩 서버는 부분 다운로드를 지원하지 않습니다", "This resource pack server doesn't support partial downloads"))
                 }
-                return FullZip.download(conn, maxFull, fullFile)
+                return FullZip.download(conn, maxFull, fullFile, net)
             }
         }
     }
 
-    private fun open(url: String, range: String?): HttpURLConnection {
+    /** [net] 은 연결할 때마다(처음 주소와 리디렉션한 주소) 먼저 확인한다 */
+    private fun open(url: String, range: String?, net: PackNet): HttpURLConnection {
         var u = url
         repeat(5) {
             @Suppress("DEPRECATION")
-            val conn = URL(u).openConnection() as HttpURLConnection
+            val target = URL(u)
+            net.check(target)
+            val conn = target.openConnection() as HttpURLConnection
             conn.connectTimeout = 10_000
             conn.readTimeout = 20_000
             conn.instanceFollowRedirects = false
@@ -961,21 +965,23 @@ object PackFonts {
         throw IOException(tr("리소스팩 주소가 너무 많이 이동했습니다", "The resource pack URL redirected too many times"))
     }
 
-    private fun copyLimited(input: InputStream, out: java.io.OutputStream, max: Long) {
+    /** [net] 에는 네트워크에서 받은 바이트만 알린다 (받아 둔 zip 파일에서 꺼낼 때는 기본값) */
+    private fun copyLimited(input: InputStream, out: java.io.OutputStream, max: Long, net: PackNet = PackNet.OPEN) {
         val buf = ByteArray(64 * 1024)
         var total = 0L
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
+            if (n > 0) net.received(n)
             total += n
             if (total > max) throw IOException(tr("리소스팩이 너무 큽니다", "The resource pack is too large"))
             out.write(buf, 0, n)
         }
     }
 
-    private fun readLimited(input: InputStream, expected: Long): ByteArray {
+    private fun readLimited(input: InputStream, expected: Long, net: PackNet): ByteArray {
         val out = ByteArrayOutputStream(expected.toInt().coerceIn(0, 1 shl 20))
-        copyLimited(input, out, expected + 1024)
+        copyLimited(input, out, expected + 1024, net)
         return out.toByteArray()
     }
 
