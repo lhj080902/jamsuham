@@ -93,6 +93,26 @@ async function run(browser, label, device, results, wide = false) {
   console.log('        길게 누르기', longMenu, '· 짧게 누른 뒤 창 없음', shortNone, '· 누른 자리', Math.round(lx), Math.round(ly));
   if (!longMenu || !shortNone) await page.screenshot({ path: `${S}/shots/touch-${label}-linemenu.png` });
   check('길게 누르면 줄 메뉴, 짧게 누르면 안 뜸', longMenu && shortNone);
+  // 줄 메뉴의 "그림 글자 정보" 창 (3.5.0): 길게 누르기 → 항목 → 창이 화면 안. 이 시험에는 팩 서버가 없어 진짜 글이 짧으므로
+  // 팩이 있는 서버에서 나올 만한 긴 글(긴 줄 80개)로 바꿔 넣고 — 창은 화면 안, 창 자체는 가로로 밀리지 않고(글 칸이 스크롤), 글 칸은 화면 높이의 60% 안
+  await touch('touchStart', [[lx, ly, 1]]);
+  await page.waitForTimeout(600);
+  await touch('touchEnd', []);
+  const infoItem = await page.waitForSelector('.dialog .line-menu button:has-text("그림 글자 정보")', { timeout: 2000 }).then(() => true, () => false);
+  if (infoItem) await page.locator('.dialog .line-menu button', { hasText: '그림 글자 정보' }).tap();
+  const infoShown = infoItem && await page.waitForSelector('.dialog pre.glyph-info', { timeout: 2000 }).then(() => true, () => false);
+  const infoFit = infoShown && await page.evaluate(() => {
+    const pre = document.querySelector('.dialog pre.glyph-info');
+    pre.textContent = Array.from({ length: 80 }, (_, i) => `#${i} U+E1${String(i).padStart(2, '0')} server:rank #FFAA00 → 그림 19×10 h10 [배경(뒤 빈칸)] ` + 'x'.repeat(40)).join('\n');
+    const box = document.getElementById('dialog');
+    const r = box.getBoundingClientRect();
+    return r.left >= -1 && r.top >= -1 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1
+      && box.scrollWidth <= box.clientWidth + 1 && pre.scrollWidth > pre.clientWidth
+      && pre.getBoundingClientRect().height <= window.innerHeight * 0.6 + 1;
+  }) && await fits();
+  if (await page.isVisible('#shade')) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+  if (!infoFit) await page.screenshot({ path: `${S}/shots/touch-${label}-glyphinfo.png` });
+  check('그림 글자 정보 창이 화면 안 (긴 글은 창 안에서 스크롤)', !!infoFit);
   await page.screenshot({ path: `${S}/shots/touch-${label}-chat.png` });
 
   // 폰이면 목록으로 돌아가는 ← 버튼

@@ -4,7 +4,7 @@ import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, drawChat, chatToBottom, appendSpans, redrawChat } from './chat.js';
-import { setPacks, glyphHooks, glyphStamp } from './glyphs.js';
+import { setPacks, glyphHooks, glyphStamp, glyphDiag } from './glyphs.js';
 import { moveStop, renderMove, renderDoor } from './move.js';
 import { renderMap } from './map.js';
 import { refreshWaypointList } from './waypoint.js';
@@ -340,6 +340,43 @@ export function renderStatus() {
   add(t('접속 후 자동 실행', 'Run after joining'), e.joinCommands.length ? e.joinCommands.join(' → ') : t('없음', 'None'));
   add(t('메뉴 자동 클릭', 'Menu auto-click'), e.autoClickRules.length ? t(`규칙 ${e.autoClickRules.length}개`, `${e.autoClickRules.length} rule(s)`) : t('없음', 'None'));
   box.append(kv);
+  box.append(packSection(s.packs || []));
+}
+
+/** 리소스팩 그림 글자 묶음 — 앱 StatusPanel.showPacks 와 같은 글 (웹에는 '앱이 뒤에 있어 내림' 상태가 없다). 읽지 못한 그림·팩에 없는 글자는 이 브라우저에서 그리며 모은 것 */
+function packSection(packs) {
+  const w = el('div', 'packs');
+  w.append(el('div', 'label', t('리소스팩 그림 글자 (칭호·아이콘)', 'Resource pack glyphs (titles, icons)')));
+  let head, sub;
+  if (!packs.length) {
+    head = t('서버가 리소스팩을 보내지 않았습니다', 'The server did not send a resource pack');
+    sub = t('리소스팩이 없는 서버는 칭호가 글자 그대로 보입니다', 'Without a resource pack, titles are shown as plain text');
+  } else {
+    const total = packs.reduce((n, p) => n + (p.state === 'ready' ? p.glyphs || 0 : 0), 0);
+    head = packs.every((p) => p.state === 'off') ? t('꺼져 있음 (서버 설정에서 켤 수 있습니다)', 'Off (can be turned on in server settings)')
+      : packs.some((p) => p.state === 'loading') ? t('받는 중…', 'Downloading…')
+      : total > 0 ? t(`그림 글자 ${total}개 사용 중`, `Using ${total} glyphs`)
+      : packs.some((p) => p.state === 'failed') ? t('불러오지 못함', 'Failed to load')
+      : t('리소스팩에 그림 글자가 없습니다', 'The resource pack has no glyphs');
+    const { broken, missing } = glyphDiag();
+    const lines = [];
+    if (broken.length) lines.push(t(`읽지 못한 그림 ${broken.length}개: `, `${broken.length} unreadable images: `) + broken.slice(0, 3).join(', '));
+    if (missing.length) lines.push(t(`팩에 없는 글자 ${missing.length}개: `, `${missing.length} glyphs missing from pack: `) + missing.slice(0, 4).join(', '));
+    for (const p of packs) {
+      const report = p.report || '';
+      const took = report.split('\n').find((x) => x.startsWith('받는 데') || x.startsWith('Download took'));
+      const st = p.state === 'off' ? t('꺼짐', 'Off')
+        : p.state === 'failed' ? t(`실패: ${p.note || ''}`, `Failed: ${p.note || ''}`)
+        : p.state === 'loading' ? t('받는 중', 'Downloading')
+        : t(`글자 ${p.glyphs || 0}개 · 글꼴 ${p.fonts || 0}개`, `${p.glyphs || 0} glyphs · ${p.fonts || 0} fonts`) + (took ? ' · ' + took : '');
+      let line = `• ${st}\n  ${p.url}`;
+      if (report && ((p.state === 'ready' && !p.glyphs) || missing.length)) line += t('\n  [팩 안 모습]\n  ', '\n  [Pack contents]\n  ') + report.replace(/\n/g, '\n  ');
+      lines.push(line);
+    }
+    sub = lines.join('\n');
+  }
+  w.append(el('p', 'pack-head', head), el('p', 'pack-sub', sub));
+  return w;
 }
 
 function deathText(d) {
@@ -494,7 +531,8 @@ export function editServer(sid) {
     const reconnect = check(t('끊기면 자동 재접속', 'Auto-reconnect when disconnected'), e.autoReconnect);
     const kick = check(t('킥당해도 재접속', 'Reconnect after being kicked'), e.reconnectOnKick);
     const walk = check(t('들어가면 한두 걸음 걷기', 'Take a step or two after joining'), e.walkOnJoin);
-    if (s && isActive(s)) d.append(el('p', 'hint', t('바뀐 설정은 다음 접속부터 적용됩니다', 'Changes apply from the next connection')));
+    const glyphs = check(t('리소스팩 그림 글자(칭호·아이콘) 표시', 'Show resource pack glyphs (titles, icons)'), s ? s.packGlyphs !== false : true);
+    if (s && isActive(s)) d.append(el('p', 'hint', t('바뀐 설정은 다음 접속부터 적용됩니다 (그림 글자 표시는 바로)', 'Changes apply from the next connection (glyph display changes right away)')));
     const lines = (a) => a.value.split('\n').map((x) => x.trim()).filter(Boolean);
     const buttons = [[t('취소', 'Cancel'), 'ghost', close], [t('저장', 'Save'), 'primary', async () => {
       if (!address.value.trim()) { toast(t('서버 주소를 입력해 주세요', 'Please enter the server address')); return; }
@@ -502,7 +540,7 @@ export function editServer(sid) {
       const r = await act(() => api('PUT', 'servers/' + id, {
         name: name.value.trim(), address: address.value.trim(), fixedVersion: version.value.trim() || undefined,
         joinCommands: lines(cmds), joinDelaySec: parseInt(delay.value, 10) || 0, joinIntervalSec: parseInt(interval.value, 10) || 0,
-        autoReconnect: reconnect.checked, reconnectOnKick: kick.checked, autoClickRules: lines(rules), walkOnJoin: walk.checked,
+        autoReconnect: reconnect.checked, reconnectOnKick: kick.checked, autoClickRules: lines(rules), walkOnJoin: walk.checked, packGlyphs: glyphs.checked,
         account: acct && !acct.disabled ? acct.value : undefined, // 잠수 중이면 보내지 않음 (서버가 있던 계정을 그대로 둔다)
       }));
       if (r) { close(); if (!sid) setTimeout(() => select(id), 150); }

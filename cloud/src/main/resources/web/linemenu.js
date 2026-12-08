@@ -1,11 +1,12 @@
 // 채팅 줄 메뉴 (3.3.0): 컴퓨터 = 줄 오른쪽 클릭, 터치 = 0.5초 길게 누르기 (10px 넘게 움직이면 취소, 메뉴를 띄운 손가락을 뗄 때의 click 은 막음).
-// 채팅 줄 = [복사][이 채팅 신고][이 채팅 숨기기][쓴 사람 차단], 안내·오류 줄 = [복사][이 채팅 숨기기] (앱의 줄 길게 누르기와 같은 일).
+// 채팅 줄 = [복사][이 채팅 신고][이 채팅 숨기기][쓴 사람 차단][그림 글자 정보], 안내·오류 줄 = [복사][이 채팅 숨기기][그림 글자 정보] (앱의 줄 길게 누르기와 같은 일).
 import { el, t, dialog, actions, copyText } from './ui.js';
 import { state, accountOf } from './state.js';
 import { namesIn } from './author.js';
 import { lineText, lineData, removeLines } from './chat.js';
 import { confirmBlock, askBlockName } from './blocks.js';
 import { openReport } from './report.js';
+import { describeSpans } from './glyphs.js';
 
 const HOLD_MS = 500;
 const SLOP_PX = 10;
@@ -101,8 +102,18 @@ function showMenu(sid, d) {
     });
     item(t('이 채팅 숨기기', 'Hide this message'), () => { close(); removeLines(sid, (x) => x === d); });
     if (chat) item(t('쓴 사람 차단', 'Block the sender'), () => blockSender(sid, d));
+    item(t('그림 글자 정보', 'Glyph info'), () => showGlyphInfo(d));
     dlg.append(menu);
     actions(dlg, [t('닫기', 'Close'), 'ghost', close]);
+  });
+}
+
+/** 그림 글자 정보: 이 줄의 그림 글자·빈칸이 리소스팩에서 어떻게 읽혔는지 (앱의 그림 글자 진단 창) — 복사해서 문의에 붙일 수 있게 */
+function showGlyphInfo(d) {
+  const text = describeSpans(d.spans);
+  dialog((dlg, close) => {
+    dlg.append(el('h2', null, t('그림 글자 정보', 'Glyph info')), el('pre', 'glyph-info', text));
+    actions(dlg, [t('복사', 'Copy'), 'ghost', () => copyText(text)], [t('닫기', 'Close'), 'primary', close]);
   });
 }
 

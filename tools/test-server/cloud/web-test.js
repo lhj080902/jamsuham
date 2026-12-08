@@ -781,6 +781,52 @@ const PACK_PORT = process.argv[4];
     check('그림 글자: 위로 올려 읽는 중 그림이 생기거나 사라져도 읽던 줄 제자리',
       glyphRows >= 5 && !!s0 && s0.imgs === 0 && arrived && same(s1) && off === 200 && gone && same(s2) && on === 200 && back && same(s3));
 
+    // 줄 메뉴 "그림 글자 정보" (3.5.0): 이 줄의 그림 글자가 팩에서 어떻게 읽혔는지 글로, [복사] 하면 같은 글
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.locator('#chat .line', { hasText: '철수' }).last().click({ button: 'right' });
+    const infoItem = await page.waitForSelector('.dialog .line-menu button:has-text("그림 글자 정보")', { timeout: 3000 }).then(() => true, () => false);
+    let info = null, copied = null;
+    if (infoItem) {
+      await page.click('.dialog .line-menu button:has-text("그림 글자 정보")');
+      info = await page.waitForSelector('.dialog pre.glyph-info', { timeout: 3000 }).then((h) => h.textContent(), () => null);
+      if (info != null) {
+        await page.click('.dialog .actions button:has-text("복사")');
+        await page.waitForTimeout(300);
+        copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+      }
+    }
+    if (!(await page.isHidden('#shade'))) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+    console.log('        그림 글자 정보', JSON.stringify(info), '· 클립보드', JSON.stringify(copied));
+    check('줄 메뉴: 그림 글자 정보 — U+E001·U+E100 줄과 복사',
+      // 윈도우 클립보드는 줄바꿈을 CRLF 로 돌려준다 (써 넣은 글은 LF 그대로)
+      !!info && info.includes('U+E001') && info.includes('그림 6×8 h8') && info.includes('U+E100 server:rank') && copied != null && copied.replace(/\r\n/g, '\n') === info);
+
+    // 상태 칸의 리소스팩 그림 글자 묶음 (앱 상태 탭과 같은 글). 시험 팩의 그림 글자는 5개(기본 글꼴 2 + server:rank 1 + 그 글꼴이 참조한 기본 글꼴 2)·글꼴 2개
+    const statusHas = (...xs) => page.waitForFunction((xs) => { const p = document.getElementById('p-status'); return !!p && xs.every((x) => p.textContent.includes(x)); }, xs, { timeout: 8000 }).then(() => true, () => false);
+    const statusTail = () => page.evaluate(() => { const p = document.getElementById('p-status'); return p ? p.textContent.slice(-200) : null; });
+    const stOn = await statusHas('리소스팩 그림 글자 (칭호·아이콘)', '그림 글자 5개 사용 중', '• 글자 5개 · 글꼴 2개', 'http://127.0.0.1:25580/pack.zip');
+    console.log('        상태 칸', JSON.stringify(await statusTail()));
+    check('상태 칸: 그림 글자 5개 사용 중 + 팩 주소', stOn);
+
+    // 서버 설정의 "리소스팩 그림 글자(칭호·아이콘) 표시": 끄면 채팅의 그림이 사라지고 상태 칸은 꺼져 있음, 다시 켜면 돌아옴 (설정 창은 지금 값을 보여 줌)
+    const glyphBox = '.dialog label.check:has-text("리소스팩 그림 글자(칭호·아이콘) 표시") input';
+    const editGlyphs = async (want) => {
+      await page.click('#btn-edit');
+      const shown = await page.waitForSelector(glyphBox, { timeout: 3000 }).then(() => true, () => false);
+      const was = shown ? await page.isChecked(glyphBox) : null;
+      if (shown) { await page.setChecked(glyphBox, want); await page.click('.dialog .actions .primary'); }
+      else await page.keyboard.press('Escape');
+      await page.waitForSelector('#shade', { state: 'hidden' });
+      return was;
+    };
+    const was1 = await editGlyphs(false);
+    const offShown = await page.waitForFunction(() => document.querySelectorAll('#chat img.glyph').length === 0, null, { timeout: 8000 }).then(() => true, () => false)
+      && await statusHas('꺼져 있음 (서버 설정에서 켤 수 있습니다)', '• 꺼짐');
+    const was2 = await editGlyphs(true);
+    const onAgain = await glyphLines(3, 8000) && await statusHas('그림 글자 5개 사용 중');
+    console.log('        설정 창의 그림 글자 칸', was1, '→', was2, '· 끔', offShown, '· 다시 켬', onAgain);
+    check('서버 설정: 그림 글자 끄기 → 채팅의 그림이 사라지고 상태 칸 꺼져 있음, 다시 켜면 돌아옴', was1 === true && offShown && was2 === false && onAgain);
+
     await page.click('#btn-toggle');
     await page.click('.dialog .actions .primary');
     await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
@@ -792,6 +838,10 @@ const PACK_PORT = process.argv[4];
     await page.waitForSelector('#session:not([hidden])');
     const stayLines = await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes('반가워요')), null, { timeout: 8000 }).then(() => true, () => false);
     check('그림 글자 꺼진 서버(stay)는 예전처럼 글자만', stayLines && (await page.locator('#chat img.glyph').count()) === 0);
+    // stay 장면은 닿지 않는 팩 주소(127.0.0.1:9)를 보낸다 → 상태 칸에 불러오지 못함·실패와 그 주소
+    const stayFail = await statusHas('불러오지 못함', '• 실패: ', 'http://127.0.0.1:9/pack.zip');
+    if (!stayFail) console.log('        stay 상태 칸', JSON.stringify(await statusTail()));
+    check('stay 서버 상태 칸: 리소스팩 실패 글(127.0.0.1:9)', stayFail);
   }
 
   // ---------- 채팅 (3.3.0): "나: …" 줄·비밀번호 명령어·누르는 채팅·1만 줄과 읽던 자리·다시 연결 (찾기는 브라우저의 Ctrl+F — 사용자 결정)
@@ -923,8 +973,8 @@ const PACK_PORT = process.argv[4];
   const sysMenu = await menuItems();
   if (sysMenu.length) await closeDialog();
   console.log('        줄 메뉴', JSON.stringify(chatMenu), JSON.stringify(sysMenu));
-  check('줄 메뉴: 채팅 줄은 복사·신고·숨기기·쓴 사람 차단, 안내 줄은 복사·숨기기', gotNotch &&
-    JSON.stringify(chatMenu) === JSON.stringify(['복사', '이 채팅 신고', '이 채팅 숨기기', '쓴 사람 차단']) && JSON.stringify(sysMenu) === JSON.stringify(['복사', '이 채팅 숨기기']));
+  check('줄 메뉴: 채팅 줄은 복사·신고·숨기기·쓴 사람 차단·그림 글자 정보, 안내 줄은 복사·숨기기·그림 글자 정보', gotNotch &&
+    JSON.stringify(chatMenu) === JSON.stringify(['복사', '이 채팅 신고', '이 채팅 숨기기', '쓴 사람 차단', '그림 글자 정보']) && JSON.stringify(sysMenu) === JSON.stringify(['복사', '이 채팅 숨기기', '그림 글자 정보']));
 
   const countBefore = await page.locator('#chat .line').count();
   await lineEl('<Notch> 안녕').click({ button: 'right' });
