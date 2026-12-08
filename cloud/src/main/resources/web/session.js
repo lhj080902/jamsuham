@@ -214,11 +214,14 @@ export function shown(name) {
   return true;
 }
 
+/** 세션의 위 탭 버튼 — 운영자 화면의 탭(.admin-tab)도 data-tab 을 쓰므로 범위를 좁힌다 */
+export const SESSION_TABS = '#session nav.tabs [data-tab]';
+
 export function showTab(name) {
   const chatWasShown = !$('p-chat').hidden; // 화면 모양이 바뀐 뒤에 불려도 실제로 보이던 것을 보려고 DOM 에서
   state.tab = name;
   if (name === 'players' || name === 'inv') state.sideTab = name;
-  for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === name);
+  for (const b of document.querySelectorAll(SESSION_TABS)) b.classList.toggle('on', b.dataset.tab === name);
   for (const b of document.querySelectorAll('[data-side]')) b.classList.toggle('on', b.dataset.side === state.sideTab);
   for (const p of ['chat', 'players', 'inv', 'status', 'move']) $('p-' + p).hidden = !shown(p);
   // 탭을 바꿔도 이동·웅크리기는 멈추지 않는다 (키는 어느 탭에서든 먹는다 — 손을 뗄 때 멈춤)

@@ -231,6 +231,12 @@ const WALK_PORT = process.argv[3];
   await swordRow().getByRole('button', { name: '잠금 해제', exact: true }).click().catch(() => {});
   const reunlocked = await swordIs(false);
   check('인벤토리: 바뀐 것이 없으면 다시 그리지 않음, 잠그면 다시 그림', invKept && relocked && invRedrawn && reunlocked);
+  // 테마(밝게/어둡게)가 바뀌면 인벤토리도 다시 그린다 — 아이템 이름 색을 배경에 맞춰 다시 고르므로 (3.2.0 검토: 흰 이름이 흰 바탕에 남았음)
+  await page.evaluate(() => { const r = document.querySelector('#p-inv .inv-row'); if (r) r.dataset.mark = '1'; });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const invThemed = await page.waitForFunction(() => { const r = document.querySelector('#p-inv .inv-row'); return !!r && !r.dataset.mark; }, null, { timeout: 4000 }).then(() => true, () => false);
+  await page.emulateMedia({ colorScheme: 'light' });
+  check('테마가 바뀌면 인벤토리를 다시 그림', invThemed);
   await page.click('[data-side=players]');
   // 좁은 화면(760px 이하)은 지금처럼 한 칸 + 위 탭. 다시 넓히면 3단, 고른 서버 그대로
   const nameBefore = await page.textContent('#s-name');
