@@ -6,7 +6,7 @@ const { chromium, devices } = require('playwright');
 const S = process.argv[2];
 const WALK_PORT = process.argv[3];
 
-async function run(browser, label, device, results) {
+async function run(browser, label, device, results, wide = false) {
   const check = (name, pass) => { results.push([label + ' ' + name, pass]); console.log((pass ? '  통과  ' : '  실패  ') + label + ': ' + name); };
   const ctx = await browser.newContext({ ...device, locale: 'ko-KR' });
   const page = await ctx.newPage();
@@ -88,7 +88,9 @@ async function run(browser, label, device, results) {
   // 이동: 조이스틱을 손가락으로 끌기 + 동시에 점프 누르기
   await add('걷기 서버', WALK_PORT, true);
   await page.tap('#btn-toggle');
-  await page.tap('[data-tab=move]');
+  // 좁은 화면이면 이동 탭을 누르고, 넓은 터치 화면(가로 태블릿)은 3단이라 오른쪽 칸에 조이스틱이 이미 보인다 (3.2.0)
+  if (wide) check('넓은 터치 화면: 3단이라 탭 없이 조이스틱이 보임', !(await page.isVisible('nav.tabs')) && (await page.isVisible('#stick')) && (await page.isVisible('#p-chat')));
+  else await page.tap('[data-tab=move]');
   await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 30000 });
   check('이동 탭이 화면 폭 안에 들어감', await fits());
   const coord = async () => { const t = (await page.textContent('#pos')).split('·'); return { x: parseFloat(t[0].replace('X', '')), z: parseFloat(t[2].replace('Z', '')) }; };
@@ -143,6 +145,7 @@ async function run(browser, label, device, results) {
   const results = [];
   await run(browser, '폰', devices['Galaxy S9+'], results);
   await run(browser, '태블릿', devices['Galaxy Tab S4'], results);
+  await run(browser, '가로 태블릿', devices['Galaxy Tab S4 landscape'], results, true);
   const failed = results.filter((r) => !r[1]);
   console.log('RESULT touch ' + (results.length - failed.length) + '/' + results.length + (failed.length ? ' 실패: ' + failed.map((f) => f[0]).join(', ') : ''));
   await browser.close();

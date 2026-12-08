@@ -98,6 +98,7 @@
       <div id="servers"></div>
       <p id="no-servers" class="muted pad" hidden data-t="아직 서버가 없습니다. ‘+ 서버’로 추가하거나 앱에서 서버를 클라우드로 보내 주세요.|No servers yet. Add one with “+ Server”, or send a server to the cloud from the app."></p>
     </aside>
+    <div id="h-side" class="handle v"></div>
 
     <main id="session-pane">
       <div id="empty" class="muted pad" data-t="왼쪽에서 서버를 골라 주세요.|Choose a server on the left."></div>
@@ -122,6 +123,7 @@
           <span id="s-menu-text" class="grow"></span>
           <button id="btn-menu" class="plain small" data-t="열기|Open"></button>
         </div>
+        <!-- 좁은 화면(760px 이하)의 위 탭. 넓은 화면은 3단이라 숨기고, 접속자·인벤토리만 오른쪽 칸 아래 탭(side-tabs)으로 -->
         <nav class="tabs">
           <button data-tab="chat" class="tab on" data-t="채팅|Chat"></button>
           <button data-tab="players" class="tab" id="tab-players"></button>
@@ -129,6 +131,8 @@
           <button data-tab="move" class="tab" data-t="이동|Move"></button>
           <button data-tab="status" class="tab" data-t="상태|Status"></button>
         </nav>
+        <!-- 넓은 화면: 채팅 | 막대 | 오른쪽 칸(지도 자리 / 막대 / 상태·[접속자][인벤토리]). 좁은 화면에서는 오른쪽 칸의 상자들이 display: contents 로 풀려 패널이 한 줄로 선다 -->
+        <div class="sess-body">
         <div id="p-chat" class="panel">
           <div id="chat" class="chat"></div>
           <div id="suggest" class="suggest" hidden></div>
@@ -137,6 +141,8 @@
             <button class="primary" data-t="전송|Send"></button>
           </form>
         </div>
+        <div id="h-right" class="handle v"></div>
+        <div id="rightcol">
         <div id="p-move" class="panel" hidden>
           <div id="pos" class="pos"></div>
           <div class="pad-row">
@@ -151,9 +157,21 @@
           <p class="hint center keys-only" data-t="WASD·방향키 이동 · Space 점프 · Shift 웅크리기 · F 문|WASD·arrow keys move · Space jump · Shift sneak · F door"></p>
           <p id="move-msg" class="hint warn center" hidden></p>
         </div>
-        <div id="p-players" class="panel" hidden></div>
-        <div id="p-inv" class="panel" hidden></div>
-        <div id="p-status" class="panel" hidden></div>
+        <div id="h-map" class="handle h"></div>
+        <div id="right-low">
+          <div id="p-status" class="panel" hidden></div>
+          <div class="side-box">
+            <nav class="side-tabs">
+              <button data-side="players" class="tab on" id="side-players"></button>
+              <button data-side="inv" class="tab" data-t="인벤토리|Inventory"></button>
+            </nav>
+            <div id="p-players" class="panel" hidden></div>
+            <div id="p-inv" class="panel" hidden></div>
+          </div>
+        </div>
+        </div>
+        <button id="reopen" class="reopen" type="button" hidden data-t="◀ 지도·상태|◀ Map · Status"></button>
+        </div>
       </div>
     </main>
   </div>

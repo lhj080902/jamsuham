@@ -10,7 +10,8 @@ export const state = {
   sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
   presence: [],
   selected: null,
-  tab: 'chat',
+  tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)
+  sideTab: 'players', // 넓은 화면의 오른쪽 칸 아래 탭 (players·inv)
   dev: false,
   loginMode: null, // 서버 info 의 loginMode ('redirect' = 돌아오는 방식: 로그인 버튼과 계정 창의 [계정 추가] / 'device' = 기기 코드 / 'none')
 };

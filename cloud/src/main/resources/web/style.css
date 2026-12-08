@@ -94,7 +94,7 @@ body.legal { height: auto; }
 .title span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); white-space: nowrap; }
 .layout { flex: 1; min-height: 0; display: flex; }
-#list-pane { width: 320px; flex: none; border-right: 1px solid var(--divider); overflow-y: auto; }
+#list-pane { width: var(--side, 190px); flex: none; overflow-y: auto; }
 #session-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .pane-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 6px; }
 
@@ -109,6 +109,27 @@ body.legal { height: auto; }
 .dot.online { background: var(--ok); } .dot.busy { background: var(--warn); } .dot.stopped { background: var(--muted); }
 
 #session { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 넓은 화면 3단 (좁은 화면은 아래 @media (max-width: 760px) 에서 한 칸씩으로 되돌림) */
+.sess-body { flex: 1; min-height: 0; display: flex; padding: 0 14px 14px; }
+.sess-body .panel { margin: 0; }
+#rightcol { width: var(--right, 340px); flex: none; min-width: 0; display: flex; flex-direction: column; }
+#rightcol > #p-move { height: var(--map, 330px); flex: none; }
+#right-low { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+#right-low > #p-status { flex: none; max-height: 50%; }
+.side-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.side-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+#session > .tabs { display: none; }
+/* 칸 사이 막대: 마우스를 올리거나 끄는 동안 강조색 (끌기·두 번 누르기는 layout.js) */
+.handle { flex: none; position: relative; touch-action: none; user-select: none; }
+.handle.v { width: 10px; cursor: col-resize; }
+.handle.h { height: 10px; cursor: row-resize; }
+.handle::after { content: ''; position: absolute; background: var(--divider); border-radius: 2px; }
+.handle.v::after { left: 4px; width: 2px; top: 0; bottom: 0; }
+.handle.h::after { top: 4px; height: 2px; left: 0; right: 0; }
+.handle:hover::after, .handle.on::after { background: var(--accent); }
+.handle.v:hover::after, .handle.v.on::after { left: 3px; width: 4px; }
+.handle.h:hover::after, .handle.h.on::after { top: 3px; height: 4px; }
+.reopen { flex: none; width: 26px; padding: 8px 0; margin-left: 6px; writing-mode: vertical-rl; font-size: 12px; background: var(--card); color: var(--muted); }
 .sess-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .sess-head .dot { margin-top: 0; }
 .sess-head b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -141,7 +162,7 @@ body.legal { height: auto; }
 .ping { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* 이동 */
-#p-move { padding: 12px; align-items: center; justify-content: center; gap: 14px; overflow-y: auto; }
+#p-move { padding: 12px; align-items: center; justify-content: safe center; gap: 14px; overflow-y: auto; }
 .center { text-align: center; }
 .pos { font-variant-numeric: tabular-nums; font-size: 15px; text-align: center; min-height: 22px; }
 .pad-row { display: flex; align-items: center; justify-content: center; gap: 36px; flex-wrap: wrap; }
@@ -208,8 +229,16 @@ body.legal { height: auto; }
   .tabs { gap: 4px; padding: 0 10px 8px; }
   .tab { padding: 8px 2px; font-size: 13px; }
   .inv-body { padding-left: 0; }
-  #list-pane { width: 100%; border-right: 0; }
+  #list-pane { width: 100%; }
   #session-pane { display: none; }
+  /* 한 칸씩: 3단의 상자를 풀어 패널을 그대로 위아래로 (보이는 패널은 위 탭 하나) */
+  #session > .tabs { display: flex; }
+  .sess-body { display: flex; flex-direction: column; padding: 0; }
+  .sess-body .panel { margin: 0 14px 14px; }
+  #rightcol, #right-low, .side-box { display: contents; }
+  #rightcol > #p-move { height: auto; flex: 1; }
+  #right-low > #p-status { flex: 1; max-height: none; }
+  .handle, .side-tabs, .reopen { display: none !important; }
   body.viewing #list-pane { display: none; }
   body.viewing #session-pane { display: flex; }
   .back { display: inline-block; }

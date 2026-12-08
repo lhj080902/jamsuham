@@ -65,6 +65,10 @@ const WALK_PORT = process.argv[3];
   await page.click('#btn-toggle');
   await page.waitForFunction(() => document.getElementById('s-status').textContent.startsWith('접속 중 ·'), null, { timeout: 30000 });
   check('시작 → 접속 중', true);
+  // 큰 화면 (3.2.0): 서버 목록 | 채팅 | 오른쪽 칸(지도 자리·상태·[접속자][인벤토리])이 한 화면에, 위 탭 줄은 좁은 화면에서만
+  const vis = (sel) => page.isVisible(sel);
+  check('넓은 화면: 서버 목록·채팅·지도 자리·상태가 한 화면에', (await vis('#list-pane')) && (await vis('#p-chat')) && (await vis('#p-move')) && (await vis('#p-status')) &&
+    (await vis('.side-tabs')) && !(await vis('nav.tabs')));
   await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes('반가워요')));
   check('채팅 수신', true);
   check('목록에 "클라우드에서 실행 중"', (await page.locator('.server .where.cloud').count()) === 1);
@@ -146,16 +150,19 @@ const WALK_PORT = process.argv[3];
   check('바로 누른 Tab 의 추천이 남음', !(await page.isHidden('#suggest')) && (await page.locator('#suggest button').allInnerTexts()).join(',') === 'Notch');
   await page.fill('#input', '');
 
-  await page.click('[data-tab=players]');
+  await page.click('[data-side=players]');
   await page.waitForSelector('.player');
   check('접속자 목록', (await page.locator('.player').count()) === 2);
-  await page.click('[data-tab=status]');
+  await page.click('[data-side=inv]');
+  const invOnly = (await vis('#p-inv')) && !(await vis('#p-players'));
+  await page.click('[data-side=players]');
+  const playersOnly = (await vis('#p-players')) && !(await vis('#p-inv'));
+  check('오른쪽 칸 아래 탭: 접속자 ↔ 인벤토리', invOnly && playersOnly && (await page.textContent('#side-players')).startsWith('접속자 '));
   const statusText = await page.innerText('#p-status');
   check('상태 탭', statusText.includes('클라우드 (폰을 꺼도 유지됩니다)'));
   check('상태 탭에 자동 재접속·자동 클릭 표시', statusText.includes('켜짐 (킥당해도 재접속)') && statusText.includes('규칙 1개'));
 
   // 조작 (3.1.0): 데스크톱(마우스·키보드)은 키보드 방식 — 조이스틱 대신 키 안내. 키는 어느 탭에서든 (글 쓰는 중·창이 열려 있을 때는 빼고)
-  await page.click('[data-tab=move]');
   const keysHint = await page.locator('#p-move .keys-only').innerText().catch(() => '');
   check('키보드 방식: 조이스틱 숨김, 키 안내', !(await page.isVisible('#stick')) && keysHint.includes('Shift'));
   const moves = [];
@@ -163,7 +170,6 @@ const WALK_PORT = process.argv[3];
     moves.push(JSON.parse(route.request().postData() || '{}'));
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
-  await page.click('[data-tab=chat]');
   const blur = () => page.evaluate(() => document.activeElement && document.activeElement.blur());
   await blur();
   await page.keyboard.down('Shift');
@@ -172,7 +178,7 @@ const WALK_PORT = process.argv[3];
   await page.keyboard.up('Shift');
   await page.waitForTimeout(400);
   console.log('        → move 요청', JSON.stringify(moves));
-  check('채팅 탭에서도 Shift = 웅크리기 (떼면 풂)', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false);
+  check('채팅을 보는 중에도 Shift = 웅크리기 (떼면 풂)', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false);
   // 키는 글자가 아니라 자리로: 맥의 한글(두벌식) 입력 상태에서는 W 자리가 'ㅈ' 로 온다. 누르는 사이 한/영이 바뀌어 뗄 때 글자가 달라도 멈춘다
   moves.length = 0;
   const key = (type, k, code) => page.evaluate(([type, k, code]) => document.dispatchEvent(new KeyboardEvent(type, { key: k, code, bubbles: true })), [type, k, code]);
@@ -197,7 +203,7 @@ const WALK_PORT = process.argv[3];
   check('F: 문이 없으면 알림', await page.waitForFunction(() => { const e = document.getElementById('toast');
     return !e.hidden && /손이 닿는 곳에 문이 없습니다|아직 주변 정보를 받는 중입니다/.test(e.textContent); }, null, { timeout: 6000 }).then(() => true, () => false));
   // 인벤토리 탭 (시험 서버가 보낸 인벤토리: 핫바 1 다이아몬드 검 등). 잠그면 잠김 표시·버리기 버튼 숨김, 풀면 돌아옴
-  await page.click('[data-tab=inv]');
+  await page.click('[data-side=inv]');
   await page.waitForSelector('#p-inv .inv-row', { timeout: 8000 }).catch(() => {});
   const invRows = await page.locator('#p-inv .inv-row').count();
   const swordRow = () => page.locator('#p-inv .inv-row', { hasText: 'minecraft:diamond_sword' }).first();
@@ -213,7 +219,21 @@ const WALK_PORT = process.argv[3];
   const unlockedShown = await swordIs(false);
   console.log('        → 인벤토리 줄', invRows);
   check('인벤토리 탭: 잠금 → 잠김·버리기 숨김, 잠금 해제 → 돌아옴', invRows >= 1 && lockedShown && unlockedShown);
+  await page.click('[data-side=players]');
+  // 좁은 화면(760px 이하)은 지금처럼 한 칸 + 위 탭. 다시 넓히면 3단, 고른 서버 그대로
+  const nameBefore = await page.textContent('#s-name');
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.waitForTimeout(300);
+  const narrowTabs = (await vis('nav.tabs')) && !(await vis('#h-right')) && !(await vis('.side-tabs'));
+  await page.click('[data-tab=move]');
+  const narrowMove = (await vis('#p-move')) && !(await vis('#p-chat'));
+  await page.screenshot({ path: S + '/shots/23-narrow.png' });
   await page.click('[data-tab=chat]');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(300);
+  const backWide = (await vis('#p-chat')) && (await vis('#p-move')) && !(await vis('nav.tabs')) && (await page.textContent('#s-name')) === nameBefore;
+  check('좁은 화면(700px)은 지금처럼 한 칸 + 위 탭, 넓히면 다시 3단', narrowTabs && narrowMove && backWide);
+  await page.screenshot({ path: S + '/shots/24-wide.png' });
 
   // 계정 창: 다른 기기 로그아웃 버튼
   const ctx2 = await browser.newContext({ locale: 'ko-KR' });
@@ -247,8 +267,9 @@ const WALK_PORT = process.argv[3];
     await page.click('.dialog .actions .primary');
     await page.waitForFunction(() => document.getElementById('s-name').textContent === '걷기 서버', null, { timeout: 8000 });
     await page.click('#btn-toggle');
-    await page.click('[data-tab=move]');
     await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 30000 });
+    // 넓은 화면은 접속자 칸이 늘 보인다 — 접속 상태가 바뀌면 그 칸도 다시 그려야 한다 (걷기 장면은 접속자 목록을 보내지 않음)
+    check('넓은 화면: 접속하면 접속자 칸의 "접속 중이 아닙니다" 가 사라짐', !(await page.innerText('#p-players')).includes('접속 중이 아닙니다'));
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
     await page.keyboard.down('d');
@@ -288,12 +309,12 @@ const WALK_PORT = process.argv[3];
   await page.click('.dialog .actions .primary');
   await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
   check('끊기', true);
-  await page.click('[data-tab=inv]');
+  await page.click('[data-side=inv]');
   // 끊기면 버튼은 바로 흐려지고, 곧 엔진이 비운 인벤토리(AfkSession.handleClosed)가 와서 빈 안내만 남는다
   const invOff = await page.$$eval('#p-inv button', (bs) => bs.every((b) => b.disabled));
   const invEmptied = await page.waitForFunction(() => document.getElementById('p-inv').innerText.includes('비어 있거나'), null, { timeout: 5000 }).then(() => true, () => false);
   check('끊은 뒤 인벤토리 버튼은 흐리게, 곧 빈 안내', invOff && invEmptied);
-  await page.click('[data-tab=chat]');
+  await page.click('[data-side=players]');
   await page.click('#btn-edit');
   await page.click('.dialog .actions .danger');
   await page.click('.dialog .actions .danger');

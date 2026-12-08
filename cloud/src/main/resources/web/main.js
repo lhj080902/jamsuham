@@ -11,6 +11,7 @@ import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, openMenu, toggle, editServer } from './session.js';
+import { wireLayout } from './layout.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -76,7 +77,10 @@ export function wire() {
   $('btn-toggle').onclick = toggle;
   $('btn-menu').onclick = openMenu;
   $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
-  for (const b of document.querySelectorAll('.tab')) b.onclick = () => showTab(b.dataset.tab);
+  for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
+  for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
+  // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
+  wireLayout(() => { if (state.selected) showTab(state.tab); });
   $('shade').onclick = (ev) => { if (ev.target === $('shade')) closeDialog(); };
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('shade').hidden) closeDialog(); });
 

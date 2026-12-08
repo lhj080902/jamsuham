@@ -7,6 +7,7 @@ import { addLine, lineNode, appendSpans } from './chat.js';
 import { moveStop, renderMove, renderDoor } from './move.js';
 import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
+import { isWide } from './layout.js';
 
 let source = null;
 
@@ -41,14 +42,14 @@ export function startStream() {
   on('hello', onHello);
   on('license', (d) => onLicense(d));
   on('line', (d) => addLine(d));
-  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); renderMove(); if (state.tab === 'inv') renderInventory(); } if (state.tab === 'status') renderStatus(); } });
-  on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (state.tab === 'players') renderPlayers(); } } });
-  on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
-  on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
+  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); renderMove(); if (shown('inv')) renderInventory(); if (shown('players')) renderPlayers(); } if (shown('status')) renderStatus(); } });
+  on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (shown('players')) renderPlayers(); } } });
+  on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && shown('status')) renderStatus(); } });
+  on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; if (d.sid === state.selected) renderMenuNotice(); } });
-  on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (state.tab === 'status') renderStatus(); } } });
-  on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && state.tab === 'move') renderMove(); } });
-  on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && state.tab === 'inv') renderInventory(); } });
+  on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
+  on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && shown('move')) renderMove(); } });
+  on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
   on('pack', () => {});
   on('entry', (d) => {
@@ -201,23 +202,30 @@ export function renderSessionHead() {
 export function renderTabs() {
   const s = state.sessions.get(state.selected);
   const n = s ? s.players.players.length : 0;
-  $('tab-players').textContent = t('접속자 ', 'Players ') + n;
+  $('tab-players').textContent = $('side-players').textContent = t('접속자 ', 'Players ') + n;
+}
+
+/** 이 패널이 지금 보이는가 — 좁은 화면은 위 탭 하나, 넓은 화면은 채팅·지도 자리·상태가 늘 보이고 접속자·인벤토리는 아래 탭 하나 */
+export function shown(name) {
+  if (!isWide()) return state.tab === name;
+  if (name === 'players' || name === 'inv') return state.sideTab === name;
+  return true;
 }
 
 export function showTab(name) {
+  const chatWasShown = !$('p-chat').hidden; // 화면 모양이 바뀐 뒤에 불려도 실제로 보이던 것을 보려고 DOM 에서
   state.tab = name;
-  for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === name);
-  $('p-chat').hidden = name !== 'chat';
-  $('p-players').hidden = name !== 'players';
-  $('p-inv').hidden = name !== 'inv';
-  $('p-status').hidden = name !== 'status';
-  $('p-move').hidden = name !== 'move';
+  if (name === 'players' || name === 'inv') state.sideTab = name;
+  for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === name);
+  for (const b of document.querySelectorAll('[data-side]')) b.classList.toggle('on', b.dataset.side === state.sideTab);
+  for (const p of ['chat', 'players', 'inv', 'status', 'move']) $('p-' + p).hidden = !shown(p);
   // 탭을 바꿔도 이동·웅크리기는 멈추지 않는다 (키는 어느 탭에서든 먹는다 — 손을 뗄 때 멈춤)
-  if (name === 'move') renderMove();
-  if (name === 'inv') renderInventory();
-  if (name === 'players') renderPlayers();
-  if (name === 'status') renderStatus();
-  if (name === 'chat') { const c = $('chat'); c.scrollTop = c.scrollHeight; }
+  if (shown('move')) renderMove();
+  if (shown('inv')) renderInventory();
+  if (shown('players')) renderPlayers();
+  if (shown('status')) renderStatus();
+  // 채팅 탭을 눌렀거나 채팅이 새로 보이게 됐으면 맨 아래로 (숨어 있던 동안 스크롤 자리를 잃는다). 넓은 화면에서 옆 탭을 바꿀 때는 읽던 자리 그대로
+  if (shown('chat') && (!chatWasShown || name === 'chat')) { const c = $('chat'); c.scrollTop = c.scrollHeight; }
 }
 
 export function renderPlayers() {
