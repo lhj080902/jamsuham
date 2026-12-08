@@ -235,6 +235,96 @@ const WALK_PORT = process.argv[3];
   check('좁은 화면(700px)은 지금처럼 한 칸 + 위 탭, 넓히면 다시 3단', narrowTabs && narrowMove && backWide);
   await page.screenshot({ path: S + '/shots/24-wide.png' });
 
+  // 칸 사이 막대를 끌어서 크기 조절 (3.2.0): 두 번 누르면 원래대로, 오른쪽 칸 접기·다시 열기, 브라우저마다 기억 (localStorage jamsu_layout)
+  const box = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }, sel);
+  const dragTo = async (sel, tx, ty) => { const b = await box(sel); const x = b.x + b.w / 2, y = b.y + b.h / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(tx ?? x, ty ?? y, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(150); };
+  const near = (a, b) => Math.abs(a - b) <= 2;
+  const reselect = async () => { await page.reload(); await page.waitForSelector('#main:not([hidden])'); await page.waitForSelector('.server'); await page.click('.server');
+    await page.waitForSelector('#session:not([hidden])'); await page.waitForTimeout(300); };
+  {
+    const h = await box('#h-right');
+    await dragTo('#h-right', h.x + h.w / 2 - 100);
+    const w1 = (await box('#rightcol')).w;
+    await reselect();
+    const w2 = (await box('#rightcol')).w;
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('jamsu_layout') || '{}'));
+    console.log('        → 오른쪽 칸', w1, '→ 새로고침', w2, '· 저장', JSON.stringify(saved));
+    check('막대를 끌어 오른쪽 칸 크기 조절, 다시 열어도 그대로', near(w1, 440) && near(w2, 440) && near(saved.right, 440));
+  }
+  await page.dblclick('#h-right');
+  await page.waitForTimeout(150);
+  check('두 번 누르면 원래 크기', near((await box('#rightcol')).w, 340));
+  await dragTo('#h-right', 1279);
+  const folded = (await page.isHidden('#rightcol')) && (await page.isVisible('#reopen'));
+  await page.screenshot({ path: S + '/shots/25-folded.png' });
+  await page.click('#reopen');
+  await page.waitForTimeout(150);
+  check('끝까지 밀면 접히고 ◀ 로 다시 열기', folded && (await page.isVisible('#rightcol')) && near((await box('#rightcol')).w, 340) && (await page.isHidden('#reopen')));
+  await dragTo('#h-side', 20);
+  const side1 = (await box('#list-pane')).w;
+  await dragTo('#h-side', 700);
+  const side2 = (await box('#list-pane')).w;
+  await page.dblclick('#h-side');
+  await page.waitForTimeout(150);
+  const side3 = (await box('#list-pane')).w;
+  console.log('        → 서버 목록', side1, side2, side3);
+  check('서버 목록 130~300px, 두 번 누르면 190', near(side1, 130) && near(side2, 300) && near(side3, 190));
+  {
+    const rc = await box('#rightcol');
+    await dragTo('#h-map', undefined, rc.y + 20);
+    const m1 = (await box('#p-move')).h;
+    await page.dblclick('#h-map');
+    await page.waitForTimeout(150);
+    const m2 = (await box('#p-move')).h;
+    console.log('        → 지도 칸', m1, m2);
+    check('지도 칸 170px 부터, 두 번 누르면 330', near(m1, 170) && near(m2, 330));
+  }
+  {
+    const h = await box('#h-right');
+    await page.mouse.move(h.x + h.w / 2, h.y + h.h / 2);
+    await page.mouse.down();
+    const onDuring = await page.evaluate(() => document.getElementById('h-right').classList.contains('on'));
+    await page.dispatchEvent('#h-right', 'lostpointercapture');
+    const onAfter = await page.evaluate(() => document.getElementById('h-right').classList.contains('on'));
+    const before = (await box('#rightcol')).w;
+    await page.mouse.move(h.x - 120, h.y + h.h / 2, { steps: 4 });
+    const after = (await box('#rightcol')).w;
+    await page.mouse.up();
+    check('끌다 놓치면(lostpointercapture) 끝남', onDuring && !onAfter && near(after, before));
+  }
+  {
+    const errorsBefore = problems.filter((p) => p.startsWith('pageerror')).length;
+    await page.evaluate(() => localStorage.setItem('jamsu_layout', '{"side":"x","right":-5,"map":99999}'));
+    await reselect();
+    const sd = (await box('#list-pane')).w, rw = (await box('#rightcol')).w, mp = (await box('#p-move')).h, rh = (await box('#rightcol')).h;
+    console.log('        → 엉터리 저장 값 뒤', sd, rw, mp, '/', rh);
+    check('엉터리 저장 값은 기본값·한도로', near(sd, 190) && near(rw, 340) && mp <= rh - 200 + 1 && mp >= 170 &&
+      problems.filter((p) => p.startsWith('pageerror')).length === errorsBefore);
+  }
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.waitForTimeout(400);
+  {
+    const rw = (await box('#rightcol')).w, mp = (await box('#p-move')).h, cw = (await box('#p-chat')).w;
+    const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    console.log('        → 1024×600: 오른쪽 칸', rw, '· 지도', mp, '· 채팅', cw);
+    check('작은 노트북 창(1024×600): 오른쪽 칸 ≥ 200·지도 ≥ 170·채팅이 남고 옆으로 안 넘침', rw >= 200 && mp >= 170 && cw > 0 && noScroll);
+  }
+  await page.screenshot({ path: S + '/shots/26-1024.png' });
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.waitForTimeout(400);
+  {
+    const inline = await page.evaluate(() => ['list-pane', 'rightcol', 'p-move'].map((id) => document.getElementById(id).style.width + document.getElementById(id).style.height).join(''));
+    await page.click('[data-tab=move]');
+    const tall = (await box('#p-move')).h;
+    await page.click('[data-tab=chat]');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(400);
+    const back = (await box('#list-pane')).w, backR = (await box('#rightcol')).w;
+    console.log('        → 좁은 화면 이동 탭 높이', tall, '· 넓히면', back, backR);
+    check('좁은 화면에는 칸 크기가 남지 않고, 넓히면 기억한 크기', inline === '' && tall > 400 && near(back, 190) && near(backR, 340));
+  }
+
   // 계정 창: 다른 기기 로그아웃 버튼
   const ctx2 = await browser.newContext({ locale: 'ko-KR' });
   const page2 = await ctx2.newPage();
