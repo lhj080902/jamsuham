@@ -11,6 +11,7 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.str
+import kr.jamsuham.core.text.CommandPrivacy
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -449,6 +450,27 @@ class HttpApi(app: CloudApp) {
             a == "license" -> licenseRoute(ex, ip, b, c, method)
             a == "admin" -> adminRoute(ex, seg.drop(1), method)
 
+            // ---- 차단 목록 (3.3.0, 회원 단위 — 모든 서버·모든 화면에 같이)
+            a == "blocks" && b == null && method == "GET" -> {
+                val w = whoAgreed(ex)
+                ok(ex, "blocks" to sessions.blocksJson(w.member.id))
+            }
+            a == "blocks" && (b == null || b == "remove") && method == "POST" -> {
+                val w = whoAgreed(ex)
+                limit("blocks:${w.member.id}", 60, 60)
+                val o = body(ex)
+                val name = o.str("name") ?: ""
+                if (b == null) {
+                    when (sessions.addBlock(w.member.id, name, o.str("uuid"))) {
+                        "bad_name" -> throw ApiError(400, "bad_name", "닉네임이 올바르지 않습니다 (1~${MAX_BLOCK_NAME}자)")
+                        "limit" -> throw ApiError(409, "limit", "차단은 ${MAX_BLOCKS}명까지 할 수 있습니다")
+                    }
+                } else {
+                    sessions.removeBlock(w.member.id, name)
+                }
+                ok(ex, "blocks" to sessions.blocksJson(w.member.id))
+            }
+
             a == "servers" && b != null -> server(ex, whoAgreed(ex), b, c, seg.getOrNull(3), method)
 
             else -> throw ApiError(404, "not_found", "없는 주소입니다")
@@ -529,8 +551,37 @@ class HttpApi(app: CloudApp) {
                 ok(ex)
             }
             action == "chat" && method == "POST" -> {
-                sessions.chat(memberId, id, body(ex).str("text") ?: "")?.let { throw ApiError(409, "not_sent", it) }
-                ok(ex)
+                val text = body(ex).str("text") ?: ""
+                sessions.chat(memberId, id, text)?.let { throw ApiError(409, "not_sent", it) }
+                // 비밀번호가 든 명령어였는지 — 화면이 입력 기록(↑)에 남기지 않게
+                ok(ex, "sensitive" to CommandPrivacy.isSensitive(cleanChat(text)))
+            }
+            // 채팅 기록 (3.3.0): 켜기·끄기, 날짜 목록, 하루치 보기, 모두 지우기
+            action == "chatlogs" -> {
+                limit("chatlogs:$memberId", 120, 60)
+                val on = sessions.chatLogOn(memberId, id) ?: throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                when {
+                    sub == null && method == "GET" -> {
+                        val days = JsonArray()
+                        for (d in sessions.chatLogs.days(memberId, id)) days.add(jsonOf("date" to d.date, "bytes" to d.bytes))
+                        ok(ex, "on" to on, "days" to days)
+                    }
+                    sub == null && method == "POST" -> {
+                        val want = body(ex).bool("on") ?: throw ApiError(400, "bad_request", "켤지 끌지(on)가 없습니다")
+                        sessions.setChatLog(memberId, id, want)
+                        ok(ex, "on" to want)
+                    }
+                    sub == null && method == "DELETE" -> {
+                        sessions.chatLogs.deleteServer(memberId, id)
+                        ok(ex)
+                    }
+                    sub != null && method == "GET" -> {
+                        if (!ChatLogs.DATE_REGEX.matches(sub)) throw ApiError(400, "bad_request", "날짜가 올바르지 않습니다")
+                        val text = sessions.chatLogs.read(memberId, id, sub) ?: throw ApiError(404, "not_found", "그날의 채팅 기록이 없습니다")
+                        ok(ex, "date" to sub, "text" to text)
+                    }
+                    else -> throw ApiError(404, "not_found", "없는 주소입니다")
+                }
             }
             action == "move" && method == "POST" -> {
                 // 누르고 있는 동안 계속 다시 보내므로 넉넉하게 (1초에 20번까지)
@@ -705,10 +756,10 @@ fun routeForLog(path: String): String {
 
 /** API 경로에 쓰는 이름들 (여기에 없는 조각은 값으로 보고 가린다) */
 private val ROUTE_WORDS = setOf(
-    "account", "accounts", "admin", "callback", "chat", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
+    "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "me", "members",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
-    "summary", "suspend", "terms", "transfer", "unsuspend", "use",
+    "remove", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

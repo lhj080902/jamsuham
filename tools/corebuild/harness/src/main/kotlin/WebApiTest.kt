@@ -275,6 +275,56 @@ fun webApiTest(): Boolean {
         }
         c.check("약관·방침 페이지 4개 200 text/html", pages.all { it.first == 200 && it.second.startsWith("text/html") && it.third.contains("data-biz") })
 
+        // ---- 채팅 (3.3.0): 차단 목록·채팅 기록·보낸 채팅의 sensitive. 접속은 가짜 실행기로 (이 서버는 내장 실행기를 끈다)
+        val (chatApp, chatBase) = launch("chat33", extra = { "localWorker=false\n" })
+        val chatRunner = FakeRunner("wc")
+        chatApp.scheduler.add(chatRunner)
+        val cb = WebBrowser(chatBase).also { devLogin(it, "ChatUser"); agree(it) }
+        fun blockNames(r: WebBrowser.Res) = r.json?.getAsJsonArray("blocks")?.map { it.asJsonObject.get("name").asString }
+        fun named(n: String) = JsonObject().apply { addProperty("name", n) }
+        val bl0 = cb.call("GET", "blocks")
+        val bl1 = cb.call("POST", "blocks", named("Steve"))
+        val bl2 = cb.call("POST", "blocks", named("steve"))
+        val bl3 = cb.call("POST", "blocks", named(""))
+        val bl4 = cb.call("POST", "blocks/remove", named("STEVE"))
+        val bl5 = cb.call("POST", "blocks/remove", named("Nobody"))
+        println("        → 차단 ${listOf(bl0, bl1, bl2, bl3, bl4, bl5).map { "${it.status} ${blockNames(it) ?: errorOf(it)}" }}")
+        c.check(
+            "차단 목록: 넣기 → 대소문자 무시로 하나만 → 빈 이름 400 bad_name → 빼기(대소문자 무시) → 없는 이름 빼기도 200",
+            bl0.status == 200 && blockNames(bl0) == emptyList<String>() && blockNames(bl1) == listOf("Steve") && blockNames(bl2) == listOf("Steve") &&
+                bl3.status == 400 && errorOf(bl3) == "bad_name" && bl4.status == 200 && blockNames(bl4) == emptyList<String>() &&
+                bl5.status == 200 && blockNames(bl5) == emptyList<String>(),
+        )
+        cb.call("PUT", "servers/c1", Wire.entry(CloudEntry(id = "c1", name = "채팅 시험", address = "mc.example.org")))
+        val cl0 = cb.call("GET", "servers/c1/chatlogs")
+        val clOn = cb.call("POST", "servers/c1/chatlogs", JsonObject().apply { addProperty("on", true) })
+        cb.call("POST", "servers/c1/start", JsonObject())
+        waitFor(3000) { chatRunner.runs.isNotEmpty() }
+        chatRunner.runs.lastOrNull()?.online()
+        val sentHi = cb.call("POST", "servers/c1/chat", JsonObject().apply { addProperty("text", "hello") })
+        val sentPw = cb.call("POST", "servers/c1/chat", JsonObject().apply { addProperty("text", "/login a b") })
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString()
+        val cl1 = cb.call("GET", "servers/c1/chatlogs")
+        val dayLog = cb.call("GET", "servers/c1/chatlogs/$today")
+        val noDay = cb.call("GET", "servers/c1/chatlogs/2026-13-99")
+        val badDay = cb.call("GET", "servers/c1/chatlogs/..%2Fx")
+        val clDel = cb.call("DELETE", "servers/c1/chatlogs")
+        val cl2 = cb.call("GET", "servers/c1/chatlogs")
+        val noServer = cb.call("GET", "servers/nope/chatlogs")
+        fun dates(r: WebBrowser.Res) = r.json?.getAsJsonArray("days")?.map { it.asJsonObject.get("date").asString }
+        println("        → 채팅 기록 ${cl0.json} / ${cl1.json} / ${noDay.status} ${badDay.status} / ${cl2.json} / ${noServer.status}")
+        c.check(
+            "채팅 기록: 처음엔 꺼짐 → 켜기 → 보낸 채팅이 오늘 기록에 → 없는 날짜 404·잘못된 날짜 400 → 지우기 → 없는 서버 404",
+            cl0.json?.get("on")?.asBoolean == false && dates(cl0) == emptyList<String>() && clOn.json?.get("on")?.asBoolean == true &&
+                cl1.json?.get("on")?.asBoolean == true && dates(cl1) == listOf(today) &&
+                dayLog.json?.get("date")?.asString == today && dayLog.json?.get("text")?.asString?.contains("] * 나: hello") == true &&
+                dayLog.json?.get("text")?.asString?.contains("나: /login ****") == true &&
+                noDay.status == 404 && errorOf(noDay) == "not_found" && badDay.status == 400 && errorOf(badDay) == "bad_request" &&
+                clDel.status == 200 && dates(cl2) == emptyList<String>() && cl2.json?.get("on")?.asBoolean == true && noServer.status == 404,
+        )
+        c.check("보낸 채팅의 답: 비밀번호 명령어면 sensitive", sentHi.status == 200 && sentHi.json?.get("sensitive")?.asBoolean == false && sentPw.json?.get("sensitive")?.asBoolean == true)
+        c.check("요청 기록의 경로: 날짜·이름은 가림", routeForLog("/api/servers/x/chatlogs/2026-12-08") == "/api/servers/{…}/chatlogs/{…}" && routeForLog("/api/blocks/remove") == "/api/blocks/remove")
+
         // ---- 회원 한 명에 계정 여러 개: 연결·옮기기·해제·서버별 계정
         val user = CloudClient(base).also { it.loginDev("LinkUser", "폰"); acceptTerms(it) }
         val user2 = CloudClient(base).also { it.loginDev("LinkUser2", "폰"); acceptTerms(it) }

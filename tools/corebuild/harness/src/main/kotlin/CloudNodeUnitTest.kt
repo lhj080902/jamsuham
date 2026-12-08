@@ -1,5 +1,6 @@
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kr.jamsuham.cloud.ChatLogs
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
 import kr.jamsuham.cloud.DoorReply
@@ -32,8 +33,10 @@ import kr.jamsuham.cloud.link.MasterLink
 import kr.jamsuham.cloud.link.Worker
 import kr.jamsuham.cloud.link.WorkerConfig
 import kr.jamsuham.core.Inventory
+import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
 import kr.jamsuham.core.MenuItem
+import kr.jamsuham.core.PlayerInfo
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.SessionState
@@ -44,7 +47,9 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
 import java.io.File
+import java.time.LocalDate
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 // 클라우드 멀티 노드: 프로세스를 띄우지 않고 본 서버(SessionManager)·접속용 서버(Worker)의 판단만 빠르게 확인한다.
@@ -72,7 +77,8 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
             shutdowns++
             stopped()
         }
-        override fun sendChat(text: String) = true
+        val sent = CopyOnWriteArrayList<String>()
+        override fun sendChat(text: String): Boolean { sent += text; return true }
         override fun setStick(east: Float, south: Float) {}
         override fun setMovement(mask: Int) {}
         override fun clickMenu(slot: Int) = true
@@ -114,6 +120,7 @@ class Rig(name: String, extra: String = "") {
     val store: DataStore
     val scheduler = Scheduler()
     val sessions: SessionManager
+    val chatLogs: ChatLogs
     private val auth: MsAuth
     val members: Members
     val license: License
@@ -124,8 +131,17 @@ class Rig(name: String, extra: String = "") {
         store = DataStore(config.dataDir)
         auth = MsAuth(config, store, Vault(config.dataDir))
         license = License(config, store, Premium(config), Ledger(File(config.dataDir, "ledger.jsonl")), Keys(File(config.dataDir, "keys.json")))
-        sessions = SessionManager(config, store, license, auth, Presence(), scheduler)
+        chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
+        sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs)
         members = Members(config, store, auth, sessions)
+    }
+
+    /** 같은 데이터 폴더로 본 서버의 잠수 관리부를 새로 만든다 (서버를 다시 켠 것처럼). 다 쓰면 shutdown() */
+    fun reopen(): SessionManager {
+        val store2 = DataStore(config.dataDir)
+        val auth2 = MsAuth(config, store2, Vault(config.dataDir))
+        val license2 = License(config, store2, Premium(config), Ledger(File(config.dataDir, "ledger.jsonl")), Keys(File(config.dataDir, "keys.json")))
+        return SessionManager(config, store2, license2, auth2, Presence(), Scheduler(), ChatLogs(File(config.dataDir, "chatlogs")))
     }
 
     /** 시험 회원(시험 계정 하나)을 만들고 서버 항목 하나(h1)를 넣는다 */
@@ -736,6 +752,114 @@ fun nodeUnitTest(): Boolean {
         c.check("끌 때는 '끊었습니다' 를 본 서버에 보내지 않음 (다른 곳으로 옮겨지게)", bye && "status" !in kinds())
         server.close()
         group.shutdownGracefully()
+    }
+
+    // ---------------- 채팅 (3.3.0): 차단·채팅 기록·'나: …' 줄·접속자 순서 ----------------
+    Rig("chat33").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Tester")
+        r.sessions.start(a, "h1", false)
+        val run = w1.runs.last()
+        run.online()
+        val today = LocalDate.now(ChatLogs.SEOUL).toString()
+        val sub = Subscriber("t")
+        r.sessions.attach(a, sub, null)
+        val seen = ArrayList<kr.jamsuham.cloud.Event>()
+        fun events(t: String): List<JsonObject> {
+            sub.queue.drainTo(seen)
+            return seen.filter { it.type == t }.map { JsonParser.parseString(it.data).asJsonObject }
+        }
+        fun plainOf(o: JsonObject) = Wire.parseLine(o).second.text.plain
+        fun sentLines(): List<String> = events("line").map { plainOf(it) }
+        fun buffered(m: MemberRec = a, id: String = "h1"): List<String> =
+            r.sessions.hub(m.id).boxes[id]!!.lines.map { plainOf(JsonParser.parseString(it.json).asJsonObject) }
+        fun logged(m: MemberRec = a, id: String = "h1"): String = r.chatLogs.read(m.id, id, today) ?: ""
+        fun say(kind: LogLine.Kind, text: String) = run.events.onLine(LogLine(System.currentTimeMillis(), kind, ChatText.of(text)))
+
+        val offBefore = r.sessions.chatLogOn(a.id, "h1")
+        say(LogLine.Kind.CHAT, "<Alex> 기록 전")
+        val onRes = r.sessions.setChatLog(a.id, "h1", true)
+        say(LogLine.Kind.CHAT, "<Alex> 기록 후")
+        c.check("채팅 기록은 켠 서버만 (켜기 전 줄은 남지 않음, 없는 서버는 null·false)",
+            offBefore == false && onRes && r.sessions.chatLogOn(a.id, "h1") == true && logged().contains("] <Alex> 기록 후") && !logged().contains("기록 전") &&
+                r.sessions.chatLogOn(a.id, "nope") == null && !r.sessions.setChatLog(a.id, "nope", true))
+
+        say(LogLine.Kind.CHAT, "<Steve> 차단 전")
+        val hadSteve = buffered().contains("<Steve> 차단 전")
+        val added = r.sessions.addBlock(a.id, "Steve", "069a79f4-44e9-4726-a5be-fca90e38aaf5")
+        val blocksEv = events("blocks").lastOrNull()?.getAsJsonArray("blocks")?.map { it.asJsonObject }
+        c.check("차단하면 버퍼에서도 빠지고 blocks 소식",
+            hadSteve && added == null && buffered().none { it.contains("Steve") } && blocksEv?.size == 1 &&
+                blocksEv[0].get("name")?.asString == "Steve" && blocksEv[0].get("uuid")?.asString == "069a79f4-44e9-4726-a5be-fca90e38aaf5")
+
+        val linesBefore = events("line").size
+        say(LogLine.Kind.CHAT, "<Steve> 안녕")
+        say(LogLine.Kind.CHAT, "<Alex> 안녕")
+        val newLines = events("line").drop(linesBefore).map { plainOf(it) }
+        c.check("차단한 사람의 채팅 줄은 보내지도 남기지도 않음",
+            newLines == listOf("<Alex> 안녕") && "<Steve> 안녕" !in buffered() && "<Alex> 안녕" in buffered() &&
+                !logged().contains("<Steve> 안녕") && logged().contains("] <Alex> 안녕"))
+
+        say(LogLine.Kind.CHAT, "<Alex> " + "가".repeat(30_000))
+        val keptChat = r.sessions.hub(a.id).boxes["h1"]!!.lines.last().chat?.length ?: -1
+        c.check("아주 긴 채팅 줄은 버퍼에 쓴 사람 판단용 앞부분만 (${keptChat}자)", keptChat in 1..2000)
+
+        say(LogLine.Kind.SYSTEM, "Steve 님이 접속했습니다")
+        c.check("안내 줄은 거르지 않음", sentLines().lastOrNull() == "Steve 님이 접속했습니다" && buffered().lastOrNull() == "Steve 님이 접속했습니다")
+
+        val again = r.sessions.addBlock(a.id, "steve", null)
+        val countAgain = r.sessions.blocks(a.id).size
+        val bad = listOf("", "  ", "x".repeat(33), "a\u0001b").map { r.sessions.addBlock(a.id, it, null) }
+        val b = r.user("Other")
+        for (i in 0 until 500) r.sessions.addBlock(b.id, "N$i", null)
+        val over = r.sessions.addBlock(b.id, "N500", null)
+        r.sessions.removeBlock(a.id, "STEVE")
+        c.check("대소문자 무시로 하나만, 500개 한도, 잘못된 이름, 빼기도 대소문자 무시",
+            again == null && countAgain == 1 && bad.all { it == "bad_name" } && over == "limit" && r.sessions.blocks(b.id).size == 500 && r.sessions.blocks(a.id).isEmpty())
+        r.sessions.addBlock(a.id, "Steve", null)
+
+        val sent1 = r.sessions.chat(a.id, "h1", "/login secret pw")
+        val sent2 = r.sessions.chat(a.id, "h1", "hello")
+        r.sessions.putEntry(a.id, CloudEntry(id = "h2", name = "둘째", address = "mc.example.net"), null)
+        val sent3 = r.sessions.chat(a.id, "h2", "hello")
+        val bufJson = r.sessions.hub(a.id).boxes["h1"]!!.lines.joinToString("\n") { it.json }
+        c.check("보낸 채팅은 '나: …' 줄로, 비밀번호는 가려서 (서버에는 그대로), 못 보냈으면 줄 없음",
+            sent1 == null && sent2 == null && sent3 != null && buffered().containsAll(listOf("나: /login ****", "나: hello")) && !bufJson.contains("secret") &&
+                logged().contains("] * 나: /login ****") && logged().contains("] * 나: hello") && !logged().contains("secret") &&
+                buffered(a, "h2").isEmpty() && run.sent == listOf("/login secret pw", "hello"))
+
+        val many = (600 downTo 1).map { i -> PlayerInfo(UUID(0L, i.toLong()), "P$i", null, 0, 0, null, i) }
+        run.events.onPlayers(PlayerList(many, ChatText.of(""), ChatText.of("")))
+        val sub2 = Subscriber("t2")
+        r.sessions.attach(a, sub2, null)
+        val hello2 = sub2.queue.firstOrNull { it.type == "hello" }?.let { JsonParser.parseString(it.data).asJsonObject }
+        val ps = hello2?.getAsJsonArray("sessions")?.map { it.asJsonObject }?.firstOrNull { it.getAsJsonObject("entry")?.get("id")?.asString == "h1" }
+            ?.getAsJsonObject("players")?.getAsJsonArray("players")?.map { it.asJsonObject.get("o").asInt }
+        println("        → 접속자 ${ps?.size}명, 첫 순서 값 ${ps?.firstOrNull()}, 마지막 ${ps?.lastOrNull()}")
+        c.check("접속자 500명 자르기는 엔진 순서 그대로", ps?.size == 500 && ps.first() == 600 && ps.last() == 101)
+        c.check("hello 에 blocks", hello2?.getAsJsonArray("blocks")?.map { it.asJsonObject.get("name").asString } == listOf("Steve"))
+
+        // 같은 데이터 폴더로 다시 켠 것처럼 (본 서버 재시작) — 차단·기록 켜기는 서버 파일에 남는다
+        r.chatLogs.append(b.id, "h1", System.currentTimeMillis(), LogLine.Kind.CHAT, "<B> 남은 기록")
+        r.chatLogs.flush()
+        val r2 = r.reopen()
+        val persisted = r2.blocks(a.id).map { it.name } == listOf("Steve") && r2.blocks(b.id).map { it.name } == (0 until 500).map { "N$it" } &&
+            r2.chatLogOn(a.id, "h1") == true && r2.chatLogOn(a.id, "h2") == false
+        // 이 서버에서는 b 의 화면(hub)을 연 적이 없다 — 그래도 채팅 기록은 지운다
+        r2.dropMember(b.id)
+        val bGone = !File(r.config.dataDir, "chatlogs/${b.id}").exists()
+        r2.shutdown()
+        c.check("다시 켜도 차단·기록 켜기 그대로, 화면을 연 적 없는 회원도 기록을 지움", persisted && bGone)
+
+        val hadLog = r.chatLogs.days(a.id, "h1").isNotEmpty()
+        r.sessions.deleteEntry(a.id, "h1")
+        val serverGone = r.chatLogs.days(a.id, "h1").isEmpty() && File(r.config.dataDir, "servers/${a.id}.json").readText().let { !it.contains("\"h1\"") }
+        r.chatLogs.append(a.id, "h2", System.currentTimeMillis(), LogLine.Kind.CHAT, "<A> 둘째 서버")
+        r.chatLogs.flush()
+        r.sessions.dropMember(a.id)
+        c.check("서버를 지우면 그 서버의 기록, 회원이 사라지면 회원의 기록", hadLog && serverGone && !File(r.config.dataDir, "chatlogs/${a.id}").exists())
+        r.close()
     }
     return c.done()
 }

@@ -111,7 +111,8 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
     val scheduler = Scheduler().also {
         if (config.localWorker) it.add(LocalRunner("local", config.localCapacity, File(config.dataDir, "engine"), config.allowPrivateTargets, cloudCoreLog))
     }
-    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler)
+    val chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
+    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs)
     val members = Members(config, store, auth, sessions)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)
@@ -130,6 +131,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
         } catch (e: Exception) {
             throw LinkPortException(e)
         }
+        chatLogs.start()
         sessions.resumeAtBoot()
     }
 
@@ -139,6 +141,8 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
             // 잠수를 먼저 정리한다 (그 뒤에 접속용 서버 연결이 닫히는 것은 "끊김"으로 처리하지 않는다)
             sessions.shutdown()
             link?.stop()
+            // 남은 채팅 기록 줄을 적는다 (잠수를 정리한 뒤에)
+            chatLogs.close()
         } finally {
             dataLock.release()
         }

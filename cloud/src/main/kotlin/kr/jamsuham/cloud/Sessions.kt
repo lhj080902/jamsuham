@@ -20,7 +20,9 @@ import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.CommandSuggestions
+import kr.jamsuham.core.text.ChatAuthor
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.text.CommandPrivacy
 import kr.jamsuham.core.text.ItemNames
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -99,8 +101,10 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var death: DeathInfo? = null
     /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 앱이 그림 글자를 직접 받아 그린다 */
     val packs = LinkedHashMap<String, String>()
-    /** 최근 채팅 줄 (순번, 내보낼 JSON) */
-    val lines = ArrayDeque<Pair<Long, String>>()
+    /** 최근 채팅 줄 */
+    val lines = ArrayDeque<BufLine>()
+    /** 이 서버의 채팅을 채팅 기록(ChatLogs)에 남기는지 (3.3.0, 서버 파일의 chatLog) */
+    @Volatile var chatLog = false
     /** 다른 곳(PC 게임 등)에서 같은 계정으로 들어와 밀려난 시각 (0 = 없음) */
     @Volatile var duplicateAt = 0L
     /** 최근 채팅 보낸 시각들 (도배 방지) */
@@ -134,10 +138,15 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var stopAsked = false
 }
 
+/** 버퍼에 둔 채팅 줄 하나: 순번, 내보낼 JSON, 채팅 줄이면 그 글자(차단하면 쓴 사람을 찾아 빼려고 — 안내·오류 줄은 null) */
+class BufLine(val seq: Long, val json: String, val chat: String?)
+
 /** 회원 한 명의 서버들과 실시간 연결들 */
 class MemberHub(val memberId: String) {
     val boxes = LinkedHashMap<String, SessionBox>()
     val subs = CopyOnWriteArrayList<Subscriber>()
+    /** 차단한 이름들 (서버 파일의 blocks — 줄이 들어올 때 거른다, hub 잠금 안에서 바꾼다) */
+    @Volatile var blocked: List<String> = emptyList()
     private var seq = 0L
 
     /** 회원 안에서 계속 커지는 줄 순번. 서버를 다시 켜도 뒤로 가지 않게 시각을 바탕으로 한다 */
@@ -231,6 +240,8 @@ class SessionManager(
     private val auth: MsAuth,
     val presence: Presence,
     private val scheduler: Scheduler,
+    /** 채팅 기록 (3.3.0). 켜고 끄는 것(start·close)은 CloudApp 이 한다 */
+    val chatLogs: ChatLogs,
 ) {
     private val hubs = ConcurrentHashMap<String, MemberHub>()
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "cloud-ticker").apply { isDaemon = true } }
@@ -260,7 +271,10 @@ class SessionManager(
     fun hub(memberId: String): MemberHub = hubs.getOrPut(memberId) {
         MemberHub(memberId).also { h ->
             val sf = store.servers(memberId)
-            synchronized(sf) { for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e).also { it.account = sf.accounts[e.id] } }
+            synchronized(sf) {
+                for (e in sf.entries.values) h.boxes[e.id] = SessionBox(e).also { it.account = sf.accounts[e.id]; it.chatLog = e.id in sf.chatLog }
+                h.blocked = sf.blocks.map { it.name }
+            }
         }
     }
 
@@ -347,9 +361,9 @@ class SessionManager(
         }
     }
 
-    /** 접속자 목록은 앞에서부터 [MAX_PLAYERS_SENT] 명까지만 내보낸다 */
+    /** 접속자 목록은 앞에서부터 [MAX_PLAYERS_SENT] 명까지만 내보낸다 (엔진이 이미 탭 목록 순서로 정렬해 둔 것 — 다시 정렬하지 않는다) */
     private fun playersJson(list: PlayerList) =
-        Wire.players(if (list.players.size > MAX_PLAYERS_SENT) list.copy(players = list.players.sortedBy { it.order }.take(MAX_PLAYERS_SENT)) else list)
+        Wire.players(if (list.players.size > MAX_PLAYERS_SENT) list.copy(players = list.players.take(MAX_PLAYERS_SENT)) else list)
 
     /** 값이 없어도 키는 남긴다 (jsonOf 는 null 인 키를 빼므로 JSON null 로) */
     private fun orNull(v: String?): JsonElement = if (v != null) JsonPrimitive(v) else JsonNull.INSTANCE
@@ -453,6 +467,7 @@ class SessionManager(
             "limits" to jsonOf("sessions" to sessionLimit(member.id), "servers" to config.maxServersPerMember),
             "sessions" to sessions,
             "presence" to presenceJson(h),
+            "blocks" to blocksJson(member.id),
         )
     }
 
@@ -466,13 +481,13 @@ class SessionManager(
             // 한 회원에 연결을 너무 많이 쌓지 않는다 (탭을 계속 여는 경우 가장 오래된 것부터 끊음)
             while (h.subs.size >= MAX_SUBS) h.subs.removeAt(0).close()
             sub.offer(Event("hello", helloJson(h, member, sub.account).toString()))
-            val replay = ArrayList<Pair<Long, String>>()
+            val replay = ArrayList<BufLine>()
             for (b in h.boxes.values) {
-                if (since != null) b.lines.filterTo(replay) { it.first > since }
+                if (since != null) b.lines.filterTo(replay) { it.seq > since }
                 else replay.addAll(b.lines.toList().takeLast(300))
             }
-            replay.sortBy { it.first }
-            for ((seq, json) in replay) sub.offer(Event("line", json, seq))
+            replay.sortBy { it.seq }
+            for (l in replay) sub.offer(Event("line", l.json, l.seq))
             sub.offer(Event("ready", "{}"))
             h.subs.add(sub)
         }
@@ -532,8 +547,11 @@ class SessionManager(
                 sf.running.remove(id)
                 sf.accounts.remove(id)
                 sf.locks.remove(id)
+                sf.chatLog.remove(id)
             }
             store.saveServers(memberId)
+            // 그 서버의 채팅 기록 (아직 안 적은 줄도 버린다 — 실행은 위에서 버려서 새 줄이 오지 않는다)
+            chatLogs.deleteServer(memberId, id)
             publish(h, "entryRemoved", jsonOf("id" to id))
             publishPresence(h)
         }
@@ -757,8 +775,11 @@ class SessionManager(
         if (changed) store.saveServers(h.memberId)
     }
 
-    /** hub 잠금 안에서 부른다 */
+    /** hub 잠금 안에서 부른다. 차단한 사람의 채팅 줄은 보내지도, 버퍼·채팅 기록에 남기지도 않는다 (안내·오류 줄은 거르지 않음) */
     private fun addLine(h: MemberHub, box: SessionBox, line: LogLine) {
+        val chat = if (line.kind == LogLine.Kind.CHAT) line.text.plain else null
+        if (chat != null && blockedBy(chat, h.blocked)) return
+        if (box.chatLog) chatLogs.append(h.memberId, box.entry.id, line.timeMs, line.kind, line.text.plain)
         val seq = h.nextSeq()
         var o = Wire.line(line, seq)
         o.addProperty("sid", box.entry.id)
@@ -770,7 +791,8 @@ class SessionManager(
             o.addProperty("sid", box.entry.id)
             json = o.toString()
         }
-        box.lines.addLast(seq to json)
+        // 채팅 글자는 쓴 사람 판단에만 쓰므로 앞부분만 (버퍼가 1,500줄이라 아주 긴 줄을 통째로 두면 메모리를 많이 쓴다)
+        box.lines.addLast(BufLine(seq, json, chat?.take(MAX_CHAT_KEEP)))
         while (box.lines.size > MAX_LINES) box.lines.removeFirst()
         if (h.subs.isNotEmpty()) {
             val e = Event("line", json, seq)
@@ -955,8 +977,8 @@ class SessionManager(
     /** 회원을 지울 때: 세션·기록·연결을 모두 정리한다 */
     fun dropMember(memberId: String) {
         activeSeen.remove(memberId)
-        val h = hubs.remove(memberId) ?: return
-        synchronized(h) {
+        val h = hubs.remove(memberId)
+        if (h != null) synchronized(h) {
             for (b in h.boxes.values) {
                 b.gen = null
                 b.run?.shutdown()
@@ -973,13 +995,15 @@ class SessionManager(
             h.subs.clear()
             h.boxes.clear()
         }
+        // 채팅 기록 (화면을 연 적이 없어 hub 가 없는 회원도 — 위에서 실행을 버려서 새 줄은 오지 않는다)
+        chatLogs.deleteMember(memberId)
     }
 
     // ------------------------------------------------------------ 조작
 
     /** 채팅·명령어 보내기. 실패하면 이유를 돌려준다 */
     fun chat(memberId: String, id: String, text: String): String? {
-        val clean = text.replace(Regex("[\\r\\n\\u0000-\\u001f\\u007f§]"), " ").trim()
+        val clean = cleanChat(text)
         if (clean.isEmpty()) return "보낼 내용이 없습니다"
         if (clean.length > 256) return "한 번에 256자까지 보낼 수 있습니다"
         val h = hub(memberId)
@@ -990,8 +1014,84 @@ class SessionManager(
             if (box.sentAt.size >= 20) return "너무 빨리 보내고 있습니다. 잠시 뒤 다시 보내 주세요"
             if (box.status.state != SessionState.ONLINE || box.run?.sendChat(clean) != true) return "서버에 접속해 있을 때만 보낼 수 있습니다"
             box.sentAt.addLast(now)
+            // 보낸 것을 채팅에 남긴다 (앱과 같음). 비밀번호가 든 명령어(/login …)는 가려서 — 서버에는 그대로 보냈다
+            addLine(h, box, LogLine(now, LogLine.Kind.SYSTEM, ChatText.of("나: " + CommandPrivacy.mask(clean))))
             return null
         }
+    }
+
+    // ------------------------------------------------------------ 차단·채팅 기록 (3.3.0)
+
+    /** 차단한 사람들 (넣은 순서) */
+    fun blocks(memberId: String): List<BlockRec> {
+        val sf = store.servers(memberId)
+        return synchronized(sf) { sf.blocks.toList() }
+    }
+
+    /** 화면에 보내는 차단 목록 [{name, uuid}] */
+    fun blocksJson(memberId: String): JsonArray {
+        val out = JsonArray()
+        for (b in blocks(memberId)) out.add(jsonOf("name" to b.name, "uuid" to orNull(b.uuid)))
+        return out
+    }
+
+    /**
+     * 차단한다 (이름은 대소문자를 가리지 않고 하나만 — 이미 있으면 그대로 두고 성공). 거절하면 "bad_name"·"limit".
+     * 버퍼에 있던 그 사람의 채팅 줄도 빼고, 이 회원의 모든 화면에 blocks 소식을 보낸다 (화면도 그 줄을 지운다). 이미 적은 채팅 기록 파일은 그대로
+     */
+    fun addBlock(memberId: String, name: String, uuid: String?): String? {
+        val clean = cleanBlockName(name) ?: return "bad_name"
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            synchronized(sf) {
+                if (sf.blocks.any { it.name.equals(clean, ignoreCase = true) }) return null
+                if (sf.blocks.size >= MAX_BLOCKS) return "limit"
+                sf.blocks.add(BlockRec(clean, cleanBlockUuid(uuid), System.currentTimeMillis()))
+                h.blocked = sf.blocks.map { it.name }
+            }
+            store.saveServers(memberId)
+            for (b in h.boxes.values) b.lines.removeIf { it.chat != null && blockedBy(it.chat, listOf(clean)) }
+            publish(h, "blocks", jsonOf("blocks" to blocksJson(memberId)))
+        }
+        return null
+    }
+
+    /** 차단을 푼다 (대소문자 무시, 없는 이름이어도 그대로 성공). 숨긴 줄은 돌아오지 않는다 */
+    fun removeBlock(memberId: String, name: String) {
+        val wanted = name.trim()
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            val changed = synchronized(sf) {
+                val removed = sf.blocks.removeIf { it.name.equals(wanted, ignoreCase = true) }
+                if (removed) h.blocked = sf.blocks.map { it.name }
+                removed
+            }
+            if (!changed) return
+            store.saveServers(memberId)
+            publish(h, "blocks", jsonOf("blocks" to blocksJson(memberId)))
+        }
+    }
+
+    /** 이 서버의 채팅 기록을 켰는지 (없는 서버 null) */
+    fun chatLogOn(memberId: String, id: String): Boolean? {
+        val h = hub(memberId)
+        synchronized(h) { return h.boxes[id]?.chatLog }
+    }
+
+    /** 채팅 기록을 켜거나 끈다 (끄면 그때부터 남기지 않고, 이미 남긴 파일은 그대로). 없는 서버면 false */
+    fun setChatLog(memberId: String, id: String, on: Boolean): Boolean {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return false
+            if (box.chatLog == on) return true
+            box.chatLog = on
+            synchronized(sf) { if (on) sf.chatLog.add(id) else sf.chatLog.remove(id) }
+            store.saveServers(memberId)
+        }
+        return true
     }
 
     // ------------------------------------------------------------ 이동
@@ -1370,6 +1470,8 @@ class SessionManager(
         /** 이벤트 하나(JSON)의 최대 크기. 넘으면 내보내지 않는다 */
         private const val MAX_EVENT_CHARS = 600_000
         private const val MAX_PLAYERS_SENT = 500
+        /** 버퍼에 둔 채팅 줄마다 남기는 글자 수 (차단할 때 쓴 사람을 찾는 데만 쓴다) */
+        private const val MAX_CHAT_KEEP = 2_000
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
         /** moveTick 이 멈춤 입력을 이미 보낸 세션의 moveUntil */
@@ -1400,4 +1502,19 @@ fun controlMessage(code: String): String = when (code) {
     "menu_open" -> "서버 메뉴가 열려 있으면 버릴 수 없습니다. 메뉴를 닫고 다시 해 주세요"
     "too_many" -> "잠금은 서버마다 ${MAX_LOCKS_PER_SERVER}개까지입니다"
     else -> "보내지 못했습니다"
+}
+
+private val CHAT_CLEAN = Regex("[\r\n\u0000-\u001f\u007f§]")
+
+/** 보내기 전에 채팅을 다듬는다: 줄바꿈·제어 글자·§ 는 빈칸으로, 앞뒤 빈칸은 뺀다 (보내기와 "비밀번호 명령어인지" 판단이 같은 글자를 보게) */
+fun cleanChat(text: String): String = text.replace(CHAT_CLEAN, " ").trim()
+
+/**
+ * 이 채팅 줄을 [names] 가운데 누가 쓴 것으로 보이는지 ([ChatAuthor.isFrom] 과 같은 판단).
+ * 쓴 사람 자리를 한 번만 구하고, 그 자리에 이름이 들어 있지 않으면 바로 넘어간다 (차단이 수백 명이어도 줄마다 가볍게)
+ */
+internal fun blockedBy(plain: String, names: List<String>): Boolean {
+    if (names.isEmpty()) return false
+    val where = ChatAuthor.area(plain)
+    return names.any { where.contains(it, ignoreCase = true) && ChatAuthor.isFrom(plain, it) }
 }

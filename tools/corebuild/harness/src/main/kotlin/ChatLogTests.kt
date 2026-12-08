@@ -120,6 +120,16 @@ fun chatLogTest(): Boolean {
         del.flush()
         c.check("회원 지우기", !File(dir6, "m1").exists() && File(dir6, "m2/s1/2026-12-08.txt").exists())
 
+        // 적는 스레드가 돌지 않아도(start 전·멈춤) 밀린 줄이 메모리를 다 쓰지 않게: 글자 수가 많아지면 그 자리에서 적는다
+        val dir8 = File(root, "pending")
+        val big = ChatLogs(dir8)
+        val huge = "z".repeat(60_000)
+        repeat(80) { i -> big.append("m1", "s1", kst(2026, 12, 8, 12, 0, i % 60), LogLine.Kind.CHAT, "$i $huge") }
+        val bigFile = File(dir8, "m1/s1/2026-12-08.txt")
+        val writtenEarly = bigFile.isFile && bigFile.length() > 0
+        big.flush()
+        c.check("밀린 글자가 많으면 flush 전에도 적고, 줄은 잃지 않음", writtenEarly && bigFile.readLines().size == 80)
+
         val dir7 = File(root, "empty")
         val empty = ChatLogs(dir7)
         empty.append("m1", "s1", kst(2026, 10, 1), LogLine.Kind.CHAT, "오래됨")

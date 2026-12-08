@@ -68,7 +68,32 @@ class ServerFile(
     val accounts: HashMap<String, String> = HashMap(),
     /** 서버 id → 버리기 잠금 열쇠 (ItemNames.lockKey, 3.1.0) */
     val locks: HashMap<String, LinkedHashSet<String>> = HashMap(),
+    /** 채팅 기록을 켠 서버 id (3.3.0, 기본은 꺼짐 — 개인정보처리방침: 이용자가 켠 서버에 한해) */
+    val chatLog: LinkedHashSet<String> = LinkedHashSet(),
+    /** 차단한 사람들 (3.3.0, 회원 단위 — 서버를 지워도 남고, 탈퇴하면 이 파일과 함께 지운다) */
+    val blocks: ArrayList<BlockRec> = ArrayList(),
 )
+
+/** 차단한 사람 한 명. 판단은 이름으로 한다 (uuid 는 접속자 목록에서 알 수 있었을 때만 — 확인용) */
+data class BlockRec(val name: String, val uuid: String?, val at: Long)
+
+/** 회원 한 명이 차단할 수 있는 사람 수 */
+const val MAX_BLOCKS = 500
+
+/** 차단할 이름의 최대 길이 (마인크래프트 닉네임은 16자지만 별명·접두사를 붙이는 서버가 있다) */
+const val MAX_BLOCK_NAME = 32
+
+private val BLOCK_UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+/** 차단할 이름을 다듬는다: 앞뒤 빈칸을 빼고 1~[MAX_BLOCK_NAME]자, 제어 글자·§ 가 없어야 한다 (아니면 null) */
+fun cleanBlockName(name: String): String? {
+    val n = name.trim()
+    if (n.isEmpty() || n.length > MAX_BLOCK_NAME || n.any { it < ' ' || it == '\u007f' || it == '§' }) return null
+    return n
+}
+
+/** 차단에 같이 적을 uuid (모양이 맞을 때만) */
+fun cleanBlockUuid(uuid: String?): String? = uuid?.trim()?.takeIf { BLOCK_UUID.matches(it) }?.lowercase()
 
 /** 서버 하나에 둘 수 있는 버리기 잠금 수 */
 const val MAX_LOCKS_PER_SERVER = 200
@@ -293,6 +318,15 @@ class DataStore(private val dir: File) {
                     for (k in v.asJsonArray) if (k.isJsonPrimitive && set.size < MAX_LOCKS_PER_SERVER && k.asString.length <= MAX_LOCK_KEY) set.add(k.asString)
                     if (set.isNotEmpty()) sf.locks[id] = set
                 }
+                for (el in o.arr("chatLog")) if (el.isJsonPrimitive && el.asString in sf.entries) sf.chatLog.add(el.asString)
+                // 이 프로그램이 만들지 않는 것(긴 이름·겹치는 이름·500명 넘게)은 손으로 고친 파일이니 버린다
+                for (el in o.arr("blocks")) {
+                    val j = el as? JsonObject ?: continue
+                    val name = j.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.let { cleanBlockName(it) } ?: continue
+                    if (sf.blocks.size >= MAX_BLOCKS || sf.blocks.any { it.name.equals(name, ignoreCase = true) }) continue
+                    val at = j.get("at")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong ?: 0L
+                    sf.blocks.add(BlockRec(name, cleanBlockUuid(j.get("uuid")?.takeIf { it.isJsonPrimitive }?.asString), at))
+                }
             } catch (t: Throwable) {
                 Log.w("서버 목록 파일을 읽지 못했습니다: ${f.name}", t)
             }
@@ -306,6 +340,8 @@ class DataStore(private val dir: File) {
         val entries = JsonArray()
         val running = JsonArray()
         val locks = JsonObject()
+        val chatLog = JsonArray()
+        val blocks = JsonArray()
         synchronized(sf) {
             for (e in sf.entries.values) {
                 val eo = Wire.entry(e)
@@ -314,10 +350,14 @@ class DataStore(private val dir: File) {
             }
             for (r in sf.running) running.add(r)
             for ((id, set) in sf.locks) if (set.isNotEmpty() && id in sf.entries) locks.add(id, JsonArray().also { a -> set.forEach { a.add(it) } })
+            for (id in sf.chatLog) if (id in sf.entries) chatLog.add(id)
+            for (b in sf.blocks) blocks.add(JsonObject().apply { addProperty("name", b.name); b.uuid?.let { addProperty("uuid", it) }; addProperty("at", b.at) })
         }
         o.add("entries", entries)
         o.add("running", running)
         o.add("locks", locks)
+        o.add("chatLog", chatLog)
+        o.add("blocks", blocks)
         File(serversDir, "$key.json").writeAtomic(o.toString())
     }
 

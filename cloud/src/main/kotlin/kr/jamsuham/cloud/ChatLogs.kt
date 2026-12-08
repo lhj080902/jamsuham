@@ -36,6 +36,8 @@ class ChatLogs(
 
     private val lock = Any()
     private val pending = ArrayList<Pending>()
+    /** [pending] 에 든 글자 수 */
+    private var pendingChars = 0L
     private var exec: ScheduledExecutorService? = null
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -44,8 +46,10 @@ class ChatLogs(
     fun append(memberId: String, serverId: String, timeMs: Long, kind: LogLine.Kind, plain: String) {
         if (!ID.matches(memberId) || !ID.matches(serverId)) return
         synchronized(lock) {
-            // 적는 스레드가 멈춰도 메모리를 다 쓰지 않게
-            if (pending.size < MAX_PENDING) pending.add(Pending(memberId, serverId, timeMs, kind, plain))
+            pending.add(Pending(memberId, serverId, timeMs, kind, plain))
+            pendingChars += plain.length
+            // 적는 스레드가 돌지 않아(켜기 전·멈춤) 밀린 글자가 많으면 그 자리에서 적는다 — 줄을 잃지 않고 메모리도 다 쓰지 않게
+            if (pendingChars > MAX_PENDING_CHARS) writePending()
         }
     }
 
@@ -72,6 +76,7 @@ class ChatLogs(
     fun deleteServer(memberId: String, serverId: String): Unit = synchronized(lock) {
         if (!ID.matches(memberId) || !ID.matches(serverId)) return
         pending.removeAll { it.memberId == memberId && it.serverId == serverId }
+        pendingChars = pending.sumOf { it.plain.length.toLong() }
         val m = File(root, memberId)
         File(m, serverId).deleteRecursively()
         if (m.list()?.isEmpty() == true) m.delete()
@@ -81,6 +86,7 @@ class ChatLogs(
     fun deleteMember(memberId: String): Unit = synchronized(lock) {
         if (!ID.matches(memberId)) return
         pending.removeAll { it.memberId == memberId }
+        pendingChars = pending.sumOf { it.plain.length.toLong() }
         File(root, memberId).deleteRecursively()
         Unit
     }
@@ -162,6 +168,7 @@ class ChatLogs(
         val groups = LinkedHashMap<File, MutableList<Pending>>()
         for (p in pending) groups.getOrPut(File(File(File(root, p.memberId), p.serverId), date(p.timeMs) + ".txt")) { ArrayList() }.add(p)
         pending.clear()
+        pendingChars = 0
         for ((f, list) in groups) {
             try {
                 write(f, list)
@@ -211,7 +218,8 @@ class ChatLogs(
         val DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
         const val STOP_NOTE = "하루 10MB 를 넘어 오늘 기록은 여기서 멈춥니다"
         private const val STOP_TAIL = "! $STOP_NOTE\n"
-        private const val MAX_PENDING = 50_000
+        /** 밀린 줄의 글자 수가 이만큼을 넘으면 1초를 기다리지 않고 적는다 */
+        private const val MAX_PENDING_CHARS = 4_000_000L
         private val ID = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 }
