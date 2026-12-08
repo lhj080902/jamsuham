@@ -2,6 +2,7 @@ package kr.jamsuham.cloud
 
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kr.jamsuham.core.cloud.CloudEntry
@@ -72,7 +73,57 @@ class ServerFile(
     val chatLog: LinkedHashSet<String> = LinkedHashSet(),
     /** 차단한 사람들 (3.3.0, 회원 단위 — 서버를 지워도 남고, 탈퇴하면 이 파일과 함께 지운다) */
     val blocks: ArrayList<BlockRec> = ArrayList(),
+    /** 서버 id → 웨이포인트 (3.4.0, 서버를 지우면 함께 지운다) */
+    val waypoints: HashMap<String, ArrayList<WaypointRec>> = HashMap(),
 )
+
+/** 웨이포인트 하나 (3.4.0). [world] 가 비면 어느 월드에서나 보인다(앱의 "월드 미지정"), [color] = 0xRRGGBB */
+data class WaypointRec(val id: String, val name: String, val world: String, val x: Int, val y: Int, val z: Int, val color: Int)
+
+/** 서버 하나에 둘 수 있는 웨이포인트 수 */
+const val MAX_WAYPOINTS_PER_SERVER = 100
+
+private const val MAX_WAYPOINT_NAME = 30
+private const val MAX_WAYPOINT_WORLD = 64
+private const val WAYPOINT_XZ = 30_000_000
+private const val WAYPOINT_Y = 2048
+private val WAYPOINT_ID = Regex("^[A-Za-z0-9_-]{1,32}$")
+
+/** 웨이포인트 id 모양인지 (서버가 만든 12자, 손으로 고친 파일도 32자까지) */
+fun isWaypointId(id: String?): Boolean = id != null && WAYPOINT_ID.matches(id)
+
+/** [n] 글자로 자른다 — 둘로 된 글자(이모지 등)를 반으로 자르지 않게 */
+private fun cut(s: String, n: Int): String = if (s.length <= n) s else s.substring(0, if (s[n - 1].isHighSurrogate()) n - 1 else n)
+
+/** 웨이포인트 이름: 제어 글자를 빼고 앞뒤 빈칸을 지운 뒤 30자로. 비면 null */
+fun cleanWaypointName(name: String): String? = name.filterNot { it.isISOControl() }.trim().let { cut(it, MAX_WAYPOINT_NAME).trimEnd() }.ifEmpty { null }
+
+/** 웨이포인트 월드: 제어 글자를 빼고 64자까지 (비어도 된다) */
+fun cleanWaypointWorld(world: String): String = cut(world.filterNot { it.isISOControl() }.trim(), MAX_WAYPOINT_WORLD).trimEnd()
+
+/** 좌표(x·z ±30,000,000, y ±2048)와 색(0~0xFFFFFF)이 맞는 범위인지 */
+fun waypointInRange(x: Int, y: Int, z: Int, color: Int): Boolean =
+    x in -WAYPOINT_XZ..WAYPOINT_XZ && z in -WAYPOINT_XZ..WAYPOINT_XZ && y in -WAYPOINT_Y..WAYPOINT_Y && color in 0..0xFFFFFF
+
+fun waypointJson(w: WaypointRec): JsonObject = JsonObject().apply {
+    addProperty("id", w.id); addProperty("name", w.name); addProperty("world", w.world)
+    addProperty("x", w.x); addProperty("y", w.y); addProperty("z", w.z); addProperty("color", w.color)
+}
+
+/** [waypointJson] 의 반대. 이 프로그램이 만들지 않는 것(이상한 id·빈 이름·범위 밖·소수)은 null */
+private fun parseWaypoint(el: JsonElement): WaypointRec? {
+    val o = el as? JsonObject ?: return null
+    fun int(k: String): Int? = o.get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
+        ?.takeIf { it == Math.floor(it) && Math.abs(it) <= Int.MAX_VALUE }?.toInt()
+    val id = o.get("id")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { isWaypointId(it) } ?: return null
+    val name = o.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.let { cleanWaypointName(it) } ?: return null
+    val world = o.get("world")?.takeIf { it.isJsonPrimitive }?.asString?.let { cleanWaypointWorld(it) } ?: ""
+    val x = int("x") ?: return null
+    val y = int("y") ?: return null
+    val z = int("z") ?: return null
+    val color = int("color") ?: return null
+    return if (waypointInRange(x, y, z, color)) WaypointRec(id, name, world, x, y, z, color) else null
+}
 
 /** 차단한 사람 한 명. 판단은 이름으로 한다 (uuid 는 접속자 목록에서 알 수 있었을 때만 — 확인용) */
 data class BlockRec(val name: String, val uuid: String?, val at: Long)
@@ -319,6 +370,17 @@ class DataStore(private val dir: File) {
                     if (set.isNotEmpty()) sf.locks[id] = set
                 }
                 for (el in o.arr("chatLog")) if (el.isJsonPrimitive && el.asString in sf.entries) sf.chatLog.add(el.asString)
+                // 웨이포인트: 남은 서버의 것만, 서버마다 100개·같은 id 하나
+                (o.get("waypoints") as? JsonObject)?.entrySet()?.forEach { (id, v) ->
+                    if (id !in sf.entries || !v.isJsonArray) return@forEach
+                    val list = ArrayList<WaypointRec>()
+                    for (el in v.asJsonArray) {
+                        if (list.size >= MAX_WAYPOINTS_PER_SERVER) break
+                        val w = parseWaypoint(el) ?: continue
+                        if (list.none { it.id == w.id }) list.add(w)
+                    }
+                    if (list.isNotEmpty()) sf.waypoints[id] = list
+                }
                 // 이 프로그램이 만들지 않는 것(긴 이름·겹치는 이름·500명 넘게)은 손으로 고친 파일이니 버린다
                 for (el in o.arr("blocks")) {
                     val j = el as? JsonObject ?: continue
@@ -342,6 +404,7 @@ class DataStore(private val dir: File) {
         val locks = JsonObject()
         val chatLog = JsonArray()
         val blocks = JsonArray()
+        val waypoints = JsonObject()
         synchronized(sf) {
             for (e in sf.entries.values) {
                 val eo = Wire.entry(e)
@@ -352,12 +415,14 @@ class DataStore(private val dir: File) {
             for ((id, set) in sf.locks) if (set.isNotEmpty() && id in sf.entries) locks.add(id, JsonArray().also { a -> set.forEach { a.add(it) } })
             for (id in sf.chatLog) if (id in sf.entries) chatLog.add(id)
             for (b in sf.blocks) blocks.add(JsonObject().apply { addProperty("name", b.name); b.uuid?.let { addProperty("uuid", it) }; addProperty("at", b.at) })
+            for ((id, list) in sf.waypoints) if (list.isNotEmpty() && id in sf.entries) waypoints.add(id, JsonArray().also { a -> list.forEach { a.add(waypointJson(it)) } })
         }
         o.add("entries", entries)
         o.add("running", running)
         o.add("locks", locks)
         o.add("chatLog", chatLog)
         o.add("blocks", blocks)
+        o.add("waypoints", waypoints)
         File(serversDir, "$key.json").writeAtomic(o.toString())
     }
 

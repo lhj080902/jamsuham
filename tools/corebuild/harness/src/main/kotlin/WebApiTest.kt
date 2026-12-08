@@ -14,6 +14,7 @@ import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.PlanRec
 import kr.jamsuham.cloud.RateLimiter
 import kr.jamsuham.cloud.SiteRec
+import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.TERMS_VERSION
 import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
@@ -413,6 +414,89 @@ fun webApiTest(): Boolean {
         println("        → gzip ${gzStatus} ${gzEnc} ${gzBytes.size}바이트 (풀면 격자 ${gzView?.grid?.size})")
         c.check("지도: Accept-Encoding: gzip 이면 gzip 으로 보냄", gzStatus == 200 && gzEnc == "gzip" && gzView?.grid?.size == 81 &&
             gzView.grid?.cells?.contentEquals(mapRun?.mapAnswer?.grid?.cells) == true)
+
+        // ---- 웨이포인트 (3.4.0): 회원·서버별 저장, REST·SSE·스냅샷, 서버를 지우면 함께
+        val cbId = cb.call("GET", "me").json?.getAsJsonObject("member")?.get("id")?.asString.orEmpty()
+        val cbMember = chatApp.store.member(cbId)!!
+        val wpSub = Subscriber("wp-test")
+        chatApp.sessions.attach(cbMember, wpSub, null)
+        fun wpEvents(): List<JsonObject> = generateSequence { wpSub.queue.poll() }.filter { it.type == "waypoints" }
+            .map { JsonParser.parseString(it.data).asJsonObject }.toList()
+        fun wp(name: Any?, x: Any? = 10, y: Any? = 64, z: Any? = -3, color: Any? = 0xFF8800, world: Any? = "minecraft:overworld", id: String? = null) = JsonObject().apply {
+            fun put(k: String, v: Any?) {
+                when (v) {
+                    is Number -> addProperty(k, v)
+                    is String -> addProperty(k, v)
+                }
+            }
+            put("name", name); put("x", x); put("y", y); put("z", z); put("color", color); put("world", world); id?.let { addProperty("id", it) }
+        }
+        fun wpList(r: WebBrowser.Res) = r.json?.getAsJsonArray("waypoints")?.map { it.asJsonObject }
+        fun wpNames(r: WebBrowser.Res) = wpList(r)?.map { it.get("name").asString }
+        wpEvents()
+        val wpEmpty = cb.call("GET", "servers/c1/waypoints")
+        val wpMade = cb.call("POST", "servers/c1/waypoints", wp("집"))
+        val made = wpList(wpMade)?.singleOrNull()
+        val madeId = made?.get("id")?.asString
+        val evMade = wpEvents()
+        val wpEdited = cb.call("POST", "servers/c1/waypoints", wp("광산", color = 0x00AAFF, id = madeId))
+        val edited = wpList(wpEdited)?.singleOrNull()
+        val evEdited = wpEvents()
+        val wpRemoved = cb.call("POST", "servers/c1/waypoints/remove", JsonObject().apply { addProperty("id", madeId) })
+        val evRemoved = wpEvents()
+        println("        → 웨이포인트 ${wpEmpty.json} / 만듦 $made / 고침 $edited / 지움 ${wpRemoved.json} / 소식 ${evMade.size} ${evEdited.size} ${evRemoved.size}")
+        c.check("웨이포인트: 만들기·고치기·지우기와 SSE",
+            wpEmpty.status == 200 && wpList(wpEmpty)?.isEmpty() == true && wpMade.status == 200 && madeId?.length == 12 &&
+                made.get("name")?.asString == "집" && made.get("world")?.asString == "minecraft:overworld" && made.get("x")?.asInt == 10 &&
+                made.get("y")?.asInt == 64 && made.get("z")?.asInt == -3 && made.get("color")?.asInt == 0xFF8800 &&
+                evMade.singleOrNull()?.let { it.get("sid")?.asString == "c1" && it.getAsJsonArray("waypoints")?.size() == 1 } == true &&
+                wpEdited.status == 200 && edited?.get("id")?.asString == madeId && edited.get("name")?.asString == "광산" && edited.get("color")?.asInt == 0x00AAFF &&
+                evEdited.size == 1 && wpRemoved.status == 200 && wpList(wpRemoved)?.isEmpty() == true &&
+                evRemoved.singleOrNull()?.getAsJsonArray("waypoints")?.size() == 0)
+
+        cb.call("POST", "servers/c1/waypoints", wp("하나", x = 1, z = 1))
+        cb.call("POST", "servers/c1/waypoints", wp("둘", x = 2, z = 2, world = ""))
+        val helloSub = Subscriber("wp-hello")
+        chatApp.sessions.attach(cbMember, helloSub, null)
+        val wpHello = helloSub.queue.firstOrNull { it.type == "hello" }?.let { JsonParser.parseString(it.data).asJsonObject }
+            ?.getAsJsonArray("sessions")?.map { it.asJsonObject }?.firstOrNull { it.getAsJsonObject("entry")?.get("id")?.asString == "c1" }
+            ?.getAsJsonArray("waypoints")?.map { it.asJsonObject.get("name").asString }
+        val wpDisk = kr.jamsuham.cloud.DataStore(File(root, "chat33/data")).servers(cbId).waypoints["c1"]?.map { it.name to it.world }
+        println("        → 스냅샷 $wpHello, 파일 $wpDisk")
+        c.check("웨이포인트: 스냅샷(hello)과 파일에 남음", wpHello == listOf("하나", "둘") && wpDisk == listOf("하나" to "minecraft:overworld", "둘" to ""))
+
+        val badName = listOf(wp("   "), wp("")).map { cb.call("POST", "servers/c1/waypoints", it) }
+        val long = cb.call("POST", "servers/c1/waypoints", wp("가".repeat(31)))
+        val edge = cb.call("POST", "servers/c1/waypoints", wp("끝", x = 30_000_000, y = -2048, z = -30_000_000, color = 0xFFFFFF, world = null))
+        val badReq = listOf(wp("x", x = 30_000_001), wp("z", z = -30_000_001), wp("y", y = 2049), wp("색", color = 0x1000000), wp("색2", color = -1),
+            wp("글자", x = "abc"), wp("소수", x = 1.5), wp("색없음", color = null), wp("y없음", y = null)).map { cb.call("POST", "servers/c1/waypoints", it) }
+        println("        → 이름 ${badName.map { "${it.status} ${errorOf(it)}" }} / 31자 ${wpNames(long)?.lastOrNull()?.length} / 끝 ${edge.status} / 범위·숫자 ${badReq.map { "${it.status} ${errorOf(it)}" }}")
+        c.check("웨이포인트: 빈 이름 bad_name, 31자는 30자로, 빈 월드·월드 없음은 받음, 좌표 범위 밖·숫자 아님 bad_request",
+            badName.all { it.status == 400 && errorOf(it) == "bad_name" } && long.status == 200 && wpNames(long)?.lastOrNull() == "가".repeat(30) &&
+                edge.status == 200 && wpList(edge)?.lastOrNull()?.let { it.get("x").asInt == 30_000_000 && it.get("y").asInt == -2048 && it.get("world").asString == "" } == true &&
+                badReq.all { it.status == 400 && errorOf(it) == "bad_request" })
+
+        for (i in 1..99) chatApp.sessions.putWaypoint(cbId, "c2", null, "N$i", "", i, 64, i, 0)
+        val wp100 = cb.call("POST", "servers/c2/waypoints", wp("백"))
+        val wp101 = cb.call("POST", "servers/c2/waypoints", wp("백하나"))
+        println("        → 100번째 ${wp100.status} ${wpList(wp100)?.size}개, 101번째 ${wp101.status} ${errorOf(wp101)}")
+        c.check("웨이포인트: 101번째는 409 limit", wp100.status == 200 && wpList(wp100)?.size == 100 && wp101.status == 409 && errorOf(wp101) == "limit")
+
+        val noWp = cb.call("POST", "servers/c1/waypoints", wp("없음", id = "nope12345678"))
+        val noSrv = listOf(cb.call("GET", "servers/nope/waypoints"), cb.call("POST", "servers/nope/waypoints", wp("없음")),
+            cb.call("POST", "servers/nope/waypoints/remove", JsonObject().apply { addProperty("id", "x") }))
+        val removeMissing = cb.call("POST", "servers/c1/waypoints/remove", JsonObject().apply { addProperty("id", "nope12345678") })
+        c.check("웨이포인트: 없는 id 고치기 404, 없는 서버 404, 없는 id 지우기는 목록 그대로",
+            noWp.status == 404 && errorOf(noWp) == "not_found" && noSrv.all { it.status == 404 && errorOf(it) == "not_found" } &&
+                removeMissing.status == 200 && wpList(removeMissing)?.size == 4)
+
+        val delC2 = cb.call("DELETE", "servers/c2")
+        cb.call("PUT", "servers/c2", Wire.entry(CloudEntry(id = "c2", name = "다시", address = "mc.example.org")))
+        val c2Again = cb.call("GET", "servers/c2/waypoints")
+        val c2Disk = kr.jamsuham.cloud.DataStore(File(root, "chat33/data")).servers(cbId).waypoints["c2"]
+        println("        → c2 지움 ${delC2.status}, 다시 만든 c2 ${wpList(c2Again)?.size}개, 파일 ${c2Disk?.size}")
+        c.check("웨이포인트: 서버를 지우면 함께 지움", delC2.status == 200 && c2Again.status == 200 && wpList(c2Again)?.isEmpty() == true && c2Disk == null &&
+            chatApp.store.servers(cbId).let { sf -> synchronized(sf) { sf.waypoints["c2"] } } == null)
 
         // ---- 회원 한 명에 계정 여러 개: 연결·옮기기·해제·서버별 계정
         val user = CloudClient(base).also { it.loginDev("LinkUser", "폰"); acceptTerms(it) }
@@ -1117,6 +1201,8 @@ fun webApiTest(): Boolean {
             "/api/servers/srv-1/inventory/drop" to "/api/servers/{…}/inventory/drop",
             "/api/servers/srv-1/door" to "/api/servers/{…}/door",
             "/api/servers/srv-1/map" to "/api/servers/{…}/map",
+            "/api/servers/srv-1/waypoints" to "/api/servers/{…}/waypoints",
+            "/api/servers/srv-1/waypoints/remove" to "/api/servers/{…}/waypoints/remove",
             "/api/admin/deposits/D12/reject" to "/api/admin/deposits/{…}/reject",
             "/api/accounts/2e29bd9a-905d-35db-b7b8-31712a2aa81e" to "/api/accounts/{…}",
             "/api/login/callback" to "/api/login/callback",
@@ -1132,7 +1218,7 @@ fun webApiTest(): Boolean {
         // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
         val limits = listOf(
             listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
-            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("chatday:", 20, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
+            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("chatday:", 20, 60, false), listOf("wp:", 120, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
             listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
         )
         val limitWrong = ArrayList<String>()

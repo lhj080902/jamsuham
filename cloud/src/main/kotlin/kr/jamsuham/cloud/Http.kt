@@ -677,6 +677,38 @@ class HttpApi(app: CloudApp) {
                 err?.let { throw ApiError(if (it == "not_found") 404 else 409, it, controlMessage(it)) }
                 ok(ex)
             }
+            // 웨이포인트 (3.4.0): 목록·만들기/고치기·지우기
+            action == "waypoints" -> {
+                limit("wp:$memberId", 120, 60)
+                val notFound = ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                when {
+                    sub == null && method == "GET" -> ok(ex, "waypoints" to (sessions.waypoints(memberId, id) ?: throw notFound))
+                    sub == null && method == "POST" -> {
+                        val o = body(ex)
+                        // 좌표·색은 정수만 (화면은 블록 좌표를 보낸다)
+                        fun int(k: String): Int = o.get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
+                            ?.takeIf { it == Math.floor(it) && Math.abs(it) <= Int.MAX_VALUE }?.toInt()
+                            ?: throw ApiError(400, "bad_request", "좌표·색이 올바르지 않습니다")
+                        val name = o.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: throw ApiError(400, "bad_name", "이름을 적어 주세요")
+                        val world = o.get("world")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+                        val wpId = o.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                        if (wpId != null && !isWaypointId(wpId)) throw ApiError(404, "not_found", "웨이포인트를 찾을 수 없습니다")
+                        when (sessions.putWaypoint(memberId, id, wpId, name, world, int("x"), int("y"), int("z"), int("color"))) {
+                            null -> ok(ex, "waypoints" to (sessions.waypoints(memberId, id) ?: throw notFound))
+                            "bad_name" -> throw ApiError(400, "bad_name", "이름을 적어 주세요")
+                            "bad_request" -> throw ApiError(400, "bad_request", "좌표·색이 올바르지 않습니다")
+                            "limit" -> throw ApiError(409, "limit", "웨이포인트는 서버마다 ${MAX_WAYPOINTS_PER_SERVER}개까지입니다")
+                            else -> throw if (wpId != null && sessions.waypoints(memberId, id) != null) ApiError(404, "not_found", "웨이포인트를 찾을 수 없습니다") else notFound
+                        }
+                    }
+                    sub == "remove" && method == "POST" -> {
+                        val wpId = body(ex).get("id")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                        if (!sessions.removeWaypoint(memberId, id, wpId)) throw notFound
+                        ok(ex, "waypoints" to (sessions.waypoints(memberId, id) ?: throw notFound))
+                    }
+                    else -> throw ApiError(404, "not_found", "없는 주소입니다")
+                }
+            }
             action == "map" && method == "POST" -> {
                 limit("map:$memberId", 300, 60)
                 val o = body(ex)
@@ -824,6 +856,7 @@ fun routeForLog(path: String): String {
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
+    "waypoints",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )

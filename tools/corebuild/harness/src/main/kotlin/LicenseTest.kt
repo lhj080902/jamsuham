@@ -390,8 +390,11 @@ fun licenseTest(): Boolean {
         val maSf = rig.store.servers(ma.id)
         synchronized(maSf) { maSf.blocks.add(BlockRec("Griefer", null, t)) }
         rig.store.saveServers(ma.id)
+        // 웨이포인트 (3.4.0): 서버와 함께 지운다
+        val wpPut = rig.sessions.putWaypoint(ma.id, "h1", null, "집", "", 1, 64, 2, 0xFF0000)
         rig.sessions.sweepLicenses(t + 6 * D)
         val log6 = maLog.isDirectory
+        val wp6 = wpPut == null && rig.store.servers(ma.id).waypoints["h1"]?.size == 1
         val acc = rig.store.account(uuidA)
         val newbie6 = rig.store.account("uuid-newbie01")?.auth
         c.check("기간 끝: 6일 뒤에는 그대로", acc?.auth != null && rig.store.servers(ma.id).entries.size == 2 && rig.store.member(ma.id)?.lapsedAt == t)
@@ -407,6 +410,8 @@ fun licenseTest(): Boolean {
             "기간 끝: 7일 뒤 채팅 기록도 지우고 차단 목록은 남김 (방침 2판)",
             log6 && !maLog.exists() && DataStore(rig.config.dataDir).servers(ma.id).blocks.map { it.name } == listOf("Griefer"),
         )
+        c.check("기간 끝: 7일 뒤 웨이포인트도 지움",
+            wp6 && rig.store.servers(ma.id).waypoints.isEmpty() && DataStore(rig.config.dataDir).servers(ma.id).waypoints.isEmpty())
 
         val t2 = t + 8 * D
         val off = !lic.allowance(rig.store.member(ma.id)!!, t2).active

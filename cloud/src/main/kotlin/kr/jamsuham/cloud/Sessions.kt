@@ -381,6 +381,7 @@ class SessionManager(
             "menu" to Wire.menu(b.menu),
             "inventory" to Wire.inventory(b.inventory),
             "locked" to lockedSlots(h.memberId, b),
+            "waypoints" to waypointsJson(h.memberId, b.entry.id),
             "door" to doorAimOf(b),
             "death" to Wire.death(b.death),
             "packs" to packs,
@@ -548,6 +549,7 @@ class SessionManager(
                 sf.accounts.remove(id)
                 sf.locks.remove(id)
                 sf.chatLog.remove(id)
+                sf.waypoints.remove(id)
             }
             store.saveServers(memberId)
             // 그 서버의 채팅 기록 (아직 안 적은 줄도 버린다 — 실행은 위에서 버려서 새 줄이 오지 않는다)
@@ -1296,6 +1298,77 @@ class SessionManager(
             if (lockKeyOf(it) in lockKeys(memberId, id)) return "locked"
             if (box.menu != null) return "menu_open"
             return if (run.dropItem(slot, all)) null else "not_sent"
+        }
+    }
+
+    // ------------------------------------------------------------ 웨이포인트 (3.4.0)
+
+    /** 그 서버의 웨이포인트 (JSON 배열) */
+    private fun waypointsJson(memberId: String, id: String): JsonArray {
+        val sf = store.servers(memberId)
+        val out = JsonArray()
+        synchronized(sf) { sf.waypoints[id]?.forEach { out.add(waypointJson(it)) } }
+        return out
+    }
+
+    /** 그 서버의 웨이포인트. 없는 서버면 null */
+    fun waypoints(memberId: String, id: String): JsonArray? {
+        val h = hub(memberId)
+        synchronized(h) {
+            if (id !in h.boxes) return null
+            return waypointsJson(memberId, id)
+        }
+    }
+
+    /**
+     * 웨이포인트 만들기([wpId] 가 null — id 는 서버가 12자로) 또는 고치기. 되면 null, 아니면 오류 코드:
+     * not_found(서버, 또는 고칠 id 가 없음)·bad_name(이름이 빔)·bad_request(좌표·색이 범위 밖)·limit(서버마다 100개)
+     */
+    fun putWaypoint(memberId: String, id: String, wpId: String?, name: String, world: String, x: Int, y: Int, z: Int, color: Int): String? {
+        val cleanName = cleanWaypointName(name) ?: return "bad_name"
+        if (!waypointInRange(x, y, z, color)) return "bad_request"
+        val cleanWorld = cleanWaypointWorld(world)
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            if (id !in h.boxes) return "not_found"
+            synchronized(sf) {
+                val list = sf.waypoints[id] ?: ArrayList()
+                if (wpId == null) {
+                    if (list.size >= MAX_WAYPOINTS_PER_SERVER) return "limit"
+                    var newId = randomId().take(12)
+                    while (list.any { it.id == newId }) newId = randomId().take(12)
+                    list.add(WaypointRec(newId, cleanName, cleanWorld, x, y, z, color))
+                } else {
+                    val i = list.indexOfFirst { it.id == wpId }
+                    if (i < 0) return "not_found"
+                    list[i] = WaypointRec(wpId, cleanName, cleanWorld, x, y, z, color)
+                }
+                sf.waypoints[id] = list
+            }
+            store.saveServers(memberId)
+            publish(h, "waypoints", jsonOf("sid" to id, "waypoints" to waypointsJson(memberId, id)))
+            return null
+        }
+    }
+
+    /** 웨이포인트 지우기 (없는 id 면 그대로). 없는 서버면 false */
+    fun removeWaypoint(memberId: String, id: String, wpId: String): Boolean {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            if (id !in h.boxes) return false
+            val removed = synchronized(sf) {
+                val list = sf.waypoints[id]
+                val gone = list?.removeIf { it.id == wpId } == true
+                if (list != null && list.isEmpty()) sf.waypoints.remove(id)
+                gone
+            }
+            if (removed) {
+                store.saveServers(memberId)
+                publish(h, "waypoints", jsonOf("sid" to id, "waypoints" to waypointsJson(memberId, id)))
+            }
+            return true
         }
     }
 
