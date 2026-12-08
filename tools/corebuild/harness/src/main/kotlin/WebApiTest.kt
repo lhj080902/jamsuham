@@ -6,6 +6,8 @@ import kr.jamsuham.cloud.AccountRec
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.LicenseKeys
+import kr.jamsuham.cloud.MapGrid
+import kr.jamsuham.cloud.MapView
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Migration
 import kr.jamsuham.cloud.MsAuth
@@ -67,6 +69,18 @@ private class WebBrowser(private val base: String) {
             null
         }
         return Res(r.statusCode(), json)
+    }
+
+    /** [call] 과 같되 Accept-Encoding: gzip 을 싣고, 받은 본문을 풀지 않은 채 (상태, Content-Encoding, 바이트) 로 돌려준다 */
+    fun callGzip(method: String, path: String, body: JsonObject? = null): Triple<Int, String?, ByteArray> {
+        val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1").header("Accept-Encoding", "gzip")
+        ip?.let { b.header("X-Forwarded-For", it) }
+        withCookies(b)
+        if (body != null) b.header("Content-Type", "application/json; charset=utf-8")
+        b.method(method, if (body != null) HttpRequest.BodyPublishers.ofString(body.toString()) else HttpRequest.BodyPublishers.noBody())
+        val r = http.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
+        remember(r)
+        return Triple(r.statusCode(), r.headers().firstValue("Content-Encoding").orElse(null), r.body())
     }
 
     /** 주소창으로 여는 것처럼 GET 한다 (X-Jamsu 없음). [ip] = X-Forwarded-For (127.0.0.1 에서 온 요청은 이 헤더를 믿는다 → 횟수 제한을 묶음마다 따로) */
@@ -336,6 +350,30 @@ fun webApiTest(): Boolean {
         )
         c.check("보낸 채팅의 답: 비밀번호 명령어면 sensitive", sentHi.status == 200 && sentHi.json?.get("sensitive")?.asBoolean == false && sentPw.json?.get("sensitive")?.asBoolean == true)
         c.check("요청 기록의 경로: 날짜·이름은 가림", routeForLog("/api/servers/x/chatlogs/2026-12-08") == "/api/servers/{…}/chatlogs/{…}" && routeForLog("/api/blocks/remove") == "/api/blocks/remove")
+
+        // ---- 지도 (3.4.0): 없는 서버 404, 접속 전 view=null, 접속 중이면 실행기의 답(반경·key 를 넘김), gzip
+        val mapRun = chatRunner.runs.lastOrNull()
+        mapRun?.mapAnswer = MapView("wk", 10.5, 64.0, -3.5, 0f, "minecraft:overworld", emptyList(), null, null,
+            MapGrid(-30, -44, 81, 64, "minecraft:overworld", ByteArray(81 * 81 * 4) { (it % 7).toByte() }))
+        fun mapBody(r: Int, k: String? = null) = JsonObject().apply { addProperty("r", r); k?.let { addProperty("k", it) } }
+        cb.call("PUT", "servers/c2", Wire.entry(CloudEntry(id = "c2", name = "지도 시험", address = "mc.example.org")))
+        val mapNone = cb.call("POST", "servers/nope/map", mapBody(40))
+        val mapOff = cb.call("POST", "servers/c2/map", mapBody(40))
+        val mapOn = cb.call("POST", "servers/c1/map", mapBody(40, "old"))
+        println("        → 지도 ${mapNone.status} ${mapOff.status} ${mapOff.json} / ${mapOn.status} key=${mapOn.json?.getAsJsonObject("view")?.get("key")} / 물은 것 ${mapRun?.mapAsks}")
+        c.check("지도: 없는 서버 404, 접속 전 view=null, 접속 중이면 실행기의 답 (반경·key 를 넘김)",
+            mapNone.status == 404 && errorOf(mapNone) == "not_found" && mapOff.status == 200 && mapOff.json?.get("view")?.isJsonNull == true &&
+                mapOn.status == 200 && mapOn.json?.getAsJsonObject("view")?.get("key")?.asString == "wk" && mapRun?.mapAsks?.firstOrNull() == (40 to "old"))
+        val (gzStatus, gzEnc, gzBytes) = cb.callGzip("POST", "servers/c1/map", mapBody(40))
+        val gzView = try {
+            val text = java.util.zip.GZIPInputStream(gzBytes.inputStream()).readBytes().toString(Charsets.UTF_8)
+            JsonParser.parseString(text).asJsonObject.getAsJsonObject("view")?.let { MapView.parse(it) }
+        } catch (e: Exception) {
+            null
+        }
+        println("        → gzip ${gzStatus} ${gzEnc} ${gzBytes.size}바이트 (풀면 격자 ${gzView?.grid?.size})")
+        c.check("지도: Accept-Encoding: gzip 이면 gzip 으로 보냄", gzStatus == 200 && gzEnc == "gzip" && gzView?.grid?.size == 81 &&
+            gzView.grid?.cells?.contentEquals(mapRun?.mapAnswer?.grid?.cells) == true)
 
         // ---- 회원 한 명에 계정 여러 개: 연결·옮기기·해제·서버별 계정
         val user = CloudClient(base).also { it.loginDev("LinkUser", "폰"); acceptTerms(it) }
@@ -1039,6 +1077,7 @@ fun webApiTest(): Boolean {
             "/api/servers/srv-1/menu/click" to "/api/servers/{…}/menu/click",
             "/api/servers/srv-1/inventory/drop" to "/api/servers/{…}/inventory/drop",
             "/api/servers/srv-1/door" to "/api/servers/{…}/door",
+            "/api/servers/srv-1/map" to "/api/servers/{…}/map",
             "/api/admin/deposits/D12/reject" to "/api/admin/deposits/{…}/reject",
             "/api/accounts/2e29bd9a-905d-35db-b7b8-31712a2aa81e" to "/api/accounts/{…}",
             "/api/login/callback" to "/api/login/callback",
@@ -1054,7 +1093,7 @@ fun webApiTest(): Boolean {
         // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
         val limits = listOf(
             listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
-            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
+            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
             listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
         )
         val limitWrong = ArrayList<String>()

@@ -21,7 +21,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object LinkCrypto {
     /** 본 서버·접속용 서버가 주고받는 형식 번호. 호환되지 않게 바꾸면 올린다 */
-    const val LINK_VERSION = 2
+    const val LINK_VERSION = 3
     const val KEY_BYTES = 32
     const val NONCE_BYTES = 32
 

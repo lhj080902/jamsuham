@@ -12,6 +12,7 @@ import kr.jamsuham.cloud.LocalRunner
 import kr.jamsuham.cloud.Log
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
+import kr.jamsuham.cloud.TopView
 import kr.jamsuham.cloud.cloudCoreLog
 import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.core.AuthException
@@ -290,6 +291,13 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                     }
                 }
                 if (!asked) p.send(jsonOf("t" to "suggestR", "rid" to rid))
+            }
+            "map" -> {
+                val rid = msg.long("rid") ?: return
+                // 만드는 줄이 가득이면 답하지 않는다 (본 서버가 3초 뒤 '답 없음'으로 끝냄)
+                h.mapView(msg.int("r") ?: TopView.MIN_RADIUS, msg.str("k")?.take(200)) { v ->
+                    p.send(jsonOf("t" to "mapR", "rid" to rid, "v" to v?.json()))
+                }
             }
         }
     }

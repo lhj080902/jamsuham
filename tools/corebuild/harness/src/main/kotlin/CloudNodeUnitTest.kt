@@ -10,6 +10,10 @@ import kr.jamsuham.cloud.LaunchRequest
 import kr.jamsuham.cloud.Ledger
 import kr.jamsuham.cloud.License
 import kr.jamsuham.cloud.LinkResult
+import kr.jamsuham.cloud.MapGrid
+import kr.jamsuham.cloud.MapPlayer
+import kr.jamsuham.cloud.MapReply
+import kr.jamsuham.cloud.MapView
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Members
 import kr.jamsuham.cloud.MsAuth
@@ -105,6 +109,16 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         override fun traffic(): Traffic? = null
         @Volatile var pos: Wire.Pos? = null
         override fun position(): Wire.Pos? = pos
+
+        // 지도 (3.4.0): 받은 반경·key 를 기록하고 정해 둔 답을 준다 ([mapSilent] 면 답하지 않음)
+        val mapAsks = CopyOnWriteArrayList<Pair<Int, String?>>()
+        @Volatile var mapAnswer: MapView? = null
+        @Volatile var mapSilent = false
+        override fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean {
+            mapAsks += radius to known
+            if (!mapSilent) callback(mapAnswer)
+            return true
+        }
         fun online() = events.onStatus(SessionStatus(SessionState.ONLINE, "접속 중", onlineSinceMs = System.currentTimeMillis()))
     }
 
@@ -321,8 +335,26 @@ fun nodeUnitTest(): Boolean {
         val doors = ofType("door")
         c.check("손이 닿는 문이 바뀌면 door 소식 한 번", doors.size - doorsBefore == 1 && doors.last().get("door")?.asString == "open")
 
+        // 지도 (3.4.0): 본 서버가 반경을 자르고 실행기의 답을 그대로, 답이 없으면 3초 뒤 NoAnswer
+        run.mapAnswer = MapView("k1", 0.5, 64.0, 0.5, 0f, "overworld", emptyList(), null, null, null)
+        val bigMap = r.sessions.map(a.id, "h1", 10000, "old")
+        val smallMap = r.sessions.map(a.id, "h1", 0, null)
+        c.check("지도: 본 서버가 반경을 4~162 로 잘라 실행기에 묻고 답을 그대로",
+            run.mapAsks.toList() == listOf(162 to "old", 4 to null) && (bigMap as? MapReply.View)?.view?.key == "k1" && smallMap is MapReply.View)
+        run.mapSilent = true
+        val mapT0 = System.currentTimeMillis()
+        val silentMap = r.sessions.map(a.id, "h1", 20, null)
+        val mapTook = System.currentTimeMillis() - mapT0
+        c.check("지도: 실행기가 답하지 않으면 3초 뒤 NoAnswer (${mapTook}ms)", silentMap == MapReply.NoAnswer && mapTook in 2800..4500)
+        run.mapSilent = false
+        run.mapAnswer = null
+        c.check("지도: 실행기가 null 이면 NoView, 없는 서버는 NotFound",
+            r.sessions.map(a.id, "h1", 20, null) == MapReply.NoView && r.sessions.map(a.id, "nope", 20, null) == MapReply.NotFound)
+
         r.sessions.setLock(a.id, "h1", 36, sword, true)
         run.events.onStatus(SessionStatus(SessionState.STOPPED, "연결을 끊었습니다"))
+        val asksBefore = run.mapAsks.size
+        c.check("지도: 접속 안 했으면 실행기에 묻지 않고 NoView", r.sessions.map(a.id, "h1", 20, null) == MapReply.NoView && run.mapAsks.size == asksBefore)
         val d2 = r.sessions.door(a.id, "h1")
         val u2 = r.sessions.useItem(a.id, "h1", 9, dirt)
         r.sessions.deleteEntry(a.id, "h1")
@@ -609,7 +641,9 @@ fun nodeUnitTest(): Boolean {
         val group = io.netty.channel.nio.NioEventLoopGroup(1)
         val got = CopyOnWriteArrayList<JsonObject>()
         var answerDoor = true
+        var answerMap = true
         var peer: LinkPeer? = null
+        val linkGrid = MapGrid(0, 0, 3, 64, "overworld", ByteArray(36) { it.toByte() })
         LinkNet.dial("127.0.0.1", 18795, key, Hello("z3", 5, "test"), group, { p ->
             peer = p
             object : LinkHandler {
@@ -617,6 +651,10 @@ fun nodeUnitTest(): Boolean {
                     got += msg
                     if (msg.get("t")?.asString == "door" && answerDoor) p.send(JsonObject().apply {
                         addProperty("t", "doorR"); add("rid", msg.get("rid")); addProperty("result", "SENT"); addProperty("check", "not_opened"); addProperty("iron", true)
+                    })
+                    if (msg.get("t")?.asString == "map" && answerMap) p.send(JsonObject().apply {
+                        addProperty("t", "mapR"); add("rid", msg.get("rid"))
+                        add("v", MapView("wk", 1.0, 64.0, 2.0, 45f, "overworld", listOf(MapPlayer("u1", 3.0, 4.0)), 5, 6, linkGrid).json())
                     })
                 }
                 override fun onClosed() {}
@@ -641,12 +679,23 @@ fun nodeUnitTest(): Boolean {
         c.check("link: 문은 rid 로 묻고 답을 그대로 돌려줌", doorAsked && answered && answer == DoorReply("SENT", "not_opened", true) && sent("door")?.get("rid") != null)
         ev("door", com.google.gson.JsonPrimitive("ironOpen"))
         c.check("link: 손이 닿는 문 소식을 기억함", waitFor(2000) { h.doorAim() == "ironOpen" })
+        var mapGot: MapView? = null
+        val mapAsked = h.mapView(20, "k0") { mapGot = it }
+        val mapAnswered = waitFor(3000) { mapGot != null }
+        val mapSent = sent("map")
+        val mg = mapGot
+        c.check("link: 지도는 rid·반경·key 로 묻고 mapR 의 답을 그대로 (격자·플레이어·문)",
+            mapAsked && mapAnswered && mapSent?.get("r")?.asInt == 20 && mapSent.get("k")?.asString == "k0" && mapSent.get("rid") != null &&
+                mg != null && mg.key == "wk" && mg.grid?.cells?.contentEquals(linkGrid.cells) == true && mg.players.singleOrNull()?.uuid == "u1" && mg.doorX == 5)
         answerDoor = false
+        answerMap = false
         var lost = false
+        var mapLost = false
         h.useDoor { if (it == null) lost = true }
+        h.mapView(20, null) { if (it == null) mapLost = true }
         Thread.sleep(300)
         peer?.close()
-        c.check("link: 끊기면 기다리던 문 요청은 바로 null", waitFor(5000) { lost })
+        c.check("link: 끊기면 기다리던 문·지도 요청은 바로 null", waitFor(5000) { lost && mapLost })
         link.stop()
         group.shutdownGracefully()
         r.close()
@@ -721,6 +770,18 @@ fun nodeUnitTest(): Boolean {
         c.check("접속용 서버: 받은 웅크리기·사용·버리기·문을 실행기로, 문 답은 같은 rid 로", doorR && run.sneaks == listOf(true) && run.uses == listOf(37) &&
             run.drops == listOf(36 to true) && run.doorCalls == 1 && r7?.get("rid")?.asLong == 7L && r7.get("result")?.asString == "SENT" &&
             r7.get("check")?.asString == "not_opened" && r7.get("iron")?.asBoolean == true)
+        got.clear()
+        run.mapAnswer = MapView("k1", 0.5, 64.0, 0.5, 0f, "w", emptyList(), null, null, MapGrid(-1, -1, 3, 64, "w", ByteArray(36)))
+        ctl("map", "rid" to 9, "r" to 30, "k" to "k0")
+        val mapR9 = waitFor(3000) { got.any { it.get("t")?.asString == "mapR" } }
+        val r9 = got.firstOrNull { it.get("t")?.asString == "mapR" }
+        run.mapAnswer = null
+        ctl("map", "rid" to 10, "r" to 30)
+        val mapR10 = waitFor(3000) { got.any { it.get("t")?.asString == "mapR" && it.get("rid")?.asLong == 10L } }
+        val r10 = got.firstOrNull { it.get("t")?.asString == "mapR" && it.get("rid")?.asLong == 10L }
+        c.check("접속용 서버: map 을 실행기에 묻고 같은 rid 의 mapR 로 답함 (답이 없으면 v 없이)",
+            mapR9 && mapR10 && run.mapAsks.toList() == listOf(30 to "k0", 30 to null) && r9?.get("rid")?.asLong == 9L &&
+                r9.getAsJsonObject("v")?.let { MapView.parse(it) }?.grid?.size == 3 && r10?.has("v") == false)
         got.clear()
         run.aim = "open"
         val aimSent = waitFor(2000) { got.any { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" } }

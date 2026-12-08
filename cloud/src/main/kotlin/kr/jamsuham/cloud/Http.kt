@@ -142,6 +142,20 @@ class HttpApi(app: CloudApp) {
 
     internal fun ok(ex: HttpExchange, vararg pairs: Pair<String, Any?>) = send(ex, 200, jsonOf("ok" to true, *pairs))
 
+    /** 200 + [body]. 요청이 gzip 을 받는다고 하면(Accept-Encoding) 줄여서 보낸다 — 지도 격자처럼 큰 응답용 */
+    private fun sendGzip(ex: HttpExchange, body: JsonObject) {
+        val accepts = ex.requestHeaders["Accept-Encoding"].orEmpty().any { h -> h.split(',').any { it.substringBefore(';').trim().equals("gzip", ignoreCase = true) } }
+        if (!accepts) return send(ex, 200, body)
+        val raw = body.toString().toByteArray(Charsets.UTF_8)
+        val bytes = java.io.ByteArrayOutputStream(raw.size / 4 + 64).also { out -> java.util.zip.GZIPOutputStream(out).use { it.write(raw) } }.toByteArray()
+        ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+        ex.responseHeaders.set("Cache-Control", "no-store")
+        ex.responseHeaders.set("Content-Encoding", "gzip")
+        ex.responseHeaders.set("Vary", "Accept-Encoding")
+        ex.sendResponseHeaders(200, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+    }
+
     /** 요청 본문(JSON 객체). 64KB 넘으면 거절 ([max] 로 바꿀 수 있음) */
     internal fun body(ex: HttpExchange, max: Int = 65_536): JsonObject {
         val bytes = ex.requestBody.readNBytes(max + 1)
@@ -623,6 +637,16 @@ class HttpApi(app: CloudApp) {
                 err?.let { throw ApiError(if (it == "not_found") 404 else 409, it, controlMessage(it)) }
                 ok(ex)
             }
+            action == "map" && method == "POST" -> {
+                limit("map:$memberId", 300, 60)
+                val o = body(ex)
+                when (val r = sessions.map(memberId, id, o.int("r") ?: TopView.MIN_RADIUS, o.str("k"))) {
+                    MapReply.NotFound -> throw ApiError(404, "not_found", controlMessage("not_found"))
+                    MapReply.NoView -> sendGzip(ex, jsonOf("ok" to true, "view" to JsonNull.INSTANCE))
+                    MapReply.NoAnswer -> sendGzip(ex, jsonOf("ok" to true, "error" to "no_answer"))
+                    is MapReply.View -> sendGzip(ex, jsonOf("ok" to true, "view" to r.view.json()))
+                }
+            }
             action == "suggest" && method == "POST" -> {
                 limit("suggest:$memberId", 120, 60)
                 val text = body(ex).str("text") ?: ""
@@ -757,7 +781,7 @@ fun routeForLog(path: String): String {
 /** API 경로에 쓰는 이름들 (여기에 없는 조각은 값으로 보고 가린다) */
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
-    "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "me", "members",
+    "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )

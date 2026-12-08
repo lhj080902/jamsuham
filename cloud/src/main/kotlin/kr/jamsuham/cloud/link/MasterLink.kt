@@ -13,6 +13,7 @@ import kr.jamsuham.cloud.Log
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
+import kr.jamsuham.cloud.MapView
 import kr.jamsuham.cloud.doorReply
 import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.core.AuthException
@@ -108,6 +109,9 @@ private class RemoteRunner(
 
     // 문 우클릭: 답(doorR)을 기다리는 요청 (rid → 보낸 시각, 답할 곳)
     private val doors = ConcurrentHashMap<Long, Pair<Long, (DoorReply?) -> Unit>>()
+
+    // 지도 (3.4.0): 답(mapR)을 기다리는 요청
+    private val maps = ConcurrentHashMap<Long, Pair<Long, (MapView?) -> Unit>>()
     @Volatile private var gotBye = false
 
     override fun launch(req: LaunchRequest, events: SessionListener, hooks: LaunchHooks): RunHandle {
@@ -165,6 +169,10 @@ private class RemoteRunner(
                 val cb = doors.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(doorReply(msg))
             }
+            "mapR" -> {
+                val cb = maps.remove(msg.long("rid") ?: return)?.second ?: return
+                cb(msg.obj("v")?.let { MapView.parse(it) })
+            }
             "bye" -> gotBye = true
             // "load" 는 참고용 (자리 수는 본 서버가 배정 기록으로 센다)
         }
@@ -177,6 +185,10 @@ private class RemoteRunner(
         val waiting = doors.values.toList()
         doors.clear()
         for (w in waiting) try { w.second(null) } catch (t: Throwable) { Log.w("문 요청 정리 오류", t) }
+        // 기다리던 지도 요청도 바로 끝낸다 (보여 줄 것 없음)
+        val waitingMaps = maps.values.toList()
+        maps.clear()
+        for (w in waitingMaps) try { w.second(null) } catch (t: Throwable) { Log.w("지도 요청 정리 오류", t) }
         onGone(gotBye)
     }
 
@@ -249,5 +261,15 @@ private class RemoteRunner(
 
         override fun useItem(slot: Int) = send("use", "slot" to slot)
         override fun dropItem(slot: Int, all: Boolean) = send("drop", "slot" to slot, "all" to all)
+
+        override fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean {
+            val now = System.currentTimeMillis()
+            maps.entries.removeIf { now - it.value.first > 10_000 }
+            val rid = rids.incrementAndGet()
+            maps[rid] = now to callback
+            if (send("map", "rid" to rid, "r" to radius, "k" to known)) return true
+            maps.remove(rid)
+            return false
+        }
     }
 }

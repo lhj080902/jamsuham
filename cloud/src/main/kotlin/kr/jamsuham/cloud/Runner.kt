@@ -15,8 +15,13 @@ import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
 import java.io.File
 import java.util.ArrayDeque
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.floor
 
 /*
  * 잠수를 "실제로 돌리는 곳"의 경계.
@@ -90,6 +95,14 @@ interface RunHandle {
 
     /** 창 0 의 칸 번호 (5~45). [all] = 묶음 전체 */
     fun dropItem(slot: Int, all: Boolean): Boolean
+
+    // ---- 지도 (3.4.0, LINK_VERSION 3)
+
+    /**
+     * 위에서 본 지도. 답은 [callback] 으로 한 번 — null = 보여 줄 것이 없음(연결 없음·발밑 지형을 아직 못 받음).
+     * 만든 지도의 key 가 [known] 과 같으면 격자는 빼고 위치·플레이어·문만. false = 물을 수 없음(연결이 끊김, 만드는 줄이 가득)
+     */
+    fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean
 }
 
 interface Runner {
@@ -130,7 +143,18 @@ class LocalRunner(
         companion object {
             /** 문을 누른 뒤 1.5초 확인을 기다리는 곳 (실행기 전체에 하나) */
             private val doorChecks = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "door-check").apply { isDaemon = true } }
+
+            /** 지도를 만드는 곳 (실행기 전체에 하나, 기다리는 줄 64개 — 가득이면 [mapView] 가 false) */
+            private val mapBuilder = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64)) { r ->
+                Thread(r, "jamsu-map").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
+            }
+
+            /** 지도에 찍는 다른 플레이어 수 상한 */
+            private const val MAP_PLAYERS = 200
         }
+
+        /** 이 잠수의 지도 (창이 여럿이어도 같이 쓴다) */
+        private val mapCache = MapCache()
 
         override fun stop() = s.stop()
         override fun shutdown() = s.shutdown()
@@ -180,6 +204,36 @@ class LocalRunner(
 
         override fun useItem(slot: Int) = s.useItem(slot)
         override fun dropItem(slot: Int, all: Boolean) = s.dropItem(slot, all)
+
+        override fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean = try {
+            mapBuilder.execute {
+                val v = try {
+                    buildMap(radius, known)
+                } catch (t: Throwable) {
+                    Log.w("지도를 만들지 못했습니다", t)
+                    null
+                }
+                callback(v)
+            }
+            true
+        } catch (e: RejectedExecutionException) {
+            false
+        }
+
+        private fun buildMap(radius: Int, known: String?): MapView? {
+            val c = s.liveConnection ?: return null
+            if (!c.canWalk) return null
+            val x = c.currentX
+            val y = c.currentY
+            val z = c.currentZ
+            val name = c.worldName
+            val (key, grid) = mapCache.get(c.world, name, floor(x).toInt(), floor(z).toInt(), floor(y).toInt(), radius, System.currentTimeMillis())
+            // 다른 플레이어는 내 발 높이에서 위아래 5칸 안만 (앱 v2.5.1 과 같음)
+            val players = c.world.players.values.asSequence().filter { abs(it.y - y) <= 5.0 }.take(MAP_PLAYERS)
+                .map { MapPlayer(it.uuid.toString(), it.x, it.z) }.toList()
+            val door = c.doorTarget()
+            return MapView(key, x, y, z, c.currentYaw, name, players, door?.x, door?.z, if (key == known) null else grid)
+        }
     }
 }
 

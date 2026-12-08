@@ -580,6 +580,25 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         app.start("h3")
         fun pos() = seen.events.lastOrNull { it.first == "pos" && it.second.get("sid")?.asString == "h3" }?.let { W.parsePos(it.second.get("pos")) }
         check("걷기 서버 접속 + 위치 수신", waitFor(25000) { pos() != null })
+        // 지도 (3.4.0): walk 장면 = 청크 x·z −2~2(블록 −32~47), y 63 까지 돌
+        val stonePlain = kr.jamsuham.core.world.BlockColors.of(1) and 0xFFFFFF
+        fun mapView(r: Int, k: String? = null) = app.request("POST", "servers/h3/map", com.google.gson.JsonObject().apply { addProperty("r", r); k?.let { addProperty("k", it) } })
+            .get("view")?.let { it as? com.google.gson.JsonObject }?.let { kr.jamsuham.cloud.MapView.parse(it) }
+        fun cellAt(v: kr.jamsuham.cloud.MapView?, x: Int, z: Int): Pair<Int, Int>? {
+            val g = v?.grid ?: return null
+            if (x - g.x0 !in 0 until g.size || z - g.z0 !in 0 until g.size) return null
+            val i = ((z - g.z0) * g.size + (x - g.x0)) * 4
+            return (((g.cells[i].toInt() and 0xFF) shl 16) or ((g.cells[i + 1].toInt() and 0xFF) shl 8) or (g.cells[i + 2].toInt() and 0xFF)) to g.cells[i + 3].toInt()
+        }
+        val m40 = mapView(40)
+        val mbx = Math.floor(m40?.x ?: 0.0).toInt()
+        val mbz = Math.floor(m40?.z ?: 0.0).toInt()
+        val m60 = mapView(60)
+        println("        → 지도 r40 size=${m40?.grid?.size} 가운데 ${cellAt(m40, mbx, mbz)} x−30 ${cellAt(m40, -30, mbz)} / r60 x−50 ${cellAt(m60, -50, mbz)}")
+        check("지도: walk 장면 → 격자 2r+1, 가운데 칸 돌 색·dy −1, 청크 밖은 빈칸",
+            m40?.grid?.size == 81 && cellAt(m40, mbx, mbz) == (stonePlain to -1) && cellAt(m40, -30, mbz) == (stonePlain to -1) && cellAt(m60, -50, mbz) == (0 to -128))
+        val mapAgain = mapView(40, m40?.key)
+        check("지도: 같은 k 로 다시 물으면 격자 없이 위치만", mapAgain != null && mapAgain.grid == null && mapAgain.key == m40?.key)
         val x0 = pos()?.x ?: 0.0
         val z0 = pos()?.z ?: 0.0
         // 1.6초 동안 동쪽(+X)으로: 누르고 있는 것처럼 0.4초마다 다시 보낸다

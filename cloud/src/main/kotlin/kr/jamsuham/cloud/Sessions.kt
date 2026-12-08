@@ -1230,6 +1230,26 @@ class SessionManager(
         return out.get()
     }
 
+    // ------------------------------------------------------------ 지도 (3.4.0)
+
+    /**
+     * 위에서 본 지도. 반경은 4~162 로 자르고, 접속 중(ONLINE)이 아니면 실행기에 묻지 않는다.
+     * [known] = 화면이 이미 가진 지도의 key (같으면 격자 없이). 실행기가 3초 안에 답하지 않으면 NoAnswer
+     */
+    fun map(memberId: String, id: String, radius: Int, known: String?): MapReply {
+        val h = hub(memberId)
+        val run = synchronized(h) {
+            val box = h.boxes[id] ?: return MapReply.NotFound
+            if (box.status.state == SessionState.ONLINE) box.run else null
+        } ?: return MapReply.NoView
+        val latch = CountDownLatch(1)
+        val out = AtomicReference<MapView?>(null)
+        val r = radius.coerceIn(TopView.MIN_RADIUS, TopView.MAX_RADIUS)
+        if (!run.mapView(r, known?.take(200)) { v -> out.set(v); latch.countDown() }) return MapReply.NoAnswer
+        if (!latch.await(3, TimeUnit.SECONDS)) return MapReply.NoAnswer
+        return out.get()?.let { MapReply.View(it) } ?: MapReply.NoView
+    }
+
     // ------------------------------------------------------------ 조작 (3.1.0)
     // 실패하면 코드를 돌려준다 (화면은 코드로 자기 언어의 문구를 고른다, 문구는 controlMessage)
 
@@ -1517,4 +1537,17 @@ internal fun blockedBy(plain: String, names: List<String>): Boolean {
     if (names.isEmpty()) return false
     val where = ChatAuthor.area(plain)
     return names.any { where.contains(it, ignoreCase = true) && ChatAuthor.isFrom(plain, it) }
+}
+
+/** 지도 요청의 결과 ([SessionManager.map]) */
+sealed class MapReply {
+    /** 없는 서버 */
+    object NotFound : MapReply()
+
+    /** 보여 줄 것이 없음 (접속 전·발밑 지형을 아직 못 받음) */
+    object NoView : MapReply()
+
+    /** 실행기가 답하지 않음 */
+    object NoAnswer : MapReply()
+    class View(val view: MapView) : MapReply()
 }

@@ -420,6 +420,11 @@ fun cloudNodeTest(install: String, stayPort: String, walkPort: String): Boolean 
         a.app.putEntry(walk)
         a.app.start("h3")
         c.check("원격 이동: 위치 수신", waitFor(25000) { a.seen.pos("h3") != null })
+        // 지도 (3.4.0, link 3): 접속용 서버에서 도는 잠수도 격자를 돌려준다
+        val remoteMap = a.app.request("POST", "servers/h3/map", JsonObject().apply { addProperty("r", 20) }).get("view")?.let { it as? JsonObject }?.let { kr.jamsuham.cloud.MapView.parse(it) }
+        val rg = remoteMap?.grid
+        println("        → 원격 지도 size=${rg?.size} 가운데 dy=${rg?.cells?.getOrNull((20 * 41 + 20) * 4 + 3)}")
+        c.check("원격 지도: 접속용 서버의 잠수도 격자를 돌려줌", rg != null && rg.size == 41 && rg.cells[(20 * 41 + 20) * 4 + 3].toInt() == -1)
         val x0 = a.seen.pos("h3")?.x ?: 0.0
         var sendErr: String? = null
         repeat(4) { sendErr = sendErr ?: a.code { it.move("h3", 1f, 0f) }; Thread.sleep(400) }
