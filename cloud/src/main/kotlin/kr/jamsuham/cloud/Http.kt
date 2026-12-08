@@ -526,6 +526,19 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "blocks" to sessions.blocksJson(w.member.id))
             }
 
+            // ---- 화면 설정 (3.6.0, 회원 단위 — 바꾼 키만 보내면 합친다)
+            a == "settings" && b == null && method == "POST" -> {
+                val w = whoAgreed(ex)
+                limit("settings:${w.member.id}", 60, 60)
+                val o = body(ex)
+                val saved = try {
+                    sessions.saveSettings(w.member.id, o)
+                } catch (e: IllegalArgumentException) {
+                    throw ApiError(400, "bad_request", e.message ?: "")
+                }
+                ok(ex, "settings" to saved)
+            }
+
             a == "servers" && b != null -> server(ex, whoAgreed(ex), b, c, seg.getOrNull(3), method)
 
             // ---- 리소스팩 그림 글자 (3.5.0): 표·그림. <img> 가 쿠키만 싣고 오므로 GET 이고, 그 팩을 받은 서버의 회원에게만
@@ -904,7 +917,7 @@ private val ROUTE_WORDS = setOf(
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
     "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
-    "remove", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
+    "remove", "settings", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

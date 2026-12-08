@@ -43,6 +43,8 @@ data class MemberRec(
     val suspendReason: String? = null,
     val lapsedAt: Long? = null,
     val ledgerSeq: Long = 0,
+    /** 화면 설정 (3.6.0, [WebSettings]) — 회원이 바꾼 키만. 내보낼 때는 [WebSettings.clean] 을 거친다 */
+    val settings: JsonObject? = null,
 ) {
     companion object {
         const val FOREVER = Long.MAX_VALUE

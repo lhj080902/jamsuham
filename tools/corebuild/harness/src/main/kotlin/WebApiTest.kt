@@ -16,6 +16,7 @@ import kr.jamsuham.cloud.RateLimiter
 import kr.jamsuham.cloud.SiteRec
 import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.TERMS_VERSION
+import kr.jamsuham.cloud.WebSettings
 import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
@@ -1391,6 +1392,61 @@ fun webApiTest(): Boolean {
             "같은 데이터 폴더로 서버 프로그램을 또 켜면 잠금 메시지를 남기고 1 로 끝남 (포트 오류보다 먼저)",
             finished && proc.exitValue() == 1 && outText.contains(lockMsg) && !outText.contains("포트"),
         )
+
+        // ---- 화면 설정 (3.6.0): 회원별로 서버에 저장 — 바꾼 키만 합치고, 같은 회원의 다른 기기에 settings 소식
+        val (appS, baseS) = launch("settings")
+        fun settingsOf(o: JsonObject?): JsonObject? = o?.getAsJsonObject("member")?.getAsJsonObject("settings")
+        fun js(s: String): JsonObject = JsonParser.parseString(s).asJsonObject
+        val sp = CloudClient(baseS).also { it.loginDev("SetUser", "폰"); acceptTerms(it) }
+        val sp2 = CloudClient(baseS).also { it.loginDev("SetUser", "컴퓨터") }  // 같은 회원의 두 번째 기기 (약관은 회원 단위)
+        val so = CloudClient(baseS).also { it.loginDev("SetOther", "O"); acceptTerms(it) }
+        val seenS = NodeSeen()
+        val streamS = CloudStream(sp2, { null }, seenS).also { it.start() }
+        waitFor(5000) { seenS.events.any { it.first == "hello" } }
+        val helloSettings = seenS.events.firstOrNull { it.first == "hello" }?.second?.let { settingsOf(it) }
+        c.check("설정: 처음엔 빈 객체 (me·hello)", settingsOf(sp.me()) == JsonObject() && helloSettings == JsonObject())
+        fun post(cl: CloudClient, body: String): JsonObject? = try {
+            cl.request("POST", "settings", js(body))
+        } catch (e: CloudException) {
+            println("        → ${e.status} ${e.code} ${e.message}")
+            null
+        }
+        val r1 = post(sp, """{"theme":"pixel"}""")
+        val r2 = post(sp, """{"chatSize":20,"timestamps":false}""")
+        val want2 = js("""{"theme":"pixel","chatSize":20,"timestamps":false}""")
+        println("        → ${r1?.get("settings")} · ${r2?.get("settings")}")
+        c.check("설정: 바꾼 키만 덮어 합침", r1?.getAsJsonObject("settings") == js("""{"theme":"pixel"}""") && r2?.getAsJsonObject("settings") == want2 && settingsOf(sp.me()) == want2)
+        c.check("설정: 같은 회원의 다른 기기에 settings 소식",
+            waitFor(3000) { seenS.events.any { it.first == "settings" && it.second.getAsJsonObject("settings")?.get("chatSize")?.asInt == 20 } })
+        // 두 기기가 동시에 서로 다른 키를 바꿈 → 둘 다 남는다 (회원 잠금 안에서 합침)
+        val both = listOf(sp to """{"lang":"en"}""", sp2 to """{"night":"dark"}""").map { (cl, body) -> Thread { fail { cl.request("POST", "settings", js(body)) } } }
+        both.forEach { it.start() }
+        both.forEach { it.join(10_000) }
+        val afterBoth = settingsOf(sp.me())
+        println("        → 동시에 바꾼 뒤 $afterBoth")
+        c.check("설정: 동시에 바꾼 서로 다른 키가 모두 남음", afterBoth?.get("lang")?.asString == "en" && afterBoth.get("night")?.asString == "dark" && afterBoth.get("theme")?.asString == "pixel")
+        val bads = listOf("""{"color":"red"}""", """{"theme":"neon"}""", """{"chatSize":9}""", """{"chatSize":25}""", """{"chatSize":14.5}""",
+            """{"chatSize":"14"}""", """{"timestamps":"yes"}""", """{"theme":"clean","x":1}""")
+        val badErrs = bads.map { b -> fail { sp.request("POST", "settings", js(b)) } }
+        println("        → 틀린 값: ${badErrs.map { "${it?.status} ${it?.code} ${it?.message}" }}")
+        c.check("설정: 틀리면 400, 저장 안 됨", badErrs.all { it?.status == 400 && it.code == "bad_request" } && badErrs[0]?.message?.contains("color") == true &&
+            settingsOf(sp.me())?.get("theme")?.asString == "pixel")
+        c.check("설정: 다른 회원에게는 안 보임", settingsOf(so.me()) == JsonObject())
+        val notAgreed = CloudClient(baseS).also { it.loginDev("SetNew", "N") }
+        // 로그인 없는 쪽은 브라우저로 (HttpURLConnection 은 본문을 보낸 POST 의 401 답 본문을 읽지 못한다)
+        val anon = WebBrowser(baseS).call("POST", "settings", js("""{"theme":"clean"}"""))
+        val notAgreedErr = fail { notAgreed.request("POST", "settings", js("""{"theme":"clean"}""")) }
+        println("        → 로그인 없음 ${anon.status} ${errorOf(anon)} · 약관 전 ${notAgreedErr?.status} ${notAgreedErr?.code}")
+        c.check("설정: 로그인 없으면 401, 약관 전이면 403", anon.status == 401 && errorOf(anon) == "login_required" &&
+            notAgreedErr?.status == 403 && notAgreedErr.code == "terms_required")
+        val beforeRestart = settingsOf(sp.me())
+        streamS.stop()
+        appS.stop()
+        apps.remove(appS)
+        relaunch("settings")
+        c.check("설정: 다시 켜도 그대로", beforeRestart?.get("lang")?.asString == "en" && settingsOf(sp.me()) == beforeRestart)
+        c.check("설정: 디스크의 틀린 값은 읽을 때 뺌",
+            WebSettings.clean(js("""{"theme":"neon","chatSize":99,"x":1,"lang":"en","timestamps":true}""")) == js("""{"lang":"en","timestamps":true}"""))
     } finally {
         for (app in apps) app.stop()
         fakeMs?.stop(0)

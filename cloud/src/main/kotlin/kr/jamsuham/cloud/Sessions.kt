@@ -446,7 +446,25 @@ class SessionManager(
         "id" to m.id, "name" to m.name, "createdAt" to m.createdAt,
         "termsRequired" to (m.termsVersion < TERMS_VERSION), "ageGroup" to m.ageGroup,
         "admin" to config.isAdmin(store.accountsOf(m.id).map { it.uuid }),
+        "settings" to WebSettings.clean(m.settings),
     )
+
+    /**
+     * 화면 설정을 바꾼다 (3.6.0): [changes] 의 키만 덮어 합치고(회원 잠금 안에서 — 두 기기가 동시에 다른 키를 바꿔도 둘 다 남음),
+     * 이 회원의 모든 화면에 settings 소식. 모르는 키·틀린 값이면 저장하지 않고 IllegalArgumentException
+     */
+    fun saveSettings(memberId: String, changes: JsonObject): JsonObject {
+        WebSettings.merge(null, changes)
+        val h = hub(memberId)
+        // 저장과 소식을 같은 잠금 안에서 — 동시에 바꾼 두 요청의 소식이 저장한 차례대로 나가게 (늦게 나간 옛 값이 화면에 남지 않게)
+        synchronized(h) {
+            val m = store.updateMember(memberId) { it.copy(settings = WebSettings.merge(it.settings, changes)) }
+                ?: throw IllegalStateException("회원이 없습니다")
+            val out = WebSettings.clean(m.settings)
+            publish(h, "settings", jsonOf("settings" to out))
+            return out
+        }
+    }
 
     fun accountJson(acc: AccountRec, m: MemberRec): JsonObject {
         val p = usable(m.id)
@@ -488,7 +506,8 @@ class SessionManager(
         synchronized(h) {
             // 한 회원에 연결을 너무 많이 쌓지 않는다 (탭을 계속 여는 경우 가장 오래된 것부터 끊음)
             while (h.subs.size >= MAX_SUBS) h.subs.removeAt(0).close()
-            sub.offer(Event("hello", helloJson(h, member, sub.account).toString()))
+            // 회원 정보는 잠금 안에서 다시 읽는다 — 요청을 받은 뒤 바뀐 화면 설정(같은 잠금 안에서 바꾸고 알림)을 놓치지 않게
+            sub.offer(Event("hello", helloJson(h, store.member(member.id) ?: member, sub.account).toString()))
             val replay = ArrayList<BufLine>()
             for (b in h.boxes.values) {
                 if (since != null) b.lines.filterTo(replay) { it.seq > since }
