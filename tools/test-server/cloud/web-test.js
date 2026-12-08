@@ -121,6 +121,21 @@ const WALK_PORT = process.argv[3];
   check('한 글자는 저절로 안 뜸, Tab 이면 추천', oneLetterHidden && (await waitChips('Notch')));
   await page.fill('#input', '/tell no');
   check('명령어 인자에 닉네임', await waitChips('Notch'));
+  // 0.25초 안에 보내거나 ▲ 로 글을 바꾸면 기다리던 추천은 버린다, 0.25초 안에 누른 Tab 의 추천은 남는다
+  await page.route('**/api/servers/*/chat', async (route) => { await new Promise((r) => setTimeout(r, 500)); await route.continue(); });
+  await page.fill('#input', '안녕 ja');
+  await page.press('#input', 'Enter');
+  await page.waitForTimeout(900);
+  check('보낸 뒤에 추천이 남지 않음', (await page.inputValue('#input')) === '' && (await page.isHidden('#suggest')));
+  await page.unroute('**/api/servers/*/chat');
+  await page.fill('#input', 'x');
+  await page.press('#input', 'ArrowUp');
+  await page.waitForTimeout(600);
+  check('▲ 로 불러온 글에는 추천이 저절로 안 뜸', (await page.inputValue('#input')) === '안녕 ja' && (await page.isHidden('#suggest')));
+  await page.fill('#input', '안녕 n');
+  await page.press('#input', 'Tab');
+  await page.waitForTimeout(600);
+  check('바로 누른 Tab 의 추천이 남음', !(await page.isHidden('#suggest')) && (await page.locator('#suggest button').allInnerTexts()).join(',') === 'Notch');
   await page.fill('#input', '');
 
   await page.click('[data-tab=players]');

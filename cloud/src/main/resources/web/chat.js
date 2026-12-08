@@ -89,6 +89,20 @@ export async function sendChat(text) {
 }
 
 let suggestSeq = 0;
+let suggestTimer = 0;
+
+/** 치다가 0.25초 멈추면 추천을 저절로 (앱과 같음) — 입력창의 input 이벤트마다 */
+export function scheduleSuggest() {
+  cancelSuggest();
+  if ($('input').value) suggestTimer = setTimeout(() => suggest('auto'), 250);
+}
+
+/** 기다리던 추천과 이미 보낸 추천 요청의 답을 버리고 버튼을 숨긴다 (글을 보냈을 때, ▲▼ 로 바꿨을 때, Tab 으로 바로 물을 때) */
+export function cancelSuggest() {
+  clearTimeout(suggestTimer);
+  suggestSeq++;
+  $('suggest').hidden = true;
+}
 
 /**
  * 추천 버튼을 띄운다. mode 'auto' = 치다가 멈췄을 때(실패해도 알림 없음), 'tab' = Tab 키.
