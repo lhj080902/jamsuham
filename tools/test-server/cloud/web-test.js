@@ -445,6 +445,112 @@ const WALK_PORT = process.argv[3];
     await page.waitForSelector('#session:not([hidden])');
   }
 
+  // ---------- 채팅 (3.3.0): "나: …" 줄·비밀번호 명령어·누르는 채팅·1만 줄과 읽던 자리·다시 연결 (찾기는 브라우저의 Ctrl+F — 사용자 결정)
+  const say = async (msg) => { await page.fill('#input', msg); await page.press('#input', 'Enter'); };
+  const lineWith = (txt) => page.waitForFunction((x) => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes(x)), txt, { timeout: 8000 }).then(() => true, () => false);
+  // 맨 끝 줄이 txt 로 끝날 때까지 (notMarked = 표시해 둔 줄이 아닌 새 줄이어야 함)
+  const waitLast = (txt, notMarked) => page.waitForFunction(([x, nm]) => { const l = document.getElementById('chat').lastElementChild; return !!l && l.textContent.endsWith(x) && !(nm && l.dataset.t3); },
+    [txt, !!notMarked], { timeout: 60000 }).then(() => true, () => false);
+  // 표시해 둔 줄(data-keep)의 위치 = 채팅 칸 위에서부터 px
+  const keepTop = () => page.evaluate(() => { const c = document.getElementById('chat'); const m = c.querySelector('[data-keep]'); return m ? Math.round(m.getBoundingClientRect().top - c.getBoundingClientRect().top) : null; });
+  const near2 = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 2;
+
+  await say('안녕하세요');
+  check("보낸 채팅은 '나: …' 줄", await lineWith('나: 안녕하세요'));
+  await say('/login secret123');
+  const masked = await lineWith('나: /login ****');
+  const leaked = await page.evaluate(() => document.getElementById('chat').textContent.includes('secret123'));
+  await page.focus('#input');
+  await page.press('#input', 'ArrowUp');
+  const recalled = await page.inputValue('#input');
+  await page.fill('#input', '');
+  console.log('        ↑ 로 불러온 글', JSON.stringify(recalled));
+  check('비밀번호 명령어는 가려 보이고 입력 기록에 안 남음', masked && !leaked && recalled === '안녕하세요');
+
+  // 누르는 채팅: "/" 로 시작하지 않는 run_command 는 보내지 않고 입력칸에 (내 이름으로 채팅이 나가지 않게), "/" 명령은 확인 뒤 보내기
+  await say('click2');
+  const putBtn = page.locator('#chat .click', { hasText: '[넣기]' }).last();
+  const gotClick2 = await putBtn.waitFor({ timeout: 8000 }).then(() => true, () => false);
+  if (gotClick2) await putBtn.click();
+  await page.waitForTimeout(200);
+  const putDialog = !(await page.isHidden('#shade'));
+  const putOk = gotClick2 && !putDialog && (await page.inputValue('#input')) === 'hello there';
+  if (putDialog) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+  await page.fill('#input', '');
+  if (gotClick2) await page.locator('#chat .click', { hasText: '[실행]' }).last().click();
+  const runDialog = gotClick2 && await page.waitForSelector('.dialog', { timeout: 3000 }).then(async () => (await page.textContent('.dialog')).includes('/tpaccept'), () => false);
+  if (runDialog) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+  check('누르는 채팅: 슬래시 없는 명령은 입력칸으로', putOk && runDialog);
+
+  // 브라우저에 1만 줄까지 (서버가 다시 보내 주는 것은 1,500줄)
+  await say('flood 5000');
+  const f1 = await waitLast('물고기 5000');
+  await page.evaluate(() => { const l = document.getElementById('chat').lastElementChild; if (l) l.dataset.t3 = '1'; });
+  await say('flood 5000');
+  const f2 = await waitLast('물고기 5000', true);
+  await say('flood 100');
+  const f3 = await waitLast('물고기 100');
+  const nLines = await page.locator('#chat .line').count();
+  console.log('        채팅 줄', nLines, f1, f2, f3);
+  check('1,500줄 넘게 남김·1만 줄까지', f1 && f2 && f3 && nLines === 10000);
+
+  // 가운데로 올려 두고 200줄 더 → 앞의 200줄이 빠져도 보던 줄은 제자리
+  // 가운데 줄의 위가 칸 위보다 7px 위에 걸리게 (줄 위에 딱 맞으면 위치를 잘못 되돌려도 통과할 수 있다)
+  await page.evaluate(() => {
+    const c = document.getElementById('chat');
+    const m = c.children[Math.floor(c.children.length / 2)];
+    c.scrollTop += m.getBoundingClientRect().top - c.getBoundingClientRect().top + 7;
+    m.dataset.keep = '1';
+  });
+  await page.waitForTimeout(300);
+  const keep0 = await keepTop();
+  await say('flood 200');
+  const f4 = await waitLast('물고기 200');
+  await page.waitForTimeout(300);
+  const keep1 = await keepTop();
+  console.log('        보던 줄', keep0, '→', keep1);
+  check('1만 줄이 차서 앞이 빠져도 보던 줄은 제자리', f4 && near2(keep0, -7) && near2(keep0, keep1));
+
+  // 화면 모양이 바뀌어도(760px) 읽던 줄 그대로 — 맨 아래로 가지 않는다
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.waitForTimeout(400);
+  const chatNarrow = await page.isVisible('#p-chat');
+  const keepNarrow = chatNarrow ? await keepTop() : keep1;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(400);
+  const keepWide = await keepTop();
+  console.log('        화면 모양', keep1, chatNarrow ? keepNarrow : '(좁은 화면은 다른 탭)', keepWide);
+  check('화면 모양이 바뀌어도(760px) 읽던 줄 그대로', near2(keepNarrow, keep1) && near2(keepWide, keep1));
+
+  // 다시 연결돼도 채팅을 다시 그리지 않는다 — 실시간 연결을 새로 열어 hello 가 다시 와도 같은 줄(요소)·같은 스크롤 자리.
+  // 브라우저의 setOffline 은 이미 열린 실시간 연결을 끊지 않아서(해 보니 끊기지 않음), 화면이 연결이 닫혔을 때 쓰는 startStream 을 직접 부른다.
+  // hello 를 받으면 화면이 서버 버전을 다시 묻는다(GET info) — 그것으로 hello 가 왔는지 안다
+  const scroll0 = await page.$eval('#chat', (c) => c.scrollTop);
+  const helloAgain = page.waitForRequest((r) => r.url().endsWith('/api/info'), { timeout: 10000 }).then(() => true, () => false);
+  await page.evaluate(async () => (await import('/session.js')).startStream());
+  const reHello = await helloAgain;
+  await page.waitForTimeout(1000);
+  const sameLine = await page.evaluate(() => !!document.querySelector('#chat [data-keep]'));
+  const scroll1 = await page.$eval('#chat', (c) => c.scrollTop);
+  console.log('        다시 연결', reHello, sameLine, scroll0, '→', scroll1);
+  check('다시 연결돼도 채팅을 다시 그리지 않음', reHello && sameLine && Math.abs(scroll1 - scroll0) <= 2);
+
+  // 맨 아래였으면 창 크기를 바꿔도 맨 아래, 새 줄도 따라감 (3.2.0 검토에서 미룬 것)
+  await page.evaluate(() => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight; });
+  await page.waitForTimeout(200);
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.waitForTimeout(400);
+  const gap = () => page.$eval('#chat', (c) => Math.round(c.scrollHeight - c.scrollTop - c.clientHeight));
+  const gap0 = await gap();
+  await say('flood 5');
+  const f5 = await waitLast('물고기 5');
+  await page.waitForTimeout(300);
+  const gap1 = await gap();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(300);
+  console.log('        맨 아래와의 거리', gap0, gap1);
+  check('창 크기를 바꿔도 맨 아래를 따라감', gap0 < 2 && f5 && gap1 < 2);
+
   // 끊기 → 삭제
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');

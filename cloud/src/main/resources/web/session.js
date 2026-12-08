@@ -3,7 +3,7 @@ import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, 
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
-import { addLine, lineNode, appendSpans } from './chat.js';
+import { addLine, drawChat, chatToBottom, appendSpans } from './chat.js';
 import { moveStop, renderMove, renderDoor } from './move.js';
 import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
@@ -166,14 +166,13 @@ export function select(id) {
   renderSession();
 }
 
-export function renderSession() {
+/** 서버 화면 전체를 그린다. 채팅은 다른 서버를 골랐을 때만 다시 그린다(chat.js drawChat) — force = 테마가 바뀌어 색을 다시 칠할 때 */
+export function renderSession(force) {
   const s = state.sessions.get(state.selected);
   $('session').hidden = !s;
   $('empty').hidden = !!s;
-  if (!s) return;
-  const box = $('chat');
-  box.replaceChildren(...s.lines.map(lineNode));
-  box.scrollTop = box.scrollHeight;
+  if (!s) { drawChat(null); return; }
+  drawChat(state.selected, force);
   $('suggest').hidden = true;
   renderSessionHead();
   renderTabs();
@@ -217,7 +216,7 @@ export function shown(name) {
 /** 세션의 위 탭 버튼 — 운영자 화면의 탭(.admin-tab)도 data-tab 을 쓰므로 범위를 좁힌다 */
 export const SESSION_TABS = '#session nav.tabs [data-tab]';
 
-export function showTab(name) {
+export function showTab(name, clicked) {
   const chatWasShown = !$('p-chat').hidden; // 화면 모양이 바뀐 뒤에 불려도 실제로 보이던 것을 보려고 DOM 에서
   state.tab = name;
   if (name === 'players' || name === 'inv') state.sideTab = name;
@@ -229,8 +228,8 @@ export function showTab(name) {
   if (shown('inv')) renderInventory();
   if (shown('players')) renderPlayers();
   if (shown('status')) renderStatus();
-  // 채팅 탭을 눌렀거나 채팅이 새로 보이게 됐으면 맨 아래로 (숨어 있던 동안 스크롤 자리를 잃는다). 넓은 화면에서 옆 탭을 바꿀 때는 읽던 자리 그대로
-  if (shown('chat') && (!chatWasShown || name === 'chat')) { const c = $('chat'); c.scrollTop = c.scrollHeight; }
+  // 보이던 채팅의 탭을 다시 누르면 맨 아래로. 숨었다 다시 보이거나 화면 모양이 바뀔 때는 읽던 자리 그대로 (chat.js 가 칸 크기가 바뀔 때 되돌린다)
+  if (clicked && name === 'chat' && chatWasShown) chatToBottom();
 }
 
 export function renderPlayers() {

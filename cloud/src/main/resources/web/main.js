@@ -6,7 +6,7 @@ import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
 import { askTerms, renderFooters } from './terms.js';
 import { wireMove } from './move.js';
-import { sendChat, suggest, scheduleSuggest, cancelSuggest } from './chat.js';
+import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
@@ -58,6 +58,7 @@ export async function enter(result) {
 
 export function wire() {
   wireMove();
+  wireChat();
   wireLogin();
   $('btn-lang').onclick = () => {
     setEnglish(!isEnglish());
@@ -82,7 +83,7 @@ export function wire() {
   // 창으로 돌아오면 서버가 그동안 업데이트됐는지 본다 (실시간 연결은 끊기지 않았을 수도 있어서)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
   // 세션의 위 탭만 (운영자 화면의 탭 .admin-tab 도 data-tab 을 쓴다)
-  for (const b of document.querySelectorAll(SESSION_TABS)) b.onclick = () => showTab(b.dataset.tab);
+  for (const b of document.querySelectorAll(SESSION_TABS)) b.onclick = () => showTab(b.dataset.tab, true);
   for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
   // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
   wireLayout(() => { if (state.selected) showTab(state.tab); });
@@ -128,7 +129,7 @@ export function wire() {
     renderSessionHead();
   }, 5000);
   setInterval(() => { if (!$('main').hidden) refreshAdminCount(); }, 30000);
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => renderSession());
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => renderSession(true)); // 채팅 색을 테마에 맞게 다시 칠한다
 }
 
 export async function boot() {

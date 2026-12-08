@@ -1,23 +1,128 @@
-// 채팅 줄 그리기와 보내기.
+// 채팅 줄 그리기와 보내기. 찾기는 브라우저의 Ctrl+F 에 맡긴다 (3.3.0 사용자 결정 — 따로 검색 칸을 두지 않음).
 import { $, el, t, hhmm, confirmBox, copyText } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
 
-export const MAX_LINES = 1500;
+/** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
+export const MAX_LINES = 10000;
+
+let shownSid = null; // 채팅 칸에 그려 둔 서버
+// 그 서버의 아직 안 그린 새 줄 — 한 장면에 한 번 몰아서 그린다 (바쁜 서버에서 줄마다 그리면 1만 줄 칸을 줄마다 다시 배치한다)
+let queue = [];
+let frame = 0;
+/** 읽던 자리: 맨 아래였는가, 아니면 칸 맨 위에 걸친 줄과 그 줄이 칸 위에서 떨어진 거리(px) */
+const reading = { bottom: true, node: null, offset: 0 };
+/** 읽던 자리를 맞춘 칸 크기 — 크기가 바뀌고 아직 맞추기 전에 생긴 스크롤(브라우저가 끝을 당긴 것)은 읽던 자리로 치지 않는다 */
+const fitted = { w: -1, h: -1 };
 
 export function addLine(d) {
   const s = state.sessions.get(d.sid);
   if (!s || d.seq <= s.lastSeq) return; // 다시 붙을 때 겹쳐 온 줄
   s.lastSeq = d.seq;
   s.lines.push(d);
-  if (s.lines.length > MAX_LINES) s.lines.splice(0, s.lines.length - MAX_LINES);
-  if (d.sid !== state.selected) return;
+  if (s.lines.length > MAX_LINES) s.lines.shift();
+  if (d.sid !== shownSid) return;
+  queue.push(d);
+  if (queue.length > MAX_LINES) queue.shift(); // 창이 뒤에 있어 그리지 못하는 동안 (requestAnimationFrame 이 쉰다)
+  if (!frame) frame = requestAnimationFrame(flush);
+}
+
+const atBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+const toBottom = (box) => { box.scrollTop = box.scrollHeight; };
+/** 크기를 맞춘 채 보이는가 (숨어 있으면 — 좁은 화면의 다른 탭 — 잴 수 없다) */
+const measurable = (box) => box.clientHeight > 0 && box.clientWidth === fitted.w && box.clientHeight === fitted.h;
+
+/** 칸 맨 위에 걸친 줄의 번호, 줄이 없으면 -1 (offsetTop 은 #chat 기준 — style.css 의 position: relative) */
+function topIndex(box) {
+  const rows = box.children;
+  const y = box.scrollTop;
+  let lo = 0, hi = rows.length - 1, found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].offsetTop + rows[mid].offsetHeight > y) { found = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  return found;
+}
+
+function flush() {
+  frame = 0;
+  const items = queue;
+  queue = [];
+  if (!items.length) return;
   const box = $('chat');
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.append(lineNode(d));
-  while (box.childElementCount > MAX_LINES) box.firstElementChild.remove();
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  const live = measurable(box);
+  const bottom = live ? atBottom(box) : reading.bottom;
+  const drop = Math.max(0, box.childElementCount + items.length - MAX_LINES);
+  // 앞에서 줄이 빠지는데 위로 올려 읽는 중이면: 남는 줄 가운데 칸 맨 위에 걸친 줄(그 줄도 빠지면 남는 첫 줄)을 제자리에 둔다.
+  // 브라우저의 스크롤 고정(overflow-anchor)은 끄고 직접 한다 — 사파리에 없고, 같이 돌면 두 번 당긴다
+  let anchor = null, offset = 0;
+  if (live && !bottom && drop) {
+    const i = Math.max(topIndex(box), drop);
+    if (i < box.childElementCount) { anchor = box.children[i]; offset = anchor.offsetTop - box.scrollTop; }
+  }
+  const frag = document.createDocumentFragment();
+  for (const d of items) frag.append(lineNode(d));
+  box.append(frag);
+  for (let i = 0; i < drop; i++) box.firstElementChild.remove();
+  if (!live) return; // 보이거나 크기를 맞출 때 restore 가 읽던 자리로 되돌린다
+  if (bottom) toBottom(box);
+  else if (anchor) box.scrollTop = anchor.offsetTop - offset;
+  else if (drop) box.scrollTop = 0;
+}
+
+/** 스크롤할 때마다 읽던 자리를 적어 둔다 */
+function remember() {
+  const box = $('chat');
+  if (!measurable(box)) return;
+  reading.bottom = atBottom(box);
+  reading.node = null;
+  if (reading.bottom) return;
+  const i = topIndex(box);
+  if (i < 0) return;
+  reading.node = box.children[i];
+  reading.offset = reading.node.offsetTop - box.scrollTop;
+}
+
+/** 칸 크기가 바뀌면(창 크기·화면 모양·숨었다 보임) 적어 둔 읽던 자리로 — 맨 아래였으면 맨 아래 */
+function restore() {
+  const box = $('chat');
+  fitted.w = box.clientWidth;
+  fitted.h = box.clientHeight;
+  if (!box.clientHeight) return;
+  if (reading.bottom) toBottom(box);
+  else if (reading.node && reading.node.isConnected) box.scrollTop = reading.node.offsetTop - reading.offset;
+  else box.scrollTop = 0; // 보던 줄까지 앞에서 빠졌다
+}
+
+/** 읽던 자리 지키기를 건다 (시작할 때 한 번) */
+export function wireChat() {
+  const box = $('chat');
+  box.addEventListener('scroll', remember, { passive: true });
+  new ResizeObserver(restore).observe(box);
+}
+
+/**
+ * 고른 서버의 채팅을 칸에 그린다(맨 아래로). 그 서버를 이미 그려 두었으면 그대로 둔다 — 실시간 연결이 다시 붙어 hello 가 와도,
+ * 언어를 바꿔도 읽던 자리를 잃지 않게. force = 테마가 바뀌어 색을 다시 칠할 때
+ */
+export function drawChat(sid, force) {
+  if (sid === shownSid && !force) return;
+  shownSid = sid;
+  queue = [];
+  const box = $('chat');
+  const s = sid != null ? state.sessions.get(sid) : null;
+  const frag = document.createDocumentFragment();
+  if (s) for (const d of s.lines) frag.append(lineNode(d));
+  box.replaceChildren(frag);
+  chatToBottom();
+}
+
+/** 맨 아래로 (서버를 골랐을 때, 보이던 채팅 탭을 다시 눌렀을 때) */
+export function chatToBottom() {
+  reading.bottom = true;
+  reading.node = null;
+  toBottom($('chat'));
 }
 
 const dark = () => !window.matchMedia('(prefers-color-scheme: light)').matches;
@@ -58,7 +163,10 @@ export function clickAction(ck) {
     if (!/^https?:\/\//i.test(v)) return;
     confirmBox(t('링크 열기', 'Open link'), v, t('열기', 'Open'), () => window.open(v, '_blank', 'noopener,noreferrer'));
   } else if (ck.a === 'RUN_COMMAND') {
-    confirmBox(t('보내기', 'Send'), v, t('보내기', 'Send'), () => sendChat(v));
+    // 누르는 순간 내 이름으로 나가는 것은 명령어("/…")뿐 — 그 밖은 보내지 않고 입력칸에 넣는다, 보낼지는 사람이 정한다 (엔진 ClickRules.commandToRun 과 같음)
+    const cmd = v.trim();
+    if (cmd.startsWith('/')) confirmBox(t('보내기', 'Send'), cmd, t('보내기', 'Send'), () => sendChat(cmd));
+    else { $('input').value = v; $('input').focus(); }
   } else if (ck.a === 'SUGGEST_COMMAND') {
     $('input').value = v;
     $('input').focus();
@@ -81,9 +189,12 @@ export async function sendChat(text) {
   if (!s || !v) return false;
   const r = await act(() => api('POST', `servers/${sid}/chat`, { text: v }));
   if (!r) return false;
-  s.history = s.history.filter((x) => x !== v);
-  s.history.push(v);
-  if (s.history.length > 50) s.history.shift();
+  // 비밀번호가 든 명령어(/login 등)는 입력 기록(↑)에 남기지 않는다 — 서버가 판단해 알려 준다 (화면의 '나: …' 줄은 서버가 가려서 보냄)
+  if (!r.sensitive) {
+    s.history = s.history.filter((x) => x !== v);
+    s.history.push(v);
+    if (s.history.length > 50) s.history.shift();
+  }
   s.historyAt = -1;
   return true;
 }

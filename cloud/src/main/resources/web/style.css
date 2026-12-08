@@ -147,7 +147,8 @@ body.legal { height: auto; }
 #p-players, #p-status, #p-inv { overflow-y: auto; padding: 8px 12px; display: block; }
 
 /* 채팅 */
-.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; font-size: 14px; overflow-wrap: anywhere; }
+/* position: relative = 줄의 offsetTop 기준, overflow-anchor: none = 앞의 줄이 빠질 때 보던 줄 고정은 chat.js 가 직접 (사파리에 없고, 같이 돌면 두 번 당김) */
+.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; font-size: 14px; overflow-wrap: anywhere; position: relative; overflow-anchor: none; }
 .line { padding: 1px 0; white-space: pre-wrap; }
 .line .time { color: var(--muted); font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .line.system { color: var(--info); } .line.error { color: var(--err); }

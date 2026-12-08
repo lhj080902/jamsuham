@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지 / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL)
+//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2 — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -162,6 +162,7 @@ server.on('playerJoin', (client) => {
     log(`MENU CLICK #${n} slot=${d.slot} window=${d.windowId}`)
     if (d.slot === 13) safe(() => { client.write('close_window', { windowId: 7 }); sendChat(client, '§a리소스팩이 적용되었습니다') })
   })
+  if (scenario === 'stay') stayChat(client)
 
   if (scenario === 'full') {
     setTimeout(() => {
@@ -309,6 +310,45 @@ function sendPosition (client, x, y, z) {
     client.write('position', { x, y, z, yaw: 90, pitch: 0, flags: 0 })
   }
   void ver
+}
+
+// stay 장면의 채팅 명령 (웹 시험 web-test.js): flood N = "물고기 1" … "물고기 N" (N 은 5000까지, 50ms 에 100줄씩 — 한꺼번에 보내면
+// 클라우드의 실시간 연결 대기열(4,000개)이 넘쳐 연결이 끊기고 줄이 빠진다), say 이름 글 = "<이름> 글",
+// click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there")
+function stayChat (client) {
+  let gone = false
+  client.on('end', () => { gone = true })
+  client.on('chat_message', (d) => {
+    const msg = String(d.message || '')
+    const [cmd, ...rest] = msg.split(' ')
+    if (cmd === 'flood') {
+      const n = Math.min(5000, Math.max(0, parseInt(rest[0], 10) || 0))
+      let i = 0
+      const batch = () => safe(() => {
+        for (let k = 0; k < 100 && i < n; k++) sendChat(client, '물고기 ' + (++i))
+        if (i < n && !gone) setTimeout(batch, 50)
+      })
+      batch()
+    } else if (cmd === 'say' && rest.length >= 2) {
+      safe(() => sendChat(client, `<${rest[0]}> ${rest.slice(1).join(' ')}`))
+    } else if (msg === 'click2') {
+      safe(() => sendClick2(client))
+    }
+  })
+}
+
+function sendClick2 (client) {
+  const part = (label, cmd) => ({ text: label, color: 'aqua', clickEvent: { action: 'run_command', value: cmd } })
+  const json = { text: '', extra: [part('[실행]', '/tpaccept'), { text: ' ' }, part('[넣기]', 'hello there')] }
+  if (nbtChat) {
+    const p = (label, cmd) => ({ text: nbt.string(label), color: nbt.string('aqua'), clickEvent: nbt.comp({ action: nbt.string('run_command'), value: nbt.string(cmd) }) })
+    const content = nbt.comp({ text: nbt.string(''), extra: nbt.list(nbt.comp([p('[실행]', '/tpaccept'), { text: nbt.string(' ') }, p('[넣기]', 'hello there')])) })
+    client.write('system_chat', { content, isActionBar: false })
+  } else if (mcData.isNewerOrEqualTo('1.19')) {
+    client.write('system_chat', { content: JSON.stringify(json), isActionBar: false, type: 1, formattedMessage: JSON.stringify(json) })
+  } else {
+    client.write('chat', { message: JSON.stringify(json), position: 1, sender: '00000000-0000-0000-0000-000000000000' })
+  }
 }
 
 function sendChat (client, s) {
