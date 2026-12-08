@@ -91,7 +91,14 @@ export function wire() {
   input.addEventListener('keydown', (ev) => {
     const s = state.sessions.get(state.selected);
     if (!s) return;
-    if (ev.key === 'Tab') { ev.preventDefault(); suggest(); return; }
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      if (ev.isComposing) return; // 한글 조합 중에는 조합만 끝낸다
+      // 추천이 떠 있으면 첫 번째로 완성, 없으면 바로 묻는다
+      const first = $('suggest').hidden ? null : $('suggest').querySelector('button');
+      if (first) first.click(); else suggest('tab');
+      return;
+    }
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
     // ▲▼ 이전에 보낸 채팅·명령어
     if (!s.history.length) return;
@@ -99,8 +106,15 @@ export function wire() {
     if (s.historyAt < 0) s.historyAt = s.history.length;
     s.historyAt = Math.max(0, Math.min(s.history.length, s.historyAt + (ev.key === 'ArrowUp' ? -1 : 1)));
     input.value = s.history[s.historyAt] || '';
+    $('suggest').hidden = true;
   });
-  input.addEventListener('input', () => { $('suggest').hidden = true; });
+  // 치다가 0.25초 멈추면 추천을 저절로 (앱과 같음)
+  let suggestTimer = 0;
+  input.addEventListener('input', () => {
+    $('suggest').hidden = true;
+    clearTimeout(suggestTimer);
+    if (input.value) suggestTimer = setTimeout(() => suggest('auto'), 250);
+  });
 
   // 접속 시간·재접속 초 표시를 계속 맞춘다
   setInterval(() => {

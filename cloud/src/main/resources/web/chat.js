@@ -2,6 +2,7 @@
 import { $, el, t, hhmm, confirmBox, copyText } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
+import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
 
 export const MAX_LINES = 1500;
 
@@ -87,23 +88,42 @@ export async function sendChat(text) {
   return true;
 }
 
-export async function suggest() {
+let suggestSeq = 0;
+
+/**
+ * 추천 버튼을 띄운다. mode 'auto' = 치다가 멈췄을 때(실패해도 알림 없음), 'tab' = Tab 키.
+ * 명령어는 마인크래프트 서버의 추천 — 비었고 인자 자리면 접속자 닉네임(저절로는 1글자부터).
+ * 일반 채팅은 마지막 단어를 접속자 닉네임으로(저절로는 2글자부터, Tab 이면 0글자부터).
+ */
+export async function suggest(mode) {
   const sid = state.selected;
+  const s = state.sessions.get(sid);
+  if (!s) return;
+  const auto = mode === 'auto';
   const input = $('input');
   const text = input.value;
-  if (!sid || !text.startsWith('/')) return;
-  const r = await act(() => api('POST', `servers/${sid}/suggest`, { text }));
+  const seq = ++suggestSeq;
+  const names = ((s.players && s.players.players) || []).map((p) => p.n);
+  let r;
+  if (text.startsWith('/')) {
+    const ask = () => api('POST', `servers/${sid}/suggest`, { text });
+    r = auto ? await ask().catch(() => undefined) : await act(ask);
+    if (!r || !r.matches.length) r = text.includes(' ') ? playerCompletion(text, names, auto ? 1 : 0) : null;
+  } else {
+    r = playerCompletion(text, names, auto ? 2 : 0);
+  }
+  // 기다리는 사이 더 쳤거나, 다른 서버로 옮겼거나, 더 새 요청이 있으면 이 답은 버린다
+  if (seq !== suggestSeq || state.selected !== sid || input.value !== text) return;
   const box = $('suggest');
   box.replaceChildren();
-  if (!r || !r.matches.length || input.value !== text) { box.hidden = true; return; }
-  for (const m of r.matches.slice(0, 20)) {
+  if (!r || !r.matches.length) { box.hidden = true; return; }
+  for (const m of r.matches.slice(0, MAX_CHIPS)) {
     const b = el('button', 'plain', m);
     b.type = 'button';
     b.onclick = () => {
-      const st = Math.min(Math.max(r.start, 0), text.length);
-      const en = Math.min(Math.max(r.start + r.length, st), text.length);
-      input.value = text.slice(0, st) + m + text.slice(en);
       box.hidden = true;
+      if (input.value !== text) return; // 버튼을 띄운 뒤 글이 바뀌었으면 옛 범위로 바꾸지 않는다
+      input.value = applyCompletion(text, r, m);
       input.focus();
     };
     box.append(b);

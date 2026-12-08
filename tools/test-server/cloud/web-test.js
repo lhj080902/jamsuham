@@ -102,10 +102,25 @@ const WALK_PORT = process.argv[3];
   await page.waitForFunction(() => document.getElementById('shade').hidden && document.getElementById('s-menu').hidden, null, { timeout: 8000 });
   check('메뉴 클릭 → 메뉴 닫힘', true);
 
+  // 자동완성: 명령어 추천은 치다 멈추면 저절로, Tab = 첫 추천, 접속자 닉네임 (시험 서버의 접속자는 Notch·Jamsu_Kim)
+  const waitChips = (want) => page.waitForFunction((w) => !document.getElementById('suggest').hidden &&
+    [...document.querySelectorAll('#suggest button')].map((b) => b.textContent).join(',') === w, want, { timeout: 5000 }).then(() => true, () => false);
   await page.fill('#input', '/s');
+  check('명령어 추천이 저절로', await waitChips('spawn,server'));
   await page.press('#input', 'Tab');
-  await page.waitForSelector('#suggest button');
-  check('명령어 자동완성', (await page.locator('#suggest button').allInnerTexts()).join(',') === 'spawn,server');
+  check('Tab = 첫 추천', (await page.inputValue('#input')) === '/spawn' && (await page.isHidden('#suggest')));
+  await page.waitForFunction(() => / 2$/.test(document.getElementById('tab-players').textContent), null, { timeout: 8000 }).catch(() => {});
+  await page.fill('#input', '안녕 ja');
+  const nickShown = await waitChips('Jamsu_Kim');
+  if (nickShown) await page.click('#suggest button');
+  check('닉네임 저절로 → 누르면 적용', nickShown && (await page.inputValue('#input')) === '안녕 Jamsu_Kim');
+  await page.fill('#input', '안녕 n');
+  await page.waitForTimeout(600);
+  const oneLetterHidden = await page.isHidden('#suggest');
+  await page.press('#input', 'Tab');
+  check('한 글자는 저절로 안 뜸, Tab 이면 추천', oneLetterHidden && (await waitChips('Notch')));
+  await page.fill('#input', '/tell no');
+  check('명령어 인자에 닉네임', await waitChips('Notch'));
   await page.fill('#input', '');
 
   await page.click('[data-tab=players]');
