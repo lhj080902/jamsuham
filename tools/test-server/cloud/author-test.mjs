@@ -44,6 +44,16 @@ check('namesIn: 쓴 사람만', JSON.stringify(names) === JSON.stringify(['Coral
 const none = namesIn('<Haneul_Fish> 다들 안녕하세요', ['Coral_Min', '', 'Sea_Otter']);
 check('namesIn: 없으면 빈 목록 (빈 이름 포함)', Array.isArray(none) && none.length === 0, JSON.stringify(none));
 
+// 검토 C1 (3.3.0): 서버와 같이 앞 256자만 본다 — 아주 긴 줄도 빨리, 쓴 사람 자리가 256자 밖이면 아님
+check('쓴 사람 자리가 앞 256자 밖이면 아님', isFrom('x'.repeat(300) + ' Steve: hi', 'Steve') === false);
+check('본문이 아주 길어도 앞의 쓴 사람은 찾음', isFrom('<Steve> ' + '가'.repeat(59000), 'Steve') === true);
+{
+  const t0 = performance.now();
+  for (let i = 0; i < 5; i++) isFrom('['.repeat(59990) + ': x', 'Steve');
+  const ms = Math.round(performance.now() - t0);
+  check(`짝이 안 맞는 '[' 6만 자 줄 5번이 50ms 안에 (${ms}ms)`, ms < 50);
+}
+
 const passed = results.filter(Boolean).length;
 console.log(`RESULT author ${passed}/${results.length}`);
 if (passed !== results.length) process.exit(1);

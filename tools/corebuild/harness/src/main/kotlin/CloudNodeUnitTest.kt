@@ -864,7 +864,7 @@ fun nodeUnitTest(): Boolean {
 
         say(LogLine.Kind.CHAT, "<Alex> " + "가".repeat(30_000))
         val keptChat = r.sessions.hub(a.id).boxes["h1"]!!.lines.last().chat?.length ?: -1
-        c.check("아주 긴 채팅 줄은 버퍼에 쓴 사람 판단용 앞부분만 (${keptChat}자)", keptChat in 1..2000)
+        c.check("아주 긴 채팅 줄은 버퍼에 쓴 사람 판단용 앞 256자만 (${keptChat}자)", keptChat in 1..256)
 
         say(LogLine.Kind.SYSTEM, "Steve 님이 접속했습니다")
         c.check("안내 줄은 거르지 않음", sentLines().lastOrNull() == "Steve 님이 접속했습니다" && buffered().lastOrNull() == "Steve 님이 접속했습니다")
@@ -879,6 +879,27 @@ fun nodeUnitTest(): Boolean {
         c.check("대소문자 무시로 하나만, 500개 한도, 잘못된 이름, 빼기도 대소문자 무시",
             again == null && countAgain == 1 && bad.all { it == "bad_name" } && over == "limit" && r.sessions.blocks(b.id).size == 500 && r.sessions.blocks(a.id).isEmpty())
         r.sessions.addBlock(a.id, "Steve", null)
+
+        // 검토 C1 (3.3.0): 차단이 500명이어도 악의적으로 긴 줄이 네트워크 스레드를 붙잡지 않는다 — 쓴 사람 판단은 앞 256자만
+        val fl = r.user("Flood")
+        r.sessions.start(fl, "h1", false)
+        val frun = w1.runs.last()
+        frun.online()
+        r.sessions.addBlock(fl.id, "Steve", null)
+        for (i in 1 until 500) r.sessions.addBlock(fl.id, "N$i", null)
+        fun flood(text: String) = frun.events.onLine(LogLine(System.currentTimeMillis(), LogLine.Kind.CHAT, ChatText.of(text)))
+        flood("<Alex> 데우기")
+        val evil = listOf("[".repeat(59_990) + ": x", "(".repeat(59_990) + ": x", "<Steve> " + "가".repeat(59_000))
+        val floodT0 = System.nanoTime()
+        repeat(6) { for (e in evil) flood(e) }
+        val floodMs = (System.nanoTime() - floodT0) / 1_000_000
+        flood("x".repeat(300) + " Steve: 멀리")
+        val flBuf = buffered(fl)
+        println("        → 차단 ${r.sessions.blocks(fl.id).size}명, 긴 줄 18개 ${floodMs}ms, 버퍼 ${flBuf.size}줄")
+        c.check("차단 500명 + 악의적으로 긴 줄 18개를 1초 안에 (${floodMs}ms), 차단한 사람의 긴 줄은 그대로 거름",
+            r.sessions.blocks(fl.id).size == 500 && floodMs < 1000 && flBuf.none { it.startsWith("<Steve>") } && flBuf.count { it.startsWith("[[[") } == 6)
+        c.check("쓴 사람 자리가 앞 256자 밖이면 차단으로 보지 않음 (화면 author.js 와 같은 기준)", flBuf.lastOrNull()?.endsWith(" Steve: 멀리") == true)
+        r.sessions.stop(fl.id, "h1")
 
         val sent1 = r.sessions.chat(a.id, "h1", "/login secret pw")
         val sent2 = r.sessions.chat(a.id, "h1", "hello")

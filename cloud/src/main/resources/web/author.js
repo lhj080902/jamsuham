@@ -1,5 +1,6 @@
 // 채팅 줄을 누가 썼는지 글자만 보고 짐작한다 (차단·신고용) — 엔진 core/text/ChatAuthor.kt 를 그대로 옮겼다.
 // 규칙을 바꾸면 Kotlin·JS 를 같이 고치고 같은 예시로 시험한다 (harness blockmatch · tools/test-server/cloud/author-test.mjs).
+// 엔진과 다른 것 하나: 줄 앞 AUTHOR_SCAN 자만 본다 — 클라우드 서버(Sessions.AUTHOR_SCAN)가 거르는 기준과 같게, 아주 긴 줄도 가볍게.
 //
 // "쓴 사람 자리" = 처음 나오는 구분 글자 앞까지. 구분 글자가 없으면(접속 알림 등) 앞 64자.
 // 대괄호·소괄호 안의 구분 글자(`[Lv: 12]`)와 줄 맨 앞의 꾸밈 글자(`» 이름: 말`)는 구분 글자로 치지 않는다.
@@ -9,9 +10,12 @@ const SEPARATORS = ['> ', ': ', '» ', ' -> ', ' ▶ ', ' ➤ ', ' ➜ ', ' ▸ 
 const AREA_WITHOUT_SEPARATOR = 64;
 /** 이보다 긴 괄호 묶음은 칭호가 아니라고 보고 건너뛰지 않는다 (짝이 안 맞는 `[` 하나가 줄 전체를 삼키지 않게) */
 const MAX_BRACKET = 32;
+/** 쓴 사람을 찾는 줄 앞 글자 수 (서버 Sessions.AUTHOR_SCAN 과 같아야 한다) */
+const AUTHOR_SCAN = 256;
 
 /** 줄에서 쓴 사람이 적히는 앞부분 */
-export function area(plain) {
+export function area(line) {
+  const plain = line.slice(0, AUTHOR_SCAN);
   const skip = insideBrackets(plain);
   let end = -1;
   for (const s of SEPARATORS) {

@@ -775,9 +775,12 @@ class SessionManager(
         if (changed) store.saveServers(h.memberId)
     }
 
-    /** hub 잠금 안에서 부른다. 차단한 사람의 채팅 줄은 보내지도, 버퍼·채팅 기록에 남기지도 않는다 (안내·오류 줄은 거르지 않음) */
+    /**
+     * hub 잠금 안에서 부른다. 차단한 사람의 채팅 줄은 보내지도, 버퍼·채팅 기록에 남기지도 않는다 (안내·오류 줄은 거르지 않음).
+     * 쓴 사람은 줄 앞 [AUTHOR_SCAN] 자로만 판단한다 — 악의적인 서버가 보낸 수만 자짜리 줄 때문에 네트워크 스레드가 붙잡히지 않게 (3.3.0 검토 C1)
+     */
     private fun addLine(h: MemberHub, box: SessionBox, line: LogLine) {
-        val chat = if (line.kind == LogLine.Kind.CHAT) line.text.plain else null
+        val chat = if (line.kind == LogLine.Kind.CHAT) line.text.plain.take(AUTHOR_SCAN) else null
         if (chat != null && blockedBy(chat, h.blocked)) return
         if (box.chatLog) chatLogs.append(h.memberId, box.entry.id, line.timeMs, line.kind, line.text.plain)
         val seq = h.nextSeq()
@@ -791,8 +794,8 @@ class SessionManager(
             o.addProperty("sid", box.entry.id)
             json = o.toString()
         }
-        // 채팅 글자는 쓴 사람 판단에만 쓰므로 앞부분만 (버퍼가 1,500줄이라 아주 긴 줄을 통째로 두면 메모리를 많이 쓴다)
-        box.lines.addLast(BufLine(seq, json, chat?.take(MAX_CHAT_KEEP)))
+        // 채팅 글자는 쓴 사람 판단에만 쓰므로 받을 때 판단한 앞부분 그대로 (차단할 때 버퍼를 지우는 판단도 같은 글자로)
+        box.lines.addLast(BufLine(seq, json, chat))
         while (box.lines.size > MAX_LINES) box.lines.removeFirst()
         if (h.subs.isNotEmpty()) {
             val e = Event("line", json, seq)
@@ -1490,8 +1493,11 @@ class SessionManager(
         /** 이벤트 하나(JSON)의 최대 크기. 넘으면 내보내지 않는다 */
         private const val MAX_EVENT_CHARS = 600_000
         private const val MAX_PLAYERS_SENT = 500
-        /** 버퍼에 둔 채팅 줄마다 남기는 글자 수 (차단할 때 쓴 사람을 찾는 데만 쓴다) */
-        private const val MAX_CHAT_KEEP = 2_000
+        /**
+         * 쓴 사람(차단)을 판단할 때 보는 줄 앞 글자 수. 버퍼에도 이만큼만 남긴다 (차단할 때 쓴 사람을 찾는 데만 쓴다).
+         * 화면 web/author.js 의 AUTHOR_SCAN 과 같아야 한다 — 서버가 거르는 줄과 화면이 "쓴 사람"으로 고르는 줄이 같게
+         */
+        private const val AUTHOR_SCAN = 256
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
         /** moveTick 이 멈춤 입력을 이미 보낸 세션의 moveUntil */
@@ -1530,14 +1536,17 @@ private val CHAT_CLEAN = Regex("[\r\n\u0000-\u001f\u007f§]")
 fun cleanChat(text: String): String = text.replace(CHAT_CLEAN, " ").trim()
 
 /**
- * 이 채팅 줄을 [names] 가운데 누가 쓴 것으로 보이는지 ([ChatAuthor.isFrom] 과 같은 판단).
- * 쓴 사람 자리를 한 번만 구하고, 그 자리에 이름이 들어 있지 않으면 바로 넘어간다 (차단이 수백 명이어도 줄마다 가볍게)
+ * 이 채팅 줄을 [names] 가운데 누가 쓴 것으로 보이는지 ([ChatAuthor.isFrom] 과 같은 판단). 부르는 쪽이 줄 앞부분만 넘긴다 (SessionManager.AUTHOR_SCAN).
+ * 쓴 사람 자리를 한 번만 구해 대소문자를 접어 두고, 그 자리에 이름이 들어 있지 않으면 바로 넘어간다 (차단이 수백 명이어도 줄마다 가볍게)
  */
 internal fun blockedBy(plain: String, names: List<String>): Boolean {
     if (names.isEmpty()) return false
-    val where = ChatAuthor.area(plain)
-    return names.any { where.contains(it, ignoreCase = true) && ChatAuthor.isFrom(plain, it) }
+    val where = foldCase(ChatAuthor.area(plain))
+    return names.any { where.contains(foldCase(it.trim())) && ChatAuthor.isFrom(plain, it) }
 }
+
+/** 글자마다 대소문자를 접는다 — Kotlin 의 ignoreCase 비교(Char.equals)와 같은 기준이고 길이가 그대로다 */
+private fun foldCase(s: String): String = buildString(s.length) { for (ch in s) append(ch.uppercaseChar().lowercaseChar()) }
 
 /** 지도 요청의 결과 ([SessionManager.map]) */
 sealed class MapReply {
