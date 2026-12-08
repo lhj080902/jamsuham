@@ -38,7 +38,12 @@ export function startStream() {
     if (es.readyState === EventSource.CLOSED) {
       setTimeout(async () => {
         if (source !== es) return;
-        try { await api('GET', 'me'); startStream(); } catch (e) { if (e.status === 401) showLogin(); else setTimeout(() => { if (source === es) startStream(); }, 3000); }
+        try {
+          const me = await api('GET', 'me');
+          // 서버 업데이트로 약관이 바뀌면 동의할 때까지 실시간 연결은 403 — 되풀이하지 말고 새로 불러와(새 화면 코드도 받는다) 동의 창을 띄운다
+          if (me.member && me.member.termsRequired) { location.reload(); return; }
+          startStream();
+        } catch (e) { if (e.status === 401) showLogin(); else setTimeout(() => { if (source === es) startStream(); }, 3000); }
       }, 1500);
     }
   };

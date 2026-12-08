@@ -656,6 +656,58 @@ const WALK_PORT = process.argv[3];
   await page.waitForFunction(() => document.getElementById('chat').textContent.includes('<Notch> 다시'), null, { timeout: 10000 }).catch(() => {});
   check('새로고침해도 차단한 사람 줄은 없음', (await chatHas('<Notch> 다시')) && !(await chatHas('<Ghost>')));
 
+  // 검토 I2 (3.3.0): 차단한 창 — 차단의 답(POST)보다 늦게 온 그 사람의 줄도 뒤이은 실시간 소식(blocks)이 지운다.
+  // 서버가 보내는 순서(그 사람의 줄 → blocks 소식)를 흉내 낸다: 답은 가짜(서버의 차단 목록은 그대로), 줄과 소식은 화면 함수를 직접 부른다
+  const blocksNow = await page.evaluate(async () => (await import('/state.js')).state.blocks.map((b) => ({ ...b })));
+  await page.route('**/api/blocks', (route) => route.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ok: true, blocks: [...blocksNow, { name: 'Late', uuid: null, at: Date.now() }] }) }));
+  const late = await page.evaluate(async (before) => {
+    const { state } = await import('/state.js');
+    const blocks = await import('/blocks.js');
+    const chat = await import('/chat.js');
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
+    const sid = state.selected;
+    const s = state.sessions.get(sid);
+    const seq0 = s.lastSeq;
+    await blocks.block('Late');
+    chat.addLine({ sid, seq: seq0 + 1, t: Date.now(), kind: 'CHAT', spans: [{ t: '<Late> 늦은 줄' }] });
+    await frame();
+    const shown = document.getElementById('chat').textContent.includes('<Late> 늦은 줄');
+    blocks.applyBlocks([...before, { name: 'Late', uuid: null }]);
+    await frame();
+    const left = s.lines.some((d) => chat.lineText(d).includes('늦은 줄')) || document.getElementById('chat').textContent.includes('<Late> 늦은 줄');
+    blocks.applyBlocks(before);
+    if (s.lastSeq === seq0 + 1) s.lastSeq = seq0;
+    return { shown, left };
+  }, blocksNow);
+  await page.unroute('**/api/blocks');
+  console.log('        답보다 늦게 온 줄', JSON.stringify(late));
+  check('차단한 창: 답보다 늦게 온 그 사람의 줄도 실시간 소식이 지움', late.shown && !late.left);
+
+  // 검토 I1 (3.3.0): 약관이 바뀐 뒤(업데이트) 열려 있던 창 — 실시간 연결이 403 terms_required 로 닫히면 되풀이해 다시 붙지 않고 약관 동의 창.
+  // 서버는 그대로 두고 흉내 낸다: /api/events 는 403, /api/me 는 termsRequired=true 로 바꿔서
+  let evReqs = 0;
+  const problemsAt403 = problems.length;
+  await page.route('**/api/events', (route) => { evReqs++; route.fulfill({ status: 403, contentType: 'application/json',
+    body: JSON.stringify({ ok: false, error: 'terms_required', message: '이용 약관에 먼저 동의해 주세요' }) }); });
+  await page.route('**/api/me', async (route) => {
+    const resp = await route.fetch();
+    const j = await resp.json();
+    if (j.member) j.member.termsRequired = true;
+    await route.fulfill({ response: resp, json: j });
+  });
+  await page.evaluate(async () => (await import('/session.js')).startStream());
+  const termsAsked = await page.waitForFunction(() => { const d = document.getElementById('dialog'); return !!d && d.textContent.includes('이용 약관 동의'); }, null, { timeout: 8000 })
+    .then(() => true, () => false);
+  await page.waitForTimeout(3500);
+  const evAfter = evReqs;
+  await page.unroute('**/api/events');
+  await page.unroute('**/api/me');
+  console.log('        약관이 바뀐 뒤: 실시간 연결 요청', evAfter, '번, 동의 창', termsAsked);
+  check('약관이 바뀌면 열려 있던 창도 되풀이해 다시 붙지 않고 약관 동의 창', termsAsked && evAfter <= 2);
+  for (let i = problems.length - 1; i >= problemsAt403; i--) if (problems[i].includes('status of 403')) problems.splice(i, 1);
+  await reselect();
+
   // ---------- 채팅 기록 창 (3.3.0): 서버마다 켜서 쓴다(기본 꺼짐). 머리 줄의 [기록] → 스위치·날짜 목록·보기·내려받기·모두 지우기
   const kstToday = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
   const openLog = async () => { if (!(await page.isVisible('#btn-chatlog'))) return false; await page.click('#btn-chatlog'); return page.waitForSelector('.dialog .chatlog', { timeout: 5000 }).then(() => true, () => false); };

@@ -15,25 +15,40 @@ let listBox = null;
 export const isBlocked = (name) => state.blocks.some((b) => lower(b.name) === lower(name));
 
 /**
- * 서버가 알려 준 차단 목록으로 바꾼다 (hello·blocks 소식·차단/해제의 답). 새로 차단한 이름이 있으면 모든 서버의 받은 줄에서
- * 그 사람의 채팅 줄을 지운다 — 이미 있던 이름의 줄은 그때 지웠고 그 뒤로는 서버가 걸러서 보낸다
+ * 받은 줄을 지울 때 기준으로 삼은 차단 이름(소문자) — 실시간 소식(hello·blocks)으로만 바꾼다.
+ * 서버는 차단하기 전에 받은 그 사람의 줄을 blocks 소식보다 먼저 보낸다. 차단의 답(POST)은 다른 연결로 와서 그 줄들보다 먼저 올 수 있으므로,
+ * 답으로 지우면 그 뒤에 도착한 줄이 남는다 (3.3.0 검토 I2) — 지우는 것은 소식이 올 때
  */
-export function applyBlocks(list) {
-  const before = new Set(state.blocks.map((b) => lower(b.name)));
-  state.blocks = Array.isArray(list) ? list.filter((b) => b && typeof b.name === 'string') : [];
-  const added = state.blocks.map((b) => b.name).filter((n) => !before.has(lower(n)));
-  if (added.length) {
-    const theirs = (d) => { if (d.kind !== 'CHAT') return false; const text = lineText(d); return added.some((n) => isFrom(text, n)); };
-    for (const sid of state.sessions.keys()) removeLines(sid, theirs);
-  }
+let applied = new Set();
+
+const cleanList = (list) => (Array.isArray(list) ? list.filter((b) => b && typeof b.name === 'string') : []);
+
+/** 보이는 차단 목록(접속자 줄의 버튼·계정 창)만 바꾼다 — 차단·해제의 답 */
+function showBlocks(list) {
+  state.blocks = cleanList(list);
   if (state.selected && shown('players')) renderPlayers();
   if (listBox && listBox.isConnected) fillList(listBox);
 }
 
-/** 차단한다 (이미 했으면 그대로 성공) */
+/**
+ * 실시간 소식(hello·blocks)의 차단 목록. 새로 차단한 이름이 있으면 모든 서버의 받은 줄에서
+ * 그 사람의 채팅 줄을 지운다 — 이미 있던 이름의 줄은 그때 지웠고 그 뒤로는 서버가 걸러서 보낸다
+ */
+export function applyBlocks(list) {
+  const next = cleanList(list);
+  const added = next.map((b) => b.name).filter((n) => !applied.has(lower(n)));
+  applied = new Set(next.map((b) => lower(b.name)));
+  if (added.length) {
+    const theirs = (d) => { if (d.kind !== 'CHAT') return false; const text = lineText(d); return added.some((n) => isFrom(text, n)); };
+    for (const sid of state.sessions.keys()) removeLines(sid, theirs);
+  }
+  showBlocks(next);
+}
+
+/** 차단한다 (이미 했으면 그대로 성공). 받은 줄은 뒤이어 오는 blocks 소식이 지운다 */
 export async function block(name, uuid) {
   const r = await act(() => api('POST', 'blocks', { name, uuid: uuid || undefined }));
-  if (r) applyBlocks(r.blocks);
+  if (r) showBlocks(r.blocks);
   return !!r;
 }
 
@@ -47,7 +62,7 @@ export function confirmBlock(name, uuid) {
 /** 차단을 푼다 — 숨긴 줄은 돌아오지 않는다 (새 줄부터 보임) */
 export async function unblock(name) {
   const r = await act(() => api('POST', 'blocks/remove', { name }));
-  if (r) applyBlocks(r.blocks);
+  if (r) showBlocks(r.blocks);
   return !!r;
 }
 
