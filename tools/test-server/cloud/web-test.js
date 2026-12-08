@@ -504,6 +504,93 @@ const WALK_PORT = process.argv[3];
     console.log('        → 펼친 동안 지도 요청', askedOpen, '· 접은 동안', askedFolded);
     check('지도: 오른쪽 칸을 접으면 지도 요청이 멈춤', askedOpen >= 1 && foldedMap && askedFolded === 0);
     page.off('request', onMapReq);
+
+    // ---- 웨이포인트 (3.4.0): 지도를 누르면 그 칸에 새로, 가까운 웨이포인트를 누르면 고치기. 목록·거리, 다른 창과 같이 (SSE)
+    const walkSid = await page.evaluate(async () => (await import('/state.js')).state.selected);
+    const mapCell = async () => Number(await page.evaluate(() => localStorage.getItem('jamsu_map_cell') || 6));
+    // 지도 가운데(= 나, 10.5 · -3.5)에서 동쪽으로 dx 칸, 남쪽으로 dz 칸 자리를 누른다
+    const tapMap = async (dx, dz, extra = 0) => { const b = await box('#map'); const cell = await mapCell();
+      await page.mouse.click(b.x + b.w / 2 + dx * cell + extra, b.y + b.h / 2 + dz * cell); };
+    const pxAt = (dx, dz) => page.evaluate(([dx, dz]) => {
+      const c = document.getElementById('map');
+      const cell = Number(localStorage.getItem('jamsu_map_cell') || 6);
+      const copy = document.createElement('canvas'); copy.width = c.width; copy.height = c.height;
+      const g = copy.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0);
+      const dpr = c.width / c.clientWidth;
+      const d = g.getImageData(Math.round((c.clientWidth / 2 + dx * cell) * dpr), Math.round((c.clientHeight / 2 + dz * cell) * dpr), 1, 1).data;
+      return (d[0] << 16) | (d[1] << 8) | d[2];
+    }, [dx, dz]);
+    const waitPxAt = async (dx, dz, want, ms = 4000) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await pxAt(dx, dz); if (v === want) break; await page.waitForTimeout(150); } return v; };
+    const listRows = async () => { await page.click('#btn-wps'); await page.waitForSelector('.dialog .wp-list');
+      const rows = await page.locator('.dialog .wp-row').allInnerTexts(); return rows.map((r) => r.replace(/\s+/g, ' ').trim()); };
+    const closeDialogNow = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); };
+
+    await tapMap(5, 0); // 블록 (15, -4) — 땅(y 63) 위 = 64
+    const newTitle = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
+    const nameDefault = newTitle ? await page.inputValue('#wp-name') : null;
+    const xyz0 = newTitle ? [await page.inputValue('#wp-x'), await page.inputValue('#wp-y'), await page.inputValue('#wp-z')].join(',') : null;
+    const world0 = newTitle ? await page.inputValue('#wp-world') : null;
+    if (newTitle) { await page.fill('#wp-name', '집'); await page.click('.dialog .actions .primary'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+    const homeDrawn = await waitPxAt(5, 0, 0xFF5252); // 첫 웨이포인트 = 색표 0번
+    const rows1 = newTitle ? await listRows() : [];
+    console.log('        → 새 창', newTitle, '·', nameDefault, '·', xyz0, '·', world0, '/ 목록', JSON.stringify(rows1), '/ 지도 색', homeDrawn && homeDrawn.toString(16));
+    check("웨이포인트: 지도를 눌러 '집' 만들기 → 목록에 '집'·거리, 좌표는 누른 칸(y = 땅 위 64)",
+      newTitle === '웨이포인트 만들기' && nameDefault === '웨이포인트 1' && xyz0 === '15,64,-4' && world0 === 'minecraft:overworld' &&
+        rows1.length === 1 && rows1[0].includes('집') && rows1[0].includes('15, 64, -4') && /· \d+m/.test(rows1[0]) && homeDrawn === 0xFF5252);
+    if (rows1.length) await closeDialogNow();
+
+    await tapMap(5, 0, 4); // 마름모에서 4px 옆 (22px 안) = 고치기
+    const editTitle = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
+    const editName = editTitle ? await page.inputValue('#wp-name') : null;
+    if (editTitle) {
+      await page.fill('#wp-name', '광산');
+      await page.locator('.dialog .wp-colors button').nth(5).click(); // 0x42A5F5
+      await page.click('.dialog .actions .primary');
+      await page.waitForSelector('#shade', { state: 'hidden' });
+    }
+    const mineDrawn = await waitPxAt(5, 0, 0x42A5F5);
+    const rows2 = editTitle ? await listRows() : [];
+    console.log('        → 고치기 창', editTitle, editName, '/ 목록', JSON.stringify(rows2), '/ 지도 색', mineDrawn && mineDrawn.toString(16));
+    check("웨이포인트: 지도에서 '집' 가까이를 누르면 고치기 창 → 이름·색 고침 → 목록·지도에 반영",
+      editTitle === '웨이포인트 수정' && editName === '집' && rows2.length === 1 && rows2[0].includes('광산') && !rows2[0].includes('집') && mineDrawn === 0x42A5F5);
+    if (rows2.length) await closeDialogNow();
+
+    await page.reload();
+    await page.waitForSelector('#main:not([hidden])');
+    await page.locator('.server', { hasText: '걷기 서버' }).click();
+    await page.waitForSelector('#session:not([hidden])');
+    await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 10000 });
+    const rows3 = await listRows();
+    check('웨이포인트: 새로고침해도 남음', rows3.length === 1 && rows3[0].includes('광산'));
+
+    // 목록을 열어 둔 채 다른 창(같은 회원)에서 지우면 이 창의 목록에서도 사라진다
+    const wpNow = await page.evaluate(async () => { const { state } = await import('/state.js'); return state.sessions.get(state.selected).waypoints; });
+    const removed = await ctx.request.post(`http://127.0.0.1:18787/api/servers/${walkSid}/waypoints/remove`, { headers: { 'X-Jamsu': '1' }, data: { id: wpNow[0] && wpNow[0].id } });
+    const gone = await page.waitForFunction(() => document.querySelectorAll('.dialog .wp-row').length === 0 && !!document.querySelector('.dialog .wp-list'), null, { timeout: 5000 }).then(() => true, () => false);
+    const emptyText = gone ? await page.textContent('.dialog') : '';
+    console.log('        → 다른 창에서 지움', removed.status(), '· 목록', gone, emptyText.slice(0, 60));
+    check('웨이포인트: 다른 창에서 지우면 이 창 목록에서도 사라짐(SSE)', removed.ok() && gone && emptyText.includes('웨이포인트가 없습니다'));
+    await closeDialogNow();
+
+    await tapMap(0, 3);
+    await page.waitForSelector('.dialog #wp-name');
+    await page.fill('#wp-name', '   ');
+    await page.click('.dialog .actions .primary');
+    await page.waitForSelector('#shade', { state: 'hidden' });
+    const rows4 = await listRows();
+    check("웨이포인트: 이름 칸을 비우면 '웨이포인트' 로 저장", rows4.length === 1 && /^웨이포인트 10, 64, -1 /.test(rows4[0]));
+    await closeDialogNow();
+
+    // 다른 월드(지옥)의 것: 지도에 안 그리고, 이름이 앞서도 목록 뒤쪽·거리 없음
+    const nether = await ctx.request.post(`http://127.0.0.1:18787/api/servers/${walkSid}/waypoints`, { headers: { 'X-Jamsu': '1' },
+      data: { name: '가나다', world: 'minecraft:the_nether', x: 4, y: 64, z: -8, color: 0xAB47BC } });
+    await page.waitForTimeout(1500);
+    const netherPx = await pxAt(-6, -4); // 블록 (4, -8) 의 가운데 = 가운데에서 서쪽 6칸·북쪽 4칸 (다른 웨이포인트의 이름 글자와 겹치지 않는 곳)
+    const rows5 = await listRows();
+    console.log('        → 지옥 웨이포인트', nether.status(), '· 그 자리 색', netherPx.toString(16), '/ 목록', JSON.stringify(rows5));
+    check('웨이포인트: 다른 월드의 것은 지도에 안 그리고 목록 뒤쪽·거리 없음', nether.ok() && netherPx === stone && rows5.length === 2 &&
+      rows5[0].startsWith('웨이포인트') && rows5[1].includes('가나다') && rows5[1].includes('4, 64, -8') && rows5[1].includes('the_nether') && !/\d+m/.test(rows5[1].split('the_nether')[1] || ''));
+    await closeDialogNow();
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
     await page.keyboard.down('d');

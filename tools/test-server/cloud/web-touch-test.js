@@ -117,6 +117,17 @@ async function run(browser, label, device, results, wide = false) {
   console.log('        지도', mb && Math.round(mb.y) + '+' + Math.round(mb.height), '· 조이스틱', Math.round(sb.y) + '+' + Math.round(sb.height), '· 이동 칸', Math.round(pm.y) + '+' + Math.round(pm.height));
   if (label === '폰') check('지도가 조이스틱 위에 160px 넘게 보임', !!mb && mb.height > 160 && mb.y >= pm.y && mb.y + mb.height <= sb.y);
   if (wide) check('지도가 100px 넘게 보이고 조이스틱은 스크롤 없이 칸 안에', !!mb && mb.height > 100 && sb.y + sb.height <= pm.y + pm.height + 1);
+  // 웨이포인트 (3.4.0): 지도를 손가락으로 누르면 그 칸의 웨이포인트 창 (화면 안에 들어가야 함)
+  if (label === '폰' && mb) {
+    await page.waitForTimeout(1200); // 첫 지도 답
+    await page.tap('#map', { position: { x: mb.width / 2 + 30, y: mb.height / 2 } });
+    const wpTitle = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
+    const wpFits = wpTitle ? await page.evaluate(() => { const r = document.getElementById('dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1; }) : false;
+    await page.screenshot({ path: `${S}/shots/touch-${label}-waypoint.png` });
+    if (wpTitle) { await page.locator('.dialog .actions .ghost').tap(); await page.waitForSelector('#shade', { state: 'hidden' }); }
+    console.log('        웨이포인트 창', wpTitle, '· 화면 안', wpFits);
+    check('지도를 누르면 웨이포인트 창', wpTitle === '웨이포인트 만들기' && wpFits);
+  }
   const coord = async () => { const t = (await page.textContent('#pos')).split('·'); return { x: parseFloat(t[0].replace('X', '')), z: parseFloat(t[2].replace('Z', '')) }; };
   const p0 = await coord();
   const box = await page.locator('#stick').boundingBox();

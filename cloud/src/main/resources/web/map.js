@@ -6,6 +6,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { shown } from './session.js';
 import { renderMove } from './move.js';
+import { openWaypoint, openWaypointList } from './waypoint.js';
 
 const CELL_KEY = 'jamsu_map_cell';
 const OTHER = '#4DABF7'; // 다른 플레이어 (앱과 같은 색)
@@ -33,8 +34,11 @@ const online = (s) => !!s && s.status.state === 'ONLINE';
 
 /** 지금 월드 이름 (실시간 위치 → 지도 답) */
 function worldNow(s) {
-  return (s && s.pos && s.pos.world) || (m.view && m.view.world) || '';
+  return (s && s.pos && s.pos.world) || (m.view && m.view.world && m.sid === state.selected ? m.view.world : '') || '';
 }
+
+/** 고른 서버의 지금 월드 이름 (모르면 빈 글자) */
+export const currentWorld = () => worldNow(session());
 
 /** 앱과 같음: 웨이포인트 월드와 지금 월드가 둘 다 비어 있지 않고 다르면 안 보인다 */
 export function wpVisible(wp, world) {
@@ -281,7 +285,30 @@ export function renderMap() {
   g.fillText('N ↑', 9, 22);
 }
 
+/** 지도를 누름 (앱 tapAt 과 같음): 가까운(22px 안) 웨이포인트면 고치기, 아니면 그 칸에 새로. 접속 중이 아니면 지금 위치 없이 새로 */
+function tapAt(clientX, clientY) {
+  const sid = state.selected;
+  const s = session();
+  if (!s) return;
+  if (!online(s) || !me(s)) { openWaypoint(sid, null, null); return; }
+  const r = $('map').getBoundingClientRect();
+  const tx = clientX - r.left, ty = clientY - r.top;
+  const world = worldNow(s);
+  let near = null, best = Infinity;
+  for (const wp of s.waypoints || []) {
+    if (!wpVisible(wp, world)) continue;
+    const pt = mapPointOf(wp);
+    if (!pt) continue;
+    const dd = Math.hypot(pt.x - tx, pt.y - ty);
+    if (dd < best) { best = dd; near = wp; }
+  }
+  if (near && best < 22) openWaypoint(sid, near, null);
+  else openWaypoint(sid, null, mapCellAt(clientX, clientY));
+}
+
 export function wireMap() {
+  $('map').addEventListener('click', (e) => tapAt(e.clientX, e.clientY));
+  $('btn-wps').onclick = () => { if (state.selected) openWaypointList(state.selected); };
   $('map-in').onclick = () => zoom(1);
   $('map-out').onclick = () => zoom(-1);
   // 지도 위 휠 = 칸 크기 (페이지는 스크롤하지 않음)

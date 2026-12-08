@@ -5,6 +5,8 @@ import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, drawChat, chatToBottom, appendSpans } from './chat.js';
 import { moveStop, renderMove, renderDoor } from './move.js';
+import { renderMap } from './map.js';
+import { refreshWaypointList } from './waypoint.js';
 import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
 import { isWide } from './layout.js';
@@ -58,6 +60,7 @@ export function startStream() {
   on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && shown('move')) renderMove(); } });
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
+  on('waypoints', (d) => { const s = state.sessions.get(d.sid); if (s) { s.waypoints = d.waypoints || []; if (d.sid === state.selected) { renderMap(); refreshWaypointList(); } } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
   on('pack', () => {});
   on('blocks', (d) => applyBlocks(d.blocks));
@@ -105,6 +108,7 @@ export function onHello(d) {
   renderAccount();
   renderList();
   renderSession();
+  refreshWaypointList(); // 끊긴 동안 다른 창에서 바꿨을 수 있다
   checkVersion(); // 다시 연결됐으면 그동안 서버가 업데이트됐을 수 있다
 }
 
