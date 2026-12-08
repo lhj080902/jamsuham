@@ -11,6 +11,7 @@ import kr.jamsuham.core.Inventory
 import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
+import kr.jamsuham.core.MenuItem
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.SessionState
@@ -1025,6 +1026,9 @@ class SessionManager(
         publish(h, "door", jsonOf("sid" to b.entry.id).also { it.add("door", aim?.let { a -> JsonPrimitive(a) } ?: JsonNull.INSTANCE) })
     }
 
+    /** 이 아이템의 버리기 잠금 열쇠 (종류 + 서버가 붙인 이름, 길면 해시) */
+    private fun lockKeyOf(it: MenuItem): String = boundedLockKey(ItemNames.lockKey(it.itemId, it.name.plain))
+
     private fun lockKeys(memberId: String, id: String): Set<String> =
         store.servers(memberId).let { sf -> synchronized(sf) { sf.locks[id]?.toSet() ?: emptySet() } }
 
@@ -1033,7 +1037,7 @@ class SessionManager(
         val out = JsonArray()
         val keys = lockKeys(memberId, b.entry.id)
         if (keys.isEmpty()) return out
-        for (it in b.inventory.slots) if (ItemNames.lockKey(it.itemId, it.name.plain) in keys) out.add(it.slot)
+        for (it in b.inventory.slots) if (lockKeyOf(it) in keys) out.add(it.slot)
         return out
     }
 
@@ -1166,7 +1170,7 @@ class SessionManager(
             if (run == null || box.status.state != SessionState.ONLINE) return "not_online"
             if (slot !in 5..45) return "bad_slot"
             val it = itemAt(box, slot, item) ?: return "changed"
-            if (ItemNames.lockKey(it.itemId, it.name.plain) in lockKeys(memberId, id)) return "locked"
+            if (lockKeyOf(it) in lockKeys(memberId, id)) return "locked"
             if (box.menu != null) return "menu_open"
             return if (run.dropItem(slot, all)) null else "not_sent"
         }
@@ -1179,7 +1183,7 @@ class SessionManager(
         synchronized(h) {
             val box = h.boxes[id] ?: return "not_found"
             val it = itemAt(box, slot, item) ?: return "changed"
-            val key = ItemNames.lockKey(it.itemId, it.name.plain)
+            val key = lockKeyOf(it)
             synchronized(sf) {
                 val set = sf.locks.getOrPut(id) { LinkedHashSet() }
                 if (on) {

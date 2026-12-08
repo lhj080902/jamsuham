@@ -275,6 +275,15 @@ fun nodeUnitTest(): Boolean {
         r.sessions.setLock(a.id, "h1", 37, sword, false)
         val unlocked = ofType("inventory").lastOrNull()?.getAsJsonArray("locked")?.size()
         c.check("잠금 해제는 같은 종류·이름 모두", unlocked == 0 && r.sessions.dropItem(a.id, "h1", 37, sword, false) == null)
+        // 서버가 보낸 아주 긴 이름: 열쇠 길이를 묶어 저장하고, 다시 읽어도 같은 열쇠 (묶지 않으면 파일이 커지고, 읽을 때 잘려서 다시 켜면 풀렸다)
+        val longName = "긴이름".repeat(250)
+        run.events.onInventory(Inventory(listOf(item(36, sword, "전설의 검"), item(37, sword, "전설의 검"), item(38, sword, "전설의 검"), item(9, dirt, "흙", 32), item(10, sword, longName)), 0))
+        val longLock = r.sessions.setLock(a.id, "h1", 10, sword, true)
+        val keysNow = r.store.servers(a.id).let { sf -> synchronized(sf) { sf.locks["h1"]?.toSet() } }
+        val keysReread = kr.jamsuham.cloud.DataStore(r.config.dataDir).servers(a.id).let { sf -> synchronized(sf) { sf.locks["h1"]?.toSet() } }
+        c.check("긴 이름의 잠금: 열쇠 길이를 묶고, 다시 읽어도 같은 열쇠 (${keysNow?.maxOfOrNull { it.length }}자)",
+            longLock == null && keysNow != null && keysNow == keysReread && keysNow.all { it.length <= 256 } && r.sessions.dropItem(a.id, "h1", 10, sword, false) == "locked")
+        r.sessions.setLock(a.id, "h1", 10, sword, false)
 
         // 손을 뗀 뒤에도 몸이 미끄러지는(관성·공중) 동안은 0.25초마다 위치를 알리고, 몸이 멈추면 이동 목록에서 뺀다
         r.sessions.move(a.id, "h1", 1f, 0f, false)

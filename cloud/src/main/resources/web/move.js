@@ -34,12 +34,12 @@ function mvApply() {
   let east = mv.stick[0], south = mv.stick[1];
   if (east === 0 && south === 0) {
     const k = mv.keys;
-    east = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
-    south = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
+    east = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    south = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
   }
-  const jump = mv.jumpHeld || mv.keys.has(' ');
-  // 웅크리기 = 버튼으로 켜 둠(터치) 또는 Shift 를 누르고 있음
-  const sneak = mv.sneakOn || mv.keys.has('shift');
+  const jump = mv.jumpHeld || mv.keys.has('Space');
+  // 웅크리기 = 버튼으로 켜 둠(터치) 또는 Shift 를 누르고 있음 (왼쪽·오른쪽 따로 — 하나만 떼도 다른 쪽이 눌려 있으면 유지)
+  const sneak = mv.sneakOn || mv.keys.has('ShiftLeft') || mv.keys.has('ShiftRight');
   const was = mvActive();
   if (!was) mv.sid = state.selected;
   mv.east = east; mv.south = south; mv.jump = jump; mv.sneak = sneak;
@@ -182,15 +182,17 @@ export function wireMove() {
   });
   $('btn-door').addEventListener('click', pressDoor);
 
-  // 키보드: 어느 탭에서든. 글을 쓰는 중(입력칸)·창이 열려 있을 때·한글 조합 중에는 빼고, 서버 화면이 보일 때만
-  const KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'shift']);
+  // 키보드: 어느 탭에서든. 글을 쓰는 중(입력칸)·창이 열려 있을 때·한글 조합 중에는 빼고, 서버 화면이 보일 때만.
+  // 키는 글자(ev.key)가 아니라 자리(ev.code)로 본다 — 맥의 한글 입력 상태(W 자리가 'ㅈ')나 다른 자판에서도 같은 자리이고,
+  // 누르는 사이 한/영이 바뀌어도 뗄 때 같은 키로 맞는다
+  const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
   const typing = () => { const a = document.activeElement; return !!a && (['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) || a.isContentEditable); };
   const usable = (ev) => !ev.isComposing && !typing() && $('shade').hidden && !$('main').hidden && $('session').getClientRects().length > 0 &&
     !ev.ctrlKey && !ev.metaKey && !ev.altKey;
   document.addEventListener('keydown', (ev) => {
-    const k = ev.key.toLowerCase();
+    const k = ev.code;
     if (!usable(ev)) return;
-    if (k === 'f') {
+    if (k === 'KeyF') {
       ev.preventDefault();
       if (!ev.repeat) pressDoor();
       return;
@@ -203,8 +205,7 @@ export function wireMove() {
     mvApply();
   });
   document.addEventListener('keyup', (ev) => {
-    const k = ev.key.toLowerCase();
-    if (mv.keys.delete(k)) mvApply();
+    if (mv.keys.delete(ev.code)) mvApply();
   });
   // 다른 창으로 가거나 탭이 가려지면 손을 뗀 것으로 본다 (키를 뗀 것을 못 받을 수 있다)
   window.addEventListener('blur', moveStop);

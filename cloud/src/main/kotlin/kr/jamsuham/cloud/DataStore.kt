@@ -73,6 +73,12 @@ class ServerFile(
 /** 서버 하나에 둘 수 있는 버리기 잠금 수 */
 const val MAX_LOCKS_PER_SERVER = 200
 
+/** 버리기 잠금 열쇠의 최대 길이. 아이템 이름은 마인크래프트 서버가 정하므로(수만 자도 됨) 넘으면 해시로 바꾼다 */
+const val MAX_LOCK_KEY = 256
+
+/** 저장·비교에 쓰는 잠금 열쇠 (ItemNames.lockKey 가 길면 "#" + SHA-256) — 만들 때 한 번 묶어서, 다시 읽어도 같은 열쇠 */
+fun boundedLockKey(key: String): String = if (key.length <= MAX_LOCK_KEY) key else "#" + sha256Hex(key)
+
 /**
  * 디스크 저장소. JSON 파일 몇 개로 충분한 규모다 (회원 수백 명).
  *   members/<id>.json     회원
@@ -283,7 +289,8 @@ class DataStore(private val dir: File) {
                 (o.get("locks") as? JsonObject)?.entrySet()?.forEach { (id, v) ->
                     if (id !in sf.entries || !v.isJsonArray) return@forEach
                     val set = LinkedHashSet<String>()
-                    for (k in v.asJsonArray) if (k.isJsonPrimitive && set.size < MAX_LOCKS_PER_SERVER) set.add(k.asString.take(512))
+                    // 이 프로그램은 MAX_LOCK_KEY 를 넘는 열쇠를 만들지 않는다 — 넘는 것은 손으로 고친 파일이니 버린다 (잘라서 두면 맞지 않는 열쇠가 남음)
+                    for (k in v.asJsonArray) if (k.isJsonPrimitive && set.size < MAX_LOCKS_PER_SERVER && k.asString.length <= MAX_LOCK_KEY) set.add(k.asString)
                     if (set.isNotEmpty()) sf.locks[id] = set
                 }
             } catch (t: Throwable) {

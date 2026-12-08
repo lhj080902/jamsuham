@@ -173,6 +173,15 @@ const WALK_PORT = process.argv[3];
   await page.waitForTimeout(400);
   console.log('        → move 요청', JSON.stringify(moves));
   check('채팅 탭에서도 Shift = 웅크리기 (떼면 풂)', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false);
+  // 키는 글자가 아니라 자리로: 맥의 한글(두벌식) 입력 상태에서는 W 자리가 'ㅈ' 로 온다. 누르는 사이 한/영이 바뀌어 뗄 때 글자가 달라도 멈춘다
+  moves.length = 0;
+  const key = (type, k, code) => page.evaluate(([type, k, code]) => document.dispatchEvent(new KeyboardEvent(type, { key: k, code, bubbles: true })), [type, k, code]);
+  await key('keydown', 'ㅈ', 'KeyW');
+  await page.waitForTimeout(400);
+  const northKo = moves.some((m) => m.south === -1);
+  await key('keyup', 'W', 'KeyW');
+  await page.waitForTimeout(400);
+  check('한글 입력 상태에서도 W = 북쪽, 뗄 때 글자가 달라도 멈춤', northKo && moves.length > 0 && moves[moves.length - 1].south === 0);
   moves.length = 0;
   await page.click('#input');
   await page.keyboard.type('wasd');
