@@ -148,6 +148,7 @@ bin/jamsu-cloud
 **방법 A — Cloudflare 터널 (공유기 설정이 필요 없어 집 컴퓨터에 편함)**
 도메인을 Cloudflare 에 연결한 뒤 `cloudflared` 를 설치하고 터널의 대상을 `http://localhost:8787` 로 지정합니다.
 `cloud.properties` 에 **`clientIpHeader=CF-Connecting-IP`** 를 적어 주세요. 집 컴퓨터의 실제 IP 가 드러나지 않는 장점도 있습니다.
+Cloudflare 대시보드의 **Caching → Configuration → Browser Cache TTL 을 `Respect Existing Headers`(기존 헤더 준수)로** 바꿔 주세요. 기본값(4시간)이면 서버가 보내는 `Cache-Control: no-cache` 를 Cloudflare 가 `max-age=14400` 으로 덮어써서, 업데이트한 뒤에도 브라우저가 옛 화면 파일(js·css)을 최대 4시간 동안 씁니다. 화면 오른쪽 아래의 버전 글자로 새 화면을 받았는지 알 수 있습니다.
 (Cloudflare 문서: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/ )
 
 **방법 B — Caddy (도메인 + 공유기 포트 포워딩 80·443)**

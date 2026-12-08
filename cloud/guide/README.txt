@@ -228,6 +228,10 @@ cloud.properties 의 bind=127.0.0.1 은 그대로 두고, 앞에 아래 둘 중 
 
       clientIpHeader=CF-Connecting-IP
 
+  4) Cloudflare 대시보드 → Caching → Configuration → Browser Cache TTL 을
+     "Respect Existing Headers"(기존 헤더 준수)로 바꿉니다.
+     (기본값 4시간이면 업데이트한 뒤에도 브라우저가 옛 화면을 최대 4시간 동안 보여 줍니다)
+
 [방법 B — Caddy]  도메인 + 공유기에서 80·443 포트를 이 컴퓨터로 넘겨 주기(포트 포워딩).
   Caddyfile 에 아래처럼 적으면 인증서를 자동으로 받아 줍니다. clientIpHeader 는 기본값 그대로 둡니다.
 
@@ -360,6 +364,10 @@ data 폴더에는 모든 사용자의 로그인 정보와 "돈을 낸 이용 기
 
 자주 겪는 문제
 ----------------------------------------------------------------------
+업데이트했는데 웹 화면이 그대로입니다 (화면 오른쪽 아래의 버전 글자가 옛 버전)
+    → 브라우저가 옛 화면 파일을 쓰고 있습니다. Ctrl+F5(맥은 Cmd+Shift+R)로 새로고침합니다.
+      Cloudflare 를 쓰면 8번 방법 A 의 4) (Browser Cache TTL) 를 확인합니다.
+
 "java 는 내부 또는 외부 명령 ... 이 아닙니다" / "JAVA_HOME is not set and no 'java' command could be found"
     → 자바가 없거나 설치 뒤 창을 새로 열지 않았습니다. 1번.
 

@@ -19,6 +19,9 @@ const WALK_PORT = process.argv[3];
   const loginFoot = await page.textContent('#login .foot');
   check('로그인 화면에 요금제와 바닥글', (await page.locator('#plans .plan').count()) >= 1 && (await page.textContent('#plans')).includes('월 이용권') && loginFoot.includes('Mojang') &&
     (await page.locator('#login .foot a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).join() === 'terms-ko.html,privacy-ko.html');
+  const info = await page.evaluate(() => fetch('/api/info', { headers: { 'X-Jamsu': '1' } }).then((r) => r.json()));
+  const ver = await page.evaluate(() => { const e = document.getElementById('ver'); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent, corner: r.right > innerWidth - 40 && r.bottom > innerHeight - 40 }; });
+  check('오른쪽 아래 구석에 서버 버전', !!ver && ver.text === 'v' + info.version && ver.corner);
   await page.screenshot({ path: S + '/shots/00-login.png' });
   await page.fill('#dev-name', 'WebTester');
   await page.click('#btn-dev');
