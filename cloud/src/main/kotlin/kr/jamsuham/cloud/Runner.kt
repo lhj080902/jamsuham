@@ -11,8 +11,12 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.net.CommandSuggestions
+import kr.jamsuham.core.world.DoorUse
+import kr.jamsuham.core.world.Doors
 import java.io.File
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /*
  * 잠수를 "실제로 돌리는 곳"의 경계.
@@ -123,6 +127,11 @@ class LocalRunner(
     }
 
     private class LocalHandle(private val s: AfkSession) : RunHandle {
+        companion object {
+            /** 문을 누른 뒤 1.5초 확인을 기다리는 곳 (실행기 전체에 하나) */
+            private val doorChecks = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "door-check").apply { isDaemon = true } }
+        }
+
         override fun stop() = s.stop()
         override fun shutdown() = s.shutdown()
         override fun sendChat(text: String) = s.sendChat(text)
@@ -143,7 +152,29 @@ class LocalRunner(
         override fun doorAim(): String? = s.liveConnection?.doorTarget()?.let { doorAimKind(it.door.byHand, it.door.open) }
 
         override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
-            callback(DoorReply(s.useDoor().result.name))
+            val pressedAt = System.currentTimeMillis()
+            val r = s.useDoor()
+            val t = r.target
+            if (r.result != DoorUse.SENT || t == null) {
+                callback(DoorReply(r.result.name))
+                return true
+            }
+            // 앱의 MapPanel.checkDoorLater 와 같은 확인: 1.5초 뒤 가방 옮기기가 실패했거나 문의 열림이 그대로면 알린다
+            val iron = !t.door.byHand
+            doorChecks.schedule({
+                val check = try {
+                    val c = s.liveConnection
+                    when {
+                        c == null -> null
+                        c.doorStashFailedAt >= pressedAt -> "stash_failed"
+                        Doors.of(c.world.stateAt(t.x, t.y, t.z))?.open == t.door.open -> if (t.door.open) "not_closed" else "not_opened"
+                        else -> null
+                    }
+                } catch (e: Throwable) {
+                    null
+                }
+                callback(DoorReply(DoorUse.SENT.name, check, iron))
+            }, 1500, TimeUnit.MILLISECONDS)
             return true
         }
 

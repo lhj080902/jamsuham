@@ -418,7 +418,7 @@ fun main(args: Array<String>) {
             ok = packs.isNotEmpty() && line != null && found != null && found.isNotEmpty() && found.all { it }
             s.stop(); Thread.sleep(500)
         }
-        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4))
+        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4), args.getOrNull(5))
         "wire" -> ok = wireTest()
         "chatlimit" -> ok = chatLimitTest()
         "sched" -> ok = schedTest()
@@ -465,7 +465,7 @@ fun acceptTerms(c: kr.jamsuham.core.cloud.CloudClient) {
  * 클라우드 서버 (JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true, maxAccountsPerTarget=2)
  * 실행: harness cloud <클라우드 주소> <mc포트> [dupe포트] [walk포트]   (walk포트 = `node server.js 1.21.4 <포트> walk`, 이동 시험)
  */
-fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null): Boolean {
+fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null, doorPort: String? = null): Boolean {
     val W = kr.jamsuham.core.cloud.Wire
     val results = ArrayList<Pair<String, Boolean>>()
     fun check(name: String, pass: Boolean) { results += name to pass; println((if (pass) "  통과  " else "  실패  ") + name) }
@@ -602,6 +602,41 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         check("범위를 벗어난 값·숫자가 아닌 값도 받아 줌(잘라서)", codeOf { app.request("POST", "servers/h3/move", com.google.gson.JsonParser.parseString("""{"east":999,"south":"x","jump":"y"}""").asJsonObject) } == null && run { app.move("h3", 0f, 0f); true })
         app.stop("h3")
         check("끊은 서버에서는 이동 거절", waitFor(8000) { seen.states("h3").lastOrNull() == SessionState.STOPPED } && codeOf { app.move("h3", 1f, 0f) } == "not_sent")
+    }
+
+    // 조작 (3.1.0): 문 장면(tools/test-server/door.js) — 손이 닿는 문, 문 누르기(1.5초 확인), 웅크리기 유지·풀림, 버리기·잠금·사용
+    if (doorPort != null) {
+        app.putEntry(kr.jamsuham.core.cloud.CloudEntry(id = "h4", name = "문 서버", address = "127.0.0.1:$doorPort", walkOnJoin = false))
+        app.start("h4")
+        fun aim() = seen.events.lastOrNull { it.first == "door" && it.second.get("sid")?.asString == "h4" }?.second?.get("door")?.takeIf { it.isJsonPrimitive }?.asString
+        fun saw(text: String, from: Int) = seen.lines("h4").drop(from).any { it.contains(text) }
+        fun body(json: String) = com.google.gson.JsonParser.parseString(json).asJsonObject
+        check("문 서버 접속 + 손이 닿는 문 소식 = 나무 문 열기", waitFor(25000) { aim() == "open" })
+        val n0 = seen.lines("h4").size
+        val r1 = app.request("POST", "servers/h4/door", com.google.gson.JsonObject())
+        check("문 누르기 → SENT·확인 없음, 서버가 USE 와 DOOR open 을 받음", r1.get("result")?.asString == "SENT" && r1.get("check") == null &&
+            waitFor(3000) { saw("USE ", n0) && saw("DOOR open", n0) })
+        check("열린 뒤 손이 닿는 문 소식 = 문 닫기", waitFor(3000) { aim() == "close" })
+        app.chat("h4", "tp iron")
+        check("철문 앞 → 철문 열기", waitFor(5000) { aim() == "ironOpen" })
+        val r2 = app.request("POST", "servers/h4/door", com.google.gson.JsonObject())
+        println("        → 철문: ${r2}")
+        check("철문 누르기 → SENT, 1.5초 뒤 확인 not_opened·철문", r2.get("result")?.asString == "SENT" && r2.get("check")?.asString == "not_opened" && r2.get("iron")?.asBoolean == true)
+        val n1 = seen.lines("h4").size
+        app.request("POST", "servers/h4/move", body("""{"east":0,"south":0,"sneak":true}"""))
+        check("웅크리기 한 번 → 서버가 SNEAK on", waitFor(3000) { saw("SNEAK on", n1) })
+        check("다시 보내지 않으면 스스로 풂 → SNEAK off", waitFor(4000) { saw("SNEAK off", n1) })
+        val n2 = seen.lines("h4").size
+        app.request("POST", "servers/h4/inventory/drop", body("""{"slot":36,"item":"minecraft:stone"}"""))
+        check("버리기 → 창 0 THROW 클릭", waitFor(3000) { saw("CLICK window=0 slot=36 button=0 mode=4", n2) })
+        app.request("POST", "servers/h4/inventory/lock", body("""{"slot":36,"item":"minecraft:stone","on":true}"""))
+        check("잠근 아이템 버리기 → 409 locked", codeOf { app.request("POST", "servers/h4/inventory/drop", body("""{"slot":36,"item":"minecraft:stone"}""")) } == "locked")
+        check("화면이 본 것과 다른 아이템 → 409 changed", codeOf { app.request("POST", "servers/h4/inventory/use", body("""{"slot":37,"item":"minecraft:stone"}""")) } == "changed")
+        val n3 = seen.lines("h4").size
+        app.request("POST", "servers/h4/inventory/use", body("""{"slot":37,"item":"minecraft:dirt"}"""))
+        check("사용 → 핫바 1 을 듦 (HELD 1)", waitFor(3000) { saw("HELD 1", n3) })
+        app.stop("h4")
+        waitFor(8000) { seen.states("h4").lastOrNull() == SessionState.STOPPED }
     }
 
     app.stop("h1")

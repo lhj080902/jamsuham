@@ -143,6 +143,13 @@ module.exports = ({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLo
   client.on('position', moved)
   client.on('position_look', moved)
   client.on('look', moved)
+  // 웅크림이 바뀌면 "SNEAK on|off" (클라우드 웹의 웅크리기 시험, server.js 의 sneak 장면과 같은 방식 — 1.21.4 는 엔티티 동작으로 온다)
+  let sneaking = false
+  const setSneak = (on) => { if (on !== sneaking) { sneaking = on; safe(() => sendChat(client, on ? 'SNEAK on' : 'SNEAK off')) } }
+  client.on('entity_action', (d) => {
+    if (d.actionId === 0 || d.actionId === 'start_sneaking') setSneak(true)
+    if (d.actionId === 1 || d.actionId === 'stop_sneaking') setSneak(false)
+  })
   client.on('held_item_slot', (d) => safe(() => {
     held = d.slotId
     sendChat(client, `HELD ${held}`)
