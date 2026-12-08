@@ -144,7 +144,7 @@
   새 버전 알림(`version.js`): 처음 받은 `GET info` 의 version 을 `state.version` 에 두고 SSE hello·창으로 돌아올 때(visibilitychange) 다시 물어 다르면 위 줄 아래 `#update-bar` [새로고침](저절로는 안 함, 실패하면 조용히). 인벤토리는 고른 서버·언어·접속 여부·인벤토리·잠금이 그대로면 다시 그리지 않는다.
   서버(Kotlin)는 그대로. 시험: `web-test.js` 61·`web-touch-test.js` 54(세 번째 기기 = 가로 태블릿, 3단 터치)
 - **채팅 (3.3.0, 계획 `docs/superpowers/plans/2026-12-08-web-phase3-chat.md`, 결정 `…-chat-decisions.md`)**: 웹 검색 칸은 만들지 않았다 — 찾기는 브라우저의 Ctrl+F (사용자 결정: "근데 웹 채팅검색은 CTRL + F로도 되는거 아니야? 그러면 만들 필요 없을것같은데?").
-  채팅 기록 `ChatLogs.kt`: `data/chatlogs/<회원 id>/<서버 id>/<yyyy-MM-dd>.txt`(한국 날짜, 줄 모양은 앱 `ChatLog` 와 같은 `[HH:mm:ss] ` + 안내 `* `·오류 `! `), 서버마다 켬(`ServersFile.chatLog`, 기본 꺼짐), 30일·하루 10MB(넘으면 멈춤 안내 한 줄)·회원 합계 300MB(넘으면 가장 오래된 날짜부터).
+  채팅 기록 `ChatLogs.kt`: `data/chatlogs/<회원 id>/<서버 id>/<yyyy-MM-dd>.txt`(한국 날짜, 줄 모양은 앱 `ChatLog` 와 같은 `[HH:mm:ss] ` + 안내 `* `·오류 `! `), 서버마다 켬(`ServersFile.chatLog`, 기본 꺼짐), 30일·서버마다 하루 10MB(넘으면 멈춤 안내 한 줄)·회원 합계 300MB(한 시간마다 하는 정리에서 넘었으면 가장 오래된 날짜부터 — 정리 사이에는 넘을 수 있음).
   줄은 모아 두었다가 전용 스레드 `jamsu-chatlog` 가 1초마다 적고 1시간마다 정리한다. 서버 지우기·기간 끝 7일 정리(`wipeServers`)·탈퇴 때 밀린 줄까지 지운다. REST `GET|POST|DELETE servers/{id}/chatlogs`·`GET servers/{id}/chatlogs/{date}`(읽을 때 밀린 줄을 먼저 적음).
   차단은 회원 단위 `ServersFile.blocks`(`BlockRec` 이름·uuid·시각, 500명, 서버를 지우거나 기간 끝 정리에도 남고 탈퇴하면 지움): `GET blocks`·`POST blocks {name, uuid?}`·`POST blocks/remove {name}`, SSE `blocks`·`hello.blocks`.
   서버가 새 채팅 줄을 거르고(`addLine` — 보내지도 버퍼·채팅 기록에 남기지도 않음, 쓴 사람 판단은 엔진 `ChatAuthor`) 차단하는 순간 버퍼의 그 사람 줄도 지운다. 이미 적은 채팅 기록 파일은 그대로.
