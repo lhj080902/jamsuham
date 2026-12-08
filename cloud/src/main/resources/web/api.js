@@ -11,14 +11,25 @@ export async function api(method, path, body) {
   });
   let data = {};
   try { data = await res.json(); } catch (_) { /* 본문 없음 */ }
-  if (!res.ok) {
-    const err = new Error(data.message || t('요청에 실패했습니다', 'Request failed') + ' (' + res.status + ')');
-    err.status = res.status;
-    err.code = data.error;
-    err.data = data;
-    throw err;
-  }
+  if (!res.ok) throw failure(res, data);
   return data;
+}
+
+/** 글 그대로 받는 GET (채팅 기록 하루치 — text/plain). 실패하면 api 와 같은 오류 */
+export async function apiText(path) {
+  const res = await fetch('/api/' + path, { headers: { 'X-Jamsu': '1' }, credentials: 'same-origin', cache: 'no-store' });
+  if (res.ok) return res.text();
+  let data = {};
+  try { data = await res.json(); } catch (_) { /* 본문 없음 */ }
+  throw failure(res, data);
+}
+
+function failure(res, data) {
+  const err = new Error(data.message || t('요청에 실패했습니다', 'Request failed') + ' (' + res.status + ')');
+  err.status = res.status;
+  err.code = data.error;
+  err.data = data;
+  return err;
 }
 
 // 로그인이 풀렸을 때 부를 것 (main.js 가 등록 — 순환 import 를 피하려고)

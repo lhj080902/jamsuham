@@ -72,6 +72,17 @@ class ChatLogs(
         if (f.isFile) f.readText(Charsets.UTF_8) else null
     }
 
+    /**
+     * 하루치 파일과 지금 길이 (아직 안 적은 줄까지 적은 뒤). 보내는 쪽은 잠금 밖에서 그 길이만큼만 읽는다 —
+     * 10MB 를 메모리에 올리지 않고, 느린 받기가 다른 회원의 기록 적기를 붙잡지 않게 (3.3.0 검토 I3). 없거나 날짜·id 가 이상하면 null
+     */
+    fun openDay(memberId: String, serverId: String, date: String): Pair<File, Long>? = synchronized(lock) {
+        if (!ID.matches(memberId) || !ID.matches(serverId) || !DATE_REGEX.matches(date)) return null
+        writePending()
+        val f = File(File(File(root, memberId), serverId), "$date.txt")
+        if (f.isFile) f to f.length() else null
+    }
+
     /** 서버 하나의 기록을 지운다 (서버 삭제·기간 끝 정리) */
     fun deleteServer(memberId: String, serverId: String): Unit = synchronized(lock) {
         if (!ID.matches(memberId) || !ID.matches(serverId)) return

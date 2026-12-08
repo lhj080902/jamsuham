@@ -83,6 +83,20 @@ private class WebBrowser(private val base: String) {
         return Triple(r.statusCode(), r.headers().firstValue("Content-Encoding").orElse(null), r.body())
     }
 
+    /** [call] 과 같되 본문을 JSON 으로 풀지 않고 (상태, Content-Type, 바이트) 로 돌려준다 */
+    fun raw(method: String, path: String): Triple<Int, String?, ByteArray> {
+        val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1")
+        ip?.let { b.header("X-Forwarded-For", it) }
+        withCookies(b)
+        b.method(method, HttpRequest.BodyPublishers.noBody())
+        val r = http.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
+        remember(r)
+        return Triple(r.statusCode(), r.headers().firstValue("Content-Type").orElse(null), r.body())
+    }
+
+    /** 이 브라우저의 쿠키를 Cookie 머리 줄 모양으로 */
+    fun cookieHeader(): String = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
     /** 주소창으로 여는 것처럼 GET 한다 (X-Jamsu 없음). [ip] = X-Forwarded-For (127.0.0.1 에서 온 요청은 이 헤더를 믿는다 → 횟수 제한을 묶음마다 따로) */
     fun page(path: String, ip: String): Page {
         val b = HttpRequest.newBuilder(URI.create(base + path)).header("X-Forwarded-For", ip)
@@ -331,9 +345,34 @@ fun webApiTest(): Boolean {
         val sentPw = cb.call("POST", "servers/c1/chat", JsonObject().apply { addProperty("text", "/login a b") })
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString()
         val cl1 = cb.call("GET", "servers/c1/chatlogs")
-        val dayLog = cb.call("GET", "servers/c1/chatlogs/$today")
+        val dayLog = cb.raw("GET", "servers/c1/chatlogs/$today")
+        val dayText = dayLog.third.toString(Charsets.UTF_8)
         val noDay = cb.call("GET", "servers/c1/chatlogs/2026-13-99")
         val badDay = cb.call("GET", "servers/c1/chatlogs/..%2Fx")
+        // 검토 I3 (3.3.0): 하루치는 글 그대로(text/plain) 흘려 보내고(10MB 를 JSON 으로 한 번 더 만들지 않음), 같은 회원은 한 번에 하나만 받는다
+        val memberLogs = File(root, "chat33/data/chatlogs").listFiles()?.singleOrNull { it.isDirectory }
+        val dayFile = memberLogs?.let { File(it, "c1/$today.txt") }
+        dayFile?.appendText(("a".repeat(99_999) + "\n").repeat(80))
+        val bigLen = dayFile?.length() ?: 0L
+        val logPort = URI(chatBase).port
+        val stalled = java.net.Socket()
+        stalled.receiveBufferSize = 4096
+        stalled.connect(java.net.InetSocketAddress("127.0.0.1", logPort))
+        stalled.getOutputStream().apply {
+            write("GET /api/servers/c1/chatlogs/$today HTTP/1.1\r\nHost: 127.0.0.1:$logPort\r\nX-Jamsu: 1\r\nCookie: ${cb.cookieHeader()}\r\n\r\n".toByteArray())
+            flush()
+        }
+        Thread.sleep(800) // 서버가 보내다가 막힐 때까지 (이 소켓은 읽지 않는다)
+        val busyLog = cb.raw("GET", "servers/c1/chatlogs/$today")
+        stalled.close()
+        Thread.sleep(500)
+        var freeLog = cb.raw("GET", "servers/c1/chatlogs/$today")
+        if (freeLog.first != 200) { Thread.sleep(1500); freeLog = cb.raw("GET", "servers/c1/chatlogs/$today") }
+        val busyErr = try { JsonParser.parseString(busyLog.third.toString(Charsets.UTF_8)).asJsonObject.get("error")?.asString } catch (e: Exception) { null }
+        println("        → 큰 기록 ${bigLen}바이트: 받는 중에 또 ${busyLog.first} $busyErr (${busyLog.third.size}바이트), 끊은 뒤 ${freeLog.first} ${freeLog.second} ${freeLog.third.size}바이트")
+        c.check("채팅 기록: 같은 회원이 받는 중이면 두 번째는 429 busy, 끊으면 다시 받음 (파일 그대로)",
+            bigLen > 8_000_000 && busyLog.first == 429 && busyErr == "busy" && freeLog.first == 200 && freeLog.third.size.toLong() == bigLen)
+
         val clDel = cb.call("DELETE", "servers/c1/chatlogs")
         val cl2 = cb.call("GET", "servers/c1/chatlogs")
         val noServer = cb.call("GET", "servers/nope/chatlogs")
@@ -343,8 +382,8 @@ fun webApiTest(): Boolean {
             "채팅 기록: 처음엔 꺼짐 → 켜기 → 보낸 채팅이 오늘 기록에 → 없는 날짜 404·잘못된 날짜 400 → 지우기 → 없는 서버 404",
             cl0.json?.get("on")?.asBoolean == false && dates(cl0) == emptyList<String>() && clOn.json?.get("on")?.asBoolean == true &&
                 cl1.json?.get("on")?.asBoolean == true && dates(cl1) == listOf(today) &&
-                dayLog.json?.get("date")?.asString == today && dayLog.json?.get("text")?.asString?.contains("] * 나: hello") == true &&
-                dayLog.json?.get("text")?.asString?.contains("나: /login ****") == true &&
+                dayLog.first == 200 && dayLog.second?.startsWith("text/plain; charset=utf-8") == true && dayText.contains("] * 나: hello") &&
+                dayText.contains("나: /login ****") &&
                 noDay.status == 404 && errorOf(noDay) == "not_found" && badDay.status == 400 && errorOf(badDay) == "bad_request" &&
                 clDel.status == 200 && dates(cl2) == emptyList<String>() && cl2.json?.get("on")?.asBoolean == true && noServer.status == 404,
         )
@@ -1093,7 +1132,7 @@ fun webApiTest(): Boolean {
         // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
         val limits = listOf(
             listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
-            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
+            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("chatday:", 20, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
             listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
         )
         val limitWrong = ArrayList<String>()

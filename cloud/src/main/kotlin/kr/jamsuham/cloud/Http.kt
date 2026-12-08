@@ -15,6 +15,7 @@ import kr.jamsuham.core.text.CommandPrivacy
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -141,6 +142,45 @@ class HttpApi(app: CloudApp) {
     }
 
     internal fun ok(ex: HttpExchange, vararg pairs: Pair<String, Any?>) = send(ex, 200, jsonOf("ok" to true, *pairs))
+
+    /** 하루치 채팅 기록을 받고 있는 회원 — 한 번에 하나씩 (느리게 읽는 받기 하나가 일꾼 스레드 하나를 붙잡는다) */
+    private val logDownloads = ConcurrentHashMap.newKeySet<String>()
+
+    /** 서버 전체에서 동시에 보내는 하루치 채팅 기록 수 */
+    private val logDownloadSlots = Semaphore(MAX_LOG_DOWNLOADS)
+
+    /**
+     * 하루치 채팅 기록을 글 그대로(text/plain) 흘려 보낸다 — 10MB 를 문자열·JSON 으로 다시 만들지 않는다 (3.3.0 검토 I3).
+     * 길이는 잠금 안에서 정하고([ChatLogs.openDay]) 파일은 잠금 밖에서 그만큼만 읽는다 (그사이 덧붙은 줄은 다음에)
+     */
+    private fun sendDayLog(ex: HttpExchange, memberId: String, id: String, date: String) {
+        if (!logDownloads.add(memberId)) throw ApiError(429, "busy", "다른 채팅 기록을 받는 중입니다. 끝난 뒤 다시 해 주세요")
+        try {
+            if (!logDownloadSlots.tryAcquire()) throw ApiError(429, "busy", "채팅 기록을 받는 사람이 많습니다. 잠시 뒤 다시 해 주세요")
+            try {
+                val (file, length) = sessions.chatLogs.openDay(memberId, id, date) ?: throw ApiError(404, "not_found", "그날의 채팅 기록이 없습니다")
+                ex.responseHeaders.set("Content-Type", "text/plain; charset=utf-8")
+                ex.responseHeaders.set("Cache-Control", "no-store")
+                ex.sendResponseHeaders(200, if (length == 0L) -1 else length)
+                ex.responseBody.use { out ->
+                    file.inputStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        var left = length
+                        while (left > 0) {
+                            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            left -= n
+                        }
+                    }
+                }
+            } finally {
+                logDownloadSlots.release()
+            }
+        } finally {
+            logDownloads.remove(memberId)
+        }
+    }
 
     /** 200 + [body]. 요청이 gzip 을 받는다고 하면(Accept-Encoding) 줄여서 보낸다 — 지도 격자처럼 큰 응답용 */
     private fun sendGzip(ex: HttpExchange, body: JsonObject) {
@@ -591,8 +631,8 @@ class HttpApi(app: CloudApp) {
                     }
                     sub != null && method == "GET" -> {
                         if (!ChatLogs.DATE_REGEX.matches(sub)) throw ApiError(400, "bad_request", "날짜가 올바르지 않습니다")
-                        val text = sessions.chatLogs.read(memberId, id, sub) ?: throw ApiError(404, "not_found", "그날의 채팅 기록이 없습니다")
-                        ok(ex, "date" to sub, "text" to text)
+                        limit("chatday:$memberId", 20, 60)
+                        sendDayLog(ex, memberId, id, sub)
                     }
                     else -> throw ApiError(404, "not_found", "없는 주소입니다")
                 }
@@ -746,6 +786,8 @@ class HttpApi(app: CloudApp) {
         const val LOGIN_COOKIE = "jamsu_login"
         /** 동시에 열어 둘 수 있는 실시간 연결 수 (스레드 풀 600 중 API 요청 몫을 남긴다) */
         private const val MAX_STREAMS = 450
+        /** 서버 전체에서 동시에 보내는 하루치 채팅 기록 수 (회원마다는 하나) */
+        private const val MAX_LOG_DOWNLOADS = 8
         private val TYPES = mapOf(
             "html" to "text/html; charset=utf-8",
             "js" to "text/javascript; charset=utf-8",

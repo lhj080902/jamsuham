@@ -2,7 +2,7 @@
 // 날짜를 누르면 그날 기록을 보고(앞 2MB 까지), .txt 로 내려받고, 모두 지울 수 있다.
 import { el, t, dialog, actions, confirmBox, bytes } from './ui.js';
 import { state } from './state.js';
-import { api, act } from './api.js';
+import { api, apiText, act } from './api.js';
 
 /** 보기 칸에 넣는 글자 수 — 하루 파일은 10MB 까지라 통째로 넣으면 창이 굳는다 (전체는 내려받기로) */
 const MAX_VIEW = 2 * 1024 * 1024;
@@ -56,11 +56,11 @@ export async function openChatLog(sid) {
       row.dataset.date = day.date;
       row.append(el('span', 'grow', day.date + (day.date === today ? t(' (오늘)', ' (today)') : '')), el('span', 'muted', bytes(day.bytes)));
       row.onclick = async () => {
-        const r = await act(() => api('GET', `servers/${sid}/chatlogs/${day.date}`));
-        if (!r) return;
+        const got = await act(() => apiText(`servers/${sid}/chatlogs/${day.date}`));
+        if (got === undefined) return;
         for (const x of days.children) x.classList.toggle('on', x === row);
-        shown = { date: r.date, text: r.text };
-        let text = r.text;
+        shown = { date: day.date, text: got };
+        let text = got;
         const cut = text.length > MAX_VIEW;
         if (cut) text = text.slice(0, Math.max(text.lastIndexOf('\n', MAX_VIEW) + 1, 1));
         view.textContent = text;
