@@ -1,6 +1,6 @@
 // 잠수크래프트 클라우드 웹 화면 — 시작점.
 // 이 파일 끝의 boot() 가 유일한 최상위 실행이다 (다른 모듈은 선언만 한다).
-import { $, t, toast, applyLang, isEnglish, setEnglish, closeDialog } from './ui.js';
+import { $, t, toast, applyLang, isEnglish, closeDialog } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
@@ -14,6 +14,7 @@ import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
+import { adopt, change, lookHooks } from './settings.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -46,6 +47,7 @@ export async function enter(result) {
   state.license = me.license;
   state.admin = !!me.member.admin;
   state.adminOpen = false;
+  adopt(me.member.settings); // 회원의 화면 설정 (다른 기기에서 바꾼 것 — 이 브라우저의 마지막 값보다 이긴다)
   $('login').hidden = true;
   $('main').hidden = false;
   renderAccount();
@@ -62,13 +64,14 @@ export function wire() {
   wireMap();
   wireChat();
   wireLogin();
-  $('btn-lang').onclick = () => {
-    setEnglish(!isEnglish());
-    try { localStorage.setItem('jamsu_lang', isEnglish() ? 'en' : 'ko'); } catch (_) { /* 저장 못 해도 됨 */ }
+  // 언어가 바뀌면(언어 단추·설정 창·다른 기기) 화면 글을 모두 다시, 색·글자가 바뀌면 채팅과 열린 칸을 다시 (채팅 색은 배경에 맞춰 고른다)
+  lookHooks.relang = () => {
     applyLang();
     renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane(); renderUpdateBar();
     if (state.adminOpen) showAdminTab();
   };
+  lookHooks.redraw = () => renderSession(true);
+  $('btn-lang').onclick = () => change({ lang: isEnglish() ? 'ko' : 'en' });
   $('btn-account').onclick = accountDialog;
   $('lic').onclick = () => accountDialog('license');
   wireAdmin();
@@ -131,7 +134,6 @@ export function wire() {
     renderSessionHead();
   }, 5000);
   setInterval(() => { if (!$('main').hidden) refreshAdminCount(); }, 30000);
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => renderSession(true)); // 채팅 색을 테마에 맞게 다시 칠한다
 }
 
 export async function boot() {

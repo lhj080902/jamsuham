@@ -1157,6 +1157,106 @@ const PACK_PORT = process.argv[4];
   check('채팅 기록: 끄면 안 적힘', turnedOff && (await dayRows().count()) === 0 && !(await logSwitch().isChecked()));
   await closeDialog();
 
+  // ---- 화면 설정 적용 (3.6.0): 서버에 저장한 회원 설정 → 이 화면·같은 회원의 다른 기기·새로 연 탭(그리기 전에)·약관 페이지
+  const papi = (pg, method, p, body) => pg.evaluate(([method, p, body]) => fetch('/api/' + p, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) })), [method, p, body]);
+  const lookOf = (pg) => pg.evaluate(() => document.documentElement.dataset.look || '');
+  const lookIs = (pg, x) => pg.waitForFunction((x) => (document.documentElement.dataset.look || '') === x, x, { timeout: 5000 }).then(() => true, () => false);
+  const cssVar = (pg, name) => pg.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim().toLowerCase(), name);
+  const SETTINGS_DEFAULTS = { theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true };
+  await page.emulateMedia({ colorScheme: 'light' });
+  await papi(page, 'POST', 'settings', { theme: 'pixel', night: 'dark' });
+  const pixelDark = await lookIs(page, 'pixel-dark');
+  const pxBg = await cssVar(page, '--bg');
+  const pxRadius = await cssVar(page, '--radius');
+  const pxStroke = await page.evaluate(() => getComputedStyle(document.getElementById('p-chat')).boxShadow);
+  console.log('        → 픽셀 어둡게: ' + JSON.stringify({ pixelDark, pxBg, pxRadius, pxStroke }));
+  check('설정: 픽셀·어둡게 → data-look·색·모서리·테두리', pixelDark && pxBg === '#1d1d1d' && pxRadius === '0px' && pxStroke.includes('inset'));
+  // 기기 설정 따라: 컴퓨터의 밝게/어둡게가 바뀌면 새로고침 없이 따라간다 — 채팅의 읽기 좋은 색(readable)까지 (하늘색 0x55FFFF 는 밝은 배경에서 0x4A5566)
+  await papi(page, 'POST', 'settings', { night: 'system' });
+  const sysLight = await lookIs(page, 'pixel-light');
+  await say('click2');
+  await lineWith('[넣기]');
+  const putColorIs = (want) => page.waitForFunction((want) => {
+    const l = [...document.querySelectorAll('#chat .line')].filter((e) => e.textContent.includes('[넣기]')).pop();
+    const sp = l && [...l.querySelectorAll('*')].find((e) => e.textContent === '[넣기]');
+    return !!sp && getComputedStyle(sp).color === want;
+  }, want, { timeout: 5000 }).then(() => true, () => false);
+  const lightColor0 = await putColorIs('rgb(74, 85, 102)');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const sysDark = await lookIs(page, 'pixel-dark');
+  const darkColor = await putColorIs('rgb(85, 255, 255)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  const sysLight2 = await lookIs(page, 'pixel-light');
+  const lightColor = await putColorIs('rgb(74, 85, 102)');
+  console.log('        → 기기 설정 따라: ' + JSON.stringify({ sysLight, lightColor0, sysDark, darkColor, sysLight2, lightColor }));
+  check('설정: 기기 설정 따라 — 밝게/어둡게가 바뀌면 바로 따라감, 채팅 색도', sysLight && lightColor0 && sysDark && darkColor && sysLight2 && lightColor);
+  // 글자 크기: 채팅 밖은 배율(크게 = 1.15 → 본문 15px 가 17.25px), 채팅은 채팅 글자 px 그대로, 시간 끄기
+  await papi(page, 'POST', 'settings', { textScale: 'large', chatSize: 20, timestamps: false });
+  const sized = await page.waitForFunction(() => getComputedStyle(document.body).fontSize === '17.25px' && getComputedStyle(document.getElementById('chat')).fontSize === '20px', null, { timeout: 5000 }).then(() => true, () => false);
+  const timeHidden = await page.evaluate(() => { const tm = document.querySelector('#chat .line .time'); return !!tm && getComputedStyle(tm).display === 'none'; });
+  console.log('        → 글자: ' + JSON.stringify({ sized, timeHidden, body: await page.evaluate(() => getComputedStyle(document.body).fontSize), chat: await page.evaluate(() => getComputedStyle(document.getElementById('chat')).fontSize) }));
+  check('설정: 글자 크게·채팅 20·시간 끄기', sized && timeHidden);
+  // 언어: 서버 값 en → 영어 화면, 위 줄 언어 단추를 누르면 한국어로 바뀌고 서버에도 ko 로
+  await papi(page, 'POST', 'settings', { lang: 'en' });
+  const enShown = await page.waitForFunction(() => document.getElementById('btn-account').textContent === 'Account', null, { timeout: 5000 }).then(() => true, () => false);
+  await page.click('#btn-lang');
+  const koShown = await page.waitForFunction(() => document.getElementById('btn-account').textContent === '계정', null, { timeout: 5000 }).then(() => true, () => false);
+  let savedKo = false;
+  for (let i = 0; i < 25 && !savedKo; i++) {
+    const me = await papi(page, 'GET', 'me');
+    savedKo = !!me.json && me.json.member.settings.lang === 'ko';
+    if (!savedKo) await page.waitForTimeout(200);
+  }
+  check('설정: 영어 → 화면 글이 영어, 언어 단추는 서버에 ko/en 으로 저장', enShown && koShown && savedKo);
+  // 같은 회원의 다른 기기: 로그인하면 같은 디자인, 그 기기에서 바꾸면 이 화면도 바로
+  const ctx3 = await browser.newContext({ locale: 'ko-KR' });
+  const page3 = await ctx3.newPage();
+  const errs3 = [];
+  page3.on('pageerror', (e) => errs3.push(e.message));
+  await page3.goto('http://127.0.0.1:18787/');
+  await page3.fill('#dev-name', 'WebTester');
+  await page3.click('#btn-dev');
+  await page3.waitForSelector('#main:not([hidden])');
+  const sameLook = await lookIs(page3, 'pixel-light');
+  await papi(page3, 'POST', 'settings', { theme: 'clean' });
+  const followed = await lookIs(page, 'clean-light');
+  await ctx3.close();
+  check('설정: 같은 회원의 다른 기기에도 바로', sameLook && followed && errs3.length === 0);
+  // 새로 연 탭: 이 브라우저의 마지막 설정으로 그리기 전에(본문이 생기기 전에) 디자인을 정한다. 약관 페이지도 (설정 모듈이 없는 쪽)
+  const tab = await ctx.newPage();
+  const errsT = [];
+  tab.on('pageerror', (e) => errsT.push(e.message));
+  await tab.addInitScript(() => {
+    new MutationObserver((ms, o) => { if (document.documentElement && document.documentElement.dataset.look) { window.__lookBeforeBody = !document.body; o.disconnect(); } })
+      .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-look'] });
+  });
+  await tab.goto('http://127.0.0.1:18787/', { waitUntil: 'domcontentloaded' });
+  const earlyMain = await lookOf(tab);
+  const beforeBody = await tab.evaluate(() => window.__lookBeforeBody === true);
+  await tab.goto('http://127.0.0.1:18787/terms-ko.html', { waitUntil: 'domcontentloaded' });
+  const earlyTerms = await lookOf(tab);
+  await tab.close();
+  console.log('        → 새 탭: ' + JSON.stringify({ earlyMain, beforeBody, earlyTerms, errsT }));
+  check('설정: 새로고침·약관 페이지도 그리기 전에 같은 디자인', earlyMain === 'clean-light' && beforeBody && earlyTerms === 'clean-light' && errsT.length === 0);
+  // 깨진 저장값: 기본 디자인으로 뜨고 오류 없음 (본 화면은 로그인 뒤 서버 값을 받아 다시 저장한다)
+  await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+  const backToDefault = await lookIs(page, 'classic-light');
+  await page.evaluate(() => localStorage.setItem('jamsu_settings', '{bad'));
+  const tab2 = await ctx.newPage();
+  const errsB = [];
+  tab2.on('pageerror', (e) => errsB.push(e.message));
+  await tab2.goto('http://127.0.0.1:18787/terms-ko.html', { waitUntil: 'domcontentloaded' });
+  const badTerms = await lookOf(tab2);
+  await tab2.goto('http://127.0.0.1:18787/', { waitUntil: 'domcontentloaded' });
+  const badMain = await lookOf(tab2);
+  const badMainOpened = await tab2.waitForSelector('#main:not([hidden])', { timeout: 8000 }).then(() => true, () => false);
+  const rewritten = await tab2.evaluate(() => { try { return typeof JSON.parse(localStorage.getItem('jamsu_settings')) === 'object'; } catch (_) { return false; } });
+  await tab2.close();
+  console.log('        → 깨진 저장값: ' + JSON.stringify({ backToDefault, badTerms, badMain, badMainOpened, rewritten, errsB }));
+  check('설정: 깨진 저장값이면 기본 디자인으로 뜸, 오류 없음', backToDefault && badTerms === 'classic-light' && badMain === 'classic-light' && badMainOpened && rewritten && errsB.length === 0);
+  await page.waitForFunction(() => document.getElementById('btn-account').textContent === '계정', null, { timeout: 5000 }).catch(() => {});
+
   // 끊기 → 삭제
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');

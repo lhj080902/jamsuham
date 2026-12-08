@@ -14,6 +14,7 @@ import { isWide } from './layout.js';
 import { checkVersion } from './version.js';
 import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
+import { adopt, isLight } from './settings.js';
 
 let source = null;
 
@@ -65,6 +66,7 @@ export function startStream() {
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
   on('pack', (d) => { const s = state.sessions.get(d.sid); if (s) { s.packs = d.packs || []; setPacks(d.sid, s.packs); if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('blocks', (d) => applyBlocks(d.blocks));
+  on('settings', (d) => adopt(d.settings));
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
     // 다른 창에서 연결한 계정을 골랐으면 계정 목록부터 새로 받는다 (안 그러면 "계정 연결 필요" 로 보이고, 서버 설정 창이 첫 계정을 골라 둔다)
@@ -108,6 +110,7 @@ glyphHooks.changed = () => {
 };
 
 export function onHello(d) {
+  adopt(d.member && d.member.settings); // 끊긴 동안 다른 기기에서 바꾼 화면 설정
   state.account = d.account;
   state.accounts = d.accounts || [];
   state.limits = d.limits;
@@ -265,7 +268,7 @@ export function renderPlayers() {
   const box = $('p-players');
   // 바뀐 것이 없으면 다시 그리지 않는다 — 줄마다 [차단]·[신고] 가 있어서 소식마다 새로 그리면 누르려던 버튼이 사라진다 (인벤토리와 같음).
   // 밝게/어둡게도 넣는다: 칭호 색은 배경에 맞춰 고른다
-  const light = window.matchMedia('(prefers-color-scheme: light)').matches;
+  const light = isLight();
   const me = s ? String((accountOf(s.account) || {}).name || '').toLowerCase() : '';
   const key = s ? JSON.stringify([state.selected, isEnglish(), light, isActive(s), s.players, state.blocks, me, glyphStamp()]) : null;
   if (key !== null && key === playersDrawn && box.childElementCount) return;

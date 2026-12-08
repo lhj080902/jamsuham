@@ -3,6 +3,7 @@
 // 같은 격자면 클라우드가 격자를 빼고 답한다(key). 위치는 실시간 pos 소식(움직이는 동안 0.25초)을 쓰고 없으면 지도 답의 위치.
 import { $, t } from './ui.js';
 import { state } from './state.js';
+import { isLight } from './settings.js';
 import { api } from './api.js';
 import { shown } from './session.js';
 import { renderMove } from './move.js';
@@ -189,7 +190,7 @@ export function renderMap() {
   if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const light = window.matchMedia('(prefers-color-scheme: light)').matches;
+  const light = isLight();
   g.fillStyle = light ? '#E9EEF4' : '#101720';
   g.fillRect(0, 0, w, h);
   const p = online(s) ? me(s) : null;

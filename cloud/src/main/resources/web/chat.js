@@ -6,6 +6,7 @@ import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
 import { wireLineMenu } from './linemenu.js';
 import { openChatLog } from './chatlog.js';
 import { drawSpans, glyphHooks } from './glyphs.js';
+import { isLight } from './settings.js';
 
 /** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
 export const MAX_LINES = 10000;
@@ -212,7 +213,7 @@ export function chatToBottom() {
   toBottom($('chat'));
 }
 
-const dark = () => !window.matchMedia('(prefers-color-scheme: light)').matches;
+const dark = () => !isLight();
 
 /** 채팅 색이 배경과 너무 비슷하면 읽을 수 있게 바꾼다 (앱의 Palette.readable 과 같은 규칙) */
 export function readable(rgb) {

@@ -10,13 +10,8 @@ export const el = (tag, cls, text) => {
 };
 
 // ------------------------------------------------------------ 언어
-let english = (() => {
-  try {
-    const saved = localStorage.getItem('jamsu_lang');
-    if (saved) return saved === 'en';
-  } catch (_) { /* 저장소를 못 쓰는 브라우저 */ }
-  return !(navigator.language || 'ko').toLowerCase().startsWith('ko');
-})();
+// 처음 값은 브라우저 언어 — settings.js 가 읽히자마자 이 브라우저·회원의 설정(lang)으로 맞춘다
+let english = !(navigator.language || 'ko').toLowerCase().startsWith('ko');
 export const isEnglish = () => english;
 export const setEnglish = (on) => { english = on; };
 export const t = (ko, en) => (english ? en : ko);
