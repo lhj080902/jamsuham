@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2 — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL)
+//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -162,7 +162,7 @@ server.on('playerJoin', (client) => {
     log(`MENU CLICK #${n} slot=${d.slot} window=${d.windowId}`)
     if (d.slot === 13) safe(() => { client.write('close_window', { windowId: 7 }); sendChat(client, '§a리소스팩이 적용되었습니다') })
   })
-  if (scenario === 'stay') stayChat(client)
+  if (scenario === 'stay' || scenario === 'pack') stayChat(client)
 
   if (scenario === 'full') {
     setTimeout(() => {
@@ -181,19 +181,7 @@ server.on('playerJoin', (client) => {
   }
   // pack = 리소스팩 그림 글자가 섞인 채팅 (PACK_URL 로 시험용 팩을 가리키고 실행). 기본 글꼴 U+E001, 전용 글꼴 server:rank U+E100, 한자 鱗(U+9C57)
   if (scenario === 'pack') {
-    setTimeout(() => safe(() => {
-      log('>> glyph chat')
-      const json = { text: '\ue001[VIP] 철수 \u9c57', extra: [{ text: '\ue100', font: 'server:rank', color: 'gold' }, { text: ' 안녕' }] }
-      if (nbtChat) {
-        const content = nbt.comp({ text: nbt.string('\ue001[VIP] 철수 \u9c57'), extra: nbt.list(nbt.comp([
-          { text: nbt.string('\ue100'), font: nbt.string('server:rank'), color: nbt.string('gold') }, { text: nbt.string(' 안녕') }])) })
-        client.write('system_chat', { content, isActionBar: false })
-      } else if (mcData.isNewerOrEqualTo('1.19')) {
-        client.write('system_chat', { content: JSON.stringify(json), isActionBar: false, type: 1, formattedMessage: JSON.stringify(json) })
-      } else {
-        client.write('chat', { message: JSON.stringify(json), position: 1, sender: '00000000-0000-0000-0000-000000000000' })
-      }
-    }), 2000)
+    setTimeout(() => safe(() => sendGlyphChat(client)), 2000)
   }
   // click = 클릭할 수 있는 채팅 ([수락] 명령어 버튼 + 설명 글, 링크). 앱에서 누르면 동작해야 함
   if (scenario === 'click') {
@@ -314,7 +302,7 @@ function sendPosition (client, x, y, z) {
 
 // stay 장면의 채팅 명령 (웹 시험 web-test.js): flood N = "물고기 1" … "물고기 N" (N 은 5000까지, 50ms 에 100줄씩 — 한꺼번에 보내면
 // 클라우드의 실시간 연결 대기열(4,000개)이 넘쳐 연결이 끊기고 줄이 빠진다), say 이름 글 = "<이름> 글",
-// click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there")
+// click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there"), glyph = 그림 글자 줄(pack 장면의 줄)을 다시 보냄
 function stayChat (client) {
   let gone = false
   client.on('end', () => { gone = true })
@@ -333,8 +321,25 @@ function stayChat (client) {
       safe(() => sendChat(client, `<${rest[0]}> ${rest.slice(1).join(' ')}`))
     } else if (msg === 'click2') {
       safe(() => sendClick2(client))
+    } else if (msg === 'glyph') {
+      safe(() => sendGlyphChat(client))
     }
   })
+}
+
+/** 리소스팩 그림 글자가 섞인 채팅 한 줄: 기본 글꼴 U+E001, 한자 鱗(U+9C57 — 팩이 그림으로 바꿈), 전용 글꼴 server:rank 의 금색 U+E100 */
+function sendGlyphChat (client) {
+  log('>> glyph chat')
+  const json = { text: '\ue001[VIP] 철수 \u9c57', extra: [{ text: '\ue100', font: 'server:rank', color: 'gold' }, { text: ' 안녕' }] }
+  if (nbtChat) {
+    const content = nbt.comp({ text: nbt.string('\ue001[VIP] 철수 \u9c57'), extra: nbt.list(nbt.comp([
+      { text: nbt.string('\ue100'), font: nbt.string('server:rank'), color: nbt.string('gold') }, { text: nbt.string(' 안녕') }])) })
+    client.write('system_chat', { content, isActionBar: false })
+  } else if (mcData.isNewerOrEqualTo('1.19')) {
+    client.write('system_chat', { content: JSON.stringify(json), isActionBar: false, type: 1, formattedMessage: JSON.stringify(json) })
+  } else {
+    client.write('chat', { message: JSON.stringify(json), position: 1, sender: '00000000-0000-0000-0000-000000000000' })
+  }
 }
 
 function sendClick2 (client) {

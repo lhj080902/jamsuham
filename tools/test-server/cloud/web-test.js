@@ -1,12 +1,13 @@
 // 클라우드 서버의 웹 화면 시험 (Playwright). 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true)
-// 실행: node web-test.js <스크린샷 폴더> [walk 시나리오 MC 서버 포트 — 주면 이동도 시험]
+// 실행: node web-test.js <스크린샷 폴더> [walk 시나리오 MC 서버 포트 — 주면 이동도 시험] [pack 시나리오 MC 서버 포트 — 주면 그림 글자도 시험 (팩 주소 PACK_URL=http://127.0.0.1:25580/pack.zip)]
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const S = process.argv[2];
 const WALK_PORT = process.argv[3];
+const PACK_PORT = process.argv[4];
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ko-KR', deviceScaleFactor: 1 });
@@ -665,6 +666,132 @@ const WALK_PORT = process.argv[3];
     await page.waitForFunction(() => document.querySelectorAll('.server').length === 1);
     await page.click('.server');
     await page.waitForSelector('#session:not([hidden])');
+  }
+
+  // ---------- 그림 글자 (3.5.0): 리소스팩의 그림 글자를 채팅에 그림으로 (앱 Glyphs 규칙). 시험 팩 서버 `node pack/serve.js 25580 pack/pack.zip` +
+  // 시험 MC 서버 `PACK_URL=http://127.0.0.1:25580/pack.zip node server.js 1.21.4 <PACK_PORT> pack` (팩은 `cd tools/test-server/pack && python make.py`)
+  if (PACK_PORT) {
+    await page.click('#btn-add');
+    await page.waitForSelector('.dialog input');
+    const pf = page.locator('.dialog input:not([type=checkbox])');
+    await pf.nth(0).fill('그림 글자');
+    await pf.nth(1).fill('127.0.0.1:' + PACK_PORT);
+    await page.click('.dialog .actions .primary');
+    await page.waitForFunction(() => document.getElementById('s-name').textContent === '그림 글자', null, { timeout: 8000 });
+    await page.click('#btn-toggle');
+    // "철수" 가 든 줄들의 그림이 모두 n 개가 될 때까지 (U+E001 6×8, 鱗 4×8, 금색 U+E100 19×10 — make.py 의 icons.png·rank.png)
+    const glyphLines = (n, timeout) => page.waitForFunction((n) => {
+      const ls = [...document.querySelectorAll('#chat .line')].filter((l) => l.textContent.includes('철수'));
+      // 그림은 다 풀린 것만 센다 (data URL 도 비동기로 풀린다 — 크기를 재기 전에)
+      return ls.length > 0 && ls.every((l) => { const im = l.querySelectorAll('img.glyph'); return im.length === n && [...im].every((i) => i.complete && i.naturalWidth > 0); });
+    }, n, { timeout: timeout || 30000 }).then(() => true, () => false);
+    const g1 = await glyphLines(3) && await page.evaluate(() => {
+      const l = [...document.querySelectorAll('#chat .line')].find((x) => x.textContent.includes('철수'));
+      return { text: l.textContent, imgs: [...l.querySelectorAll('img.glyph')].map((i) => { const cs = getComputedStyle(i); return { w: i.naturalWidth, h: i.naturalHeight, px: parseFloat(cs.height), font: parseFloat(cs.fontSize) }; }) };
+    });
+    console.log('        그림 글자', JSON.stringify(g1 && g1.imgs));
+    const heights = !!g1 && g1.imgs.length === 3 && g1.imgs.every((i, k) => Math.abs(i.px - i.font * [0.95, 0.95, 1.1875][k]) < 0.6);
+    check('그림 글자: 채팅 줄에 그림 3개(U+E001·鱗·U+E100)', !!g1 && g1.imgs.map((i) => i.w + 'x' + i.h).join() === '6x8,4x8,19x10' && heights && !g1.text.includes('鱗'));
+    const gold = await page.evaluate(() => {
+      const l = [...document.querySelectorAll('#chat .line')].find((x) => x.textContent.includes('철수'));
+      const i = l && l.querySelectorAll('img.glyph')[2];
+      if (!i) return null;
+      const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0);
+      return Array.from(x.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data);
+    });
+    console.log('        금색 그림의 가운데 화소', JSON.stringify(gold));
+    check('그림 글자: 금색으로 물듦', !!gold && gold.join() === '255,133,0,255');
+
+    // 새로고침: 표·그림은 브라우저 캐시에서 (서버가 1년 immutable 로 내준다)
+    const toPack = async () => { await page.waitForSelector('#main:not([hidden])'); await page.waitForSelector('.server');
+      await page.locator('.server', { hasText: '그림 글자' }).click(); await page.waitForSelector('#session:not([hidden])'); };
+    const errs0 = problems.length;
+    await page.reload();
+    await toPack();
+    const again = await glyphLines(3);
+    if (problems.length !== errs0) console.log(JSON.stringify(problems.slice(errs0)));
+    check('그림 글자: 새로고침 뒤에도(표·그림을 캐시에서) 그림 3개', again && problems.length === errs0);
+
+    // 그림 파일이 늦게 와도(1.5초) 그 줄을 다시 그린다 — 라우팅을 켜면 브라우저 캐시를 쓰지 않는다
+    const slowImg = (r) => setTimeout(() => r.continue().catch(() => {}), 1500);
+    await page.route('**/api/pack/*/img/*', slowImg);
+    await page.reload();
+    await toPack();
+    const shownLine = await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((l) => l.textContent.includes('철수')), null, { timeout: 10000 }).then(() => true, () => false);
+    const imgs0 = await page.evaluate(() => document.querySelectorAll('#chat img.glyph').length);
+    const late = await glyphLines(3, 2500);
+    console.log('        늦게 온 그림: 처음', imgs0, '개 → 2.5초 안에 다시 그림', late);
+    check('그림 글자: 그림 파일이 늦게 와도 줄이 다시 그려짐', shownLine && imgs0 === 0 && late);
+
+    // 위로 올려 읽는 중에 그림이 생기거나(늦게 온 그림) 사라지거나(설정 끔) 다시 생겨도(설정 켬) 읽던 줄은 제자리 — 그림 글자 줄 4개 사이에 20줄씩
+    const sayP = async (msg) => { await page.fill('#input', msg); await page.press('#input', 'Enter'); };
+    const glyphCount = () => page.evaluate(() => [...document.querySelectorAll('#chat .line')].filter((l) => l.textContent.includes('철수')).length);
+    for (let k = 0; k < 4; k++) {
+      const n0 = await glyphCount();
+      await sayP('glyph');
+      await page.waitForFunction((n0) => [...document.querySelectorAll('#chat .line')].filter((l) => l.textContent.includes('철수')).length > n0, n0, { timeout: 8000 }).catch(() => {});
+      await page.evaluate(() => { const l = document.getElementById('chat').lastElementChild; if (l) l.dataset.t5 = '1'; });
+      await sayP('flood 20');
+      await page.waitForFunction(() => { const l = document.getElementById('chat').lastElementChild; return !!l && !l.dataset.t5 && l.textContent.endsWith('물고기 20'); }, null, { timeout: 8000 }).catch(() => {});
+    }
+    const glyphRows = await glyphCount();
+    await page.reload();
+    await toPack();
+    await page.waitForFunction((n) => [...document.querySelectorAll('#chat .line')].filter((l) => l.textContent.includes('철수')).length === n, glyphRows, { timeout: 10000 }).catch(() => {});
+    // 칸 맨 위에 걸친 줄(번호)과 그 줄이 칸 위에서 떨어진 거리
+    const spot = (i) => page.evaluate((i) => {
+      const c = document.getElementById('chat');
+      const top = c.getBoundingClientRect().top;
+      const rows = [...c.children];
+      if (i == null) i = rows.findIndex((r) => r.getBoundingClientRect().bottom > top + 1);
+      const r = rows[i];
+      return r ? { i, off: Math.round(r.getBoundingClientRect().top - top), imgs: c.querySelectorAll('img.glyph').length } : null;
+    }, i);
+    // 그림이 오기 전에 가운데쯤으로 (칸 맨 위 줄의 위가 칸 위보다 7px 위에 걸리게 — 딱 맞으면 잘못 되돌려도 통과할 수 있다)
+    await page.evaluate(() => {
+      const c = document.getElementById('chat');
+      c.scrollTop = Math.round((c.scrollHeight - c.clientHeight) / 2);
+      const top = c.getBoundingClientRect().top;
+      const r = [...c.children].find((x) => x.getBoundingClientRect().bottom > top + 1);
+      if (r) c.scrollTop += r.getBoundingClientRect().top - top + 7;
+    });
+    await page.waitForTimeout(200);
+    const s0 = await spot();
+    const arrived = await glyphLines(3, 5000);
+    await page.waitForTimeout(300);
+    const s1 = await spot(s0 && s0.i);
+    const setGlyphs = (on) => page.evaluate(async (on) => {
+      const { state } = await import('/state.js');
+      const s = state.sessions.get(state.selected);
+      const r = await fetch('/api/servers/' + state.selected, { method: 'PUT', headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ ...s.entry, packGlyphs: on }) });
+      return r.status;
+    }, on);
+    const off = await setGlyphs(false);
+    const gone = await page.waitForFunction(() => document.querySelectorAll('#chat img.glyph').length === 0, null, { timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(300);
+    const s2 = await spot(s0 && s0.i);
+    const on = await setGlyphs(true);
+    const back = await glyphLines(3, 5000);
+    await page.waitForTimeout(300);
+    const s3 = await spot(s0 && s0.i);
+    await page.unroute('**/api/pack/*/img/*', slowImg);
+    console.log('        읽던 줄 (번호·거리·그림 수)', JSON.stringify([s0, s1, s2, s3]), off, on, '그림 글자 줄', glyphRows);
+    const same = (a) => !!a && !!s0 && Math.abs(a.off - s0.off) <= 3;
+    check('그림 글자: 위로 올려 읽는 중 그림이 생기거나 사라져도 읽던 줄 제자리',
+      glyphRows >= 5 && !!s0 && s0.imgs === 0 && arrived && same(s1) && off === 200 && gone && same(s2) && on === 200 && back && same(s3));
+
+    await page.click('#btn-toggle');
+    await page.click('.dialog .actions .primary');
+    await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
+    await page.click('#btn-edit');
+    await page.click('.dialog .actions .danger');
+    await page.click('.dialog .actions .danger');
+    await page.waitForFunction(() => document.querySelectorAll('.server').length === 1);
+    await page.click('.server');
+    await page.waitForSelector('#session:not([hidden])');
+    const stayLines = await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes('반가워요')), null, { timeout: 8000 }).then(() => true, () => false);
+    check('그림 글자 꺼진 서버(stay)는 예전처럼 글자만', stayLines && (await page.locator('#chat img.glyph').count()) === 0);
   }
 
   // ---------- 채팅 (3.3.0): "나: …" 줄·비밀번호 명령어·누르는 채팅·1만 줄과 읽던 자리·다시 연결 (찾기는 브라우저의 Ctrl+F — 사용자 결정)

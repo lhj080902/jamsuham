@@ -3,7 +3,8 @@ import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, 
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
-import { addLine, drawChat, chatToBottom, appendSpans } from './chat.js';
+import { addLine, drawChat, chatToBottom, appendSpans, redrawChat } from './chat.js';
+import { setPacks, glyphHooks, glyphStamp } from './glyphs.js';
 import { moveStop, renderMove, renderDoor } from './move.js';
 import { renderMap } from './map.js';
 import { refreshWaypointList } from './waypoint.js';
@@ -62,7 +63,7 @@ export function startStream() {
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
   on('waypoints', (d) => { const s = state.sessions.get(d.sid); if (s) { s.waypoints = d.waypoints || []; if (d.sid === state.selected) { renderMap(); refreshWaypointList(); } } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
-  on('pack', () => {});
+  on('pack', (d) => { const s = state.sessions.get(d.sid); if (s) { s.packs = d.packs || []; setPacks(d.sid, s.packs); if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('blocks', (d) => applyBlocks(d.blocks));
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
@@ -91,9 +92,20 @@ export function upsertSession(snap) {
   s.locked = snap.locked || [];
   s.door = snap.door || null;
   s.waypoints = snap.waypoints || [];
+  s.packs = snap.packs || [];
+  s.packGlyphs = snap.packGlyphs !== false;
   state.sessions.set(snap.entry.id, s);
+  setPacks(snap.entry.id, s.packs);
   return s;
 }
+
+// 고른 서버의 리소스팩 그림 글자 표가 바뀌면(받음·설정 끔/켬) 그림 글자가 들어가는 칸을 다시 그린다
+glyphHooks.changed = () => {
+  redrawChat();
+  if (shown('players')) renderPlayers();
+  if (shown('inv')) renderInventory();
+  if (shown('status')) renderStatus();
+};
 
 export function onHello(d) {
   state.account = d.account;
@@ -255,7 +267,7 @@ export function renderPlayers() {
   // 밝게/어둡게도 넣는다: 칭호 색은 배경에 맞춰 고른다
   const light = window.matchMedia('(prefers-color-scheme: light)').matches;
   const me = s ? String((accountOf(s.account) || {}).name || '').toLowerCase() : '';
-  const key = s ? JSON.stringify([state.selected, isEnglish(), light, isActive(s), s.players, state.blocks, me]) : null;
+  const key = s ? JSON.stringify([state.selected, isEnglish(), light, isActive(s), s.players, state.blocks, me, glyphStamp()]) : null;
   if (key !== null && key === playersDrawn && box.childElementCount) return;
   playersDrawn = key;
   box.replaceChildren();
@@ -365,7 +377,7 @@ export function openMenu() {
     dialog.onClose = () => { openMenu.sid = null; };
     const h = el('h2');
     appendSpans(h, m.title);
-    if (!h.textContent) h.textContent = t('서버 메뉴', 'Server menu');
+    if (!plain(m.title)) h.textContent = t('서버 메뉴', 'Server menu');
     d.append(h);
     const grid = el('div', 'items');
     const items = m.items.filter((i) => i.slot < m.slots);
@@ -376,7 +388,7 @@ export function openMenu() {
       b.append(el('span', 'slot', '#' + it.slot));
       const name = el('div');
       appendSpans(name, it.name);
-      if (!name.textContent) name.textContent = it.id;
+      if (!plain(it.name)) name.textContent = it.id;
       if (it.count > 1) name.append(' ×' + it.count);
       b.append(name);
       if (it.lore && it.lore.length) {

@@ -5,6 +5,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { showLogin } from './login.js';
 import { appendSpans } from './chat.js';
+import { glyphStamp } from './glyphs.js';
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
@@ -38,7 +39,7 @@ function row(sid, it, label, heldMark, locked, online) {
   head.append(el('span', 'inv-label' + (heldMark ? ' held' : ''), label));
   const name = el('span', 'inv-name');
   appendSpans(name, it.name);
-  if (!name.textContent) name.textContent = it.id;
+  if (!plain(it.name)) name.textContent = it.id; // 글자가 그림 글자로 바뀌었어도 이름이 있으면 그대로
   head.append(name);
   if (locked) head.append(el('span', 'inv-locked', t('잠김', 'Locked')));
   if (it.count > 1) head.append(el('span', 'inv-count', '×' + it.count));
@@ -84,7 +85,7 @@ export function renderInventory() {
   // 바뀐 것이 없으면 다시 그리지 않는다 — 상태·탭 소식마다 새로 그리면 누르려던 버튼이 사라지거나 밀린 줄에 닿는다
   // 밝게/어둡게도 넣는다: 아이템 이름 색은 배경에 맞춰 고르므로(readable) 테마가 바뀌면 다시 그려야 한다
   const light = window.matchMedia('(prefers-color-scheme: light)').matches;
-  const key = s ? JSON.stringify([sid, isEnglish(), light, s.status.state === 'ONLINE', s.inventory || null, s.locked || []]) : null;
+  const key = s ? JSON.stringify([sid, isEnglish(), light, s.status.state === 'ONLINE', s.inventory || null, s.locked || [], glyphStamp()]) : null;
   if (key !== null && key === drawn && box.childElementCount) return;
   drawn = key;
   box.replaceChildren();

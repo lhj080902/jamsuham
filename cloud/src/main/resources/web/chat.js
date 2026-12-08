@@ -5,6 +5,7 @@ import { api, act } from './api.js';
 import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
 import { wireLineMenu } from './linemenu.js';
 import { openChatLog } from './chatlog.js';
+import { drawSpans, glyphHooks } from './glyphs.js';
 
 /** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
 export const MAX_LINES = 10000;
@@ -146,6 +147,8 @@ export function wireChat() {
   const box = $('chat');
   box.addEventListener('scroll', remember, { passive: true });
   new ResizeObserver(restore).observe(box);
+  // 늦게 온 그림 글자가 줄 안에 들어가 줄 높이가 바뀌어도 읽던 자리 그대로 (줄 칸은 그대로라 칸 기준으로 적어 둔 자리가 맞다)
+  glyphHooks.keep = (fn) => { remember(); fn(); restore(); };
   wireLineMenu(box);
   $('btn-chatlog').onclick = () => openChatLog(state.selected);
 }
@@ -164,6 +167,42 @@ export function drawChat(sid, force) {
   if (s) for (const d of s.lines) frag.append(lineNode(d));
   box.replaceChildren(frag);
   chatToBottom();
+}
+
+/**
+ * 그려 둔 서버의 줄을 모두 다시 그린다 (그림 글자 표가 바뀜 — 그림이 생기거나 사라져 줄 높이가 바뀐다).
+ * 맨 아래였으면 맨 아래로, 아니면 칸 맨 위에 걸친 줄을 같은 자료로 새로 그린 줄로 바꿔 같은 거리에 둔다 (숨어 있으면 읽던 자리만 새 줄로)
+ */
+export function redrawChat() {
+  if (shownSid == null || shownSid !== state.selected) return;
+  const box = $('chat');
+  const live = measurable(box);
+  let bottom = reading.bottom;
+  let top = null;
+  let offset = reading.offset;
+  if (live) {
+    bottom = atBottom(box);
+    const i = bottom ? -1 : topIndex(box);
+    if (i >= 0) { top = box.children[i]; offset = top.offsetTop - box.scrollTop; }
+  } else if (!bottom) top = reading.node;
+  const topData = top ? lineOf.get(top) : null;
+  let target = null;
+  const frag = document.createDocumentFragment();
+  for (const row of box.children) {
+    const d = lineOf.get(row);
+    if (!d) continue;
+    const n = lineNode(d);
+    if (d === topData) target = n;
+    frag.append(n);
+  }
+  box.replaceChildren(frag);
+  if (!live) {
+    if (!bottom) reading.node = target; // 보일 때 restore 가 이 줄을 같은 거리에 둔다
+    return;
+  }
+  if (bottom) toBottom(box);
+  else if (target) box.scrollTop = target.offsetTop - offset;
+  remember(); // 자리가 그대로면 scroll 소식이 오지 않는다 — 떨어져 나간 옛 줄을 읽던 줄로 들고 있지 않게
 }
 
 /** 맨 아래로 (서버를 골랐을 때, 보이던 채팅 탭을 다시 눌렀을 때) */
@@ -188,21 +227,23 @@ export function readable(rgb) {
   return '#' + c.toString(16).padStart(6, '0');
 }
 
-/** 색·굵기·클릭 동작이 있는 글자 조각들을 [parent] 에 붙인다 */
+/** 색·굵기·클릭 동작이 있는 글자 조각들을 [parent] 에 붙인다 (리소스팩 그림 글자는 고른 서버의 표가 있으면 그림으로 — glyphs.js) */
 export function appendSpans(parent, spans, clickable) {
-  for (const sp of spans || []) {
-    if (!sp.t) continue; // 리소스팩 그림 글자(g)는 웹에서는 그리지 않는다
-    const e = el('span', null, sp.t);
-    if (sp.c != null) e.style.color = readable(sp.c);
-    if (sp.b) e.style.fontWeight = '700';
-    if (sp.i) e.style.fontStyle = 'italic';
-    if (sp.h) e.title = sp.h;
-    if (clickable && sp.ck) {
-      e.classList.add('click');
-      e.onclick = () => clickAction(sp.ck);
-    }
-    parent.append(e);
+  drawSpans(parent, spans, clickable, spanEl);
+}
+
+/** 조각 하나의 칸: 색(배경에 맞춰 읽을 수 있게)·굵게·기울임·설명·누르기. 글자와 그림 글자는 glyphs.js 가 넣는다 */
+function spanEl(sp, clickable) {
+  const e = el('span');
+  if (sp.c != null) e.style.color = readable(sp.c);
+  if (sp.b) e.style.fontWeight = '700';
+  if (sp.i) e.style.fontStyle = 'italic';
+  if (sp.h) e.title = sp.h;
+  if (clickable && sp.ck) {
+    e.classList.add('click');
+    e.onclick = () => clickAction(sp.ck);
   }
+  return e;
 }
 
 export function clickAction(ck) {

@@ -153,6 +153,9 @@ body.legal { height: auto; }
 .line .time { color: var(--muted); font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .line.system { color: var(--info); } .line.error { color: var(--err); }
 .click { text-decoration: underline; cursor: pointer; }
+/* 리소스팩 그림 글자 (3.5.0): 조각 묶음은 칸을 만들지 않고, 그림은 픽셀 그대로 기준선에 */
+.spans { display: contents; }
+img.glyph { image-rendering: pixelated; vertical-align: baseline; }
 .send { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--divider); }
 .suggest { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 8px 0; }
 .suggest button { padding: 4px 10px; font-size: 13px; }
