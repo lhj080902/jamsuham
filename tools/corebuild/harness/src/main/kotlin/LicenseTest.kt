@@ -1,6 +1,7 @@
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kr.jamsuham.cloud.AccountRec
+import kr.jamsuham.cloud.BlockRec
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.Credit
 import kr.jamsuham.cloud.DataStore
@@ -15,6 +16,7 @@ import kr.jamsuham.cloud.Redeem
 import kr.jamsuham.cloud.StartResult
 import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.isActive
+import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.cloud.CloudEntry
 import java.io.File
@@ -381,7 +383,15 @@ fun licenseTest(): Boolean {
                 rig.store.servers(ma.id).running.isEmpty() && rig.store.servers(mp.id).running.isEmpty() && DataStore(rig.config.dataDir).runningAtBoot().isEmpty(),
         )
 
+        // 개인정보처리방침 2판 (3.3.0): 7일 정리는 서버마다의 채팅 기록도 지우고, 차단 목록은 남긴다
+        rig.sessions.chatLogs.append(ma.id, "h1", t, LogLine.Kind.CHAT, "<Steve> 기록")
+        rig.sessions.chatLogs.flush()
+        val maLog = File(rig.config.dataDir, "chatlogs/${ma.id}/h1")
+        val maSf = rig.store.servers(ma.id)
+        synchronized(maSf) { maSf.blocks.add(BlockRec("Griefer", null, t)) }
+        rig.store.saveServers(ma.id)
         rig.sessions.sweepLicenses(t + 6 * D)
+        val log6 = maLog.isDirectory
         val acc = rig.store.account(uuidA)
         val newbie6 = rig.store.account("uuid-newbie01")?.auth
         c.check("기간 끝: 6일 뒤에는 그대로", acc?.auth != null && rig.store.servers(ma.id).entries.size == 2 && rig.store.member(ma.id)?.lapsedAt == t)
@@ -392,6 +402,10 @@ fun licenseTest(): Boolean {
             "기간 끝: 7일 뒤 로그인 정보·서버 목록만 지움",
             acc7 != null && acc7.auth == null && rig.store.servers(ma.id).entries.isEmpty() && DataStore(rig.config.dataDir).servers(ma.id).entries.isEmpty() &&
                 rig.store.member(ma.id) != null && lic.ledger.of(ma.id, 10).isNotEmpty() && lic.keys.find(k) != null,
+        )
+        c.check(
+            "기간 끝: 7일 뒤 채팅 기록도 지우고 차단 목록은 남김 (방침 2판)",
+            log6 && !maLog.exists() && DataStore(rig.config.dataDir).servers(ma.id).blocks.map { it.name } == listOf("Griefer"),
         )
 
         val t2 = t + 8 * D

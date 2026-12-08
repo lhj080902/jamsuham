@@ -12,6 +12,7 @@ import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.PlanRec
 import kr.jamsuham.cloud.RateLimiter
 import kr.jamsuham.cloud.SiteRec
+import kr.jamsuham.cloud.TERMS_VERSION
 import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
@@ -211,7 +212,7 @@ fun webApiTest(): Boolean {
         val br1 = WebBrowser(base)
         devLogin(br1, "TermsOne")
         val meT = br1.call("GET", "me").json
-        c.check("동의 전: me 는 되고 termsRequired", meT?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == true && meT.get("termsVersion")?.asInt == 1)
+        c.check("동의 전: me 는 되고 termsRequired", meT?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == true && meT.get("termsVersion")?.asInt == 2)
         val gated = listOf(
             br1.call("PUT", "servers/t1", Wire.entry(CloudEntry(id = "t1", name = "약관 시험", address = "mc.example.org"))),
             br1.call("POST", "devices/abcdef123456/revoke", JsonObject()),
@@ -226,17 +227,28 @@ fun webApiTest(): Boolean {
         val leaveId = memberOf(brLeave.call("GET", "me").json) ?: ""
         val leaveOk = brLeave.call("DELETE", "account").status == 200
         c.check("동의 전에도 로그아웃·탈퇴는 됨", logoutOk && leaveOk && server.store.member(leaveId) == null)
-        val outdated = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 2); addProperty("age", "adult") })
-        val badAge = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "teen") })
-        c.check("다른 버전 → 409 terms_outdated, 모르는 나이 → 400 bad_request", errorOf(outdated) == "terms_outdated" && outdated.status == 409 && errorOf(badAge) == "bad_request" && badAge.status == 400)
-        val agreed = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "adult") })
+        val outdated = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "adult") }) // 1판 (3.3.0 에서 2판)
+        val badAge = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 2); addProperty("age", "teen") })
+        c.check("옛 버전(1판) → 409 terms_outdated, 모르는 나이 → 400 bad_request", errorOf(outdated) == "terms_outdated" && outdated.status == 409 && errorOf(badAge) == "bad_request" && badAge.status == 400)
+        val agreed = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 2); addProperty("age", "adult") })
         val putAfter = br1.call("PUT", "servers/t1", Wire.entry(CloudEntry(id = "t1", name = "약관 시험", address = "mc.example.org")))
         val meAfter = br1.call("GET", "me")
         c.check(
             "만 19세 이상 동의 → 관문 풀림, ageGroup adult",
             agreed.status == 200 && putAfter.status == 200 && ageOf(meAfter) == "adult" && meAfter.json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false &&
-                server.store.member(memberOf(meAfter.json) ?: "")?.let { it.termsVersion == 1 && it.termsAt != null && it.ageAt != null } == true,
+                server.store.member(memberOf(meAfter.json) ?: "")?.let { it.termsVersion == 2 && it.termsAt != null && it.ageAt != null } == true,
         )
+        // 약관 버전 2 (3.3.0 개인정보처리방침 2판 — 채팅 기록·차단·신고): 1판에 동의한 회원은 다음 접속 때 다시 동의한다
+        val info2 = br1.call("GET", "info").json?.get("termsVersion")?.asInt
+        val agreedId = memberOf(meAfter.json) ?: ""
+        server.store.updateMember(agreedId) { it.copy(termsVersion = 1) }
+        val v1Required = br1.call("GET", "me").json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean
+        val putOld = br1.call("PUT", "servers/t1", Wire.entry(CloudEntry(id = "t1", name = "약관 시험", address = "mc.example.org")))
+        val reagreed = br1.call("POST", "terms", JsonObject().apply { addProperty("version", 2); addProperty("age", "adult") })
+        println("        → info ${info2}, 1판 회원 termsRequired ${v1Required}, 서버 올리기 ${putOld.status} ${errorOf(putOld)}, 다시 동의 ${reagreed.status}")
+        c.check("약관 버전 2: info 2, 1판에 동의한 회원은 다시 동의해야 함 (그 전에는 403 terms_required)",
+            info2 == 2 && v1Required == true && putOld.status == 403 && errorOf(putOld) == "terms_required" && reagreed.status == 200 &&
+                server.store.member(agreedId)?.termsVersion == 2)
         // 조작 (3.1.0): 접속하지 않은 서버
         val doorOff = br1.call("POST", "servers/t1/door")
         val useOff = br1.call("POST", "servers/t1/inventory/use", JsonObject().apply { addProperty("slot", 9); addProperty("item", "minecraft:dirt") })
@@ -252,14 +264,14 @@ fun webApiTest(): Boolean {
         devLogin(brTwo, "TermsOne")
         c.check("같은 회원의 다른 기기는 다시 묻지 않음", brTwo.call("GET", "me").json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false && brTwo.call("GET", "presence").status == 200)
         val br2 = WebBrowser(base).also { devLogin(it, "TermsMinor") }
-        br2.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "minor_consent") })
+        br2.call("POST", "terms", JsonObject().apply { addProperty("version", TERMS_VERSION); addProperty("age", "minor_consent") })
         c.check("보호자 동의 → minor_consent", ageOf(br2.call("GET", "me")) == "minor_consent")
         val br3 = WebBrowser(base).also { devLogin(it, "TermsKid") }
         val kidId = memberOf(br3.call("GET", "me").json) ?: ""
         val kidFile = File(data, "members/$kidId.json")
         val kidAccount = File(data, "accounts/${offline("TermsKid")}.json")
         val kidBefore = kidFile.exists() && kidAccount.exists()
-        val under = br3.call("POST", "terms", JsonObject().apply { addProperty("version", 1); addProperty("age", "under14") })
+        val under = br3.call("POST", "terms", JsonObject().apply { addProperty("version", TERMS_VERSION); addProperty("age", "under14") })
         c.check(
             "만 14세 미만 → 회원·계정·기기 지움, 쿠키 지움, 401",
             kidBefore && under.json?.get("deleted")?.asBoolean == true && !br3.cookies.containsKey("jamsu_session") && !kidFile.exists() && !kidAccount.exists() &&

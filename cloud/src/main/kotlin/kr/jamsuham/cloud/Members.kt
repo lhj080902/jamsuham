@@ -14,7 +14,7 @@ sealed class UnlinkResult {
 }
 
 /** 이용 약관·개인정보처리방침의 버전. 글을 고치면 올린다 → 모든 회원이 다시 동의해야 한다 */
-const val TERMS_VERSION = 1
+const val TERMS_VERSION = 2 // 2 = 3.3.0 개인정보처리방침 2판 (채팅 기록·차단·신고)
 
 /** 약관 동의의 결과. [Deleted] = 만 14세 미만이라 회원과 받은 정보를 지웠다 (또는 그 사이 이미 지워졌다) */
 sealed class Agree {
