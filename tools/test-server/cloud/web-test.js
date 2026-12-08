@@ -20,8 +20,11 @@ const WALK_PORT = process.argv[3];
   check('로그인 화면에 요금제와 바닥글', (await page.locator('#plans .plan').count()) >= 1 && (await page.textContent('#plans')).includes('월 이용권') && loginFoot.includes('Mojang') &&
     (await page.locator('#login .foot a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).join() === 'terms-ko.html,privacy-ko.html');
   const info = await page.evaluate(() => fetch('/api/info', { headers: { 'X-Jamsu': '1' } }).then((r) => r.json()));
-  const ver = await page.evaluate(() => { const e = document.getElementById('ver'); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent, corner: r.right > innerWidth - 40 && r.bottom > innerHeight - 40 }; });
-  check('오른쪽 아래 구석에 서버 버전', !!ver && ver.text === 'v' + info.version && ver.corner);
+  // 버전은 바닥글(공식 제품 아님 안내) 줄 안의 오른쪽 끝에
+  const verIn = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(), f = e.parentElement.getBoundingClientRect();
+    return { text: e.textContent, end: r.width > 0 && r.right > f.right - 20 && r.top >= f.top && r.bottom <= f.bottom + 1 }; }, sel);
+  const ver = await verIn('#login .foot .foot-ver');
+  check('로그인 화면 바닥글 오른쪽 끝에 서버 버전', !!ver && ver.text === 'v' + info.version && ver.end);
   await page.screenshot({ path: S + '/shots/00-login.png' });
   await page.fill('#dev-name', 'WebTester');
   await page.click('#btn-dev');
@@ -35,6 +38,8 @@ const WALK_PORT = process.argv[3];
   await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
   await page.click('.dialog .actions .primary');
   await page.waitForSelector('#main:not([hidden])');
+  const verMain = await verIn('#main .foot .foot-ver');
+  check('본 화면 바닥글 오른쪽 끝에 서버 버전', !!verMain && verMain.text === 'v' + info.version && verMain.end);
   check('약관 동의 창 → 동의하면 본 화면', stillOpen && disabledFirst && (await page.isVisible('#btn-add')) && (await page.isVisible('#main .foot')));
 
   // 서버 추가

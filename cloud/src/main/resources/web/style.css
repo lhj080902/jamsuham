@@ -175,8 +175,8 @@ body.legal { height: auto; }
 .itemwrap .auto { font-size: 12px; padding: 4px 6px; }
 .device, .acct-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: 14px; }
 .acct-add { margin-top: 8px; }
-/* 오른쪽 아래 구석의 서버 버전 (누르기를 가로채지 않음, 대화상자 아래) */
-.ver { position: fixed; right: 6px; bottom: 2px; font-size: 10px; color: var(--muted); opacity: .7; pointer-events: none; z-index: 5; }
+/* 바닥글 줄의 오른쪽 끝에 서버 버전 */
+.foot-ver { margin-left: auto; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 99px; z-index: 20; max-width: 90%; font-size: 14px; }
 
 /* 폰: 한 칸씩 */

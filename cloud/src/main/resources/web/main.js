@@ -131,7 +131,7 @@ export async function boot() {
     renderLoginInfo();
     renderFooters();
     const info = await api('GET', 'info');
-    $('ver').textContent = 'v' + info.version;
+    for (const e of document.querySelectorAll('.foot-ver')) e.textContent = 'v' + info.version;
     state.dev = !!info.dev;
     state.loginMode = info.loginMode || null;
     if (!info.msLogin && !info.dev) {
