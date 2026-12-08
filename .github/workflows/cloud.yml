@@ -34,7 +34,7 @@ jobs:
 
       - name: Tests (서버 없이 도는 시험 — 하나라도 실패하면 릴리스하지 않는다)
         run: |
-          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog; do
+          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid; do
             echo "::group::harness $mode"
             tools/corebuild/harness/build/install/harness/bin/harness "$mode" | tee "harness-$mode.log"
             echo "::endgroup::"

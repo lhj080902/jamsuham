@@ -429,6 +429,7 @@ fun main(args: Array<String>) {
         "members" -> ok = membersTest()
         "webapi" -> ok = webApiTest()
         "chatlog" -> ok = chatLogTest()
+        "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
