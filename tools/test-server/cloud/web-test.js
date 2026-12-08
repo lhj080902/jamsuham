@@ -551,6 +551,110 @@ const WALK_PORT = process.argv[3];
   console.log('        맨 아래와의 거리', gap0, gap1);
   check('창 크기를 바꿔도 맨 아래를 따라감', gap0 < 2 && f5 && gap1 < 2);
 
+  // ---------- 줄 메뉴·신고·차단 (3.3.0). stay 장면의 접속자는 Notch·Jamsu_Kim, "say 이름 글" 이 "<이름> 글" 줄을 보낸다
+  const lineEl = (txt) => page.locator('#chat .line', { hasText: txt }).last();
+  const menuItems = () => page.waitForSelector('.dialog .line-menu', { timeout: 3000 }).then(() => page.$$eval('.dialog .line-menu button', (bs) => bs.map((b) => b.textContent)), () => []);
+  const closeDialog = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); };
+  const chatHas = (txt) => page.evaluate((x) => document.getElementById('chat').textContent.includes(x), txt);
+  const gone = (txt) => page.waitForFunction((x) => !document.getElementById('chat').textContent.includes(x), txt, { timeout: 5000 }).then(() => true, () => false);
+  // 신고는 메일 앱을 연다(mailto:) — 브라우저 시험에서는 여는 대신 주소만 잡아 둔다 (지금 문서와 새로고침 뒤 문서 둘 다)
+  const mailHook = () => {
+    const open = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (String(this.href).startsWith('mailto:')) { window.__mailto = this.href; return; } return open.call(this); };
+  };
+  await page.addInitScript(mailHook);
+  await page.evaluate(mailHook);
+
+  await say('say Notch 안녕');
+  const gotNotch = await lineWith('<Notch> 안녕');
+  await lineEl('<Notch> 안녕').click({ button: 'right' });
+  const chatMenu = await menuItems();
+  if (chatMenu.length) await closeDialog();
+  await lineEl('나: say Notch 안녕').click({ button: 'right' });
+  const sysMenu = await menuItems();
+  if (sysMenu.length) await closeDialog();
+  console.log('        줄 메뉴', JSON.stringify(chatMenu), JSON.stringify(sysMenu));
+  check('줄 메뉴: 채팅 줄은 복사·신고·숨기기·쓴 사람 차단, 안내 줄은 복사·숨기기', gotNotch &&
+    JSON.stringify(chatMenu) === JSON.stringify(['복사', '이 채팅 신고', '이 채팅 숨기기', '쓴 사람 차단']) && JSON.stringify(sysMenu) === JSON.stringify(['복사', '이 채팅 숨기기']));
+
+  const countBefore = await page.locator('#chat .line').count();
+  await lineEl('<Notch> 안녕').click({ button: 'right' });
+  if ((await menuItems()).length) await page.click('.dialog .line-menu button:has-text("이 채팅 숨기기")');
+  const hidden1 = await gone('<Notch> 안녕');
+  const countAfter = await page.locator('#chat .line').count();
+  check('숨기기는 그 줄만', hidden1 && (await chatHas('나: say Notch 안녕')) && countAfter === countBefore - 1);
+
+  // 신고: 사유 4개·"이 사용자도 차단" 기본 켜짐 → 끄고 보내기 → mailto 주소·제목·본문, 그 뒤 "메일 창이 열리지 않았으면" 창
+  await say('say Notch 안녕');
+  await lineWith('<Notch> 안녕');
+  await lineEl('<Notch> 안녕').click({ button: 'right' });
+  if ((await menuItems()).length) await page.click('.dialog .line-menu button:has-text("이 채팅 신고")');
+  const reportOpen = await page.waitForSelector('.dialog input[type=radio]', { timeout: 3000 }).then(() => true, () => false);
+  const reasonCount = await page.locator('.dialog input[type=radio]').count();
+  const alsoBlock = page.locator('.dialog input[type=checkbox]');
+  const blockDefault = reportOpen && (await alsoBlock.count()) === 1 && (await alsoBlock.isChecked());
+  if (reportOpen) { if (await alsoBlock.count()) await alsoBlock.uncheck(); await page.click('.dialog .actions .primary'); }
+  const mail = await page.waitForFunction(() => window.__mailto || null, null, { timeout: 3000 }).then((h) => h.jsonValue(), () => null);
+  const mu = mail ? new URL(mail) : null;
+  const subject = mu ? mu.searchParams.get('subject') || '' : '';
+  const body = mu ? mu.searchParams.get('body') || '' : '';
+  const copyBox = await page.waitForFunction(() => { const d = document.getElementById('dialog'); return !document.getElementById('shade').hidden && d.textContent.includes('메일 창이 열리지 않았으면') &&
+    [...d.querySelectorAll('button')].some((b) => b.textContent === '복사'); }, null, { timeout: 3000 }).then(() => true, () => false);
+  if (copyBox) await closeDialog();
+  console.log('        신고 메일', mail ? mail.slice(0, 60) : null, '·', JSON.stringify(subject), '·', JSON.stringify(body.split('\n')));
+  check('신고 메일: 사유 4개·차단 기본 켜짐, 주소·제목·본문, 열리지 않았을 때의 복사 창', reasonCount === 4 && blockDefault && !!mail && mail.startsWith('mailto:jamsucraft@naver.com?subject=') &&
+    subject.includes('[잠수크래프트 신고] Notch') && body.includes('신고 대상 닉네임: Notch') && body.includes('UUID: 069a79f4-44e9-4726-a5be-fca90e38aaf5') &&
+    body.includes('채팅 내용: <Notch> 안녕') && body.includes('웹 버전: v') && copyBox);
+
+  // 쓴 사람 차단 → 그 사람의 줄이 모두 사라지고, 새 줄은 서버가 거른다, 접속자 줄에는 [해제]
+  await say('say Notch 또');
+  await lineWith('<Notch> 또');
+  await lineEl('<Notch> 또').click({ button: 'right' });
+  if ((await menuItems()).length) await page.click('.dialog .line-menu button:has-text("쓴 사람 차단")');
+  const askBlock = await page.waitForFunction(() => document.getElementById('dialog').textContent.includes('Notch') && !!document.querySelector('.dialog .actions .primary'), null, { timeout: 3000 }).then(() => true, () => false);
+  if (askBlock) await page.click('.dialog .actions .primary');
+  const allGone = await gone('<Notch>');
+  await say('say Notch 또또');
+  await lineWith('나: say Notch 또또');
+  await page.waitForTimeout(1200);
+  const filtered = !(await chatHas('<Notch> 또또'));
+  await page.click('[data-side=players]');
+  const notchBtns = await page.locator('#p-players .player', { hasText: 'Notch' }).locator('button').allInnerTexts();
+  console.log('        차단 뒤 Notch 줄의 버튼', JSON.stringify(notchBtns));
+  check('쓴 사람 차단: 그 사람 줄이 모두 사라지고 새 줄은 서버가 거름, 접속자 줄에 해제', askBlock && allGone && filtered && notchBtns.includes('해제'));
+
+  // 계정 창의 "차단한 사용자" 에서 해제 → 다시 보인다
+  await page.click('#btn-account');
+  const listed = await page.waitForSelector('.dialog .block-row', { timeout: 5000 }).then(async () => (await page.textContent('.dialog .blocks')).includes('Notch'), () => false);
+  if (listed) await page.locator('.dialog .block-row', { hasText: 'Notch' }).locator('button').click();
+  const unlisted = await page.waitForFunction(() => !document.querySelector('.dialog .block-row'), null, { timeout: 5000 }).then(() => true, () => false);
+  await closeDialog();
+  await say('say Notch 다시');
+  check('계정 창에서 해제하면 다시 보임', listed && unlisted && (await lineWith('<Notch> 다시')));
+
+  // 쓴 사람을 접속자에서 못 찾으면 닉네임을 적어 차단
+  await say('say Ghost 하이');
+  await lineWith('<Ghost> 하이');
+  await lineEl('<Ghost> 하이').click({ button: 'right' });
+  if ((await menuItems()).length) await page.click('.dialog .line-menu button:has-text("쓴 사람 차단")');
+  const nameBox = await page.waitForSelector('.dialog input:not([type=checkbox]):not([type=radio])', { timeout: 3000 }).then(() => true, () => false);
+  if (nameBox) { await page.fill('.dialog input:not([type=checkbox]):not([type=radio])', 'Ghost'); await page.click('.dialog .actions .primary'); }
+  const ghostGone = await gone('<Ghost> 하이');
+  await say('say Ghost 하이2');
+  await lineWith('나: say Ghost 하이2');
+  await page.waitForTimeout(1200);
+  check('쓴 사람을 못 찾으면 닉네임을 적어 차단', nameBox && ghostGone && !(await chatHas('<Ghost> 하이2')));
+
+  // 접속자 줄마다 [차단]·[신고] (내 줄은 빼고 — 이 장면의 목록에는 내 이름이 없다)
+  const rowBtns = await page.$$eval('#p-players .player', (rs) => rs.map((r) => [...r.querySelectorAll('button')].map((b) => b.textContent)));
+  console.log('        접속자 줄의 버튼', JSON.stringify(rowBtns));
+  check('접속자 줄마다 차단·신고', rowBtns.length === 2 && rowBtns.every((b) => b.includes('차단') && b.includes('신고')));
+
+  // 새로고침해도 차단한 사람의 줄은 없다 (서버가 1,500줄 버퍼에서도 뺐다)
+  await reselect();
+  await page.waitForFunction(() => document.getElementById('chat').textContent.includes('<Notch> 다시'), null, { timeout: 10000 }).catch(() => {});
+  check('새로고침해도 차단한 사람 줄은 없음', (await chatHas('<Notch> 다시')) && !(await chatHas('<Ghost>')));
+
   // 끊기 → 삭제
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');

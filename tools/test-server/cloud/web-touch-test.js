@@ -76,6 +76,23 @@ async function run(browser, label, device, results, wide = false) {
   await page.locator('.dialog .item', { hasText: '#13' }).first().tap();
   await page.waitForFunction(() => document.getElementById('shade').hidden && document.getElementById('s-menu').hidden, null, { timeout: 8000 });
   check('메뉴 아이템을 눌러 클릭', true);
+  // 채팅 줄 메뉴 (3.3.0): 0.6초 길게 누르면 줄 메뉴, 짧게 누르면 안 뜸
+  const steveLine = await page.locator('#chat .line', { hasText: '반가워요' }).last().boundingBox();
+  const lx = steveLine.x + 40, ly = steveLine.y + steveLine.height / 2;
+  await touch('touchStart', [[lx, ly, 1]]);
+  await page.waitForTimeout(600);
+  await touch('touchEnd', []);
+  const longMenu = await page.waitForSelector('.dialog .line-menu', { timeout: 2000 }).then(() => true, () => false);
+  if (longMenu) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+  await touch('touchStart', [[lx, ly, 1]]);
+  await page.waitForTimeout(80);
+  await touch('touchEnd', []);
+  await page.waitForTimeout(800);
+  const shortNone = await page.isHidden('#shade');
+  if (!shortNone) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
+  console.log('        길게 누르기', longMenu, '· 짧게 누른 뒤 창 없음', shortNone, '· 누른 자리', Math.round(lx), Math.round(ly));
+  if (!longMenu || !shortNone) await page.screenshot({ path: `${S}/shots/touch-${label}-linemenu.png` });
+  check('길게 누르면 줄 메뉴, 짧게 누르면 안 뜸', longMenu && shortNone);
   await page.screenshot({ path: `${S}/shots/touch-${label}-chat.png` });
 
   // 폰이면 목록으로 돌아가는 ← 버튼

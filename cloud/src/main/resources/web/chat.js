@@ -1,8 +1,9 @@
 // 채팅 줄 그리기와 보내기. 찾기는 브라우저의 Ctrl+F 에 맡긴다 (3.3.0 사용자 결정 — 따로 검색 칸을 두지 않음).
-import { $, el, t, hhmm, confirmBox, copyText } from './ui.js';
+import { $, el, t, hhmm, confirmBox, copyText, plain } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
+import { wireLineMenu } from './linemenu.js';
 
 /** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
 export const MAX_LINES = 10000;
@@ -15,6 +16,8 @@ let frame = 0;
 const reading = { bottom: true, node: null, offset: 0 };
 /** 읽던 자리를 맞춘 칸 크기 — 크기가 바뀌고 아직 맞추기 전에 생긴 스크롤(브라우저가 끝을 당긴 것)은 읽던 자리로 치지 않는다 */
 const fitted = { w: -1, h: -1 };
+/** 칸에 그린 줄(.line) → 그 줄의 자료 (줄 메뉴·지우기가 쓴다) */
+const lineOf = new WeakMap();
 
 export function addLine(d) {
   const s = state.sessions.get(d.sid);
@@ -95,11 +98,54 @@ function restore() {
   else box.scrollTop = 0; // 보던 줄까지 앞에서 빠졌다
 }
 
-/** 읽던 자리 지키기를 건다 (시작할 때 한 번) */
+/** 줄의 글자만 (시간 없이) — 쓴 사람 짐작·복사·신고에 */
+export const lineText = (d) => plain(d.spans);
+
+/** 줄 칸(.line) → 그 줄의 자료 */
+export const lineData = (row) => lineOf.get(row) || null;
+
+/**
+ * 받은 줄 가운데 pred 에 맞는 것을 지운다 (숨기기·차단). 그 서버를 그려 두었으면 칸에서도 지우고,
+ * 위로 올려 읽는 중이면 칸 맨 위에 걸친 줄(그 줄도 지워지면 그 다음 남는 줄)을 제자리에 둔다 — flush 와 같은 방법
+ */
+export function removeLines(sid, pred) {
+  const s = state.sessions.get(sid);
+  if (!s) return;
+  let j = 0;
+  for (const d of s.lines) if (!pred(d)) s.lines[j++] = d;
+  s.lines.length = j;
+  if (sid !== shownSid) return;
+  queue = queue.filter((d) => !pred(d));
+  const box = $('chat');
+  const gone = new Set();
+  for (const row of box.children) { const d = lineOf.get(row); if (d && pred(d)) gone.add(row); }
+  if (!gone.size) return;
+  const live = measurable(box);
+  const bottom = live ? atBottom(box) : reading.bottom;
+  let anchor = null, offset = 0;
+  if (live && !bottom) {
+    let i = topIndex(box);
+    while (i >= 0 && i < box.childElementCount && gone.has(box.children[i])) i++;
+    if (i >= 0 && i < box.childElementCount) { anchor = box.children[i]; offset = anchor.offsetTop - box.scrollTop; }
+  } else if (!live && reading.node && gone.has(reading.node)) {
+    // 숨어 있는 동안 읽던 줄이 지워지면 그 다음 남는 줄을 읽던 줄로 (없으면 앞의 남는 줄)
+    let n = reading.node.nextElementSibling;
+    while (n && gone.has(n)) n = n.nextElementSibling;
+    if (!n) { n = reading.node.previousElementSibling; while (n && gone.has(n)) n = n.previousElementSibling; }
+    reading.node = n;
+  }
+  for (const row of gone) row.remove();
+  if (!live) return;
+  if (bottom) toBottom(box);
+  else if (anchor) box.scrollTop = anchor.offsetTop - offset;
+}
+
+/** 읽던 자리 지키기와 줄 메뉴(오른쪽 클릭·길게 누르기)를 건다 (시작할 때 한 번) */
 export function wireChat() {
   const box = $('chat');
   box.addEventListener('scroll', remember, { passive: true });
   new ResizeObserver(restore).observe(box);
+  wireLineMenu(box);
 }
 
 /**
@@ -179,6 +225,7 @@ export function lineNode(d) {
   const row = el('div', 'line ' + (d.kind === 'SYSTEM' ? 'system' : d.kind === 'ERROR' ? 'error' : ''));
   row.append(el('span', 'time', hhmm(d.t)));
   appendSpans(row, d.spans, true);
+  lineOf.set(row, d);
   return row;
 }
 

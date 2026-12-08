@@ -1,5 +1,5 @@
 // 실시간 연결과 서버 목록·서버 화면.
-import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain } from './ui.js';
+import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish } from './ui.js';
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
@@ -9,6 +9,8 @@ import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
 import { isWide } from './layout.js';
 import { checkVersion } from './version.js';
+import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
+import { openReport } from './report.js';
 
 let source = null;
 
@@ -53,6 +55,7 @@ export function startStream() {
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
   on('pack', () => {});
+  on('blocks', (d) => applyBlocks(d.blocks));
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
     // 다른 창에서 연결한 계정을 골랐으면 계정 목록부터 새로 받는다 (안 그러면 "계정 연결 필요" 로 보이고, 서버 설정 창이 첫 계정을 골라 둔다)
@@ -88,6 +91,7 @@ export function onHello(d) {
   state.accounts = d.accounts || [];
   state.limits = d.limits;
   state.presence = d.presence;
+  applyBlocks(d.blocks); // 끊긴 동안 다른 창에서 차단했으면 이미 받은 줄에서도 지운다
   const seen = new Set();
   for (const snap of d.sessions) { upsertSession(snap); seen.add(snap.entry.id); }
   for (const id of [...state.sessions.keys()]) if (!seen.has(id)) state.sessions.delete(id);
@@ -232,15 +236,25 @@ export function showTab(name, clicked) {
   if (clicked && name === 'chat' && chatWasShown) chatToBottom();
 }
 
+let playersDrawn = null; // 마지막으로 그린 접속자 칸의 열쇠
+
 export function renderPlayers() {
   const s = state.sessions.get(state.selected);
   const box = $('p-players');
+  // 바뀐 것이 없으면 다시 그리지 않는다 — 줄마다 [차단]·[신고] 가 있어서 소식마다 새로 그리면 누르려던 버튼이 사라진다 (인벤토리와 같음).
+  // 밝게/어둡게도 넣는다: 칭호 색은 배경에 맞춰 고른다
+  const light = window.matchMedia('(prefers-color-scheme: light)').matches;
+  const me = s ? String((accountOf(s.account) || {}).name || '').toLowerCase() : '';
+  const key = s ? JSON.stringify([state.selected, isEnglish(), light, isActive(s), s.players, state.blocks, me]) : null;
+  if (key !== null && key === playersDrawn && box.childElementCount) return;
+  playersDrawn = key;
   box.replaceChildren();
   if (!s) return;
   const pl = s.players;
   if (pl.header && pl.header.length) { const h = el('div', 'tabtext'); appendSpans(h, pl.header); box.append(h); }
   if (!pl.players.length) box.append(el('p', 'muted', isActive(s) ? t('접속자 목록을 아직 받지 못했습니다', 'No player list yet') : t('접속 중이 아닙니다', 'Not connected')));
-  for (const p of [...pl.players].sort((a, b) => a.o - b.o)) {
+  // 엔진이 이미 정렬해 보낸다(순서 값 큰 것 → 관전자는 뒤 → 이름) — 받은 순서 그대로
+  for (const p of pl.players) {
     const row = el('div', 'player');
     const face = el('span', 'face');
     const skin = (p.s || '').replace(/^http:/, 'https:');
@@ -249,6 +263,17 @@ export function renderPlayers() {
     const name = el('span', 'grow');
     if (p.d && p.d.some((x) => x.t && x.t.trim())) appendSpans(name, p.d); else name.textContent = p.n;
     row.append(face, name, el('span', 'ping', p.p + 'ms'));
+    // 내 줄을 뺀 줄마다 [차단]·[신고] (이미 차단했으면 [해제])
+    if (p.n.toLowerCase() !== me) {
+      const blocked = isBlocked(p.n);
+      const b = el('button', 'ghost small', blocked ? t('해제', 'Unblock') : t('차단', 'Block'));
+      b.type = 'button';
+      b.onclick = () => (blocked ? unblock(p.n) : confirmBlock(p.n, p.u || null));
+      const r = el('button', 'ghost small', t('신고', 'Report'));
+      r.type = 'button';
+      r.onclick = () => openReport({ sid: state.selected, name: p.n, uuid: p.u || null, line: null });
+      row.append(b, r);
+    }
     box.append(row);
   }
   if (pl.footer && pl.footer.length) { const f = el('div', 'tabtext'); appendSpans(f, pl.footer); box.append(f); }

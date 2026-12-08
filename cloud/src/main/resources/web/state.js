@@ -9,6 +9,7 @@ export const state = {
   limits: { sessions: 1, servers: 20 },
   sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
   presence: [],
+  blocks: [], // 차단한 사용자 [{ name, uuid }] — 회원 단위 (hello · 실시간 blocks 소식 · 차단/해제의 답)
   selected: null,
   version: null, // 이 화면을 받은 서버 버전 (GET info)
   tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)

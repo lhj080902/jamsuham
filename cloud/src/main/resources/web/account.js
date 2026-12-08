@@ -5,6 +5,7 @@ import { state } from './state.js';
 import { showLogin } from './login.js';
 import { applyAccounts } from './session.js';
 import { licenseSection } from './license.js';
+import { blockListSection } from './blocks.js';
 
 /** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
 export function showLinked(name, moved) {
@@ -80,6 +81,12 @@ export async function accountDialog(focus) {
       row.append(nick, add);
       d.append(row);
     }
+
+    // 차단한 사용자 (회원 단위 — 모든 서버·모든 화면에 같이)
+    d.append(el('label', null, t('차단한 사용자', 'Blocked users')));
+    d.append(blockListSection());
+    d.append(el('p', 'hint', t('차단한 사람의 채팅은 모든 서버·모든 화면에서 보이지 않습니다. 채팅 줄을 오른쪽 클릭(폰은 길게 누르기)하거나 접속자 칸에서 차단할 수 있습니다.',
+      'Chat from blocked users is hidden on all your servers and screens. Block someone by right-clicking a chat line (long-press on a phone) or from the Players list.')));
 
     d.append(el('label', null, t('로그인한 기기', 'Signed-in devices')));
     for (const dev of me.devices) {
