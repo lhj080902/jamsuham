@@ -103,7 +103,7 @@ fun mapGridTest(): Boolean {
     val k2 = cache.get(cw, "w", 8, 8, 64, 4, 1500).first
     c.check("캐시: 같은 자리에서 블록만 바뀌면 1초 안에는 다시 만들지 않음", builtOnce && cache.builds == 1 && k2 == k1)
     val (k3, g3c) = cache.get(cw, "w", 8, 8, 64, 4, 2100)
-    c.check("캐시: 1초가 지나면 새로 만듦(바뀐 블록이 보임)", cache.builds == 2 && k3 != k1 && cellOf(g3c, 9, 8).second == 0)
+    c.check("캐시: 1초가 지나면 새로 만듦(바뀐 블록이 보임)", cache.builds == 2 && k3 != k1 && cellOf(g3c!!, 9, 8).second == 0)
     val k4 = cache.get(cw, "w", 8, 8, 64, 4, 2200).first
     c.check("캐시: 아무것도 안 바뀌면 그대로", cache.builds == 2 && k4 == k3)
     cache.get(cw, "w", 9, 8, 64, 4, 2200)
@@ -112,6 +112,26 @@ fun mapGridTest(): Boolean {
     val feetBuilt = cache.builds == 4
     cache.get(cw, "w", 9, 8, 65, 6, 2200)
     c.check("캐시: 자리·발 높이·반경이 바뀌면 바로 다시 만듦", movedBuilt && feetBuilt && cache.builds == 5)
+
+    // 검토 I1 (3.4.0): 반경이 다른 두 창(폰·컴퓨터)이 같은 잠수를 봐도 캐시를 같이 쓰고, 화면이 이미 가진 지도는 만들지 않는다
+    val tw = flatWorld()
+    val two = MapCache()
+    repeat(3) {
+        two.get(tw, "w", 8, 8, 64, 20, 5000)
+        two.get(tw, "w", 8, 8, 64, 37, 5000)
+    }
+    c.check("캐시: 반경이 다른 두 창이 번갈아 물어도 반경마다 한 번만 만듦", two.builds == 2)
+    val (kA, gA) = two.get(tw, "w", 8, 8, 64, 4, 5000)
+    two.get(tw, "w", 8, 8, 64, 6, 5000)
+    two.get(tw, "w", 8, 8, 64, 8, 5000)
+    val k10 = two.get(tw, "w", 8, 8, 64, 10, 5000).first // 자리는 셋까지 — 반경 4 는 밀려남
+    val (kA2, gA2) = two.get(tw, "w", 8, 8, 64, 4, 5000, known = kA)
+    c.check("캐시: 화면이 가진 key 와 같으면 만들지 않고 격자 없이 (캐시에서 밀려난 자리여도)", gA != null && kA2 == kA && gA2 == null && two.builds == 6)
+    tw.setBlock(9, 64, 8, 1)
+    val (kB, gB) = two.get(tw, "w", 8, 8, 64, 10, 5300, known = k10)
+    c.check("캐시: 바쁜 서버에서 1초 안이면 화면이 가진 옛 key 그대로 격자 없이", kB == k10 && gB == null && two.builds == 6)
+    two.get(tw, "w", 8, 8, 64, 4, 5000)
+    c.check("캐시: 자리는 셋까지 (밀려난 반경을 다시 물으면 새로 만듦)", two.builds == 7)
 
     val wa = flatWorld()
     val wb = flatWorld()

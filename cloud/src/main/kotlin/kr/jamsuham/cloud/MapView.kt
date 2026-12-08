@@ -159,38 +159,42 @@ object TopView {
 }
 
 /**
- * 잠수(실행) 하나의 지도 캐시. 같은 World·월드 이름·자리·발 높이·반경이면 다시 만들지 않고,
- * 그 가운데 블록만 바뀐 것(World.version)은 마지막으로 만든 지 1초 안이면 옛 지도(옛 key)를 그대로 준다 —
- * 블록이 자주 바뀌는 바쁜 서버에서 창이 여럿 열려 있어도 1초에 한 번까지만 만든다.
+ * 잠수(실행) 하나의 지도 캐시 — 창이 여럿이어도(창마다 반경이 달라도) 같이 쓴다 (3.4.0 검토 I1).
+ * 자리(월드 이름·칸·발 높이·반경)마다 최근 [MAX_PLACES]개를 둔다. 같은 World 에서 블록만 바뀐 것(World.version)은
+ * 그 자리를 마지막으로 만든 지 1초 안이면 옛 지도(옛 key)를 그대로 준다 — 바쁜 서버에서도 자리마다 1초에 한 번까지만 만든다.
+ * 화면이 이미 가진 key([known])를 줄 때는 만들지 않고 격자 없이 돌려준다.
  */
 class MapCache {
     var builds = 0
         private set
-    private var lastKey: String? = null
-    private var lastGrid: MapGrid? = null
-    private var lastWorld: World? = null
-    private var lastPlace: String? = null
-    private var builtAt = 0L
 
-    /** (key, 격자) */
+    private class Entry(val world: World, val key: String, val grid: MapGrid, val builtAt: Long)
+
+    // 쓴 순서대로 (가장 오래 안 쓴 자리부터 밀려남)
+    private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > MAX_PLACES
+    }
+
+    /** (key, 격자 — 화면이 가진 key 와 같으면 null) */
     @Synchronized
-    fun get(world: World, worldName: String, bx0: Int, bz0: Int, feet: Int, radius: Int, nowMs: Long): Pair<String, MapGrid> {
+    fun get(world: World, worldName: String, bx0: Int, bz0: Int, feet: Int, radius: Int, nowMs: Long, known: String? = null): Pair<String, MapGrid?> {
         val r = radius.coerceIn(TopView.MIN_RADIUS, TopView.MAX_RADIUS)
         val version = world.version // 만들기 전에 읽는다 — 만드는 도중에 바뀌면 다음 번에 다시 만들게
         val place = "$worldName:$bx0:$bz0:$feet:$r"
         val key = "${System.identityHashCode(world)}:$version:$place"
-        val grid = lastGrid
-        val oldKey = lastKey
-        if (grid != null && oldKey != null && lastWorld === world && lastPlace == place && (oldKey == key || nowMs - builtAt < 1000)) {
-            return oldKey to grid
+        if (key == known) return key to null
+        val e = entries[place]
+        if (e != null && e.world === world && (e.key == key || nowMs - e.builtAt < 1000)) {
+            return e.key to (if (e.key == known) null else e.grid)
         }
         val g = TopView.grid(world, bx0, bz0, feet, r, worldName)
         builds++
-        lastKey = key
-        lastGrid = g
-        lastWorld = world
-        lastPlace = place
-        builtAt = nowMs
+        entries[place] = Entry(world, key, g, nowMs)
         return key to g
+    }
+
+    companion object {
+        /** 자리를 몇 개까지 둘지 (폰·컴퓨터 창 + 하나) */
+        const val MAX_PLACES = 3
     }
 }

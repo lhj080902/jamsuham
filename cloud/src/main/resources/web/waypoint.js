@@ -77,7 +77,14 @@ export function openWaypoint(sid, wp, at) {
     }
     paint();
     d.append(colors);
-    const save = async () => {
+    // 저장·삭제는 한 번에 하나 (답이 오기 전에 두 번 눌러도 한 번만 보낸다)
+    let busy = false;
+    const once = (fn) => async () => {
+      if (busy) return;
+      busy = true;
+      try { await fn(); } finally { busy = false; }
+    };
+    const save = once(async () => {
       const coords = [x, y, z].map((i) => i.value.trim());
       if (!coords.every((v) => /^-?\d+$/.test(v))) { toast(t('좌표를 숫자로 입력해 주세요', 'Please enter numbers for the coordinates')); return; }
       const body = { name: name.value.trim() || t('웨이포인트', 'Waypoint'), world: world.value.trim(), x: Number(coords[0]), y: Number(coords[1]), z: Number(coords[2]), color };
@@ -86,20 +93,20 @@ export function openWaypoint(sid, wp, at) {
       if (!r) return;
       close();
       apply(sid, r.waypoints);
-    };
+    });
     const buttons = [];
     if (wp) {
-      buttons.push([t('삭제', 'Delete'), 'danger', async () => {
+      buttons.push([t('삭제', 'Delete'), 'danger', once(async () => {
         const r = await act(() => api('POST', `servers/${sid}/waypoints/remove`, { id: wp.id }));
         if (!r) return;
         close();
         apply(sid, r.waypoints);
-      }]);
+      })]);
     }
     buttons.push([t('취소', 'Cancel'), 'ghost', close], [t('저장', 'Save'), 'primary', save]);
     actions(d, ...buttons);
-    // Enter = 저장 (입력칸 어디서든)
-    d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); save(); } });
+    // Enter = 저장 (이 창의 입력칸에만 건다 — 창 틀(#dialog)은 모든 창이 같이 써서, 거기에 걸면 창을 닫은 뒤에도 남아 다른 창의 Enter 에도 저장한다)
+    for (const i of [name, world, x, y, z]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
     // 마우스·키보드 기기만 이름을 골라 둔다 (폰은 화면 키보드가 바로 올라와 창을 가린다)
     if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) setTimeout(() => name.select(), 0);
   });

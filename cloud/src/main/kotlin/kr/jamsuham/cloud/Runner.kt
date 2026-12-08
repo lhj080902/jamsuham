@@ -227,12 +227,12 @@ class LocalRunner(
             val y = c.currentY
             val z = c.currentZ
             val name = c.worldName
-            val (key, grid) = mapCache.get(c.world, name, floor(x).toInt(), floor(z).toInt(), floor(y).toInt(), radius, System.currentTimeMillis())
+            val (key, grid) = mapCache.get(c.world, name, floor(x).toInt(), floor(z).toInt(), floor(y).toInt(), radius, System.currentTimeMillis(), known)
             // 다른 플레이어는 내 발 높이에서 위아래 5칸 안만 (앱 v2.5.1 과 같음)
             val players = c.world.players.values.asSequence().filter { abs(it.y - y) <= 5.0 }.take(MAP_PLAYERS)
                 .map { MapPlayer(it.uuid.toString(), it.x, it.z) }.toList()
             val door = c.doorTarget()
-            return MapView(key, x, y, z, c.currentYaw, name, players, door?.x, door?.z, if (key == known) null else grid)
+            return MapView(key, x, y, z, c.currentYaw, name, players, door?.x, door?.z, grid)
         }
     }
 }

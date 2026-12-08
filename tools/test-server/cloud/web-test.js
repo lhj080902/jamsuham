@@ -591,6 +591,48 @@ const WALK_PORT = process.argv[3];
     check('웨이포인트: 다른 월드의 것은 지도에 안 그리고 목록 뒤쪽·거리 없음', nether.ok() && netherPx === stone && rows5.length === 2 &&
       rows5[0].startsWith('웨이포인트') && rows5[1].includes('가나다') && rows5[1].includes('4, 64, -8') && rows5[1].includes('the_nether') && !/\d+m/.test(rows5[1].split('the_nether')[1] || ''));
     await closeDialogNow();
+
+    // 검토 C1 (3.4.0): 웨이포인트 창의 Enter 는 그 창의 입력칸에서만 — 취소한 창·예전 창의 저장이 나중의 Enter 에 되풀이되지 않고,
+    // 다른 창(서버 설정)의 Enter 에는 웨이포인트 저장이 없다. 저장을 두 번 눌러도 하나만
+    const wpCount = () => page.evaluate(async () => { const { state } = await import('/state.js'); return (state.sessions.get(state.selected).waypoints || []).length; });
+    const wpPosts = [];
+    const onWpReq = (r) => { if (r.method() === 'POST' && /\/waypoints$/.test(r.url())) wpPosts.push(r.url()); };
+    page.on('request', onWpReq);
+    const wpBefore = await wpCount();
+    // 누르는 자리는 서로·다른 웨이포인트(가운데에서 남쪽 3칸)에서 22px 넘게 떨어진 곳 (가까우면 고치기 창이 열림)
+    for (let i = 0; i < 2; i++) {
+      await tapMap(-5, -3);
+      await page.waitForSelector('.dialog #wp-name');
+      await page.click('.dialog .actions .ghost'); // 취소
+      await page.waitForSelector('#shade', { state: 'hidden' });
+    }
+    await tapMap(-5, -3);
+    await page.waitForSelector('.dialog #wp-name');
+    await page.fill('#wp-name', '엔터');
+    await page.press('#wp-name', 'Enter');
+    await page.waitForSelector('#shade', { state: 'hidden' });
+    await page.waitForTimeout(800);
+    const wpAfterEnter = await wpCount();
+    const postsEnter = wpPosts.length;
+    await page.click('#btn-edit');
+    await page.waitForSelector('.dialog input');
+    await page.press('.dialog input >> nth=0', 'Enter');
+    await page.waitForTimeout(800);
+    const postsOther = wpPosts.length;
+    const editStillOpen = await page.isVisible('.dialog input');
+    await closeDialogNow();
+    await tapMap(5, -3);
+    await page.waitForSelector('.dialog #wp-name');
+    const doubleTitle = await page.textContent('.dialog h2');
+    await page.fill('#wp-name', '두번');
+    await page.evaluate(() => { const b = document.querySelector('.dialog .actions .primary'); b.click(); b.click(); }); // 답이 오기 전에 두 번
+    await page.waitForSelector('#shade', { state: 'hidden' });
+    await page.waitForTimeout(800);
+    const wpAfterDouble = await wpCount();
+    page.off('request', onWpReq);
+    console.log('        → 웨이포인트 Enter', wpBefore, '→', wpAfterEnter, '→', wpAfterDouble, '· 저장 요청', postsEnter, postsOther, wpPosts.length, '· 설정 창 그대로', editStillOpen);
+    check('웨이포인트 창: Enter 한 번 = 하나 (취소한 창이 되풀이되지 않음), 다른 창의 Enter 에는 저장 없음, 저장 두 번 누르기도 하나',
+      wpAfterEnter === wpBefore + 1 && postsEnter === 1 && postsOther === 1 && editStillOpen && doubleTitle === '웨이포인트 만들기' && wpAfterDouble === wpBefore + 2 && wpPosts.length === 2);
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
     await page.keyboard.down('d');
