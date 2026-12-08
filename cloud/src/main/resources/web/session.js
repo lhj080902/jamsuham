@@ -4,7 +4,8 @@ import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, lineNode, appendSpans } from './chat.js';
-import { moveStop, renderMove } from './move.js';
+import { moveStop, renderMove, renderDoor } from './move.js';
+import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
 
 let source = null;
@@ -40,14 +41,15 @@ export function startStream() {
   on('hello', onHello);
   on('license', (d) => onLicense(d));
   on('line', (d) => addLine(d));
-  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); if (state.tab === 'move') renderMove(); } if (state.tab === 'status') renderStatus(); } });
+  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); renderMove(); if (state.tab === 'inv') renderInventory(); } if (state.tab === 'status') renderStatus(); } });
   on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (state.tab === 'players') renderPlayers(); } } });
   on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
   on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && state.tab === 'status') renderStatus(); } });
   on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; if (d.sid === state.selected) renderMenuNotice(); } });
   on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (state.tab === 'status') renderStatus(); } } });
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && state.tab === 'move') renderMove(); } });
-  on('inventory', () => {});
+  on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && state.tab === 'inv') renderInventory(); } });
+  on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
   on('pack', () => {});
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
@@ -72,6 +74,9 @@ export function upsertSession(snap) {
   s.death = snap.death || null;
   s.traffic = snap.traffic || s.traffic || null;
   s.pos = snap.pos || null;
+  s.inventory = snap.inventory || null;
+  s.locked = snap.locked || [];
+  s.door = snap.door || null;
   state.sessions.set(snap.entry.id, s);
   return s;
 }
@@ -204,10 +209,12 @@ export function showTab(name) {
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === name);
   $('p-chat').hidden = name !== 'chat';
   $('p-players').hidden = name !== 'players';
+  $('p-inv').hidden = name !== 'inv';
   $('p-status').hidden = name !== 'status';
   $('p-move').hidden = name !== 'move';
-  if (name !== 'move') moveStop();
+  // 탭을 바꿔도 이동·웅크리기는 멈추지 않는다 (키는 어느 탭에서든 먹는다 — 손을 뗄 때 멈춤)
   if (name === 'move') renderMove();
+  if (name === 'inv') renderInventory();
   if (name === 'players') renderPlayers();
   if (name === 'status') renderStatus();
   if (name === 'chat') { const c = $('chat'); c.scrollTop = c.scrollHeight; }

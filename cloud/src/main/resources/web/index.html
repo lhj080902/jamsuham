@@ -125,6 +125,7 @@
         <nav class="tabs">
           <button data-tab="chat" class="tab on" data-t="채팅|Chat"></button>
           <button data-tab="players" class="tab" id="tab-players"></button>
+          <button data-tab="inv" class="tab" data-t="인벤토리|Inventory"></button>
           <button data-tab="move" class="tab" data-t="이동|Move"></button>
           <button data-tab="status" class="tab" data-t="상태|Status"></button>
         </nav>
@@ -142,10 +143,16 @@
             <div id="stick" class="stick"><div id="knob" class="knob"></div></div>
             <button id="btn-jump" class="jump" type="button" data-t="점프|Jump"></button>
           </div>
-          <p class="hint center" data-t="조이스틱 위쪽 = 북쪽. 키보드: W A S D 또는 방향키로 이동, 스페이스로 점프|Joystick up = north. Keyboard: W A S D or arrow keys to move, Space to jump"></p>
+          <div class="act-row">
+            <button id="btn-sneak" class="plain" type="button"></button>
+            <button id="btn-door" class="plain" type="button"></button>
+          </div>
+          <p class="hint center touch-only" data-t="조이스틱 위쪽 = 북쪽 · 웅크리기는 눌러서 켜고 끕니다|Joystick up = north · Tap Sneak to turn it on or off"></p>
+          <p class="hint center keys-only" data-t="WASD·방향키 이동 · Space 점프 · Shift 웅크리기 · F 문|WASD·arrow keys move · Space jump · Shift sneak · F door"></p>
           <p id="move-msg" class="hint warn center" hidden></p>
         </div>
         <div id="p-players" class="panel" hidden></div>
+        <div id="p-inv" class="panel" hidden></div>
         <div id="p-status" class="panel" hidden></div>
       </div>
     </main>

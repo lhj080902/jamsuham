@@ -154,6 +154,58 @@ const WALK_PORT = process.argv[3];
   check('상태 탭', statusText.includes('클라우드 (폰을 꺼도 유지됩니다)'));
   check('상태 탭에 자동 재접속·자동 클릭 표시', statusText.includes('켜짐 (킥당해도 재접속)') && statusText.includes('규칙 1개'));
 
+  // 조작 (3.1.0): 데스크톱(마우스·키보드)은 키보드 방식 — 조이스틱 대신 키 안내. 키는 어느 탭에서든 (글 쓰는 중·창이 열려 있을 때는 빼고)
+  await page.click('[data-tab=move]');
+  const keysHint = await page.locator('#p-move .keys-only').innerText().catch(() => '');
+  check('키보드 방식: 조이스틱 숨김, 키 안내', !(await page.isVisible('#stick')) && keysHint.includes('Shift'));
+  const moves = [];
+  await page.route('**/api/servers/*/move', (route) => {
+    moves.push(JSON.parse(route.request().postData() || '{}'));
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  });
+  await page.click('[data-tab=chat]');
+  const blur = () => page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await blur();
+  await page.keyboard.down('Shift');
+  await page.waitForTimeout(700);
+  const sneakOn = moves.some((m) => m.sneak === true);
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(400);
+  console.log('        → move 요청', JSON.stringify(moves));
+  check('채팅 탭에서도 Shift = 웅크리기 (떼면 풂)', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false);
+  moves.length = 0;
+  await page.click('#input');
+  await page.keyboard.type('wasd');
+  await page.waitForTimeout(500);
+  const typed = await page.inputValue('#input');
+  await page.keyboard.press('Escape');
+  const leftInput = await page.evaluate(() => document.activeElement !== document.getElementById('input'));
+  check('글 쓰는 중에는 조작 안 함, Esc 로 입력칸에서 빠져나옴', moves.length === 0 && typed === 'wasd' && leftInput);
+  await page.fill('#input', '');
+  await page.unroute('**/api/servers/*/move');
+  await blur();
+  await page.keyboard.press('f');
+  check('F: 문이 없으면 알림', await page.waitForFunction(() => { const e = document.getElementById('toast');
+    return !e.hidden && /손이 닿는 곳에 문이 없습니다|아직 주변 정보를 받는 중입니다/.test(e.textContent); }, null, { timeout: 6000 }).then(() => true, () => false));
+  // 인벤토리 탭 (시험 서버가 보낸 인벤토리: 핫바 1 다이아몬드 검 등). 잠그면 잠김 표시·버리기 버튼 숨김, 풀면 돌아옴
+  await page.click('[data-tab=inv]');
+  await page.waitForSelector('#p-inv .inv-row', { timeout: 8000 }).catch(() => {});
+  const invRows = await page.locator('#p-inv .inv-row').count();
+  const swordRow = () => page.locator('#p-inv .inv-row', { hasText: 'minecraft:diamond_sword' }).first();
+  const swordIs = (locked) => page.waitForFunction((locked) => {
+    const r = [...document.querySelectorAll('#p-inv .inv-row')].find((e) => e.textContent.includes('minecraft:diamond_sword'));
+    const drop = r && [...r.querySelectorAll('button')].some((b) => b.textContent.includes('버리기'));
+    return !!r && !!r.querySelector('.inv-locked') === locked && drop === !locked;
+  }, locked, { timeout: 6000 }).then(() => true, () => false);
+  await swordRow().getByRole('button', { name: '잠금', exact: true }).click().catch(() => {});
+  const lockedShown = await swordIs(true);
+  await page.screenshot({ path: S + '/shots/20-inventory.png' });
+  await swordRow().getByRole('button', { name: '잠금 해제', exact: true }).click().catch(() => {});
+  const unlockedShown = await swordIs(false);
+  console.log('        → 인벤토리 줄', invRows);
+  check('인벤토리 탭: 잠금 → 잠김·버리기 숨김, 잠금 해제 → 돌아옴', invRows >= 1 && lockedShown && unlockedShown);
+  await page.click('[data-tab=chat]');
+
   // 계정 창: 다른 기기 로그아웃 버튼
   const ctx2 = await browser.newContext({ locale: 'ko-KR' });
   const page2 = await ctx2.newPage();
@@ -201,18 +253,15 @@ const WALK_PORT = process.argv[3];
     console.log('        x', x0, '→', x1, '→', x2);
     check('키보드 D 로 동쪽으로 걸음', x1 - x0 > 3);
     check('키를 떼면 멈춤', x1 === x2);
-    // 조이스틱: 위쪽(북)으로 끌기
+    // W = 북쪽 (데스크톱은 키보드 방식이라 조이스틱이 숨겨져 있다 — 조이스틱 끌기는 web-touch-test.js 가 본다)
     const z0 = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
-    const box = await page.locator('#stick').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2, box.y + 8, { steps: 4 });
+    await page.keyboard.down('w');
     await page.waitForTimeout(1200);
-    await page.mouse.up();
+    await page.keyboard.up('w');
     await page.waitForTimeout(900);
     const z1 = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
     console.log('        z', z0, '→', z1);
-    check('조이스틱 위로 끌면 북쪽으로 걸음', z0 - z1 > 3);
+    check('키보드 W 로 북쪽으로 걸음', z0 - z1 > 3);
     await page.click('#btn-toggle');
     await page.click('.dialog .actions .primary');
     await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
@@ -230,6 +279,12 @@ const WALK_PORT = process.argv[3];
   await page.click('.dialog .actions .primary');
   await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
   check('끊기', true);
+  await page.click('[data-tab=inv]');
+  // 끊기면 버튼은 바로 흐려지고, 곧 엔진이 비운 인벤토리(AfkSession.handleClosed)가 와서 빈 안내만 남는다
+  const invOff = await page.$$eval('#p-inv button', (bs) => bs.every((b) => b.disabled));
+  const invEmptied = await page.waitForFunction(() => document.getElementById('p-inv').innerText.includes('비어 있거나'), null, { timeout: 5000 }).then(() => true, () => false);
+  check('끊은 뒤 인벤토리 버튼은 흐리게, 곧 빈 안내', invOff && invEmptied);
+  await page.click('[data-tab=chat]');
   await page.click('#btn-edit');
   await page.click('.dialog .actions .danger');
   await page.click('.dialog .actions .danger');

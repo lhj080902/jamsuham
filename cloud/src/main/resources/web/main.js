@@ -89,6 +89,8 @@ export function wire() {
     if (await sendChat(v)) { input.value = ''; cancelSuggest(); }
   };
   input.addEventListener('keydown', (ev) => {
+    // Esc = 입력칸에서 빠져나오기 (그 뒤로는 키보드가 이동·웅크리기·문 조작으로 간다)
+    if (ev.key === 'Escape' && !ev.isComposing) { input.blur(); cancelSuggest(); return; }
     const s = state.sessions.get(state.selected);
     if (!s) return;
     if (ev.key === 'Tab') {

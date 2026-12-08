@@ -116,6 +116,18 @@ async function run(browser, label, device, results) {
   check('조이스틱을 누른 채 점프 버튼도 눌림', jumpOn);
   check('손을 떼면 멈춤', p1.x === p2.x);
   check('조이스틱을 끌어도 화면이 스크롤되지 않음', await page.evaluate(() => window.scrollY === 0 && document.getElementById('p-move').scrollTop === 0));
+  // 웅크리기 버튼 (3.1.0): 눌러서 켜고 끔, 켜 둔 동안 이동과 같은 주기로 다시 보냄 (클라우드는 1.5초 동안 소식이 없으면 푼다)
+  const moves = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/move')) moves.push(JSON.parse(r.postData() || '{}')); });
+  await page.tap('#btn-sneak');
+  await page.waitForTimeout(1600);
+  const sneakSends = moves.filter((m) => m.sneak === true).length;
+  const sneakLabel = await page.textContent('#btn-sneak');
+  await page.tap('#btn-sneak');
+  await page.waitForTimeout(500);
+  console.log('        웅크리기 켠 동안 보낸 수', sneakSends, '·', sneakLabel);
+  check('웅크리기 버튼: 켜 둔 동안 다시 보내고 다시 누르면 끔', sneakSends >= 3 && sneakLabel.includes('웅크리는 중') && moves.length > 0 && moves[moves.length - 1].sneak === false);
+  check('문 버튼: 손이 닿는 문이 없으면 흐리게', (await page.isVisible('#btn-door')) && (await page.isDisabled('#btn-door')));
 
   check('브라우저 오류 없음', problems.length === 0);
   if (problems.length) console.log(problems);
