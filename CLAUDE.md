@@ -116,7 +116,7 @@
 - **v1.7.1 로그인 버그(수정됨 v2.0.0)**: `JavaAuthManager.create(client).login(msaToken)` 에 `.msaApplicationConfig(msaConfig)` 를 안 넘겨 자체 client ID 토큰이 공식 런처 설정으로 처리됨 → 새 계정 추가 실패 가능. 지금은 넘김 (클라우드 `MsAuth` 도 동일)
 
 ## 클라우드 v3 웹 서비스 (cloud/, `jamsucloud.version` 3.0.0~, 2026-12-08 앱 v2.7.1 과 함께 main 에 합침 — 설계 `docs/superpowers/specs/2026-12-05-web-version-design.md`)
-- 웹 전용 Azure 앱 "Jamsucraft Web"(client ID·진행 상황은 `docs/MS_LOGIN.md` 웹 절): 2026-12-08 Mojang 승인, 내 PC(`localhost:18800`)에서 실제 로그인이 끝까지 됨 — 비밀값 없는 공개 클라이언트로 된다(Task 5b 는 만들지 않음). 노트북의 https 주소는 아직 Azure 에 안 넣음.
+- 웹 전용 Azure 앱 "Jamsucraft Web"(client ID·진행 상황은 `docs/MS_LOGIN.md` 웹 절): 2026-12-08 Mojang 승인, 내 PC(`localhost:18800`)에서 실제 로그인이 끝까지 됨 — 비밀값 없는 공개 클라이언트로 된다(Task 5b 는 만들지 않음). 2026-12-08 노트북 운영 시작: `https://jamsucraft.com`(Cloudflare 에서 산 도메인 + Cloudflare 터널, 포트포워딩 없음), 노트북 `/opt/jamsu-cloud` + systemd `jamsu-cloud`, 같은 플랫폼에 https 돌아올 주소를 넣어 실제 주소에서도 로그인됨.
   **앱과 웹의 연동(앱의 서버 목록·설정 가져오기)은 하지 않는다** (2026-12-08 사용자 결정 — 설계 3절 '안 하는 것'). 약관·방침 4쪽은 초안 그대로 냄(법률 검토 없음, 사용자 결정)
 - 24시간 노트북(리눅스)에서 도는 유료 웹 서비스. **회원**(`MemberRec`, `data/members/`)이 마인크래프트 계정 여러 개(`maxAccountsPerMember`)를 연결하고, 서버 목록·이용 기간은 회원의 것. 설정 이름: `publicUrl`·`admins`·`maxSessionsPerMember`·`maxServersPerMember`(예전 `…PerAccount` 도 읽음, 새 이름이 이김)·`maxAccountsPerMember`·`lapseDeleteDays`.
   **`Wire.API` 1·`LinkCrypto.LINK_VERSION`·`CloudEntry` 는 그대로**(서버별 계정은 `CloudEntry` 밖). 앱의 클라우드 연결은 v3 에서 안 됨(`login/transfer` 410 `use_web`, 앱 코드는 그대로)

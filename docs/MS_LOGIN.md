@@ -67,6 +67,7 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → Variab
 > 내 PC 확인(아래 4번): 서버 기록에 `마이크로소프트 로그인 실패 (마인크래프트 단계)` 가 두 번 → 비밀값 없이 코드 → 토큰 교환이 됨 = **공개 클라이언트로 된다. 비밀값 방식은 만들지 않는다.**
 > 확인한 것은 localhost 주소뿐이다 — 웹 주소(https)는 노트북에 올릴 때 확인한다.
 > Mojang 신청 제출함(2026-12-06) → **2026-12-08 승인**(결과 메일은 신청서에 적은 주소로 옴). 4번을 다시 해서 **로그인이 끝까지 되는 것을 확인함** (서버 기록 `로그인: 닉네임 (uuid)`).
+> **2026-12-08 노트북 운영 시작**: 웹 주소 `https://jamsucraft.com`(Cloudflare 터널). 같은 모바일·데스크톱 플랫폼에 `https://jamsucraft.com/api/login/callback` 을 더했고(포털이 https 주소를 받아 줌) **실제 주소에서도 로그인이 끝까지 됨** — 공개 클라이언트로 운영한다.
 
 <details><summary>Mojang 신청서에 적은 글 (2026-12-06, Justification · Any other information)</summary>
 
