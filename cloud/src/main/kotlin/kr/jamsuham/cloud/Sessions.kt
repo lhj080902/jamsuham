@@ -93,6 +93,8 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var inventoryDirty = false
     /** 마지막으로 알린 "손이 닿는 문" (door 소식) */
     var lastDoor: String? = null
+    /** 지난 moveTick 때의 위치 (손을 뗀 뒤 몸이 멈췄는지 보려고) */
+    var moveRaw: Wire.Pos? = null
     var death: DeathInfo? = null
     /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 앱이 그림 글자를 직접 받아 그린다 */
     val packs = LinkedHashMap<String, String>()
@@ -1073,14 +1075,19 @@ class SessionManager(
             val now = System.currentTimeMillis()
             for ((box, h) in moving) {
                 synchronized(h) {
-                    if (now > box.moveUntil) {
+                    val stopped = now > box.moveUntil
+                    if (stopped && box.moveUntil != MOVE_STOPPED) {
                         box.run?.setStick(0f, 0f)
                         box.run?.setMovement(0)
                         box.run?.setSneak(false)
-                        moving.remove(box)
+                        box.moveUntil = MOVE_STOPPED
                     }
                     publishPos(h, box)
                     publishDoor(h, box)
+                    // 손을 뗀 뒤에도 몸이 미끄러지는(관성·공중) 동안은 0.25초마다 위치를 알린다. 위치가 그대로면(몸이 멈춤) 뺀다
+                    val raw = position(box)
+                    if (stopped && raw == box.moveRaw) moving.remove(box)
+                    box.moveRaw = raw
                 }
             }
         } catch (t: Throwable) {
@@ -1361,6 +1368,8 @@ class SessionManager(
         private const val MAX_PLAYERS_SENT = 500
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
+        /** moveTick 이 멈춤 입력을 이미 보낸 세션의 moveUntil */
+        private const val MOVE_STOPPED = -1L
         /** 다른 클라이언트(PC 게임)에 밀려난 뒤 이 시간 동안은 "다른 곳에서 접속 중일 수 있음"으로 표시하고 확인을 받는다 */
         const val OTHER_HOLD_MS = 30 * 60_000L
         private const val FULL_TEXT = "지금 클라우드 서버가 가득 찼습니다. 잠시 뒤 다시 시도해 주세요"

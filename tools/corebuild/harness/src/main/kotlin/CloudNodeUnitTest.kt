@@ -87,7 +87,8 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         @Volatile var reply: DoorReply? = DoorReply("SENT")
         @Volatile var doorCalls = 0
         override fun setSneak(on: Boolean) { sneaks += on }
-        override fun doorAim(): String? = aim
+        @Volatile var aimCalls = 0
+        override fun doorAim(): String? { aimCalls++; return aim }
         override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
             doorCalls++
             callback(reply)
@@ -274,6 +275,18 @@ fun nodeUnitTest(): Boolean {
         r.sessions.setLock(a.id, "h1", 37, sword, false)
         val unlocked = ofType("inventory").lastOrNull()?.getAsJsonArray("locked")?.size()
         c.check("잠금 해제는 같은 종류·이름 모두", unlocked == 0 && r.sessions.dropItem(a.id, "h1", 37, sword, false) == null)
+
+        // 손을 뗀 뒤에도 몸이 미끄러지는(관성·공중) 동안은 0.25초마다 위치를 알리고, 몸이 멈추면 이동 목록에서 뺀다
+        r.sessions.move(a.id, "h1", 1f, 0f, false)
+        r.sessions.move(a.id, "h1", 0f, 0f, false)
+        val posBefore = ofType("pos").size
+        repeat(6) { i -> run.pos = Wire.Pos(1.0 + i * 0.3, 64.0, 0.5, "overworld"); Thread.sleep(200) }
+        val glidePos = ofType("pos").size - posBefore
+        Thread.sleep(700)
+        val aim0 = run.aimCalls
+        Thread.sleep(1000)
+        val aimPerSec = run.aimCalls - aim0
+        c.check("멈춘 뒤 미끄러지는 동안 위치를 0.25초마다, 몸이 멈추면 그만 (위치 소식 ${glidePos}번, 멈춘 뒤 1초 동안 문 확인 ${aimPerSec}번)", glidePos >= 4 && aimPerSec <= 2)
 
         run.reply = DoorReply("SENT", "not_closed", false)
         c.check("문: 실행기 답을 그대로", r.sessions.door(a.id, "h1") == DoorReply("SENT", "not_closed", false))
