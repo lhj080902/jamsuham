@@ -418,7 +418,7 @@ fun main(args: Array<String>) {
             ok = packs.isNotEmpty() && line != null && found != null && found.isNotEmpty() && found.all { it }
             s.stop(); Thread.sleep(500)
         }
-        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4), args.getOrNull(5))
+        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4), args.getOrNull(5), args.getOrNull(6))
         "wire" -> ok = wireTest()
         "chatlimit" -> ok = chatLimitTest()
         "sched" -> ok = schedTest()
@@ -466,9 +466,10 @@ fun acceptTerms(c: kr.jamsuham.core.cloud.CloudClient) {
  * 클라우드 서버(cloud/) 시험: 앱이 쓰는 CloudClient 로 실제 서버에 붙어 본다.
  * 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 <mc포트> stay` (+ 중복 로그인 확인용 `<dupe포트> dupe`),
  * 클라우드 서버 (JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true, maxAccountsPerTarget=2)
- * 실행: harness cloud <클라우드 주소> <mc포트> [dupe포트] [walk포트]   (walk포트 = `node server.js 1.21.4 <포트> walk`, 이동 시험)
+ * 실행: harness cloud <클라우드 주소> <mc포트> [dupe포트] [walk포트] [door포트] [pack포트]   (walk포트 = `node server.js 1.21.4 <포트> walk`, 이동 시험 /
+ * door포트 = `… door`, 조작 시험 / pack포트 = `PACK_URL=http://127.0.0.1:<팩포트>/pack.zip node server.js 1.21.4 <포트> pack` + `node pack/serve.js <팩포트> pack/pack.zip`, 칭호 그림 시험)
  */
-fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null, doorPort: String? = null): Boolean {
+fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null, doorPort: String? = null, packPort: String? = null): Boolean {
     val W = kr.jamsuham.core.cloud.Wire
     val results = ArrayList<Pair<String, Boolean>>()
     fun check(name: String, pass: Boolean) { results += name to pass; println((if (pass) "  통과  " else "  실패  ") + name) }
@@ -659,6 +660,36 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         check("사용 → 핫바 1 을 듦 (HELD 1)", waitFor(3000) { saw("HELD 1", n3) })
         app.stop("h4")
         waitFor(8000) { seen.states("h4").lastOrNull() == SessionState.STOPPED }
+    }
+
+    // 칭호 그림 (3.5.0): pack 장면 — 본 서버가 리소스팩을 받아 그림 글자 표·그림을 내주는지 (시험 팩 = 기본 글꼴 U+E001·鱗, server:rank U+E100 + 참조)
+    if (packPort != null) {
+        app.putEntry(kr.jamsuham.core.cloud.CloudEntry(id = "h5", name = "팩 서버", address = "127.0.0.1:$packPort", walkOnJoin = false))
+        app.start("h5")
+        fun packNow() = seen.events.lastOrNull { it.first == "pack" && it.second.get("sid")?.asString == "h5" }
+            ?.second?.getAsJsonArray("packs")?.firstOrNull()?.asJsonObject
+        val ready = waitFor(30000) { packNow()?.get("state")?.asString == "ready" }
+        val pk = packNow()
+        println("        → 팩: $pk")
+        check("팩 서버 접속 → pack 소식 ready·그림 글자 5개·글꼴 2개", ready && pk?.get("glyphs")?.asInt == 5 && pk.get("fonts")?.asInt == 2 && (pk.get("gen")?.asLong ?: 0) > 0)
+        val http = java.net.http.HttpClient.newHttpClient()
+        fun get(path: String) = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("${base.trimEnd('/')}/api/$path"))
+            .header("Authorization", "Bearer ${app.token}").GET().build(), java.net.http.HttpResponse.BodyHandlers.ofByteArray())
+        val pid = pk?.get("id")?.asString
+        val gen = pk?.get("gen")?.asLong
+        val table = try {
+            val r = get("pack/$pid/fonts?g=$gen")
+            if (r.statusCode() == 200) com.google.gson.JsonParser.parseString(r.body().toString(Charsets.UTF_8)).asJsonObject else null
+        } catch (e: Exception) { null }
+        fun cps(font: String) = table?.getAsJsonObject("fonts")?.getAsJsonArray(font)?.map { it.asJsonArray[0].asInt }?.toSet() ?: emptySet()
+        println("        → 표: 기본 글꼴 ${cps("minecraft:default").map { "%04X".format(it) }} · server:rank ${cps("server:rank").map { "%04X".format(it) }}")
+        check("표: 기본 글꼴에 U+E001·鱗, server:rank 에 U+E100", cps("minecraft:default").containsAll(listOf(0xE001, 0x9C57)) && 0xE100 in cps("server:rank"))
+        val img = try { get("pack/$pid/img/0?g=$gen") } catch (e: Exception) { null }
+        check("그림 img/0 → PNG", img?.statusCode() == 200 && img.headers().firstValue("Content-Type").orElse(null) == "image/png" &&
+            img.body().take(4).map { it.toInt() and 0xFF } == listOf(0x89, 0x50, 0x4E, 0x47))
+        check("SYSTEM 줄: 리소스팩 그림 글자 5개를 불러왔습니다", waitFor(3000) { seen.lines("h5").any { it == "리소스팩 그림 글자 5개를 불러왔습니다" } })
+        app.stop("h5")
+        waitFor(8000) { seen.states("h5").lastOrNull() == SessionState.STOPPED }
     }
 
     app.stop("h1")
