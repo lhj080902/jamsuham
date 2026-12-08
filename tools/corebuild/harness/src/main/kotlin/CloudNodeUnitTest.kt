@@ -1,4 +1,5 @@
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
 import kr.jamsuham.cloud.DoorReply
@@ -19,6 +20,7 @@ import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
 import kr.jamsuham.cloud.SessionBox
 import kr.jamsuham.cloud.SessionManager
+import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.Vault
 import kr.jamsuham.cloud.isActive
 import kr.jamsuham.cloud.link.Hello
@@ -29,6 +31,9 @@ import kr.jamsuham.cloud.link.LinkPeer
 import kr.jamsuham.cloud.link.MasterLink
 import kr.jamsuham.cloud.link.Worker
 import kr.jamsuham.cloud.link.WorkerConfig
+import kr.jamsuham.core.Inventory
+import kr.jamsuham.core.Menu
+import kr.jamsuham.core.MenuItem
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.SessionState
@@ -91,7 +96,8 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         override fun useItem(slot: Int): Boolean { uses += slot; return true }
         override fun dropItem(slot: Int, all: Boolean): Boolean { drops += slot to all; return true }
         override fun traffic(): Traffic? = null
-        override fun position(): Wire.Pos? = null
+        @Volatile var pos: Wire.Pos? = null
+        override fun position(): Wire.Pos? = pos
         fun online() = events.onStatus(SessionStatus(SessionState.ONLINE, "접속 중", onlineSinceMs = System.currentTimeMillis()))
     }
 
@@ -214,6 +220,76 @@ fun nodeUnitTest(): Boolean {
         }
         println("        → " + users.joinToString { r.state(it).name })
         c.check("한 계정 처리에서 오류가 나도 나머지 계정을 계속 처리", users.all { r.state(it) == SessionState.STOPPED })
+        r.close()
+    }
+
+    // ---------------- 조작 (3.1.0): 웅크리기 유지·사용·버리기·잠금·문 ----------------
+    Rig("controls").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Tester")
+        r.sessions.start(a, "h1", false)
+        val run = w1.runs.last()
+        run.online()
+        run.pos = Wire.Pos(0.5, 64.0, 0.5, "overworld")
+        val sword = "minecraft:diamond_sword"
+        val dirt = "minecraft:dirt"
+        fun item(slot: Int, id: String, name: String, count: Int = 1) = MenuItem(slot, id, count, ChatText.of(name), emptyList())
+        run.events.onInventory(Inventory(listOf(item(36, sword, "전설의 검"), item(37, sword, "전설의 검"), item(38, sword, "전설의 검"), item(9, dirt, "흙", 32)), 0))
+        val sub = Subscriber("t")
+        r.sessions.attach(a, sub, null)
+        val seen = ArrayList<kr.jamsuham.cloud.Event>()
+        fun ofType(t: String): List<JsonObject> {
+            sub.queue.drainTo(seen)
+            return seen.filter { it.type == t }.map { JsonParser.parseString(it.data).asJsonObject }
+        }
+
+        val m1 = r.sessions.move(a.id, "h1", 0f, 0f, false, sneak = true)
+        val on = run.sneaks.toList()
+        Thread.sleep(2000)
+        c.check("웅크리기: 다시 보내지 않으면 1.5초 뒤 풀림", m1 == null && on == listOf(true) && run.sneaks.lastOrNull() == false)
+        run.sneaks.clear()
+        r.sessions.move(a.id, "h1", 0f, 0f, false, sneak = true)
+        Thread.sleep(1000)
+        r.sessions.move(a.id, "h1", 0f, 0f, false, sneak = true)
+        Thread.sleep(1000)
+        c.check("웅크리기만 켜도 이동 중으로 침 (다시 보내면 유지)", run.sneaks.lastOrNull() == true && run.sneaks.none { !it })
+        r.sessions.move(a.id, "h1", 0f, 0f, false, sneak = false)
+        c.check("웅크리기 끄기는 바로", run.sneaks.lastOrNull() == false)
+
+        val lockRes = r.sessions.setLock(a.id, "h1", 36, sword, true)
+        val dropLocked = r.sessions.dropItem(a.id, "h1", 37, sword, false)
+        val dropDirt = r.sessions.dropItem(a.id, "h1", 9, dirt, true)
+        c.check("잠근 아이템은 다른 칸이어도 버리지 않음, 다른 아이템은 버림", lockRes == null && dropLocked == "locked" && dropDirt == null && run.drops == listOf(9 to true))
+        c.check("그린 뒤 바뀐 칸·없는 칸은 거절", r.sessions.dropItem(a.id, "h1", 9, "minecraft:stone", false) == "changed" &&
+            r.sessions.useItem(a.id, "h1", 9, "minecraft:stone") == "changed" && r.sessions.useItem(a.id, "h1", 50, dirt) == "bad_slot")
+        run.events.onMenu(Menu(3, ChatText.of("상점"), 27, emptyList()))
+        val dropMenu = r.sessions.dropItem(a.id, "h1", 9, dirt, false)
+        val useMenu = r.sessions.useItem(a.id, "h1", 9, dirt)
+        run.events.onMenu(null)
+        c.check("메뉴가 열려 있으면 버리기 거절, 사용은 됨", dropMenu == "menu_open" && useMenu == null && run.uses == listOf(9))
+        val lockedSlots = ofType("inventory").lastOrNull()?.getAsJsonArray("locked")?.map { it.asInt }?.sorted()
+        val saved = File(r.config.dataDir, "servers/${a.id}.json").readText()
+        c.check("잠금은 인벤토리 소식에 칸 번호로, 파일에도 남음", lockedSlots == listOf(36, 37, 38) && saved.contains("\"locks\"") && saved.contains("전설의 검"))
+        r.sessions.setLock(a.id, "h1", 37, sword, false)
+        val unlocked = ofType("inventory").lastOrNull()?.getAsJsonArray("locked")?.size()
+        c.check("잠금 해제는 같은 종류·이름 모두", unlocked == 0 && r.sessions.dropItem(a.id, "h1", 37, sword, false) == null)
+
+        run.reply = DoorReply("SENT", "not_closed", false)
+        c.check("문: 실행기 답을 그대로", r.sessions.door(a.id, "h1") == DoorReply("SENT", "not_closed", false))
+        val doorsBefore = ofType("door").size
+        run.aim = "open"
+        Thread.sleep(1300)
+        val doors = ofType("door")
+        c.check("손이 닿는 문이 바뀌면 door 소식 한 번", doors.size - doorsBefore == 1 && doors.last().get("door")?.asString == "open")
+
+        r.sessions.setLock(a.id, "h1", 36, sword, true)
+        run.events.onStatus(SessionStatus(SessionState.STOPPED, "연결을 끊었습니다"))
+        val d2 = r.sessions.door(a.id, "h1")
+        val u2 = r.sessions.useItem(a.id, "h1", 9, dirt)
+        r.sessions.deleteEntry(a.id, "h1")
+        c.check("접속 안 했으면 NOT_ONLINE·not_online, 서버를 지우면 잠금도 지움", d2.result == "NOT_ONLINE" && u2 == "not_online" &&
+            r.store.servers(a.id).let { sf -> synchronized(sf) { sf.locks["h1"] } } == null)
         r.close()
     }
 

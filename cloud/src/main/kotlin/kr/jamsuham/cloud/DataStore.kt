@@ -66,7 +66,12 @@ class ServerFile(
     val entries: LinkedHashMap<String, CloudEntry> = LinkedHashMap(),
     val running: LinkedHashSet<String> = LinkedHashSet(),
     val accounts: HashMap<String, String> = HashMap(),
+    /** 서버 id → 버리기 잠금 열쇠 (ItemNames.lockKey, 3.1.0) */
+    val locks: HashMap<String, LinkedHashSet<String>> = HashMap(),
 )
+
+/** 서버 하나에 둘 수 있는 버리기 잠금 수 */
+const val MAX_LOCKS_PER_SERVER = 200
 
 /**
  * 디스크 저장소. JSON 파일 몇 개로 충분한 규모다 (회원 수백 명).
@@ -275,6 +280,12 @@ class DataStore(private val dir: File) {
                     (el as JsonObject).get("account")?.takeIf { it.isJsonPrimitive }?.asString?.let { sf.accounts[e.id] = it }
                 }
                 for (el in o.arr("running")) if (el.isJsonPrimitive) sf.running.add(el.asString)
+                (o.get("locks") as? JsonObject)?.entrySet()?.forEach { (id, v) ->
+                    if (id !in sf.entries || !v.isJsonArray) return@forEach
+                    val set = LinkedHashSet<String>()
+                    for (k in v.asJsonArray) if (k.isJsonPrimitive && set.size < MAX_LOCKS_PER_SERVER) set.add(k.asString.take(512))
+                    if (set.isNotEmpty()) sf.locks[id] = set
+                }
             } catch (t: Throwable) {
                 Log.w("서버 목록 파일을 읽지 못했습니다: ${f.name}", t)
             }
@@ -287,6 +298,7 @@ class DataStore(private val dir: File) {
         val o = JsonObject()
         val entries = JsonArray()
         val running = JsonArray()
+        val locks = JsonObject()
         synchronized(sf) {
             for (e in sf.entries.values) {
                 val eo = Wire.entry(e)
@@ -294,9 +306,11 @@ class DataStore(private val dir: File) {
                 entries.add(eo)
             }
             for (r in sf.running) running.add(r)
+            for ((id, set) in sf.locks) if (set.isNotEmpty() && id in sf.entries) locks.add(id, JsonArray().also { a -> set.forEach { a.add(it) } })
         }
         o.add("entries", entries)
         o.add("running", running)
+        o.add("locks", locks)
         File(serversDir, "$key.json").writeAtomic(o.toString())
     }
 

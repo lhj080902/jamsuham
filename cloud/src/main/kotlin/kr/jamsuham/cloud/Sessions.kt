@@ -20,6 +20,7 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.text.ItemNames
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -90,6 +91,8 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var menu: Menu? = null
     var inventory: Inventory = Inventory.EMPTY
     var inventoryDirty = false
+    /** 마지막으로 알린 "손이 닿는 문" (door 소식) */
+    var lastDoor: String? = null
     var death: DeathInfo? = null
     /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 앱이 그림 글자를 직접 받아 그린다 */
     val packs = LinkedHashMap<String, String>()
@@ -348,7 +351,7 @@ class SessionManager(
     /** 값이 없어도 키는 남긴다 (jsonOf 는 null 인 키를 빼므로 JSON null 로) */
     private fun orNull(v: String?): JsonElement = if (v != null) JsonPrimitive(v) else JsonNull.INSTANCE
 
-    private fun boxJson(b: SessionBox): JsonObject {
+    private fun boxJson(h: MemberHub, b: SessionBox): JsonObject {
         val packs = JsonArray()
         for ((url, hash) in b.packs) packs.add(jsonOf("url" to url, "hash" to hash))
         val t = b.run?.traffic()
@@ -360,6 +363,8 @@ class SessionManager(
             "vitals" to Wire.vitals(b.vitals),
             "menu" to Wire.menu(b.menu),
             "inventory" to Wire.inventory(b.inventory),
+            "locked" to lockedSlots(h.memberId, b),
+            "door" to doorAimOf(b),
             "death" to Wire.death(b.death),
             "packs" to packs,
             "traffic" to t?.let { jsonOf("rx" to it.received, "tx" to it.sent, "onlineMs" to it.onlineMs) },
@@ -433,7 +438,7 @@ class SessionManager(
     /** [accountUuid] = 이 연결이 로그인할 때 쓴 계정 (아직 이 회원 것이면 그것을, 아니면 회원의 첫 계정을 보여 준다) */
     private fun helloJson(h: MemberHub, member: MemberRec, accountUuid: String?): JsonObject {
         val sessions = JsonArray()
-        for (b in h.boxes.values) sessions.add(boxJson(b))
+        for (b in h.boxes.values) sessions.add(boxJson(h, b))
         val acc = accountUuid?.let { store.account(it) }?.takeIf { it.memberId == member.id } ?: store.accountsOf(member.id).firstOrNull()
         return jsonOf(
             "api" to Wire.API,
@@ -507,7 +512,7 @@ class SessionManager(
                 if (acc != null) sf.accounts[entry.id] = acc else sf.accounts.remove(entry.id)
             }
             store.saveServers(memberId)
-            publish(h, "entry", jsonOf("session" to boxJson(box)))
+            publish(h, "entry", jsonOf("session" to boxJson(h, box)))
             if (existing != null) publishPresence(h)
         }
         return PutResult.Ok
@@ -523,6 +528,7 @@ class SessionManager(
                 sf.entries.remove(id)
                 sf.running.remove(id)
                 sf.accounts.remove(id)
+                sf.locks.remove(id)
             }
             store.saveServers(memberId)
             publish(h, "entryRemoved", jsonOf("id" to id))
@@ -573,7 +579,7 @@ class SessionManager(
             } catch (e: Exception) {
                 Log.w("계정이 떠난 서버 목록을 저장하지 못했습니다 (${memberId.take(8)})", e)
             }
-            for (box in boxes) publish(h, "entry", jsonOf("session" to boxJson(box)))
+            for (box in boxes) publish(h, "entry", jsonOf("session" to boxJson(h, box)))
             publishPresence(h)
         }
     }
@@ -1001,12 +1007,43 @@ class SessionManager(
         publish(h, "pos", jsonOf("sid" to b.entry.id).also { it.add("pos", com.google.gson.JsonParser.parseString(json)) })
     }
 
+    /** 손이 닿는 문 (접속 중일 때만). 실행기 하나의 오류가 주기 작업을 멈추지 않게 */
+    private fun doorAimOf(b: SessionBox): String? = if (b.status.state != SessionState.ONLINE) null else try {
+        b.run?.doorAim()
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** hub 잠금 안에서 부른다. 손이 닿는 문이 바뀌었으면 알린다 */
+    private fun publishDoor(h: MemberHub, b: SessionBox) {
+        if (h.subs.isEmpty()) return
+        val aim = doorAimOf(b)
+        if (aim == b.lastDoor) return
+        b.lastDoor = aim
+        publish(h, "door", jsonOf("sid" to b.entry.id).also { it.add("door", aim?.let { a -> JsonPrimitive(a) } ?: JsonNull.INSTANCE) })
+    }
+
+    private fun lockKeys(memberId: String, id: String): Set<String> =
+        store.servers(memberId).let { sf -> synchronized(sf) { sf.locks[id]?.toSet() ?: emptySet() } }
+
+    /** 버리기 잠금 열쇠가 맞는 칸 번호들 (웹은 열쇠를 모르고 칸 번호로 안다) */
+    private fun lockedSlots(memberId: String, b: SessionBox): JsonArray {
+        val out = JsonArray()
+        val keys = lockKeys(memberId, b.entry.id)
+        if (keys.isEmpty()) return out
+        for (it in b.inventory.slots) if (ItemNames.lockKey(it.itemId, it.name.plain) in keys) out.add(it.slot)
+        return out
+    }
+
+    private fun inventoryEvent(h: MemberHub, b: SessionBox) =
+        jsonOf("sid" to b.entry.id, "inventory" to Wire.inventory(b.inventory), "locked" to lockedSlots(h.memberId, b))
+
     /**
      * 이동 입력 (조이스틱 방향 + 점프). 실패하면 이유를 돌려준다.
      * 입력은 [MOVE_HOLD_MS] 동안만 유효하다 → 화면이 누르고 있는 동안 계속 다시 보내야 하고,
      * 브라우저를 닫거나 연결이 끊겨 "손 뗌"이 오지 않아도 캐릭터가 혼자 계속 걸어가지 않는다.
      */
-    fun move(memberId: String, id: String, east: Float, south: Float, jump: Boolean): String? {
+    fun move(memberId: String, id: String, east: Float, south: Float, jump: Boolean, sneak: Boolean = false): String? {
         val h = hub(memberId)
         synchronized(h) {
             val box = h.boxes[id] ?: return "서버를 찾을 수 없습니다"
@@ -1014,10 +1051,12 @@ class SessionManager(
             if (s == null || box.status.state != SessionState.ONLINE) return "서버에 접속해 있을 때만 움직일 수 있습니다"
             val e = if (east.isFinite()) east.coerceIn(-1f, 1f) else 0f
             val so = if (south.isFinite()) south.coerceIn(-1f, 1f) else 0f
-            val stop = e == 0f && so == 0f && !jump
+            // 웅크리기도 이동처럼: 켜 둔 동안 화면이 계속 다시 보내고, 소식이 끊기면 아래 moveTick 이 푼다
+            val stop = e == 0f && so == 0f && !jump && !sneak
             if (!stop && s.position() == null) return "아직 움직일 수 없습니다 (주변 지형을 받는 중입니다. 잠시 뒤 다시 해 주세요)"
             s.setStick(e, so)
             s.setMovement(if (jump) 16 else 0)
+            s.setSneak(sneak)
             if (stop) {
                 box.moveUntil = 0
             } else {
@@ -1037,9 +1076,11 @@ class SessionManager(
                     if (now > box.moveUntil) {
                         box.run?.setStick(0f, 0f)
                         box.run?.setMovement(0)
+                        box.run?.setSneak(false)
                         moving.remove(box)
                     }
                     publishPos(h, box)
+                    publishDoor(h, box)
                 }
             }
         } catch (t: Throwable) {
@@ -1078,6 +1119,76 @@ class SessionManager(
         return out.get()
     }
 
+    // ------------------------------------------------------------ 조작 (3.1.0)
+    // 실패하면 코드를 돌려준다 (화면은 코드로 자기 언어의 문구를 고른다, 문구는 controlMessage)
+
+    /** 문 우클릭. 보냈으면 실행기가 1.5초 뒤 확인까지 해서 답한다 (최대 4초 기다림) */
+    fun door(memberId: String, id: String): DoorReply {
+        val h = hub(memberId)
+        val run = synchronized(h) {
+            val box = h.boxes[id] ?: return DoorReply("NOT_FOUND")
+            if (box.status.state == SessionState.ONLINE) box.run else null
+        } ?: return DoorReply("NOT_ONLINE")
+        val latch = CountDownLatch(1)
+        val out = AtomicReference<DoorReply?>(null)
+        if (!run.useDoor { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
+        latch.await(4, TimeUnit.SECONDS)
+        return out.get() ?: DoorReply("NO_ANSWER")
+    }
+
+    /** 그 칸의 지금 아이템이 화면이 본 [item] 인지 (그린 뒤 바뀌었으면 null) */
+    private fun itemAt(box: SessionBox, slot: Int, item: String) = box.inventory.slots.firstOrNull { it.slot == slot }?.takeIf { it.itemId == item }
+
+    fun useItem(memberId: String, id: String, slot: Int, item: String): String? {
+        val h = hub(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return "not_found"
+            val run = box.run
+            if (run == null || box.status.state != SessionState.ONLINE) return "not_online"
+            if (slot !in 9..45) return "bad_slot"
+            itemAt(box, slot, item) ?: return "changed"
+            return if (run.useItem(slot)) null else "not_sent"
+        }
+    }
+
+    fun dropItem(memberId: String, id: String, slot: Int, item: String, all: Boolean): String? {
+        val h = hub(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return "not_found"
+            val run = box.run
+            if (run == null || box.status.state != SessionState.ONLINE) return "not_online"
+            if (slot !in 5..45) return "bad_slot"
+            val it = itemAt(box, slot, item) ?: return "changed"
+            if (ItemNames.lockKey(it.itemId, it.name.plain) in lockKeys(memberId, id)) return "locked"
+            if (box.menu != null) return "menu_open"
+            return if (run.dropItem(slot, all)) null else "not_sent"
+        }
+    }
+
+    /** 버리기 잠금 켜기·끄기. 열쇠 = 그 칸의 지금 아이템 (같은 종류·이름이면 다른 칸도 잠긴다) */
+    fun setLock(memberId: String, id: String, slot: Int, item: String, on: Boolean): String? {
+        val h = hub(memberId)
+        val sf = store.servers(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return "not_found"
+            val it = itemAt(box, slot, item) ?: return "changed"
+            val key = ItemNames.lockKey(it.itemId, it.name.plain)
+            synchronized(sf) {
+                val set = sf.locks.getOrPut(id) { LinkedHashSet() }
+                if (on) {
+                    if (key !in set && set.size >= MAX_LOCKS_PER_SERVER) return "too_many"
+                    set.add(key)
+                } else {
+                    set.remove(key)
+                }
+                if (set.isEmpty()) sf.locks.remove(id)
+            }
+            store.saveServers(memberId)
+            publish(h, "inventory", inventoryEvent(h, box))
+            return null
+        }
+    }
+
     // ------------------------------------------------------------ 주기 작업
 
     private fun tick() {
@@ -1093,7 +1204,7 @@ class SessionManager(
                         }
                         if (b.inventoryDirty) {
                             b.inventoryDirty = false
-                            publish(h, "inventory", jsonOf("sid" to id, "inventory" to Wire.inventory(b.inventory)))
+                            publish(h, "inventory", inventoryEvent(h, b))
                         }
                         // 접속자 목록은 핑이 바뀔 때마다 오므로 2초에 한 번만 내보낸다
                         if (b.playersDirty && ticks % 2 == 0L) {
@@ -1101,6 +1212,7 @@ class SessionManager(
                             publish(h, "players", jsonOf("sid" to id).also { it.add("players", playersJson(b.players)) })
                         }
                         publishPos(h, b)
+                        publishDoor(h, b)
                         if (ticks % 60 == 0L && b.status.state.isActive()) {
                             b.run?.traffic()?.let { t ->
                                 publish(h, "traffic", jsonOf("sid" to id, "traffic" to jsonOf("rx" to t.received, "tx" to t.sent, "onlineMs" to t.onlineMs)))
@@ -1263,4 +1375,16 @@ class SessionManager(
         /** 기다리던 잠수를 시작하는 간격 */
         private const val PLACE_GAP_MS = 2_000L
     }
+}
+
+/** 조작(사용·버리기·잠금) 거절 코드의 한국어 문구 (기록·예전 화면용 — 웹은 코드로 자기 언어의 문구를 고른다) */
+fun controlMessage(code: String): String = when (code) {
+    "not_found" -> "서버를 찾을 수 없습니다"
+    "not_online" -> "접속 중일 때만 쓸 수 있습니다"
+    "bad_slot" -> "쓸 수 없는 칸입니다"
+    "changed" -> "아이템이 바뀌었습니다. 다시 확인해 주세요"
+    "locked" -> "잠긴 아이템은 버릴 수 없습니다"
+    "menu_open" -> "서버 메뉴가 열려 있으면 버릴 수 없습니다. 메뉴를 닫고 다시 해 주세요"
+    "too_many" -> "잠금은 서버마다 ${MAX_LOCKS_PER_SERVER}개까지입니다"
+    else -> "보내지 못했습니다"
 }

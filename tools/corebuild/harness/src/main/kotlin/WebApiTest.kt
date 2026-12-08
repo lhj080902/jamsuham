@@ -237,6 +237,17 @@ fun webApiTest(): Boolean {
             agreed.status == 200 && putAfter.status == 200 && ageOf(meAfter) == "adult" && meAfter.json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false &&
                 server.store.member(memberOf(meAfter.json) ?: "")?.let { it.termsVersion == 1 && it.termsAt != null && it.ageAt != null } == true,
         )
+        // 조작 (3.1.0): 접속하지 않은 서버
+        val doorOff = br1.call("POST", "servers/t1/door")
+        val useOff = br1.call("POST", "servers/t1/inventory/use", JsonObject().apply { addProperty("slot", 9); addProperty("item", "minecraft:dirt") })
+        val dropNoSlot = br1.call("POST", "servers/t1/inventory/drop", JsonObject().apply { addProperty("item", "minecraft:dirt") })
+        val lockOff = br1.call("POST", "servers/t1/inventory/lock", JsonObject().apply { addProperty("slot", 9); addProperty("item", "minecraft:dirt"); addProperty("on", true) })
+        val doorNone = br1.call("POST", "servers/nope/door")
+        c.check(
+            "조작: 접속 안 한 서버의 문 = NOT_ONLINE, 사용 = 409 not_online, 칸 없음 = 400, 잠금(아이템 없음) = 409 changed, 없는 서버 = 404",
+            doorOff.status == 200 && doorOff.json?.get("result")?.asString == "NOT_ONLINE" && useOff.status == 409 && errorOf(useOff) == "not_online" &&
+                dropNoSlot.status == 400 && lockOff.status == 409 && errorOf(lockOff) == "changed" && doorNone.status == 404,
+        )
         val brTwo = WebBrowser(base)
         devLogin(brTwo, "TermsOne")
         c.check("같은 회원의 다른 기기는 다시 묻지 않음", brTwo.call("GET", "me").json?.getAsJsonObject("member")?.get("termsRequired")?.asBoolean == false && brTwo.call("GET", "presence").status == 200)
@@ -964,6 +975,8 @@ fun webApiTest(): Boolean {
         val routeCases = listOf(
             "/api/admin/keys/JAMSU-ABCD-EFGH-JKMN/revoke" to "/api/admin/keys/{…}/revoke",
             "/api/servers/srv-1/menu/click" to "/api/servers/{…}/menu/click",
+            "/api/servers/srv-1/inventory/drop" to "/api/servers/{…}/inventory/drop",
+            "/api/servers/srv-1/door" to "/api/servers/{…}/door",
             "/api/admin/deposits/D12/reject" to "/api/admin/deposits/{…}/reject",
             "/api/accounts/2e29bd9a-905d-35db-b7b8-31712a2aa81e" to "/api/accounts/{…}",
             "/api/login/callback" to "/api/login/callback",
@@ -979,7 +992,7 @@ fun webApiTest(): Boolean {
         // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
         val limits = listOf(
             listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
-            listOf("suggest:", 120, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
+            listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
             listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
         )
         val limitWrong = ArrayList<String>()

@@ -537,7 +537,7 @@ class HttpApi(app: CloudApp) {
                 limit("move:$memberId", 1200, 60)
                 val o = body(ex)
                 fun f(k: String) = o.get(k)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isNumber) it.asFloat else null } ?: 0f
-                sessions.move(memberId, id, f("east"), f("south"), o.bool("jump") == true)?.let { throw ApiError(409, "not_sent", it) }
+                sessions.move(memberId, id, f("east"), f("south"), o.bool("jump") == true, o.bool("sneak") == true)?.let { throw ApiError(409, "not_sent", it) }
                 ok(ex)
             }
             action == "menu" && sub == "click" && method == "POST" -> {
@@ -551,6 +551,25 @@ class HttpApi(app: CloudApp) {
             }
             action == "death" && sub == "clear" && method == "POST" -> {
                 sessions.clearDeath(memberId, id)
+                ok(ex)
+            }
+            action == "door" && method == "POST" -> {
+                limit("door:$memberId", 60, 60)
+                val r = sessions.door(memberId, id)
+                if (r.result == "NOT_FOUND") throw ApiError(404, "not_found", controlMessage("not_found"))
+                ok(ex, "result" to r.result, "check" to r.check, "iron" to r.iron)
+            }
+            action == "inventory" && method == "POST" && (sub == "use" || sub == "drop" || sub == "lock") -> {
+                limit("inv:$memberId", 300, 60)
+                val o = body(ex)
+                val slot = o.int("slot") ?: throw ApiError(400, "bad_request", "칸 번호가 없습니다")
+                val item = o.str("item")?.take(128) ?: throw ApiError(400, "bad_request", "아이템이 없습니다")
+                val err = when (sub) {
+                    "use" -> sessions.useItem(memberId, id, slot, item)
+                    "drop" -> sessions.dropItem(memberId, id, slot, item, o.bool("all") == true)
+                    else -> sessions.setLock(memberId, id, slot, item, o.bool("on") == true)
+                }
+                err?.let { throw ApiError(if (it == "not_found") 404 else 409, it, controlMessage(it)) }
                 ok(ex)
             }
             action == "suggest" && method == "POST" -> {
@@ -687,9 +706,9 @@ fun routeForLog(path: String): String {
 /** API 경로에 쓰는 이름들 (여기에 없는 조각은 값으로 보고 가린다) */
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "callback", "chat", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
-    "dev", "device", "devices", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "me", "members",
-    "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
-    "summary", "suspend", "terms", "transfer", "unsuspend",
+    "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "me", "members",
+    "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
+    "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */
