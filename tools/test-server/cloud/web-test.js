@@ -219,6 +219,18 @@ const WALK_PORT = process.argv[3];
   const unlockedShown = await swordIs(false);
   console.log('        → 인벤토리 줄', invRows);
   check('인벤토리 탭: 잠금 → 잠김·버리기 숨김, 잠금 해제 → 돌아옴', invRows >= 1 && lockedShown && unlockedShown);
+  // 바뀐 것이 없으면 다시 그리지 않는다 (아이템이 계속 들어오는 동안 누름이 사라지거나 밀린 줄에 닿지 않게 — 3.2.0)
+  await page.evaluate(() => { const r = document.querySelector('#p-inv .inv-row'); if (r) r.dataset.mark = '1'; });
+  await page.click('[data-side=players]');
+  await page.click('[data-side=inv]');
+  await page.waitForTimeout(1500);
+  const invKept = await page.evaluate(() => { const r = document.querySelector('#p-inv .inv-row'); return !!r && r.dataset.mark === '1'; });
+  await swordRow().getByRole('button', { name: '잠금', exact: true }).click().catch(() => {});
+  const relocked = await swordIs(true);
+  const invRedrawn = await page.evaluate(() => !document.querySelector('#p-inv .inv-row[data-mark]'));
+  await swordRow().getByRole('button', { name: '잠금 해제', exact: true }).click().catch(() => {});
+  const reunlocked = await swordIs(false);
+  check('인벤토리: 바뀐 것이 없으면 다시 그리지 않음, 잠그면 다시 그림', invKept && relocked && invRedrawn && reunlocked);
   await page.click('[data-side=players]');
   // 좁은 화면(760px 이하)은 지금처럼 한 칸 + 위 탭. 다시 넓히면 3단, 고른 서버 그대로
   const nameBefore = await page.textContent('#s-name');

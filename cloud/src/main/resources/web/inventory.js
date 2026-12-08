@@ -1,6 +1,6 @@
 // 인벤토리 탭: 앱 InventoryPanel 과 같은 묶음·문구. 사용·버리기·잠금은 클라우드가 판단한다
 // (화면이 그린 뒤 바뀐 칸 = changed, 잠근 아이템 = locked — 잠금 열쇠는 서버가 아이템 종류·이름으로 만들고, 화면은 잠긴 칸 번호만 안다)
-import { $, el, t, toast, confirmBox, plain } from './ui.js';
+import { $, el, t, toast, confirmBox, plain, isEnglish } from './ui.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { showLogin } from './login.js';
@@ -75,11 +75,17 @@ function row(sid, it, label, heldMark, locked, online) {
   return r;
 }
 
+let drawn = null; // 마지막으로 그린 내용의 열쇠
+
 export function renderInventory() {
   const box = $('p-inv');
-  box.replaceChildren();
   const sid = state.selected;
   const s = state.sessions.get(sid);
+  // 바뀐 것이 없으면 다시 그리지 않는다 — 상태·탭 소식마다 새로 그리면 누르려던 버튼이 사라지거나 밀린 줄에 닿는다
+  const key = s ? JSON.stringify([sid, isEnglish(), s.status.state === 'ONLINE', s.inventory || null, s.locked || []]) : null;
+  if (key !== null && key === drawn && box.childElementCount) return;
+  drawn = key;
+  box.replaceChildren();
   if (!s) return;
   const online = s.status.state === 'ONLINE';
   const inv = s.inventory || { slots: [], selected: 0 };
