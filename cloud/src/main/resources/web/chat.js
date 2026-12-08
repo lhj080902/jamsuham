@@ -4,6 +4,7 @@ import { state } from './state.js';
 import { api, act } from './api.js';
 import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
 import { wireLineMenu } from './linemenu.js';
+import { openChatLog } from './chatlog.js';
 
 /** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
 export const MAX_LINES = 10000;
@@ -140,12 +141,13 @@ export function removeLines(sid, pred) {
   else if (anchor) box.scrollTop = anchor.offsetTop - offset;
 }
 
-/** 읽던 자리 지키기와 줄 메뉴(오른쪽 클릭·길게 누르기)를 건다 (시작할 때 한 번) */
+/** 읽던 자리 지키기, 줄 메뉴(오른쪽 클릭·길게 누르기), 채팅 기록 창 단추를 건다 (시작할 때 한 번) */
 export function wireChat() {
   const box = $('chat');
   box.addEventListener('scroll', remember, { passive: true });
   new ResizeObserver(restore).observe(box);
   wireLineMenu(box);
+  $('btn-chatlog').onclick = () => openChatLog(state.selected);
 }
 
 /**

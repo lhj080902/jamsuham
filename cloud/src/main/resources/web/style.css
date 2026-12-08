@@ -171,6 +171,12 @@ body.legal { height: auto; }
 .line-menu button { text-align: left; }
 .line-preview, .report-line { color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6.6em; overflow: hidden; }
 .report-who { font-weight: 600; }
+/* 채팅 기록 창 (3.3.0) */
+.log-days { display: flex; flex-direction: column; max-height: 30vh; overflow-y: auto; margin-bottom: 8px; }
+.log-day { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid var(--divider); padding: 8px 2px; font-size: 14px; }
+.log-day.on { color: var(--accent); font-weight: 700; }
+.log-view { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--input); border-radius: 8px; padding: 8px; margin: 0 0 8px; }
+.log-clear { margin-right: auto; }
 /* 터치 화면: 길게 누르기는 줄 메뉴 (글자 고르기·브라우저 말풍선 대신 — 복사는 메뉴에) */
 @media (pointer: coarse) { .chat { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 
@@ -256,6 +262,9 @@ body.legal { height: auto; }
   body.viewing #session-pane { display: flex; }
   .back { display: inline-block; }
   #empty { display: none; }
+  /* 머리 줄: [기록][설정][끊기] 가 서버 이름을 밀어내지 않게 간격·여백을 줄인다 (320px 폰에서도 이름이 예전만큼 보이게) */
+  .sess-head { gap: 6px; padding: 10px; }
+  .sess-head > button.small { padding: 6px 7px; }
 }
 
 /* 이용권 화면·운영자 화면 */

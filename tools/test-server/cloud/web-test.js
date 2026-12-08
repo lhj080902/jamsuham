@@ -2,6 +2,7 @@
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true)
 // 실행: node web-test.js <스크린샷 폴더> [walk 시나리오 MC 서버 포트 — 주면 이동도 시험]
 const { chromium } = require('playwright');
+const fs = require('fs');
 const S = process.argv[2];
 const WALK_PORT = process.argv[3];
 (async () => {
@@ -654,6 +655,57 @@ const WALK_PORT = process.argv[3];
   await reselect();
   await page.waitForFunction(() => document.getElementById('chat').textContent.includes('<Notch> 다시'), null, { timeout: 10000 }).catch(() => {});
   check('새로고침해도 차단한 사람 줄은 없음', (await chatHas('<Notch> 다시')) && !(await chatHas('<Ghost>')));
+
+  // ---------- 채팅 기록 창 (3.3.0): 서버마다 켜서 쓴다(기본 꺼짐). 머리 줄의 [기록] → 스위치·날짜 목록·보기·내려받기·모두 지우기
+  const kstToday = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const openLog = async () => { if (!(await page.isVisible('#btn-chatlog'))) return false; await page.click('#btn-chatlog'); return page.waitForSelector('.dialog .chatlog', { timeout: 5000 }).then(() => true, () => false); };
+  const logSwitch = () => page.locator('.dialog .chatlog input[type=checkbox]');
+  const dayRows = () => page.locator('.dialog .log-day');
+  const switchTo = async (on) => {
+    const posted = page.waitForResponse((r) => r.url().endsWith('/chatlogs') && r.request().method() === 'POST', { timeout: 5000 }).catch(() => null);
+    if (on) await logSwitch().check(); else await logSwitch().uncheck();
+    return !!(await posted);
+  };
+
+  const logOpen1 = await openLog();
+  check('채팅 기록: 처음에는 꺼져 있음', logOpen1 && !(await logSwitch().isChecked()) && (await page.textContent('.dialog')).includes('켜면 이 서버의 채팅을 서버에 30일 동안 저장합니다'));
+
+  const turnedOn = logOpen1 && (await switchTo(true));
+  await closeDialog();
+  await say('기록 시험');
+  await lineWith('나: 기록 시험');
+  await openLog();
+  const todayRow = page.locator(`.dialog .log-day[data-date="${kstToday}"]`);
+  const hasToday = (await todayRow.count()) === 1;
+  if (hasToday) await todayRow.click();
+  const viewed = await page.waitForFunction(() => { const v = document.querySelector('.dialog .log-view'); return !!v && v.textContent.includes('* 나: 기록 시험'); }, null, { timeout: 5000 }).then(() => true, () => false);
+  check('채팅 기록: 켜면 적히고 날짜별로 보임', turnedOn && hasToday && viewed && (await logSwitch().isChecked()));
+
+  let dl = null;
+  if (viewed) {
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('.dialog .log-download')]);
+    dl = { name: download.suggestedFilename(), text: fs.readFileSync(await download.path(), 'utf8') };
+  }
+  console.log('        내려받은 파일', dl && dl.name, dl && JSON.stringify(dl.text.split('\n').slice(0, 5)));
+  check('채팅 기록: .txt 내려받기', !!dl && dl.name === `jamsucraft-웹 시험 서버-${kstToday}.txt` && dl.text.split('\n')[0] === '잠수크래프트 채팅 기록 · 웹 시험 서버' &&
+    dl.text.includes(`날짜: ${kstToday}`) && dl.text.includes('나: 기록 시험'));
+
+  let cleared = false;
+  if (await page.isVisible('.dialog .log-clear')) {
+    await page.click('.dialog .log-clear');
+    await page.waitForSelector('.dialog .actions .danger');
+    await page.click('.dialog .actions .danger');
+    cleared = await page.waitForSelector('.dialog .chatlog', { timeout: 5000 }).then(async () => (await dayRows().count()) === 0, () => false);
+  }
+  check('채팅 기록: 모두 지우기', cleared);
+
+  const turnedOff = cleared && (await switchTo(false));
+  await closeDialog();
+  await say('안 적힘');
+  await lineWith('나: 안 적힘');
+  await openLog();
+  check('채팅 기록: 끄면 안 적힘', turnedOff && (await dayRows().count()) === 0 && !(await logSwitch().isChecked()));
+  await closeDialog();
 
   // 끊기 → 삭제
   await page.click('#btn-toggle');
