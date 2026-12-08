@@ -66,7 +66,7 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → Variab
 > **웹 주소용 `https://<웹 주소>/api/login/callback` 은 아직 넣지 않았다** (서브도메인이 정해지면 인증 → URI 추가).
 > 내 PC 확인(아래 4번): 서버 기록에 `마이크로소프트 로그인 실패 (마인크래프트 단계)` 가 두 번 → 비밀값 없이 코드 → 토큰 교환이 됨 = **공개 클라이언트로 된다. 비밀값 방식은 만들지 않는다.**
 > 확인한 것은 localhost 주소뿐이다 — 웹 주소(https)는 노트북에 올릴 때 확인한다.
-> Mojang 신청 제출함(2026-12-06) → 승인 대기. 승인되면 4번을 다시 해서 로그인이 끝까지 되는지 본다 (이번 기록만으로는 막힌 곳이 Mojang 단계인지 그 앞의 Xbox 단계인지 가릴 수 없다).
+> Mojang 신청 제출함(2026-12-06) → **2026-12-08 승인**(결과 메일은 신청서에 적은 주소로 옴). 4번을 다시 해서 **로그인이 끝까지 되는 것을 확인함** (서버 기록 `로그인: 닉네임 (uuid)`).
 
 <details><summary>Mojang 신청서에 적은 글 (2026-12-06, Justification · Any other information)</summary>
 
