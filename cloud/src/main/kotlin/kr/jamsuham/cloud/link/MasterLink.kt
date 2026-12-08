@@ -6,12 +6,14 @@ import io.netty.channel.Channel
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.util.concurrent.DefaultThreadFactory
 import kr.jamsuham.cloud.Config
+import kr.jamsuham.cloud.DoorReply
 import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
 import kr.jamsuham.cloud.Log
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
+import kr.jamsuham.cloud.doorReply
 import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.SessionListener
@@ -103,6 +105,9 @@ private class RemoteRunner(
     private val runs = ConcurrentHashMap<String, RemoteHandle>()
     private val suggests = ConcurrentHashMap<Long, Pair<Long, (CommandSuggestions?) -> Unit>>()
     private val rids = AtomicLong()
+
+    // 문 우클릭: 답(doorR)을 기다리는 요청 (rid → 보낸 시각, 답할 곳)
+    private val doors = ConcurrentHashMap<Long, Pair<Long, (DoorReply?) -> Unit>>()
     @Volatile private var gotBye = false
 
     override fun launch(req: LaunchRequest, events: SessionListener, hooks: LaunchHooks): RunHandle {
@@ -156,6 +161,10 @@ private class RemoteRunner(
                 val cb = suggests.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(if (msg.has("matches")) CommandSuggestions(msg.int("start") ?: 0, msg.int("length") ?: 0, msg.arr("matches").mapNotNull { it.strOrNull() }) else null)
             }
+            "doorR" -> {
+                val cb = doors.remove(msg.long("rid") ?: return)?.second ?: return
+                cb(doorReply(msg))
+            }
             "bye" -> gotBye = true
             // "load" 는 참고용 (자리 수는 본 서버가 배정 기록으로 센다)
         }
@@ -164,11 +173,16 @@ private class RemoteRunner(
     override fun onClosed() {
         runs.clear()
         suggests.clear()
+        // 기다리던 문 요청은 바로 "답 없음"으로 끝낸다 (화면이 몇 초씩 기다리지 않게)
+        val waiting = doors.values.toList()
+        doors.clear()
+        for (w in waiting) try { w.second(null) } catch (t: Throwable) { Log.w("문 요청 정리 오류", t) }
         onGone(gotBye)
     }
 
     private inner class RemoteHandle(private val runId: String, private val events: SessionListener, val hooks: LaunchHooks) : RunHandle {
         @Volatile private var lastPos: Wire.Pos? = null
+        @Volatile private var lastDoor: String? = null
         @Volatile private var lastTraffic: Traffic? = null
 
         private fun send(t: String, vararg more: Pair<String, Any?>): Boolean {
@@ -190,6 +204,7 @@ private class RemoteRunner(
                 "pack" -> (v as? JsonObject)?.let { events.onResourcePack(it.str("url") ?: return, it.str("hash") ?: "") }
                 "dup" -> events.onDuplicateLogin()
                 "pos" -> lastPos = Wire.parsePos(v)
+                "door" -> lastDoor = v?.takeIf { it.isJsonPrimitive }?.asString?.take(16)
                 "traffic" -> (v as? JsonObject)?.let { lastTraffic = Traffic(it.long("rx") ?: 0, it.long("tx") ?: 0, it.long("onlineMs") ?: 0) }
             }
         }
@@ -218,5 +233,21 @@ private class RemoteRunner(
 
         override fun traffic(): Traffic? = lastTraffic
         override fun position(): Wire.Pos? = lastPos
+
+        override fun setSneak(on: Boolean) { send("sneak", "on" to on) }
+        override fun doorAim(): String? = lastDoor
+
+        override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
+            val now = System.currentTimeMillis()
+            doors.entries.removeIf { now - it.value.first > 10_000 }
+            val rid = rids.incrementAndGet()
+            doors[rid] = now to callback
+            if (send("door", "rid" to rid)) return true
+            doors.remove(rid)
+            return false
+        }
+
+        override fun useItem(slot: Int) = send("use", "slot" to slot)
+        override fun dropItem(slot: Int, all: Boolean) = send("drop", "slot" to slot, "all" to all)
     }
 }

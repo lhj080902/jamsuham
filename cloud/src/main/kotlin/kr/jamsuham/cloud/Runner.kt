@@ -1,5 +1,6 @@
 package kr.jamsuham.cloud
 
+import com.google.gson.JsonObject
 import kr.jamsuham.core.AfkSession
 import kr.jamsuham.core.CoreLog
 import kr.jamsuham.core.JoinCredentials
@@ -7,6 +8,8 @@ import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.Traffic
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.Wire
+import kr.jamsuham.core.cloud.bool
+import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.net.CommandSuggestions
 import java.io.File
 import java.util.ArrayDeque
@@ -33,6 +36,24 @@ interface LaunchHooks {
     fun claimTarget(connectHost: String, connectPort: Int)
 }
 
+/**
+ * 문 우클릭의 결과. [result] = 엔진 DoorUse 의 이름 (본 서버가 붙이는 NOT_ONLINE·NO_ANSWER 도),
+ * [check] = 보냈을(SENT) 때 1.5초 뒤 확인 — null(문이 바뀜·확인 못 함) / stash_failed / not_opened / not_closed, [iron] = 철문
+ */
+data class DoorReply(val result: String, val check: String? = null, val iron: Boolean = false) {
+    fun json(): JsonObject = jsonOf("result" to result, "check" to check, "iron" to iron)
+}
+
+fun doorReply(o: JsonObject?): DoorReply? = o?.str("result")?.let { DoorReply(it.take(32), o.str("check")?.take(32), o.bool("iron") == true) }
+
+/** 손이 닿는 문의 종류 → 버튼 글자: open·close(나무 문 열기·닫기), ironOpen·ironClose(철문) */
+fun doorAimKind(byHand: Boolean, open: Boolean): String = when {
+    byHand && !open -> "open"
+    byHand -> "close"
+    !open -> "ironOpen"
+    else -> "ironClose"
+}
+
 /** 돌고 있는 잠수 하나를 조작하는 손잡이 */
 interface RunHandle {
     /** 사용자가 끊음 (재접속하지 않는다) */
@@ -50,6 +71,21 @@ interface RunHandle {
 
     /** 지금 위치. 접속해 있고 걸을 수 있을 때만 (아니면 null) */
     fun position(): Wire.Pos?
+
+    // ---- 조작 (3.1.0, LINK_VERSION 2)
+    fun setSneak(on: Boolean)
+
+    /** 손이 닿는 문 ([doorAimKind]), 없으면 null */
+    fun doorAim(): String?
+
+    /** 문 우클릭. 답은 [callback] 으로 한 번 (보냈으면 1.5초 뒤 확인까지, 답을 못 받으면 null). false = 보내지 못함 */
+    fun useDoor(callback: (DoorReply?) -> Unit): Boolean
+
+    /** 창 0 의 칸 번호 (9~45). 핫바 칸이면 그 칸을 들고, 가방 칸이면 든 칸과 바꿔 쓴다 */
+    fun useItem(slot: Int): Boolean
+
+    /** 창 0 의 칸 번호 (5~45). [all] = 묶음 전체 */
+    fun dropItem(slot: Int, all: Boolean): Boolean
 }
 
 interface Runner {
@@ -102,6 +138,17 @@ class LocalRunner(
             if (!c.canWalk) return null
             return Wire.Pos(c.currentX, c.currentY, c.currentZ, c.worldName)
         }
+
+        override fun setSneak(on: Boolean) = s.setSneak(on)
+        override fun doorAim(): String? = s.liveConnection?.doorTarget()?.let { doorAimKind(it.door.byHand, it.door.open) }
+
+        override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
+            callback(DoorReply(s.useDoor().result.name))
+            return true
+        }
+
+        override fun useItem(slot: Int) = s.useItem(slot)
+        override fun dropItem(slot: Int, all: Boolean) = s.dropItem(slot, all)
     }
 }
 

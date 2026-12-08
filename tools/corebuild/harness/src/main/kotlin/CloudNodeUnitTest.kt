@@ -1,6 +1,7 @@
 import com.google.gson.JsonObject
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
+import kr.jamsuham.cloud.DoorReply
 import kr.jamsuham.cloud.Keys
 import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
@@ -72,6 +73,23 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         override fun clickMenu(slot: Int) = true
         override fun closeMenu() {}
         override fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit) = false
+
+        // 조작 (3.1.0): 받은 것을 기록한다
+        val sneaks = CopyOnWriteArrayList<Boolean>()
+        val uses = CopyOnWriteArrayList<Int>()
+        val drops = CopyOnWriteArrayList<Pair<Int, Boolean>>()
+        @Volatile var aim: String? = null
+        @Volatile var reply: DoorReply? = DoorReply("SENT")
+        @Volatile var doorCalls = 0
+        override fun setSneak(on: Boolean) { sneaks += on }
+        override fun doorAim(): String? = aim
+        override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
+            doorCalls++
+            callback(reply)
+            return true
+        }
+        override fun useItem(slot: Int): Boolean { uses += slot; return true }
+        override fun dropItem(slot: Int, all: Boolean): Boolean { drops += slot to all; return true }
         override fun traffic(): Traffic? = null
         override fun position(): Wire.Pos? = null
         fun online() = events.onStatus(SessionStatus(SessionState.ONLINE, "접속 중", onlineSinceMs = System.currentTimeMillis()))
@@ -469,6 +487,57 @@ fun nodeUnitTest(): Boolean {
         r.close()
     }
 
+    // 조작 (3.1.0): 본 서버 → 접속용 서버로 웅크리기·사용·버리기·문, 문 답과 손이 닿는 문 소식
+    Rig("ctl", "workerPort=18795\nworkerBind=127.0.0.1\nlocalWorker=false\n").let { r ->
+        val link = MasterLink(r.config, r.scheduler, { r.sessions.runnerAttached(it) }, { id, graceful -> r.sessions.runnerLost(id, graceful) })
+        link.start()
+        val key = LinkCrypto.loadOrCreateKey(File(r.config.dataDir, "worker.key"))
+        val group = io.netty.channel.nio.NioEventLoopGroup(1)
+        val got = CopyOnWriteArrayList<JsonObject>()
+        var answerDoor = true
+        var peer: LinkPeer? = null
+        LinkNet.dial("127.0.0.1", 18795, key, Hello("z3", 5, "test"), group, { p ->
+            peer = p
+            object : LinkHandler {
+                override fun onMessage(msg: JsonObject) {
+                    got += msg
+                    if (msg.get("t")?.asString == "door" && answerDoor) p.send(JsonObject().apply {
+                        addProperty("t", "doorR"); add("rid", msg.get("rid")); addProperty("result", "SENT"); addProperty("check", "not_opened"); addProperty("iron", true)
+                    })
+                }
+                override fun onClosed() {}
+            }
+        }, { _, _ -> })
+        waitFor(5000) { r.scheduler.runners().any { it.id == "z3" } }
+        val a = r.user("Tester")
+        r.sessions.start(a, "h1", false)
+        waitFor(3000) { got.any { it.get("t")?.asString == "launch" } }
+        val runId = got.first { it.get("t")?.asString == "launch" }.get("run").asString
+        fun ev(k: String, v: com.google.gson.JsonElement) = peer?.send(JsonObject().apply { addProperty("t", "ev"); addProperty("run", runId); addProperty("k", k); add("v", v) })
+        ev("status", Wire.status(SessionStatus(SessionState.ONLINE, "접속 중")))
+        waitFor(3000) { r.state(a) == SessionState.ONLINE }
+        val h = r.box(a).run!!
+        h.setSneak(true); h.useItem(37); h.dropItem(36, true)
+        var answer: DoorReply? = null
+        val doorAsked = h.useDoor { answer = it }
+        val answered = waitFor(3000) { answer != null }
+        fun sent(t: String) = got.firstOrNull { it.get("t")?.asString == t && it.get("run")?.asString == runId }
+        c.check("link: 웅크리기·사용·버리기를 접속용 서버에 보냄", sent("sneak")?.get("on")?.asBoolean == true && sent("use")?.get("slot")?.asInt == 37 &&
+            sent("drop")?.let { it.get("slot")?.asInt == 36 && it.get("all")?.asBoolean == true } == true)
+        c.check("link: 문은 rid 로 묻고 답을 그대로 돌려줌", doorAsked && answered && answer == DoorReply("SENT", "not_opened", true) && sent("door")?.get("rid") != null)
+        ev("door", com.google.gson.JsonPrimitive("ironOpen"))
+        c.check("link: 손이 닿는 문 소식을 기억함", waitFor(2000) { h.doorAim() == "ironOpen" })
+        answerDoor = false
+        var lost = false
+        h.useDoor { if (it == null) lost = true }
+        Thread.sleep(300)
+        peer?.close()
+        c.check("link: 끊기면 기다리던 문 요청은 바로 null", waitFor(5000) { lost })
+        link.stop()
+        group.shutdownGracefully()
+        r.close()
+    }
+
     // ---------------- 접속용 서버 (가짜 본 서버에 붙여서) ----------------
     run {
         val psk = LinkCrypto.randomNonce()
@@ -524,6 +593,26 @@ fun nodeUnitTest(): Boolean {
         c.check("본 서버의 접속용 서버 포트로는 접속하지 않음", refused && got.none { it.get("t")?.asString == "claimQ" })
         val asked = !throws { run.hooks.claimTarget("203.0.113.5", 25565) }
         c.check("다른 주소는 본 서버에 자리를 물어봄", asked && got.any { it.get("t")?.asString == "claimQ" && it.get("host")?.asString == "203.0.113.5" })
+
+        // 본 서버가 보낸 조작을 실행기로 (3.1.0)
+        got.clear()
+        fun ctl(t: String, vararg kv: Pair<String, Any>) = master?.send(JsonObject().apply {
+            addProperty("t", t); addProperty("run", "r1")
+            for ((k, v) in kv) when (v) { is Boolean -> addProperty(k, v); is Number -> addProperty(k, v); else -> addProperty(k, v.toString()) }
+        })
+        run.reply = DoorReply("SENT", "not_opened", true)
+        ctl("sneak", "on" to true); ctl("use", "slot" to 37); ctl("drop", "slot" to 36, "all" to true); ctl("door", "rid" to 7)
+        val doorR = waitFor(3000) { got.any { it.get("t")?.asString == "doorR" } }
+        val r7 = got.firstOrNull { it.get("t")?.asString == "doorR" }
+        c.check("접속용 서버: 받은 웅크리기·사용·버리기·문을 실행기로, 문 답은 같은 rid 로", doorR && run.sneaks == listOf(true) && run.uses == listOf(37) &&
+            run.drops == listOf(36 to true) && run.doorCalls == 1 && r7?.get("rid")?.asLong == 7L && r7.get("result")?.asString == "SENT" &&
+            r7.get("check")?.asString == "not_opened" && r7.get("iron")?.asBoolean == true)
+        got.clear()
+        run.aim = "open"
+        val aimSent = waitFor(2000) { got.any { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" } }
+        Thread.sleep(700)
+        val aims = got.filter { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" }
+        c.check("접속용 서버: 손이 닿는 문이 바뀌면 한 번만 알림", aimSent && aims.size == 1 && aims[0].get("v")?.asString == "open")
 
         got.clear()
         repeat(100) { i -> run.events.onPlayers(PlayerList(emptyList(), ChatText.of("머리말 $i"), ChatText.of(""))) }

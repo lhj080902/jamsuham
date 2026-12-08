@@ -144,6 +144,9 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
     private val runs = ConcurrentHashMap<String, RunHandle>()
     private val lastPos = ConcurrentHashMap<String, String>()
 
+    // 잠수마다 마지막으로 알린 "손이 닿는 문" (없으면 항목 없음)
+    private val lastDoor = ConcurrentHashMap<String, String>()
+
     /**
      * 자주 바뀌는 상태(접속자·체력·인벤토리)는 올 때마다 보내지 않고, 실행마다 가장 최근 값만 모아 두었다가 주기적으로 보낸다
      * (접속자 목록은 서버에 따라 1초에도 몇 번씩 통째로 온다): 실행 번호 → 종류 → 보낼 내용
@@ -221,6 +224,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
         for (h in runs.values) h.shutdown()
         runs.clear()
         lastPos.clear()
+        lastDoor.clear()
         snaps.clear()
         for (f in asks.values) f.completeExceptionally(IOException("본 서버 연결이 끊겼습니다"))
         asks.clear()
@@ -257,6 +261,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             "shutdown" -> {
                 runs.remove(runId)
                 lastPos.remove(runId)
+                lastDoor.remove(runId)
                 snaps.remove(runId)
                 h.shutdown()
             }
@@ -265,6 +270,16 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             "move" -> h.setMovement(msg.int("mask") ?: 0)
             "click" -> h.clickMenu(msg.int("slot") ?: return)
             "closeMenu" -> h.closeMenu()
+            "sneak" -> h.setSneak(msg.bool("on") == true)
+            "use" -> h.useItem(msg.int("slot") ?: return)
+            "drop" -> h.dropItem(msg.int("slot") ?: return, msg.bool("all") == true)
+            "door" -> {
+                val rid = msg.long("rid") ?: return
+                val asked = h.useDoor { r ->
+                    p.send((r?.json() ?: JsonObject()).apply { addProperty("t", "doorR"); addProperty("rid", rid) })
+                }
+                if (!asked) p.send(jsonOf("t" to "doorR", "rid" to rid))
+            }
             "suggest" -> {
                 val rid = msg.long("rid") ?: return
                 val asked = h.requestSuggestions((msg.str("text") ?: "").take(256)) { r ->
@@ -389,6 +404,10 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             val json = Wire.pos(h.position())
             val s = json.toString()
             if (lastPos.put(runId, s) != s) p.send(jsonOf("t" to "ev", "run" to runId, "k" to "pos", "v" to json))
+            // 손이 닿는 문도 바뀔 때만 (잠수 하나의 오류가 다른 잠수의 소식을 막지 않게)
+            val door = try { h.doorAim() } catch (t: Throwable) { null }
+            val before = if (door == null) lastDoor.remove(runId) else lastDoor.put(runId, door)
+            if (before != door) p.send(jsonOf("t" to "ev", "run" to runId, "k" to "door", "v" to (door?.let { com.google.gson.JsonPrimitive(it) } ?: com.google.gson.JsonNull.INSTANCE)))
         }
     }
 
