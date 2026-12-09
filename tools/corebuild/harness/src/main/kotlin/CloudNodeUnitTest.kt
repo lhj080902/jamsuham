@@ -25,6 +25,7 @@ import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
 import kr.jamsuham.cloud.SessionBox
 import kr.jamsuham.cloud.SessionManager
+import kr.jamsuham.cloud.StartResult
 import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.Vault
 import kr.jamsuham.cloud.isActive
@@ -251,6 +252,83 @@ fun nodeUnitTest(): Boolean {
         }
         println("        → " + users.joinToString { r.state(it).name })
         c.check("한 계정 처리에서 오류가 나도 나머지 계정을 계속 처리", users.all { r.state(it) == SessionState.STOPPED })
+        r.close()
+    }
+
+    // ---------------- 본 서버: 같은 서버 자리 수는 회원마다, targetLimits 는 클라우드 전체 (3.6.4) ----------------
+    // 예전에는 maxAccountsPerTarget 를 회원 구분 없이 클라우드 전체로 세어, A 가 같은 서버에 둘을 넣으면 B 도 못 들어갔다
+    fun runOf(w: FakeRunner, r: Rig, m: MemberRec, sid: String) =
+        w.runs.lastOrNull { it.req.entry.id == sid && it.req.uuid == r.sessions.hub(m.id).boxes[sid]!!.account }
+    fun claimErr(run: FakeRunner.Run?, host: String, port: Int): String? = if (run == null) "실행 없음" else try {
+        run.hooks.claimTarget(host, port)
+        null
+    } catch (e: Exception) {
+        e.message ?: "?"
+    }
+    Rig("seats", "maxAccountsPerTarget=2\n").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Seat_A")
+        val a2 = (r.link(a, "Seat_A2") as LinkResult.Linked).account.uuid
+        val a3 = (r.link(a, "Seat_A3") as LinkResult.Linked).account.uuid
+        r.sessions.putEntry(a.id, CloudEntry(id = "h2", name = "같은 서버 2", address = "mc.example.org"), a2)
+        // 대소문자·":25565" 만 다른 같은 주소
+        r.sessions.putEntry(a.id, CloudEntry(id = "h3", name = "같은 서버 3", address = "MC.example.org:25565"), a3)
+        val b = r.user("Seat_B")
+        val okA = listOf("h1", "h2").map { r.sessions.start(a, it, false) }
+        val third = r.sessions.start(a, "h3", false)
+        val startB = r.sessions.start(b, "h1", false)
+        println("        → A 셋째: ${(third as? StartResult.Limit)?.message} / B: ${(startB as? StartResult.Limit)?.message ?: startB.javaClass.simpleName}")
+        c.check(
+            "같은 서버 자리 수는 회원마다: A 의 셋째 계정은 거절 (기다려도 안 풀리는 문구)",
+            okA.all { it == StartResult.Ok } && third is StartResult.Limit && third.message.contains("계정은 2개까지") && !third.message.contains("모두 찼습니다"),
+        )
+        c.check("다른 회원(B)은 A 가 같은 서버에 둘을 넣어도 시작", startB == StartResult.Ok)
+        // 접속할 때(실제 IP:포트)도 회원마다: B 는 들어가고, A 가 다른 이름으로 적은 셋째는 거절
+        val ip = "127.0.0.1"
+        val port = 25599
+        val claimedA = listOf("h1", "h2").all { claimErr(runOf(w1, r, a, it), ip, port) == null }
+        val claimB = claimErr(runOf(w1, r, b, "h1"), ip, port)
+        r.sessions.putEntry(a.id, CloudEntry(id = "h3", name = "다른 이름", address = "alias.example.org"), a3)
+        val aliasStart = r.sessions.start(a, "h3", false)
+        val aliasErr = if (aliasStart == StartResult.Ok) claimErr(runOf(w1, r, a, "h3"), ip, port) else "시작 거절"
+        println("        → B 접속: $claimB / A 다른 이름: $aliasErr")
+        c.check("접속하는 IP:포트도 회원마다: B 는 들어감", claimedA && claimB == null)
+        c.check("A 가 같은 서버를 다른 이름으로 적은 셋째는 접속할 때 거절", aliasStart == StartResult.Ok && aliasErr?.contains("계정은 2개까지") == true)
+        // 끊으면 자리가 난다
+        r.sessions.stop(a.id, "h1")
+        val again = claimErr(runOf(w1, r, a, "h3"), ip, port)
+        c.check("A 가 하나를 끊으면 다른 이름의 셋째도 접속", r.box(a).status.state == SessionState.STOPPED && again == null)
+        r.close()
+    }
+    Rig("seattotal", "maxAccountsPerTarget=2\ntargetLimits=127.0.0.1:25599=3\n").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val listed = "127.0.0.1:25599"
+        val p = r.user("Tot_P")
+        val q = r.user("Tot_Q")
+        val s = r.user("Tot_S")
+        val p2 = (r.link(p, "Tot_P2") as LinkResult.Linked).account.uuid
+        for (m in listOf(p, q, s)) r.sessions.putEntry(m.id, CloudEntry(id = "h1", name = "엄한 서버", address = listed), r.box(m).account)
+        r.sessions.putEntry(p.id, CloudEntry(id = "h2", name = "엄한 서버 2", address = listed), p2)
+        val ok = listOf(p to "h1", p to "h2", q to "h1").map { (m, sid) -> r.sessions.start(m, sid, false) }
+        val claimed = listOf(p to "h1", p to "h2", q to "h1").all { (m, sid) -> claimErr(runOf(w1, r, m, sid), "127.0.0.1", 25599) == null }
+        // 시작할 때(주소 키): 적은 이름 그대로 3개가 차면 넷째는 시작부터 자리 없음
+        val startS = r.sessions.start(s, "h1", false)
+        println("        → S: ${(startS as? StartResult.Limit)?.message ?: startS.javaClass.simpleName}")
+        c.check(
+            "targetLimits 에 적은 서버는 클라우드 전체 상한: 회원 셋이 3개를 채우면 넷째는 자리 없음",
+            ok.all { it == StartResult.Ok } && claimed && startS is StartResult.Limit && startS.message.contains("자리(3개)가 모두 찼습니다"),
+        )
+        // 접속할 때(IP:포트): 같은 서버를 다른 이름(localhost)으로 적어도 적어 둔 서버의 IP:포트면 그 전체 상한
+        r.sessions.putEntry(s.id, CloudEntry(id = "h2", name = "다른 이름", address = "localhost:25599"), r.box(s).account)
+        val aliasStart = r.sessions.start(s, "h2", false)
+        val aliasErr = if (aliasStart == StartResult.Ok) claimErr(runOf(w1, r, s, "h2"), "127.0.0.1", 25599) else "시작 거절"
+        println("        → S 다른 이름: $aliasErr")
+        c.check("targetLimits: 다른 이름으로 적어도 같은 IP:포트면 접속할 때 자리 없음", aliasStart == StartResult.Ok && aliasErr?.contains("자리(3개)가 모두 찼습니다") == true)
+        r.sessions.stop(q.id, "h1")
+        val again = claimErr(runOf(w1, r, s, "h2"), "127.0.0.1", 25599)
+        c.check("targetLimits: 하나가 끊기면 다른 이름으로 적은 것도 접속", again == null)
         r.close()
     }
 

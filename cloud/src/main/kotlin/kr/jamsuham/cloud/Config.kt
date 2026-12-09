@@ -68,17 +68,20 @@ class Config(val file: File) {
 
     val maxActiveSessions = int("maxActiveSessions", 200).coerceIn(1, 5000)
     /**
-     * 같은 마인크래프트 서버에 클라우드에서 동시에 들어갈 수 있는 계정 수 (0 = 제한 없음).
-     * 클라우드의 모든 계정은 이 컴퓨터의 IP 하나로 나가므로, 서버의 "같은 IP 접속 수 제한"에 걸리지 않게 여기서 먼저 줄인다.
+     * 한 회원이 같은 마인크래프트 서버에 클라우드에서 동시에 넣을 수 있는 계정 수 (0 = 제한 없음).
+     * 회원마다 센다 (3.6.4 — 예전에는 회원 구분 없이 클라우드 전체로 세어 다른 회원도 막혔다). 전체 상한은 [targetLimits]
      */
     val maxAccountsPerTarget = int("maxAccountsPerTarget", 3).coerceIn(0, 5000)
-    /** 서버별로 다르게: "주소=수" 를 쉼표로 (예: 운영진이 이 IP 를 허용해 준 서버). 주소는 사용자가 적는 그대로 */
+    /**
+     * 서버별 클라우드 전체 상한: "주소=수" 를 쉼표로. 모든 회원·모든 접속용 서버를 합쳐 그 서버에 들어갈 수 있는 계정 수 (적지 않은 서버는 전체 상한 없음).
+     * 클라우드의 모든 계정은 이 컴퓨터의 IP 하나로 나가므로, "같은 IP 접속 수 제한"이 엄한 서버(또는 운영진이 이 IP 를 허용해 준 서버)를 적는다.
+     * 주소는 사용자가 적는 그대로 — 같은 서버를 다른 이름으로 적은 접속도 이 주소가 가리키는 IP:포트로 함께 센다
+     */
     val targetLimits: Map<String, Int> = str("targetLimits", "").split(',').mapNotNull { part ->
         val i = part.lastIndexOf('=')
         if (i <= 0) null else part.substring(i + 1).trim().toIntOrNull()?.let { kr.jamsuham.core.cloud.Wire.addressKey(part.substring(0, i)) to it }
     }.toMap()
 
-    fun targetLimit(addressKey: String): Int = targetLimits[addressKey] ?: maxAccountsPerTarget
 
     /** 내부망·이 컴퓨터 주소(127.0.0.1, 192.168.x.x 등)로 접속 허용. 시험할 때만 켠다 */
     val allowPrivateTargets = bool("allowPrivateTargets", false)
@@ -156,12 +159,13 @@ class Config(val file: File) {
             |# 실제 서버는 지형 데이터 때문에 더 쓸 수 있음)
             |maxActiveSessions=200
             |
-            |# 같은 마인크래프트 서버에 클라우드에서 동시에 들어갈 수 있는 계정 수 (0 = 제한 없음)
-            |# 클라우드의 모든 계정은 이 컴퓨터의 IP 하나로 나갑니다. 서버마다 "같은 IP 에서 몇 명까지" 제한이 있으므로
-            |# 그보다 적게 두세요. 넘기면 그 서버에서 이 IP 가 통째로 차단되거나 계정이 부계정으로 처리될 수 있습니다.
+            |# 한 회원이 같은 마인크래프트 서버에 클라우드에서 동시에 넣을 수 있는 계정 수 (0 = 제한 없음)
+            |# 회원마다 따로 셉니다 — 다른 회원의 잠수는 세지 않습니다.
             |maxAccountsPerTarget=3
             |
-            |# 서버별로 다르게 두기: 운영진에게 이 IP 를 허용받은 서버 등 (주소=수, 쉼표로 구분)
+            |# 서버별 클라우드 전체 상한: 모든 회원을 합쳐 그 서버에 들어갈 수 있는 계정 수 (주소=수, 쉼표로 구분. 적지 않은 서버는 전체 상한 없음)
+            |# 클라우드의 모든 계정은 이 컴퓨터의 IP 하나로 나갑니다. 서버마다 "같은 IP 에서 몇 명까지" 규칙이 있으므로 엄한 서버는 그보다 적게 적으세요.
+            |# 넘기면 그 서버에서 이 IP 가 통째로 차단되거나 계정이 부계정으로 처리될 수 있습니다. 운영진에게 이 IP 를 허용받은 서버도 여기에 그 수를 적습니다.
             |# 예) targetLimits=play.example.kr=30,mc.example.com=10
             |targetLimits=
             |

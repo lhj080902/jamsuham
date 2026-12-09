@@ -13,17 +13,20 @@ import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
 import kr.jamsuham.core.MenuItem
 import kr.jamsuham.core.PlayerList
+import kr.jamsuham.core.ResolvedTarget
 import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.Wire
+import kr.jamsuham.core.net.AddressResolver
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatAuthor
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.text.CommandPrivacy
 import kr.jamsuham.core.text.ItemNames
+import java.net.InetAddress
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -295,8 +298,10 @@ class SessionManager(
     // (한 회원의 잠금을 든 채 다른 회원들을 훑으면 서로 물릴 수 있다)
     private val activeTotal = AtomicInteger()
     private val activeByKey = ConcurrentHashMap<String, AtomicInteger>()
-    /** 실제 접속 IP:포트 → 그 서버에 들어가 있는 세션들 */
-    private val activeByIp = ConcurrentHashMap<String, MutableSet<SessionBox>>()
+    /** 실제 접속 IP:포트 → 그 서버에 들어가 있는 세션들과 그 회원 id. 이 객체로 잠그고 읽고 쓴다 (자리 확인과 더하기를 한 번에 — [claimIp]) */
+    private val activeByIp = HashMap<String, HashMap<SessionBox, String>>()
+    /** targetLimits 에 적은 서버(주소 키) → 그 주소가 가리키는 IP:포트들과 찾은 시각 ([listedCap]) */
+    private val listedIps = ConcurrentHashMap<String, Pair<Long, Set<String>>>()
 
     fun activeCount(): Int = activeTotal.get()
 
@@ -317,25 +322,54 @@ class SessionManager(
             activeByKey.computeIfPresent(key) { _, n -> if (n.decrementAndGet() <= 0) null else n }
             box.countedRunner?.let { scheduler.released(it, key) }
             box.countedRunner = null
-            box.ipKey?.let { ip -> activeByIp.computeIfPresent(ip) { _, set -> set.remove(box); if (set.isEmpty()) null else set } }
+            releaseIp(box)
+        }
+    }
+
+    /** 세어 둔 IP:포트에서 이 세션을 뺀다 */
+    private fun releaseIp(box: SessionBox) {
+        synchronized(activeByIp) {
+            val ip = box.ipKey ?: return
+            activeByIp[ip]?.let { m -> m.remove(box); if (m.isEmpty()) activeByIp.remove(ip) }
             box.ipKey = null
         }
     }
 
     /**
      * 실제로 접속하는 IP·포트 기준의 자리 확인 (세션 스레드에서, 주소를 확인한 직후에 부른다).
-     * 같은 서버를 다른 이름(별칭 도메인)으로 적어 서버별 계정 수 제한을 피하는 것을 막는다. 자리가 없으면 예외 → 세션이 그 문구로 멈춘다.
+     * 같은 서버를 다른 이름(별칭 도메인·숫자 IP)으로 적어 자리 수 제한을 피하는 것을 막는다: 이 회원의 계정 수([Config.maxAccountsPerTarget]),
+     * 그리고 targetLimits 에 적은 서버면 클라우드 전체 수. 자리가 없으면 예외 → 세션이 그 문구로 멈춘다.
      */
-    private fun claimIp(box: SessionBox, ipKey: String, cap: Int) {
+    private fun claimIp(memberId: String, box: SessionBox, ipKey: String) {
         if (box.ipKey == ipKey) return
-        box.ipKey?.let { old -> activeByIp.computeIfPresent(old) { _, set -> set.remove(box); if (set.isEmpty()) null else set } }
-        box.ipKey = null
-        val set = activeByIp.computeIfAbsent(ipKey) { ConcurrentHashMap.newKeySet() }
-        if (cap > 0 && set.size >= cap && box !in set) {
-            throw IllegalArgumentException("지금 이 서버는 클라우드 자리(${cap}개)가 모두 찼습니다. 자리가 나면 다시 시도하거나 폰 앱으로 접속해 주세요")
+        releaseIp(box)
+        // 이름을 찾을 수 있어 잠그기 전에 (잠근 채 DNS 를 기다리지 않게)
+        val total = listOfNotNull(config.targetLimits[Wire.addressKey(box.entry.address)], listedCap(ipKey)).filter { it > 0 }.minOrNull()
+        val perMember = config.maxAccountsPerTarget
+        synchronized(activeByIp) {
+            val here = activeByIp[ipKey]
+            if (perMember > 0 && (here?.values?.count { it == memberId } ?: 0) >= perMember) throw IllegalArgumentException(memberSeatsText(perMember))
+            if (total != null && (here?.size ?: 0) >= total) throw IllegalArgumentException(fullSeatsText(total))
+            activeByIp.getOrPut(ipKey) { HashMap() }[box] = memberId
+            box.ipKey = ipKey
         }
-        set.add(box)
-        box.ipKey = ipKey
+    }
+
+    /**
+     * 실제로 접속하는 [ipKey] 가 targetLimits 에 적은 서버의 것이면 그 전체 상한 (여럿이면 가장 작은 것, 없으면 null).
+     * 기본 전체 상한이 없으므로(3.6.4) 같은 서버를 다른 이름으로 적어 그 상한을 피하지 못하게 한다. 적어 둔 주소는 엔진처럼 찾고(SRV 먼저)
+     * [LISTED_KEEP_MS] 동안 보관한다. 찾지 못하면 그 서버는 이름으로만 센다.
+     */
+    private fun listedCap(ipKey: String): Int? {
+        var cap: Int? = null
+        val now = System.currentTimeMillis()
+        for ((key, limit) in config.targetLimits) {
+            if (limit <= 0) continue
+            val ips = listedIps[key]?.takeIf { now - it.first < LISTED_KEEP_MS }?.second
+                ?: ipKeysOf(key).also { listedIps[key] = now to it }
+            if (ipKey in ips) cap = minOf(cap ?: limit, limit)
+        }
+        return cap
     }
 
     // ------------------------------------------------------------ 내보내기
@@ -690,11 +724,16 @@ class SessionManager(
         if (mine >= limit) {
             return StartBlock(StartResult.Limit("동시에 잠수할 수 있는 서버는 ${limit}개까지입니다. 다른 서버를 끊고 다시 시도해 주세요"))
         }
+        // 같은 마인크래프트 서버에 넣는 계정 수는 회원마다 센다 (3.6.4 — 다른 회원의 잠수는 세지 않는다). 자리를 기다리는 것도 센다
+        val perMember = config.maxAccountsPerTarget
+        if (perMember > 0 && h.boxes.values.count { it !== box && it.status.state.isActive() && Wire.addressKey(it.entry.address) == key } >= perMember) {
+            return StartBlock(StartResult.Limit(memberSeatsText(perMember)))
+        }
         if (activeCount() >= config.maxActiveSessions) return StartBlock(StartResult.Limit(FULL_TEXT), noRoom = true)
-        // 한 마인크래프트 서버에 클라우드 계정이 너무 많이 들어가지 않게 한다. 접속용 서버를 늘려도 이 합계는 늘지 않는다 (전체 기준)
-        val cap = config.targetLimit(key)
-        if (cap > 0 && (activeByKey[key]?.get() ?: 0) >= cap) {
-            return StartBlock(StartResult.Limit("지금 이 서버는 클라우드 자리(${cap}개)가 모두 찼습니다. 자리가 나면 다시 시도하거나 폰 앱으로 접속해 주세요"), noRoom = true)
+        // targetLimits 에 적은 서버만 클라우드 전체 상한 (같은 IP 규칙이 엄한 서버). 접속용 서버를 늘려도 이 합계는 늘지 않는다 (전체 기준)
+        val total = config.targetLimits[key] ?: 0
+        if (total > 0 && (activeByKey[key]?.get() ?: 0) >= total) {
+            return StartBlock(StartResult.Limit(fullSeatsText(total)), noRoom = true)
         }
         return null
     }
@@ -768,7 +807,7 @@ class SessionManager(
                 return auth.credentials(uuid, h.memberId, forceRefresh)
             }
             override fun claimTarget(connectHost: String, connectPort: Int) {
-                if (box.gen === gen) claimIp(box, "$connectHost:$connectPort", config.targetLimit(Wire.addressKey(box.entry.address)))
+                if (box.gen === gen) claimIp(h.memberId, box, "$connectHost:$connectPort")
             }
         }
         // 실행기가 바로 접속을 시작하지만, 그쪽 소식은 이 회원의 잠금이 풀린 뒤에야 처리되므로 아래 "준비 중" 이 먼저 나간다
@@ -1714,6 +1753,38 @@ class SessionManager(
         const val OTHER_HOLD_MS = 30 * 60_000L
         private const val FULL_TEXT = "지금 클라우드 서버가 가득 찼습니다. 잠시 뒤 다시 시도해 주세요"
         private const val WAIT_ROOM_TEXT = "접속할 자리를 기다리는 중…"
+        /** targetLimits 에 적은 주소가 가리키는 IP:포트를 보관하는 시간 ([listedCap]) */
+        private const val LISTED_KEEP_MS = 10 * 60_000L
+        /** 엔진(AfkSession)과 같은 곳에 SRV 를 묻는다 */
+        private val listedDns = AddressResolver.UdpDns(listOf("1.1.1.1", "8.8.8.8"))
+
+        /** 한 회원이 같은 서버에 넣을 수 있는 계정 수를 넘었을 때 (기다려도 풀리지 않는다) */
+        private fun memberSeatsText(n: Int) = "같은 서버에 동시에 잠수할 수 있는 계정은 ${n}개까지입니다. 이 서버의 다른 잠수를 끊고 다시 시도해 주세요"
+        /** targetLimits 에 적은 서버의 클라우드 전체 자리가 찼을 때 (README 가 이 문구를 인용) */
+        private fun fullSeatsText(n: Int) = "지금 이 서버는 클라우드 자리(${n}개)가 모두 찼습니다. 자리가 나면 다시 시도하거나 폰 앱으로 접속해 주세요"
+
+        /**
+         * 서버 주소 [address] 로 접속하면 닿는 "IP:포트"들 — 엔진처럼 SRV 먼저, 포트 없이 적은 주소는 ":25565" 를 붙여 적은 것도
+         * (주소 키에서는 ":25565" 가 빠진다). 적은 글자 그대로의 "호스트:포트"도 넣는다. 찾지 못한 것은 뺀다.
+         */
+        private fun ipKeysOf(address: String): Set<String> {
+            val (host, port) = AddressResolver.split(address)
+            val targets = ArrayList<ResolvedTarget>()
+            try {
+                targets += AddressResolver.resolve(address, listedDns)
+            } catch (_: Exception) {
+            }
+            if (port == null) targets += ResolvedTarget(host, AddressResolver.DEFAULT_PORT, host, AddressResolver.DEFAULT_PORT)
+            val out = HashSet<String>()
+            for (t in targets) {
+                out += "${t.connectHost}:${t.connectPort}"
+                try {
+                    for (a in InetAddress.getAllByName(t.connectHost)) out += "${a.hostAddress}:${t.connectPort}"
+                } catch (_: Exception) {
+                }
+            }
+            return out
+        }
 
         // 아래 시간 값은 시험에서 줄일 수 있게 실행 옵션(-Djamsu.…)으로도 받는다
         /** 접속용 서버 연결이 끊긴 뒤 다른 곳에 다시 맡기기까지 기다리는 시간 (그쪽이 잠수를 끊을 시간) */

@@ -366,7 +366,7 @@ fun cloudNodeTest(install: String, stayPort: String, walkPort: String): Boolean 
     fun startMaster(jvm: List<String> = emptyList()): Proc {
         val dir = File(root, "master").also { it.mkdirs() }
         File(dir, "cloud.properties").writeText(
-            "port=18790\nbind=127.0.0.1\npremiumMode=open\nallowPrivateTargets=true\nmaxAccountsPerTarget=2\n" +
+            "port=18790\nbind=127.0.0.1\npremiumMode=open\nallowPrivateTargets=true\nmaxAccountsPerTarget=2\ntargetLimits=127.0.0.1:$stay=2\n" +
                 "localWorker=false\nworkerPort=$linkPort\nworkerBind=127.0.0.1\n",
         )
         val p = Proc("master", installDir, dir, listOf("cloud.properties"), listOf("-Djamsu.devLogin=true") + jvm)
@@ -414,7 +414,8 @@ fun cloudNodeTest(install: String, stayPort: String, walkPort: String): Boolean 
         )
         val third = NodeUser(base, "Tester_C")
         third.app.putEntry(entry)
-        c.check("서버별 인원은 전체 합계: 셋째는 자리 없음(limit)", third.code { it.start("h1") } == "limit" && online(stay) == 2)
+        // 회원마다의 수(maxAccountsPerTarget)가 아니라 targetLimits 의 전체 상한 (3.6.4): 노드가 둘이어도 모든 노드를 합친 수
+        c.check("서버별 전체 상한(targetLimits)은 노드를 합친 수: 셋째는 자리 없음(limit)", third.code { it.start("h1") } == "limit" && online(stay) == 2)
 
         val walk = CloudEntry(id = "h3", name = "걷기 서버", address = "127.0.0.1:$walkPort", walkOnJoin = false)
         a.app.putEntry(walk)

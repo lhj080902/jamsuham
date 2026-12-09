@@ -551,16 +551,16 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     check("다른 기기: since 뒤의 줄만 이어 받음", waitFor(3000) { seen2.events.any { it.first == "ready" } } && seen2.events.count { it.first == "line" } == 1)
     web.closeStream(); t2.join(2000)
 
-    // 한 서버에 들어갈 수 있는 계정 수 제한 (maxAccountsPerTarget=2): 세 번째 계정은 자리 없음
+    // 같은 서버 자리 수는 회원마다 (maxAccountsPerTarget=2, 3.6.4): 다른 회원은 셋째여도 시작 — 예전에는 클라우드 전체로 세어 셋째가 막혔다.
+    // 한 회원 안의 수·targetLimits 전체 상한은 harness nodeunit (가짜 실행기)
     val b = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_B", "B"); acceptTerms(it) }
     val c = kr.jamsuham.core.cloud.CloudClient(base).also { it.loginDev("Tester_C", "C"); acceptTerms(it) }
     b.putEntry(entry); c.putEntry(entry)
     val bStart = codeOf { b.start("h1") }
-    var capErr: kr.jamsuham.core.cloud.CloudException? = null
-    try { c.start("h1") } catch (e: kr.jamsuham.core.cloud.CloudException) { capErr = e }
-    println("        → ${capErr?.message}")
-    check("서버별 계정 수 제한: 둘째는 시작, 셋째는 자리 없음(limit)", bStart == null && capErr?.code == "limit")
-    b.stop("h1"); b.deleteAccount(); c.deleteAccount()
+    val cStart = codeOf { c.start("h1") }
+    println("        → B: $bStart / C: $cStart")
+    check("서버별 계정 수는 회원마다: 다른 회원은 둘째·셋째도 시작", bStart == null && cStart == null)
+    b.stop("h1"); c.stop("h1"); b.deleteAccount(); c.deleteAccount()
 
     // 다른 클라이언트(PC 게임)가 들어와 밀려난 경우 → 표시 + 다시 시작할 때 확인
     if (dupePort != null) {
