@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
+//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph·menu·menuclose — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -302,7 +302,8 @@ function sendPosition (client, x, y, z) {
 
 // stay 장면의 채팅 명령 (웹 시험 web-test.js): flood N = "물고기 1" … "물고기 N" (N 은 5000까지, 50ms 에 100줄씩 — 한꺼번에 보내면
 // 클라우드의 실시간 연결 대기열(4,000개)이 넘쳐 연결이 끊기고 줄이 빠진다), say 이름 글 = "<이름> 글",
-// click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there"), glyph = 그림 글자 줄(pack 장면의 줄)을 다시 보냄
+// click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there"), glyph = 그림 글자 줄(pack 장면의 줄)을 다시 보냄,
+// menu [제목] = 리소스팩 적용 메뉴를 다시 띄움(제목을 주면 그 제목으로), menuclose = 서버가 메뉴를 닫음
 function stayChat (client) {
   let gone = false
   client.on('end', () => { gone = true })
@@ -323,6 +324,10 @@ function stayChat (client) {
       safe(() => sendClick2(client))
     } else if (msg === 'glyph') {
       safe(() => sendGlyphChat(client))
+    } else if (cmd === 'menu') {
+      safe(() => openPackMenu(client, rest.length ? rest.join(' ') : undefined))
+    } else if (msg === 'menuclose') {
+      safe(() => client.write('close_window', { windowId: 7 }))
     }
   })
 }
@@ -441,8 +446,7 @@ function sendInventory (client) {
 }
 
 // 도스온라인처럼 접속하면 리소스팩 적용 메뉴(상자 GUI)를 띄운다. 13번 칸을 누르면 적용
-function openPackMenu (client) {
-  const title = '§2리소스팩 적용'
+function openPackMenu (client, title = '§2리소스팩 적용') {
   if (mcData.isNewerOrEqualTo('1.21.4')) {
     client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text(title) })
     const lime = mcData.itemsByName.lime_concrete.id

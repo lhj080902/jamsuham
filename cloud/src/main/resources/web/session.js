@@ -402,9 +402,15 @@ export function renderMenuNotice() {
   const m = s && s.menu;
   $('s-menu').hidden = !m;
   if (m) $('s-menu-text').textContent = t('서버 메뉴: ', 'Server menu: ') + (plain(m.title) || t('(제목 없음)', '(untitled)'));
-  // 열어 둔 메뉴 창이 있으면 내용도 맞춘다
-  if (openMenu.sid === state.selected && !$('shade').hidden) { if (m) openMenu(); else closeDialog(); }
+  // 열어 둔 메뉴 창이 지금 떠 있으면 내용도 맞춘다. 다른 창으로 바뀌었으면(자동 클릭 확인 창, 그 뒤에 연 설정 창 등) 건드리지 않는다
+  if (openMenu.sid === state.selected && menuMark && menuMark.isConnected) { if (m) openMenu(); else closeDialog(); }
 }
+
+/**
+ * 메뉴 창의 제목 — 창이 닫히거나 다른 창이 그 자리에 열리면 문서에서 떨어진다. 메뉴 창이 떠 있는지는 이것으로만 본다:
+ * 창을 바꾸는 dialog() 와 확인 창의 버튼은 메뉴 창의 onClose 를 부르지 않아서 openMenu.sid 가 남는다
+ */
+let menuMark = null;
 
 /** 서버가 띄운 메뉴 창(상자 화면)을 보여 주고 누를 수 있게 한다 */
 export function openMenu() {
@@ -416,6 +422,7 @@ export function openMenu() {
   dialog((d, close) => {
     dialog.onClose = () => { openMenu.sid = null; };
     const h = el('h2');
+    menuMark = h;
     appendSpans(h, m.title);
     if (!plain(m.title)) h.textContent = t('서버 메뉴', 'Server menu');
     d.append(h);

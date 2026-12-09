@@ -104,7 +104,33 @@ const PACK_PORT = process.argv[4];
   await page.waitForSelector('.dialog .item');
   const items = await page.locator('.dialog .item').allInnerTexts();
   check('서버 메뉴 창에 아이템', items.length === 2 && items[1].includes('리소스팩 적용하기'));
-  // 메뉴 창에서 바로 자동 클릭 규칙 추가
+  // 자동 클릭 확인 창을 취소한 뒤에 연 다른 창(⚙ 설정)은 메뉴가 바뀌거나 닫혀도 그대로 — 3.6.0 까지는 메뉴 창으로 바뀌거나 닫혔다.
+  // 메뉴 소식은 시험 서버의 채팅 명령으로 (menu 제목 = 메뉴를 다시 띄움, menuclose = 서버가 닫음 — 창이 떠 있어도 입력칸에 칠 수 있다)
+  const sayNow = async (msg) => { await page.fill('#input', msg); await page.press('#input', 'Enter'); };
+  const settingsShown = () => page.evaluate(() => !document.getElementById('shade').hidden && (document.querySelector('.dialog h2') || {}).textContent === '설정');
+  await page.locator('.dialog .itemwrap', { hasText: '#13' }).locator('.auto').click();
+  await page.waitForSelector('.dialog h2:has-text("자동 클릭 규칙 추가")');
+  await page.click('.dialog .actions .ghost');
+  await page.waitForSelector('#shade', { state: 'hidden' });
+  await page.click('#btn-settings');
+  await page.waitForSelector('.dialog h2:has-text("설정")');
+  await sayNow('menu 두번째 메뉴');
+  const menuChanged = await page.waitForFunction(() => document.getElementById('s-menu-text').textContent.includes('두번째 메뉴'), null, { timeout: 8000 }).then(() => true, () => false);
+  await page.waitForTimeout(300);
+  const keptOnChange = await settingsShown();
+  await sayNow('menuclose');
+  const menuClosed = await page.waitForFunction(() => document.getElementById('s-menu').hidden, null, { timeout: 8000 }).then(() => true, () => false);
+  await page.waitForTimeout(300);
+  const keptOnClose = await settingsShown();
+  console.log('        → 확인 창을 취소한 뒤: ' + JSON.stringify({ menuChanged, keptOnChange, menuClosed, keptOnClose }));
+  check('자동 클릭 확인 창을 취소한 뒤에 연 다른 창은 메뉴가 바뀌거나 닫혀도 그대로', menuChanged && keptOnChange && menuClosed && keptOnClose);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#shade', { state: 'hidden' });
+  // 메뉴 창에서 바로 자동 클릭 규칙 추가 (시험 서버가 메뉴를 다시 띄운다)
+  await sayNow('menu');
+  await page.waitForSelector('#s-menu:not([hidden])');
+  await page.click('#btn-menu');
+  await page.waitForSelector('.dialog .item');
   await page.locator('.dialog .itemwrap', { hasText: '#13' }).locator('.auto').click();
   await page.waitForSelector('.dialog h2:has-text("자동 클릭 규칙 추가")');
   const ruleText = await page.innerText('.dialog p');
@@ -114,6 +140,10 @@ const PACK_PORT = process.argv[4];
   await page.waitForSelector('#s-menu:not([hidden])');
   await page.click('#btn-menu');
   await page.waitForSelector('.dialog .item');
+  // 열어 둔 메뉴 창은 메뉴가 바뀌면 내용도 바뀐다
+  await sayNow('menu 세번째 메뉴');
+  const menuRefreshed = await page.waitForFunction(() => !document.getElementById('shade').hidden && (document.querySelector('.dialog h2') || {}).textContent.includes('세번째 메뉴'), null, { timeout: 8000 }).then(() => true, () => false);
+  check('열어 둔 메뉴 창은 메뉴가 바뀌면 내용도 바뀜', menuRefreshed);
   await page.locator('.dialog .item', { hasText: '#13' }).first().click();
   await page.waitForFunction(() => document.getElementById('shade').hidden && document.getElementById('s-menu').hidden, null, { timeout: 8000 });
   check('메뉴 클릭 → 메뉴 닫힘', true);

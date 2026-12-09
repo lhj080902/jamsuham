@@ -97,3 +97,12 @@
 
 ### 확인
 - 고친 뒤: web-test 126·web-touch-test 69·web-admin 21·web-login 17, CI 12개 모드 모두 통과, author 29·complete 21·glyphs 35. 서버 코드는 바뀌지 않아 cloud 58·cloudnode 36 은 Task 4 의 결과를 그대로 쓴다.
+
+## 3.6.1 (2026-12-09) — 33번 고침
+사용자: "그러면 버그 먼저 고치고, 앱단계 진행하자" → "그럼 1번만 일단 먼저 ㄱㄱ".
+- 원인: 메뉴 창은 `openMenu.sid` 와 `dialog.onClose` 로 "떠 있음" 을 적었다. 그런데 "＋ 자동 클릭에 추가" 의 확인 창이 그 자리에 열릴 때(`dialog()`) 메뉴 창의 `onClose` 를 부르지 않는다. 확인 창의 [취소]·[추가] 도 `onClose` 를 부르지 않고 지워서, `openMenu.sid` 가 그대로 남았다. 그 뒤에 다른 창(서버 설정·⚙ 설정)을 열어 둔 채 그 서버의 메뉴 소식이 오면 `renderMenuNotice` 가 그 창을 메뉴 창으로 보고 바꾸거나 닫았다.
+- 고침: 메뉴 창이 떠 있는지는 제목 요소가 문서에 붙어 있는지(`menuMark.isConnected`)로만 본다. 설정 창(`mark`)·차단 목록(`listBox`)·웨이포인트 목록(`.wp-list`)이 이미 쓰는 방법이다. 공용 `dialog()` 는 바꾸지 않았다 — `onClose` 를 쓰는 곳이 메뉴 창뿐이고, 바꾸면 메뉴 창을 다시 그릴 때의 순서까지 고쳐야 한다.
+- 시험(web-test 128): "자동 클릭 확인 창을 취소한 뒤에 연 다른 창은 메뉴가 바뀌거나 닫혀도 그대로" — 고치기 전 실패({keptOnChange: false, keptOnClose: false}) → 고친 뒤 통과. "열어 둔 메뉴 창은 메뉴가 바뀌면 내용도 바뀜" 도 넣었다(고치기 전부터 통과 — 고친 판단이 열린 메뉴 창은 그대로 맞추는지 지킴).
+  시험 MC 서버 `stay` 에 채팅 명령 `menu [제목]`(리소스팩 적용 메뉴를 다시 띄움)·`menuclose`(서버가 닫음).
+- 확인: web-test 128·web-touch-test 69·web-admin 21·web-login 17, CI 12개 모드 모두 통과, author 29·complete 21·glyphs 35. 서버(Kotlin)는 그대로라 cloud·cloudnode 는 다시 돌리지 않았다(시험 서버의 바뀐 곳은 새 채팅 명령과 같은 기본 제목뿐).
+- 릴리스: `tools/test-server/server.js` 가 바뀌어 main 에 그냥 올리면 앱 빌드(build.yml)가 돈다 → 커밋에 `[skip ci]` 를 넣고 cloud.yml 을 직접 실행.
