@@ -68,6 +68,10 @@ const PACK_PORT = process.argv[4];
   // 시작
   await page.click('#btn-toggle');
   await page.waitForFunction(() => document.getElementById('s-status').textContent.startsWith('접속 중 ·'), null, { timeout: 30000 });
+  // 서버 머리 줄 (3.6.3): 이름 / 상태 · 계정 두 줄 (예전 세 줄 79px)
+  const headTops = await page.evaluate(() => ['s-name', 's-status', 's-acct'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top))
+    .concat(Math.round(document.querySelector('.sess-head').getBoundingClientRect().height)));
+  check('서버 머리 줄: 상태와 계정이 한 줄 (두 줄로 낮게)', headTops[1] === headTops[2] && headTops[1] > headTops[0] && headTops[3] <= 64);
   check('시작 → 접속 중', true);
   // 큰 화면 (3.2.0): 서버 목록 | 채팅 | 오른쪽 칸(지도 자리·상태·[접속자][인벤토리])이 한 화면에, 위 탭 줄은 좁은 화면에서만
   const vis = (sel) => page.isVisible(sel);

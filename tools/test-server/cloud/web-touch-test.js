@@ -92,6 +92,14 @@ async function run(browser, label, device, results, wide = false) {
   await page.tap('#send button');
   await page.waitForTimeout(900);
   check('채팅 보내기', (await page.inputValue('#input')) === '');
+  // 서버 머리 줄 (3.6.3, 사용자 요청 "2도 줄여" — 폰에서 이름·상태·계정 세 줄 79px 이던 것): 이름 / 상태 · 계정 두 줄
+  const head = await page.evaluate(() => {
+    const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top);
+    return { h: Math.round(document.querySelector('.sess-head').getBoundingClientRect().height), status: top('s-status'), acct: top('s-acct'), name: top('s-name'),
+      acctText: document.getElementById('s-acct').textContent };
+  });
+  console.log('        서버 머리 줄', head.h + 'px', '· 상태', head.status, '· 계정', head.acct, '·', head.acctText);
+  check('서버 머리 줄: 이름 / 상태 · 계정 두 줄로 낮게', head.status === head.acct && head.status > head.name && head.h <= 64 && head.acctText.startsWith('계정'));
 
   // 위 줄 (3.6.2, 사용자 요청 "위에 잠수크래프트 클라우드가 지금 아래로 내려가있어서 화면을 많이 차지"): 제목이 꺾이지 않고 위 줄이 낮게.
   // 이용권 표시(유료 회원)가 있어도 그대로 — 단추가 화면 밖으로 밀리지 않고, 폰(560px 이하)은 이용권을 짧게(~월.일)
@@ -212,6 +220,47 @@ async function run(browser, label, device, results, wide = false) {
   console.log('        지도', mb && Math.round(mb.y) + '+' + Math.round(mb.height), '· 조이스틱', Math.round(sb.y) + '+' + Math.round(sb.height), '· 이동 칸', Math.round(pm.y) + '+' + Math.round(pm.height));
   if (label === '폰') check('지도가 조이스틱 위에 160px 넘게 보임', !!mb && mb.height > 160 && mb.y >= pm.y && mb.y + mb.height <= sb.y);
   if (wide) check('지도가 100px 넘게 보이고 조이스틱은 스크롤 없이 칸 안에', !!mb && mb.height > 100 && sb.y + sb.height <= pm.y + pm.height + 1);
+  // 가로 태블릿 (3.6.3, 사용자 요청 "1 고치고" — 조이스틱 줄 때문에 지도가 113px 이던 것): 지도가 이동 칸을 거의 다 쓰고,
+  // 조이스틱(왼쪽 아래)·점프·웅크리기·문(오른쪽 아래)을 지도 위에 겹친다. 가운데(내 화살표)는 비우고 웨이포인트 단추와 겹치지 않는다
+  if (wide) {
+    const ov = await page.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const map = r('.map-box'), pm = r('#p-move'), wps = r('#btn-wps'), zoom = r('.map-zoom');
+      const stick = r('#stick'), btns = ['#btn-jump', '#btn-sneak', '#btn-door'].map(r), ctl = [stick, ...btns];
+      const cx = map.left + map.width / 2, cy = map.top + map.height / 2;
+      const inMap = (c) => c.left >= map.left - 0.5 && c.right <= map.right + 0.5 && c.top >= map.top - 0.5 && c.bottom <= map.bottom + 0.5;
+      const near = (c) => cx >= c.left - 10 && cx <= c.right + 10 && cy >= c.top - 10 && cy <= c.bottom + 10; // 내 화살표(지도 가운데) 둘레 10px
+      const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const cut = ['#btn-sneak', '#btn-door'].some((s) => { const e = document.querySelector(s); return e.scrollWidth > e.clientWidth + 1; });
+      return { mapW: Math.round(map.width), mapH: Math.round(map.height), pmW: Math.round(pm.width), pmH: Math.round(pm.height), stickW: Math.round(stick.width),
+        inMap: ctl.every(inMap), center: ctl.some(near), corners: stick.right < cx && btns.every((c) => c.left > cx), low: ctl.every((c) => c.top > map.top + map.height * 0.35),
+        wps: !ctl.some((c) => overlap(c, wps)) && !overlap(wps, zoom), cut,
+        scroll: document.getElementById('p-move').scrollHeight > document.getElementById('p-move').clientHeight + 1 };
+    });
+    console.log('        지도 위 조이스틱', JSON.stringify(ov));
+    check('가로 태블릿: 지도가 이동 칸을 거의 다 쓰고 조이스틱·버튼은 지도 아래 양쪽 모서리에 겹침 (가운데·웨이포인트 단추는 비움, 스크롤 없이, 글자 안 잘림)',
+      ov.inMap && !ov.center && ov.corners && ov.low && ov.wps && !ov.cut && !ov.scroll && ov.mapH >= ov.pmH - 70 && ov.mapW >= ov.pmW - 30 && ov.stickW >= 96);
+    // 가장 긴 단추 글(영어의 철문 닫기 "Close iron door")도 잘리지 않고, 그래도 지도 가운데(내 화살표)는 비워 둔다
+    const long = await page.evaluate(() => {
+      const btn = document.getElementById('btn-sneak'), old = btn.textContent;
+      btn.textContent = 'Close iron door';
+      const m = document.querySelector('.map-box').getBoundingClientRect(), r = btn.getBoundingClientRect();
+      const res = { cut: btn.scrollWidth > btn.clientWidth + 1, clear: r.left > m.left + m.width / 2 + 10, w: Math.round(r.width) };
+      btn.textContent = old;
+      return res;
+    });
+    console.log('        긴 단추 글', JSON.stringify(long));
+    check('가로 태블릿: 긴 단추 글(영어 "Close iron door")도 안 잘리고 지도 가운데는 비움', !long.cut && long.clear);
+    // 조이스틱과 버튼 사이(지도 아래쪽 가운데)를 누르면 지도가 받는다 — 겹친 줄이 누르기를 가로채지 않는다
+    await page.waitForTimeout(1200); // 첫 지도 답
+    const mbx = await page.locator('#map').boundingBox();
+    await page.tap('#map', { position: { x: mbx.width / 2, y: mbx.height - 24 } });
+    const wpT = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
+    if (wpT) { await page.locator('.dialog .actions .ghost').tap(); await page.waitForSelector('#shade', { state: 'hidden' }); }
+    check('가로 태블릿: 조이스틱과 버튼 사이의 지도를 누르면 웨이포인트 창', wpT === '웨이포인트 만들기');
+  }
+  // 폰·세로 태블릿(한 칸)은 예전처럼 지도 아래 조이스틱 줄
+  if (!wide && mb) check('한 칸 화면: 조이스틱 줄은 지도 아래 그대로', sb.y >= mb.y + mb.height - 0.5);
   // 웨이포인트 (3.4.0): 지도를 손가락으로 누르면 그 칸의 웨이포인트 창 (화면 안에 들어가야 함)
   if (label === '폰' && mb) {
     await page.waitForTimeout(1200); // 첫 지도 답
