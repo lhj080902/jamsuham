@@ -92,14 +92,45 @@ async function run(browser, label, device, results, wide = false) {
   await page.tap('#send button');
   await page.waitForTimeout(900);
   check('채팅 보내기', (await page.inputValue('#input')) === '');
-  // 서버 머리 줄 (3.6.3, 사용자 요청 "2도 줄여" — 폰에서 이름·상태·계정 세 줄 79px 이던 것): 이름 / 상태 · 계정 두 줄
-  const head = await page.evaluate(() => {
-    const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top);
-    return { h: Math.round(document.querySelector('.sess-head').getBoundingClientRect().height), status: top('s-status'), acct: top('s-acct'), name: top('s-name'),
-      acctText: document.getElementById('s-acct').textContent };
+  // 서버 머리 줄 (3.6.3, 사용자 요청 "2도 줄여" — 폰에서 이름·상태·계정 세 줄 79px 이던 것): 이름 / 상태 · 계정 두 줄.
+  // 마지막 검토: 한 줄로 줄이면 폰에서 계정 이름이 말줄임에 잘린다(계정 이름은 이 머리 줄에만 나옴) → 폰(560px 이하)은 "계정:" 글을 빼고,
+  // 상태 글은 늘 다 보이고, 계정이 없을 때의 "계정 연결 필요" 는 상태 아래 따로 한 줄
+  const headOf = () => page.evaluate(() => {
+    const r = (id) => document.getElementById(id).getBoundingClientRect();
+    const meta = document.querySelector('.s-meta'), m = meta.getBoundingClientRect(), label = document.querySelector('#s-acct .acct-label');
+    return { w: window.innerWidth, h: Math.round(document.querySelector('.sess-head').getBoundingClientRect().height),
+      name: Math.round(r('s-name').top), status: Math.round(r('s-status').top), acct: Math.round(r('s-acct').top),
+      statusShown: r('s-status').right <= m.right + 0.5, clipped: meta.scrollWidth > meta.clientWidth + 1,
+      label: !label || getComputedStyle(label).display !== 'none', text: document.getElementById('s-acct').textContent };
   });
-  console.log('        서버 머리 줄', head.h + 'px', '· 상태', head.status, '· 계정', head.acct, '·', head.acctText);
-  check('서버 머리 줄: 이름 / 상태 · 계정 두 줄로 낮게', head.status === head.acct && head.status > head.name && head.h <= 64 && head.acctText.startsWith('계정'));
+  const head = await headOf();
+  console.log('        서버 머리 줄', JSON.stringify(head));
+  check('서버 머리 줄: 이름 / 상태 · 계정 두 줄로 낮게, 상태 글은 안 잘림', head.status === head.acct && head.status > head.name && head.h <= 64 && head.statusShown && head.text.startsWith('계정'));
+  if (head.w <= 560) {
+    check('폰: 머리 줄에서 "계정:" 글을 빼서 계정 이름 자리를 둠', !head.label);
+    await page.setViewportSize({ width: 360, height: 740 }); // 가장 흔한 안드로이드 폰 폭
+    await page.waitForTimeout(400);
+    const h360 = await headOf();
+    console.log('        360px 폰 머리 줄', JSON.stringify(h360));
+    check('360px 폰: 상태 · 계정 이름이 말줄임 없이 다 보이고 머리 줄은 두 줄', !h360.clipped && h360.statusShown && h360.h <= 64);
+    await page.setViewportSize(device.viewport);
+    await page.waitForTimeout(400);
+  } else check('태블릿: 머리 줄의 상태 · 계정이 말줄임 없이 다 보임 ("계정:" 글 그대로)', !head.clipped && head.label);
+  // 계정이 없을 때(서버에 고른 계정을 해제했을 때 — session.js 가 쓰는 그대로 흉내): 상태 글이 길어도 경고는 따로 한 줄에 다 보임
+  const warn = await page.evaluate(() => {
+    const st = document.getElementById('s-status'), ac = document.getElementById('s-acct'), keep = [st.textContent, ac.className, [...ac.childNodes]];
+    st.textContent = '연결 끊김 · 서버가 연결을 닫았습니다: 아주 긴 킥 사유가 여기에 들어갑니다';
+    ac.textContent = '계정 연결 필요';
+    ac.className = 'small-text warn';
+    const a = ac.getBoundingClientRect(), s = st.getBoundingClientRect(), m = document.querySelector('.s-meta').getBoundingClientRect();
+    const res = { own: Math.round(a.top) > Math.round(s.top), shown: a.width > 0 && a.right <= m.right + 0.5, h: Math.round(document.querySelector('.sess-head').getBoundingClientRect().height) };
+    st.textContent = keep[0];
+    ac.className = keep[1];
+    ac.replaceChildren(...keep[2]);
+    return res;
+  });
+  console.log('        계정 없을 때', JSON.stringify(warn));
+  check('계정이 없을 때: "계정 연결 필요" 는 상태 아래 따로 한 줄로, 상태 글이 길어도 다 보임', warn.own && warn.shown);
 
   // 위 줄 (3.6.2, 사용자 요청 "위에 잠수크래프트 클라우드가 지금 아래로 내려가있어서 화면을 많이 차지"): 제목이 꺾이지 않고 위 줄이 낮게.
   // 이용권 표시(유료 회원)가 있어도 그대로 — 단추가 화면 밖으로 밀리지 않고, 폰(560px 이하)은 이용권을 짧게(~월.일)
@@ -258,6 +289,35 @@ async function run(browser, label, device, results, wide = false) {
     const wpT = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
     if (wpT) { await page.locator('.dialog .actions .ghost').tap(); await page.waitForSelector('#shade', { state: 'hidden' }); }
     check('가로 태블릿: 조이스틱과 버튼 사이의 지도를 누르면 웨이포인트 창', wpT === '웨이포인트 만들기');
+    // 낮은 가로 태블릿 (3.6.3 마지막 검토): 실제 크롬은 위 상태 줄·탭 줄·주소창(+ 아래 버튼 줄)을 빼서 Tab S4 가로가 545~590px 높이 → 이동 칸이 낮다.
+    // 그때도 조이스틱·버튼이 −·+·웨이포인트 단추를 덮지 않고(누르려다 점프), 칸이 스크롤되지 않고, 가운데는 비우고, 가장 긴 단추 글도 안 잘린다
+    for (const h of [600, 550]) {
+      await page.setViewportSize({ width: device.viewport.width, height: h });
+      await page.waitForTimeout(500);
+      const lo = await page.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const sneak = document.getElementById('btn-sneak'), old = sneak.textContent;
+        sneak.textContent = 'Close iron door';
+        const map = r('.map-box'), top = [...document.querySelectorAll('.map-zoom button'), document.getElementById('btn-wps')].map((e) => e.getBoundingClientRect());
+        const stick = r('#stick'), btns = ['#btn-jump', '#btn-sneak', '#btn-door'].map(r), ctl = [stick, ...btns];
+        const cx = map.left + map.width / 2, cy = map.top + map.height / 2;
+        const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const pm = document.getElementById('p-move');
+        const res = { pmH: Math.round(pm.getBoundingClientRect().height), mapH: Math.round(map.height), stickW: Math.round(stick.width),
+          inMap: ctl.every((c) => c.left >= map.left - 0.5 && c.right <= map.right + 0.5 && c.top >= map.top - 0.5 && c.bottom <= map.bottom + 0.5),
+          center: ctl.some((c) => cx >= c.left - 10 && cx <= c.right + 10 && cy >= c.top - 10 && cy <= c.bottom + 10),
+          cover: ctl.some((c) => top.some((t) => overlap(c, t))),
+          cut: ['btn-sneak', 'btn-door'].some((id) => { const e = document.getElementById(id); return e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1; }),
+          scroll: pm.scrollHeight > pm.clientHeight + 1 };
+        sneak.textContent = old;
+        return res;
+      });
+      console.log(`        높이 ${h}px`, JSON.stringify(lo));
+      check(`낮은 가로 태블릿(높이 ${h}px): 조이스틱·버튼이 −·+·웨이포인트 단추를 안 덮고 스크롤 없이, 가운데는 비우고 긴 단추 글도 안 잘림`,
+        lo.inMap && !lo.center && !lo.cover && !lo.cut && !lo.scroll);
+    }
+    await page.setViewportSize(device.viewport);
+    await page.waitForTimeout(500);
   }
   // 폰·세로 태블릿(한 칸)은 예전처럼 지도 아래 조이스틱 줄
   if (!wide && mb) check('한 칸 화면: 조이스틱 줄은 지도 아래 그대로', sb.y >= mb.y + mb.height - 0.5);

@@ -217,7 +217,9 @@ export function renderSessionHead() {
   $('s-status').textContent = statusText(s);
   // 이 서버에서 쓰는 마인크래프트 계정 (없으면 서버 설정에서 골라야 한다)
   const acc = accountOf(s.account);
-  $('s-acct').textContent = acc ? t('계정: ', 'Account: ') + acc.name : t('계정 연결 필요', 'Account needed');
+  // "계정:" 글은 따로 두어 폰(560px 이하)에서는 숨긴다 — 상태와 한 줄이라 계정 이름이 말줄임에 잘리지 않게 (3.6.3)
+  if (acc) $('s-acct').replaceChildren(el('span', 'acct-label', t('계정: ', 'Account: ')), acc.name);
+  else $('s-acct').textContent = t('계정 연결 필요', 'Account needed');
   $('s-acct').className = 'small-text ' + (acc ? 'muted' : 'warn');
   $('s-dot').className = 'dot ' + dotClass(s);
   const b = $('btn-toggle');

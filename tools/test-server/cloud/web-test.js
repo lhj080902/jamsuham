@@ -72,6 +72,16 @@ const PACK_PORT = process.argv[4];
   const headTops = await page.evaluate(() => ['s-name', 's-status', 's-acct'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top))
     .concat(Math.round(document.querySelector('.sess-head').getBoundingClientRect().height)));
   check('서버 머리 줄: 상태와 계정이 한 줄 (두 줄로 낮게)', headTops[1] === headTops[2] && headTops[1] > headTops[0] && headTops[3] <= 64);
+  // style.css 가 끝까지 읽히는지 (3.6.3 마지막 검토: 겹치기 규칙 뒤에 남은 `}` 하나가 바로 다음 규칙(인벤토리 제목)을 모든 화면에서 버리게 했다)
+  const css = await page.evaluate(async () => {
+    const text = (await (await fetch('style.css', { cache: 'no-store' })).text()).replace(/\/\*[\s\S]*?\*\//g, '');
+    let depth = 0, under = false;
+    for (const ch of text) { if (ch === '{') depth++; else if (ch === '}' && --depth < 0) under = true; }
+    const rules = [...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } });
+    return { depth, under, invTitle: rules.some((r) => r.selectorText === '.inv-title') };
+  });
+  console.log('        style.css 괄호', JSON.stringify(css));
+  check('style.css: 괄호 짝이 맞고 인벤토리 제목 규칙이 살아 있음', css.depth === 0 && !css.under && css.invTitle);
   check('시작 → 접속 중', true);
   // 큰 화면 (3.2.0): 서버 목록 | 채팅 | 오른쪽 칸(지도 자리·상태·[접속자][인벤토리])이 한 화면에, 위 탭 줄은 좁은 화면에서만
   const vis = (sel) => page.isVisible(sel);
