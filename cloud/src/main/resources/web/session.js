@@ -14,7 +14,7 @@ import { isWide } from './layout.js';
 import { checkVersion } from './version.js';
 import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
-import { adopt, isLight } from './settings.js';
+import { adopt, isLight, current } from './settings.js';
 
 let source = null;
 
@@ -534,7 +534,8 @@ export function editServer(sid) {
     const reconnect = check(t('끊기면 자동 재접속', 'Auto-reconnect when disconnected'), e.autoReconnect);
     const kick = check(t('킥당해도 재접속', 'Reconnect after being kicked'), e.reconnectOnKick);
     const walk = check(t('들어가면 한두 걸음 걷기', 'Take a step or two after joining'), e.walkOnJoin);
-    const glyphs = check(t('리소스팩 그림 글자(칭호·아이콘) 표시', 'Show resource pack glyphs (titles, icons)'), s ? s.packGlyphs !== false : true);
+    // 새 서버는 설정 창의 "새 서버 기본값" 으로 시작한다
+    const glyphs = check(t('리소스팩 그림 글자(칭호·아이콘) 표시', 'Show resource pack glyphs (titles, icons)'), s ? s.packGlyphs !== false : current().newPackGlyphs !== false);
     if (s && isActive(s)) d.append(el('p', 'hint', t('바뀐 설정은 다음 접속부터 적용됩니다 (그림 글자 표시는 바로)', 'Changes apply from the next connection (glyph display changes right away)')));
     const lines = (a) => a.value.split('\n').map((x) => x.trim()).filter(Boolean);
     const buttons = [[t('취소', 'Cancel'), 'ghost', close], [t('저장', 'Save'), 'primary', async () => {

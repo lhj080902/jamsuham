@@ -34,6 +34,32 @@ async function run(browser, label, device, results, wide = false) {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   check('본 화면이 화면 폭 안에 들어감', await fits());
 
+  // 설정 창 (3.6.0, Review Focus 5): 글자를 아주 크게 해도 창이 화면 안·옆으로 안 넘침, 창 안을 스크롤해 맨 아래 [닫기]
+  const papi = (method, p, body) => page.evaluate(([method, p, body]) => fetch('/api/' + p, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.status), [method, p, body]);
+  await papi('POST', 'settings', { textScale: 'huge' });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ts') === '1.3', null, { timeout: 5000 }).catch(() => {});
+  await page.tap('#btn-settings', { timeout: 2500 }).catch(() => {});
+  const setShown = await page.waitForSelector('.dialog .theme-card', { timeout: 2500 }).then(() => true, () => false);
+  const setFit = setShown && await page.evaluate(() => {
+    const box = document.getElementById('dialog');
+    const r = box.getBoundingClientRect();
+    return r.left >= -1 && r.top >= -1 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1 && box.scrollWidth <= box.clientWidth + 1;
+  }) && await fits();
+  // 줄이 두 줄로 꺾여도 체크 칸은 그대로 (작아지지 않음)
+  const boxes = setShown ? await page.evaluate(() => [...document.querySelectorAll('.dialog input[type=checkbox]')].map((c) => Math.round(c.getBoundingClientRect().width))) : [];
+  if (setShown) await page.locator('.dialog .actions button', { hasText: '닫기' }).tap({ timeout: 2500 }).catch(() => {});
+  const setClosed = setShown && await page.waitForSelector('#shade', { state: 'hidden', timeout: 3000 }).then(() => true, () => false);
+  // 아래까지 내려 [닫기] 를 누른 뒤 다시 열면 맨 위부터
+  if (setClosed) await page.tap('#btn-settings', { timeout: 2500 }).catch(() => {});
+  const reopenTop = setClosed && await page.waitForSelector('.dialog .theme-card', { timeout: 2500 }).then(() => page.evaluate(() => document.getElementById('dialog').scrollTop === 0), () => false);
+  if (await page.isVisible('#shade')) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }).catch(() => {}); }
+  console.log('        설정 창 체크 칸 폭', JSON.stringify(boxes), '· 다시 열면 맨 위', reopenTop);
+  if (!setClosed && await page.isVisible('#shade')) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }).catch(() => {}); }
+  await papi('POST', 'settings', { textScale: 'normal' });
+  if (!setFit || !setClosed) await page.screenshot({ path: `${S}/shots/touch-${label}-settings.png` });
+  check('설정 창: 아주 크게여도 화면 안·옆으로 안 넘침, 창 안 스크롤로 [닫기]', !!setFit && setClosed);
+  check('설정 창: 글이 꺾여도 체크 칸 크기 그대로, 다시 열면 맨 위부터', boxes.length === 2 && boxes[0] === boxes[1] && boxes[0] >= 18 && reopenTop);
+
   // 서버 두 개 추가 (채팅용, 걷기용)
   const add = async (name, port, noWalk) => {
     await page.tap('#btn-add');

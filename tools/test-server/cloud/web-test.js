@@ -1257,6 +1257,95 @@ const PACK_PORT = process.argv[4];
   check('설정: 깨진 저장값이면 기본 디자인으로 뜸, 오류 없음', backToDefault && badTerms === 'classic-light' && badMain === 'classic-light' && badMainOpened && rewritten && errsB.length === 0);
   await page.waitForFunction(() => document.getElementById('btn-account').textContent === '계정', null, { timeout: 5000 }).catch(() => {});
 
+  // ---- 설정 창 (3.6.0): ⚙ → 디자인 견본·밝기·언어·글자 크기, 채팅 글자·시간, 새 서버 기본값. 바꾸면 바로 적용·서버에 저장
+  const quick = { timeout: 2500 };
+  const openSettings = async () => { await page.click('#btn-settings', quick).catch(() => {}); await page.waitForSelector('.dialog .theme-card', quick).catch(() => {}); };
+  const closeSettings = async () => { await page.click('.dialog .actions button:has-text("닫기")', quick).catch(() => {}); await page.waitForSelector('#shade', { state: 'hidden', timeout: 3000 }).catch(() => {}); };
+  const meSettings = async (pred) => {
+    for (let i = 0; i < 25; i++) { const me = await papi(page, 'GET', 'me'); if (me.json && pred(me.json.member.settings)) return true; await page.waitForTimeout(200); }
+    return false;
+  };
+  const setCheck = (text) => page.locator('.dialog label.check', { hasText: text }).locator('input');
+  await openSettings();
+  const setTitle = await page.textContent('.dialog h2', quick).catch(() => null);
+  const nCards = await page.locator('.dialog .theme-card').count();
+  const nChoices = await page.locator('.dialog .choice').count();
+  const nChecks = await page.locator('.dialog input[type=checkbox]').count();
+  console.log('        → 설정 창: ' + JSON.stringify({ setTitle, nCards, nChoices, nChecks }));
+  check('설정 창: 디자인 3개·밝기 3·언어 3·글자 크기 4·채팅·새 서버 기본값', setTitle === '설정' && nCards === 3 && nChoices === 10 && nChecks === 2);
+  // 픽셀 견본 → 바로 바뀌고 서버에 저장, 견본 이름 앞에 ✓
+  await page.locator('.dialog .theme-card').nth(1).click(quick).catch(() => {});
+  const pxNow = await page.waitForFunction(() => (document.documentElement.dataset.look || '').startsWith('pixel-'), null, { timeout: 4000 }).then(() => true, () => false);
+  const pxMark = await page.locator('.dialog .theme-card').nth(1).textContent(quick).catch(() => '');
+  const pxSaved = pxNow && await meSettings((s) => s.theme === 'pixel');
+  console.log('        → 픽셀: ' + JSON.stringify({ pxNow, pxMark, pxSaved }));
+  check('설정 창: 픽셀을 누르면 바로 바뀌고 서버에 저장', pxNow && pxMark.includes('✓ 픽셀') && pxSaved);
+  // 채팅 글자: 14 → + 두 번 → 16px (채팅·견본), 24 에서 + 는 그대로
+  await page.click('.dialog .size-inc', quick).catch(() => {});
+  await page.click('.dialog .size-inc', quick).catch(() => {});
+  const chat16 = await page.waitForFunction(() => getComputedStyle(document.getElementById('chat')).fontSize === '16px', null, { timeout: 4000 }).then(() => true, () => false);
+  const sampleOf = () => page.evaluate(() => { const e = document.querySelector('.dialog .size-sample'); return e ? { text: e.textContent, size: getComputedStyle(e).fontSize } : null; });
+  const sample16 = await sampleOf();
+  if (chat16) for (let i = 0; i < 9; i++) await page.click('.dialog .size-inc', quick).catch(() => {});
+  const sample24 = await sampleOf();
+  const chat24 = await page.evaluate(() => getComputedStyle(document.getElementById('chat')).fontSize);
+  console.log('        → 채팅 글자: ' + JSON.stringify({ chat16, sample16, sample24, chat24 }));
+  check('설정 창: 채팅 글자 + 두 번 → 16px, 견본도 (24 에서 멈춤)', chat16 && !!sample16 && sample16.text.endsWith('· 16') && sample16.size === '16px' &&
+    !!sample24 && sample24.text.endsWith('· 24') && sample24.size === '24px' && chat24 === '24px');
+  // 빨리 두 번 바꾸면 마지막 값이 남음 — 첫 저장이 늦게 닿아도 (보내는 차례를 지키고, 늦게 온 내 소식이 화면 값을 되돌리지 않음)
+  let held = 0;
+  await page.route('**/api/settings', async (route) => { if (held++ === 0) await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await page.click('.dialog .size-dec', quick).catch(() => {});
+  await page.click('.dialog .size-dec', quick).catch(() => {});
+  await page.waitForTimeout(2500);
+  const raceChat = await page.evaluate(() => getComputedStyle(document.getElementById('chat')).fontSize);
+  const raceSaved = await meSettings((s) => s.chatSize === 22);
+  await page.unroute('**/api/settings');
+  console.log('        → 빨리 두 번: ' + JSON.stringify({ raceChat, raceSaved, held }));
+  check('설정 창: 빨리 두 번 바꾸면 마지막 값 (첫 저장이 늦게 닿아도)', raceChat === '22px' && raceSaved);
+  // 키보드: − 에서 Enter 두 번 → 두 칸 (창을 다시 그려도 그 단추에 머묾)
+  await page.focus('.dialog .size-dec').catch(() => {});
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  const keyChat = await page.waitForFunction(() => getComputedStyle(document.getElementById('chat')).fontSize === '20px', null, { timeout: 4000 }).then(() => true, () => false);
+  const keyFocus = await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('size-dec'));
+  console.log('        → 키보드: ' + JSON.stringify({ keyChat, keyFocus, chat: await page.evaluate(() => getComputedStyle(document.getElementById('chat')).fontSize) }));
+  check('설정 창: 키보드로 Enter 두 번 → 두 칸, 다시 그려도 그 단추에 머묾', keyChat && keyFocus);
+  // 시간 표시 끄기 → 채팅 줄의 시간이 숨음, 켜면 다시
+  const timeIs = (shown) => page.waitForFunction((shown) => { const tm = document.querySelector('#chat .line .time'); return !!tm && (getComputedStyle(tm).display !== 'none') === shown; }, shown, { timeout: 4000 }).then(() => true, () => false);
+  const timeBefore = await timeIs(true);
+  await setCheck('채팅 줄 앞에 시간 표시').click(quick).catch(() => {});
+  const timeOff = await timeIs(false);
+  await setCheck('채팅 줄 앞에 시간 표시').click(quick).catch(() => {});
+  const timeBack = await timeIs(true);
+  console.log('        → 시간: ' + JSON.stringify({ timeBefore, timeOff, timeBack }));
+  check('설정 창: 시간 표시 끄기 → 채팅 줄의 시간이 숨음, 켜면 다시', timeBefore && timeOff && timeBack);
+  // 언어: 화면 글이 바뀌어도 쓰던 채팅 글은 그대로 (Review Focus 4)
+  await closeSettings();
+  await page.fill('#input', '쓰던 글');
+  await openSettings();
+  await page.locator('.dialog .choice', { hasText: 'English' }).click(quick).catch(() => {});
+  const enTitle = await page.waitForFunction(() => { const h = document.querySelector('.dialog h2'); return !!h && h.textContent === 'Settings'; }, null, { timeout: 4000 }).then(() => true, () => false);
+  const kept = await page.inputValue('#input');
+  await page.locator('.dialog .choice', { hasText: '한국어' }).click(quick).catch(() => {});
+  const koTitle = await page.waitForFunction(() => { const h = document.querySelector('.dialog h2'); return !!h && h.textContent === '설정'; }, null, { timeout: 4000 }).then(() => true, () => false);
+  console.log('        → 언어: ' + JSON.stringify({ enTitle, kept, koTitle }));
+  check('설정 창: 언어를 바꿔도 쓰던 채팅 글이 그대로', enTitle && kept === '쓰던 글' && koTitle);
+  // 새 서버 기본값 끄기 → 서버 추가 창의 그림 글자 칸이 꺼진 채
+  await setCheck('리소스팩 그림 글자').click(quick).catch(() => {});
+  const npgSaved = await meSettings((s) => s.newPackGlyphs === false);
+  await closeSettings();
+  await page.fill('#input', '');
+  await page.click('#btn-add');
+  await page.waitForSelector('.dialog input');
+  const addGlyph = await page.locator('.dialog label.check', { hasText: '리소스팩 그림 글자' }).locator('input').isChecked();
+  await page.click('.dialog .actions button:has-text("취소")');
+  await page.waitForSelector('#shade', { state: 'hidden' });
+  console.log('        → 새 서버 기본값: ' + JSON.stringify({ npgSaved, addGlyph }));
+  check('설정 창: 새 서버 기본값 끄기 → 서버 추가 창의 그림 글자 칸이 꺼진 채', npgSaved && addGlyph === false);
+  await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+  await lookIs(page, 'classic-light');
+
   // 끊기 → 삭제
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');

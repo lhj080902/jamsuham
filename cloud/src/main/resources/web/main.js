@@ -14,7 +14,7 @@ import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
-import { adopt, change, lookHooks } from './settings.js';
+import { adopt, change, lookHooks, settingsDialog } from './settings.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -73,6 +73,7 @@ export function wire() {
   lookHooks.redraw = () => renderSession(true);
   $('btn-lang').onclick = () => change({ lang: isEnglish() ? 'ko' : 'en' });
   $('btn-account').onclick = accountDialog;
+  $('btn-settings').onclick = settingsDialog;
   $('lic').onclick = () => accountDialog('license');
   wireAdmin();
   $('btn-add').onclick = () => {

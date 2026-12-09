@@ -82,7 +82,7 @@ input, textarea, select {
 textarea { resize: vertical; min-height: 64px; }
 label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: calc(13px * var(--ts)); }
 label.check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: calc(15px * var(--ts)); }
-label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
 
 /* 로그인 */
 #login { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -298,6 +298,26 @@ img.glyph { image-rendering: pixelated; vertical-align: baseline; }
 .dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
 /* 줄 메뉴의 그림 글자 정보 (3.5.0): 줄바꿈 그대로, 긴 줄은 이 칸 안에서 가로로 스크롤 */
 .dialog pre.glyph-info { white-space: pre; overflow: auto; max-height: 60vh; margin: 8px 0 0; padding: 8px 10px; background: var(--input); border-radius: calc(8px * var(--rs)); font-size: calc(12px * var(--ts)); line-height: 1.5; }
+/* 설정 창 (3.6.0): 디자인 견본은 data-look 으로 그 디자인의 색표를 쓴다 (픽셀 견본은 창 밖 디자인과 상관없이 테두리) */
+.dialog .set-section { margin: 18px 0 4px; font-size: calc(14px * var(--ts)); color: var(--accent); }
+.dialog .set-label { margin: 12px 0 6px; color: var(--muted); font-size: calc(13px * var(--ts)); }
+.theme-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.theme-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px; background: var(--bg); color: var(--text); white-space: normal; text-align: left; }
+.theme-card.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+[data-look^="pixel"].theme-card { box-shadow: inset 0 0 0 2px var(--stroke); }
+.theme-card .mini { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--card); border-radius: var(--radius); }
+.theme-card .mini-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; font-size: calc(12px * var(--ts)); }
+.theme-card .mini-ok { color: var(--ok); }
+.theme-card .mini-btn { align-self: flex-start; padding: 2px 8px; background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: var(--radius); font-size: calc(12px * var(--ts)); }
+.theme-card .theme-name { font-size: calc(12px * var(--ts)); overflow-wrap: anywhere; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.choice { padding: 8px 12px; }
+.choice.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.chat-size { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.chat-size button { width: 44px; padding: 8px 0; font-size: calc(18px * var(--ts)); }
+.chat-size .size-sample { flex: 1; min-width: 0; text-align: center; line-height: 1.3; overflow-wrap: anywhere; }
+.dialog .set-foot { margin-top: 16px; }
+#btn-settings { font-size: calc(16px * var(--ts)); line-height: 1.15; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
 .item { text-align: left; padding: 10px; font-size: calc(13px * var(--ts)); }
 .item .lore { color: var(--muted); font-size: calc(12px * var(--ts)); margin-top: 4px; white-space: pre-wrap; }
