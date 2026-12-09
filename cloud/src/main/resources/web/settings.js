@@ -52,23 +52,30 @@ export function isLight() {
 }
 const wantsEnglish = (lang) => lang === 'en' || (lang === 'system' && !(navigator.language || 'ko').toLowerCase().startsWith('ko'));
 
-/** main.js 가 채운다: relang = 언어가 바뀌었을 때 화면 글 전부, redraw = 색·글자가 바뀌었을 때 채팅·접속자·인벤토리 */
-export const lookHooks = { relang: () => {}, redraw: () => {} };
+/**
+ * main.js 가 채운다: relang = 언어가 바뀌었을 때 화면 글 전부, redraw(recolor) = 색·글자가 바뀌었을 때 열린 칸
+ * (recolor = 밝게/어둡게가 바뀌어 채팅 줄의 색을 다시 고를 때), keep(fn) = fn 이 글자 크기를 바꿔도 채팅의 읽던 자리 그대로
+ */
+export const lookHooks = { relang: () => {}, redraw: () => {}, keep: (fn) => fn() };
 
 let drawnLook = null;
+let drawnLight = null;
 /** 열려 있는 설정 창을 다시 그리는 함수 (닫히면 스스로 지운다) */
 let openDraw = null;
 function apply() {
   const s = current();
-  if (window.jamsuLook) window.jamsuLook(s);
+  lookHooks.keep(() => { if (window.jamsuLook) window.jamsuLook(s); });
   const en = wantsEnglish(s.lang);
   const relang = en !== isEnglish();
   if (relang) setEnglish(en);
-  const look = [s.theme, isLight(), s.textScale, s.chatSize, s.timestamps].join();
+  const light = isLight();
+  const look = [s.theme, light, s.textScale, s.chatSize, s.timestamps].join();
   const redraw = drawnLook !== null && look !== drawnLook;
+  const recolor = drawnLight !== null && light !== drawnLight;
   drawnLook = look;
+  drawnLight = light;
   if (relang) lookHooks.relang();
-  if (redraw) lookHooks.redraw();
+  if (redraw) lookHooks.redraw(recolor);
   if (openDraw) openDraw();
 }
 

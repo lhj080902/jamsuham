@@ -7,7 +7,7 @@ import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo
 import { askTerms, renderFooters } from './terms.js';
 import { wireMove } from './move.js';
 import { wireMap } from './map.js';
-import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat } from './chat.js';
+import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat, keepReading, redrawChat } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
@@ -70,7 +70,9 @@ export function wire() {
     renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane(); renderUpdateBar();
     if (state.adminOpen) showAdminTab();
   };
-  lookHooks.redraw = () => renderSession(true);
+  // 채팅 줄은 밝게/어둡게가 바뀔 때만 색을 다시 고른다(읽던 자리 그대로). 글자 크기·디자인·시간은 CSS 라 줄을 다시 만들지 않고 읽던 자리만 지킨다
+  lookHooks.keep = keepReading;
+  lookHooks.redraw = (recolor) => { if (recolor) redrawChat(); renderSession(); };
   $('btn-lang').onclick = () => change({ lang: isEnglish() ? 'ko' : 'en' });
   $('btn-account').onclick = accountDialog;
   $('btn-settings').onclick = settingsDialog;

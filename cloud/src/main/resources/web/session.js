@@ -196,12 +196,12 @@ export function select(id) {
 }
 
 /** 서버 화면 전체를 그린다. 채팅은 다른 서버를 골랐을 때만 다시 그린다(chat.js drawChat) — force = 테마가 바뀌어 색을 다시 칠할 때 */
-export function renderSession(force) {
+export function renderSession() {
   const s = state.sessions.get(state.selected);
   $('session').hidden = !s;
   $('empty').hidden = !!s;
   if (!s) { drawChat(null); return; }
-  drawChat(state.selected, force);
+  drawChat(state.selected);
   $('suggest').hidden = true;
   renderSessionHead();
   renderTabs();

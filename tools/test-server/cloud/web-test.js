@@ -1348,6 +1348,63 @@ const PACK_PORT = process.argv[4];
   await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
   await lookIs(page, 'classic-light');
 
+  // 설정을 바꿔도 채팅의 읽던 자리 그대로 — 다른 기기에서 채팅 글자·디자인·밝기를 바꾸거나, 이 화면의 설정 창에서 + 를 눌러도.
+  // 맨 아래였으면 글자가 커져도 맨 아래에 붙어 새 줄을 따라간다
+  // 칸 맨 위에 걸친 줄(chat.js 의 topIndex 와 같은 판단)과, 나중에 그 줄이 같은 자리(±2px)에 있는지 — 줄 높이가 소수라 offsetTop 반올림으로
+  // 바로 위 줄이 "맨 위" 로 잡힐 수 있어서, 맨 위 줄을 다시 고르지 않고 같은 글의 줄을 찾아 거리를 본다 (같은 글이 여럿이면 가장 가까운 것)
+  const topLine = () => page.evaluate(() => {
+    const box = document.getElementById('chat');
+    const y = box.scrollTop;
+    const r = [...box.children].find((e) => e.offsetTop + e.offsetHeight > y);
+    return { text: r ? r.textContent : null, offset: r ? r.offsetTop - y : null, bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 60 };
+  });
+  const stillAt = (p) => page.evaluate((p) => {
+    const box = document.getElementById('chat');
+    const y = box.scrollTop;
+    const near = [...box.children].filter((e) => e.textContent === p.text).map((e) => Math.abs(e.offsetTop - y - p.offset));
+    return { dist: near.length ? Math.min(...near) : null, bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 60 };
+  }, p);
+  const sameTop = (r) => r.dist !== null && r.dist <= 2 && !r.bottom;
+  const chatPx = (px) => page.waitForFunction((px) => getComputedStyle(document.getElementById('chat')).fontSize === px, px, { timeout: 5000 }).then(() => true, () => false);
+  await page.evaluate(() => { const b = document.getElementById('chat'); b.scrollTop = Math.floor(b.scrollHeight / 2); });
+  await page.waitForTimeout(300);
+  const read0 = await topLine();
+  await papi(page, 'POST', 'settings', { chatSize: 18 });
+  const sized18 = await chatPx('18px');
+  await page.waitForTimeout(300);
+  const read1 = await stillAt(read0);
+  await papi(page, 'POST', 'settings', { theme: 'pixel' });
+  await lookIs(page, 'pixel-light');
+  await page.waitForTimeout(300);
+  const read2 = await stillAt(read0);
+  await papi(page, 'POST', 'settings', { night: 'dark' });
+  await lookIs(page, 'pixel-dark');
+  await page.waitForTimeout(300);
+  const read3 = await stillAt(read0);
+  await openSettings();
+  await page.click('.dialog .size-inc', quick).catch(() => {});
+  const sized19 = await chatPx('19px');
+  await closeSettings();
+  await page.waitForTimeout(300);
+  const read4 = await stillAt(read0);
+  console.log('        → 읽던 자리: ' + JSON.stringify({ read0, read1, read2, read3, read4, sized18, sized19 }));
+  check('설정을 바꿔도 읽던 자리 그대로 (다른 기기의 채팅 글자·디자인·밝기, 이 화면의 +)', !!read0.text && !read0.bottom && sized18 && sized19 &&
+    sameTop(read1) && sameTop(read2) && sameTop(read3) && sameTop(read4));
+  // 맨 아래에서 글자를 키우면 맨 아래 그대로, 새 줄도 따라감
+  await page.evaluate(() => { const b = document.getElementById('chat'); b.scrollTop = b.scrollHeight; });
+  await page.waitForTimeout(300);
+  await papi(page, 'POST', 'settings', { chatSize: 22 });
+  const sized22 = await chatPx('22px');
+  await page.waitForTimeout(300);
+  const atEnd1 = (await topLine()).bottom;
+  await say('flood 3');
+  const followedNew = await page.waitForFunction(() => { const b = document.getElementById('chat'); const last = b.lastElementChild;
+    return !!last && last.textContent.includes('물고기 3') && b.scrollHeight - b.scrollTop - b.clientHeight < 60; }, null, { timeout: 6000 }).then(() => true, () => false);
+  console.log('        → 맨 아래: ' + JSON.stringify({ sized22, atEnd1, followedNew }));
+  check('맨 아래에서 글자를 키워도 맨 아래 그대로, 새 줄을 따라감', sized22 && atEnd1 && followedNew);
+  await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+  await lookIs(page, 'classic-light');
+
   // 끊기 → 삭제
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');

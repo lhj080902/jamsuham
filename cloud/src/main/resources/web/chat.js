@@ -143,23 +143,26 @@ export function removeLines(sid, pred) {
   else if (anchor) box.scrollTop = anchor.offsetTop - offset;
 }
 
+/** fn 이 줄 높이를 바꿔도(늦게 온 그림 글자, 화면 설정의 글자 크기·디자인) 읽던 자리 그대로 — 칸 맨 위의 줄을 같은 거리에, 맨 아래였으면 맨 아래 */
+export function keepReading(fn) { remember(); fn(); restore(); }
+
 /** 읽던 자리 지키기, 줄 메뉴(오른쪽 클릭·길게 누르기), 채팅 기록 창 단추를 건다 (시작할 때 한 번) */
 export function wireChat() {
   const box = $('chat');
   box.addEventListener('scroll', remember, { passive: true });
   new ResizeObserver(restore).observe(box);
   // 늦게 온 그림 글자가 줄 안에 들어가 줄 높이가 바뀌어도 읽던 자리 그대로 (줄 칸은 그대로라 칸 기준으로 적어 둔 자리가 맞다)
-  glyphHooks.keep = (fn) => { remember(); fn(); restore(); };
+  glyphHooks.keep = keepReading;
   wireLineMenu(box);
   $('btn-chatlog').onclick = () => openChatLog(state.selected);
 }
 
 /**
  * 고른 서버의 채팅을 칸에 그린다(맨 아래로). 그 서버를 이미 그려 두었으면 그대로 둔다 — 실시간 연결이 다시 붙어 hello 가 와도,
- * 언어를 바꿔도 읽던 자리를 잃지 않게. force = 테마가 바뀌어 색을 다시 칠할 때
+ * 언어·화면 설정을 바꿔도 읽던 자리를 잃지 않게 (밝게/어둡게가 바뀌어 색을 다시 고를 때는 redrawChat)
  */
-export function drawChat(sid, force) {
-  if (sid === shownSid && !force) return;
+export function drawChat(sid) {
+  if (sid === shownSid) return;
   shownSid = sid;
   queue = [];
   const box = $('chat');
