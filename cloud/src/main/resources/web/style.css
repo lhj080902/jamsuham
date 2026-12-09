@@ -359,8 +359,9 @@ img.glyph { image-rendering: pixelated; vertical-align: baseline; }
   /* 머리 줄: [기록][설정][끊기] 가 서버 이름을 밀어내지 않게 간격·여백을 줄인다 (320px 폰에서도 이름이 예전만큼 보이게) */
   .sess-head { gap: 6px; padding: 10px; }
   .sess-head > button.small { padding: 6px 7px; }
-  /* 서버를 보는 동안은 바닥글을 숨겨 채팅 칸을 넓게 (서버 목록·로그인 화면에는 그대로 — 공식 제품 아님 안내·약관·버전) */
-  body.viewing #main > .foot { display: none; }
+  /* 서버를 보는 동안은 바닥글을 숨겨 채팅 칸을 넓게 (서버 목록·로그인 화면에는 그대로 — 공식 제품 아님 안내·약관·버전).
+     이용권(구매) 화면·운영자 화면이 서버 화면(.layout)을 가리면 다시 보인다 */
+  body.viewing #main > .layout:not([hidden]) ~ .foot { display: none; }
 }
 
 /* 이용권 화면·운영자 화면 */

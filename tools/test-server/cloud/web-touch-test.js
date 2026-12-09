@@ -127,6 +127,19 @@ async function run(browser, label, device, results, wide = false) {
     top1.lines === 1 && top1.h <= 56 && top1.inside && top1.fits && !!top1.lic && !top1.licCut && (!small || /^~\d{2}\.\d{2}$/.test(top1.lic)));
   // 한 칸 화면(폰·세로 태블릿)에서 서버를 보는 동안은 바닥글을 숨긴다 (서버 목록·로그인 화면에는 그대로)
   if (phone) check('한 칸 화면: 서버를 보는 동안 바닥글 숨김', !(await page.isVisible('#main > .foot')));
+  // … 서버를 보던 중에 이용권이 끝나 이용권(구매) 화면이 서버 화면을 가리면 바닥글(공식 제품 아님·약관·사업자 정보)이 다시 보여야 한다 (3.6.2 마지막 검토)
+  if (phone) {
+    const licensePane = (lic) => page.evaluate(async (lic) => {
+      const { state } = await import('/state.js');
+      const { renderLicensePane } = await import('/license.js');
+      state.license = lic;
+      renderLicensePane();
+    }, lic);
+    await licensePane({ active: false, source: 'key', until: Date.now() - 86400e3, forever: false, sessions: 0 });
+    const paneFoot = (await page.isVisible('#license-pane')) && (await page.isVisible('#main > .foot'));
+    await licensePane({ active: true, source: 'open', until: null, forever: true, sessions: 0 });
+    check('한 칸 화면: 서버를 보던 중 이용권 화면이 떠도 바닥글은 보임 (돌아오면 다시 숨김)', paneFoot && !(await page.isVisible('#license-pane')) && !(await page.isVisible('#main > .foot')));
+  }
 
   // 서버 메뉴: 열기 → 아이템 누르기
   await page.waitForSelector('#s-menu:not([hidden])');
