@@ -939,14 +939,13 @@ object PackFonts {
         }
     }
 
-    /** [net] 은 연결할 때마다(처음 주소와 리디렉션한 주소) 먼저 확인한다 */
+    /** 연결은 [net] 이 만든다 (처음 주소와 리디렉션한 주소마다 — 기본은 확인한 뒤 그 주소 그대로) */
     private fun open(url: String, range: String?, net: PackNet): HttpURLConnection {
         var u = url
         repeat(5) {
             @Suppress("DEPRECATION")
             val target = URL(u)
-            net.check(target)
-            val conn = target.openConnection() as HttpURLConnection
+            val conn = net.open(target)
             conn.connectTimeout = 10_000
             conn.readTimeout = 20_000
             conn.instanceFollowRedirects = false

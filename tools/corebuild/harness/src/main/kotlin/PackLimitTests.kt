@@ -286,6 +286,10 @@ internal class RangeServer {
     @Volatile var status: Int? = null
     /** 답하기 전에 기다릴 시간(ms) */
     @Volatile var delayMs = 0L
+    /** 0 보다 크면 Range 없이 받는 본문을 한 바이트씩 이만큼(ms) 쉬며 보낸다 (느리게 흘려 보내는 서버) */
+    @Volatile var dripMs = 0L
+    /** 받은 요청의 Host 머리 */
+    val hosts = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val pool = Executors.newFixedThreadPool(8)
     private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val url: String get() = "http://127.0.0.1:${http.address.port}/pack.zip"
@@ -294,6 +298,7 @@ internal class RangeServer {
         http.createContext("/") { ex ->
             try {
                 requests.incrementAndGet()
+                ex.requestHeaders.getFirst("Host")?.let { hosts += it }
                 if (ex.requestHeaders.getFirst("Range") == "bytes=0-0") probes.incrementAndGet()
                 delayMs.let { if (it > 0) Thread.sleep(it) }
                 val moved = redirect
@@ -312,8 +317,18 @@ internal class RangeServer {
                 val m = range?.let { Regex("bytes=([0-9]+)-([0-9]+)").matchEntire(it) }
                 if (range == null) {
                     ex.sendResponseHeaders(200, data.size.toLong())
-                    ex.responseBody.write(data)
-                    served.addAndGet(data.size.toLong())
+                    val drip = dripMs
+                    if (drip > 0) {
+                        for (b in data) {
+                            ex.responseBody.write(b.toInt())
+                            ex.responseBody.flush()
+                            served.incrementAndGet()
+                            Thread.sleep(drip)
+                        }
+                    } else {
+                        ex.responseBody.write(data)
+                        served.addAndGet(data.size.toLong())
+                    }
                 } else if (m == null) {
                     ex.sendResponseHeaders(416, -1)
                 } else {

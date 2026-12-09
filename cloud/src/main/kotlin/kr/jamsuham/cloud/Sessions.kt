@@ -101,6 +101,11 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var death: DeathInfo? = null
     /** 이번 접속에서 서버가 보낸 리소스팩 (주소 → SHA-1). 본 서버가 그림 글자를 받아 웹에 내준다 (3.5.0, [Packs]) */
     val packs = LinkedHashMap<String, String>()
+    /**
+     * 이번 접속에서 받게 한 팩 (주소 + 줄바꿈 + SHA-1). 같은 팩은 한 번만 받게 하고, 서로 다른 팩은 [SessionManager.MAX_RUN_PACKS]개까지
+     * (3.5.0 마지막 검토: 같은 주소에 hash 만 바꿔 계속 보내는 서버 — 엔진의 PackLimiter 는 주소만 센다)
+     */
+    val packTried = HashSet<String>()
     /** 리소스팩 그림 글자를 받아 보여 주는지 (3.5.0, 서버 파일의 packOff 에 없으면 켜짐) */
     @Volatile var packGlyphs = true
     /** 최근 채팅 줄 */
@@ -706,6 +711,7 @@ class SessionManager(
         box.run = null
         box.duplicateAt = 0
         box.packs.clear()
+        box.packTried.clear()
         box.players = PlayerList.EMPTY
         box.vitals = null
         box.menu = null
@@ -734,12 +740,21 @@ class SessionManager(
                 publish(h, "death", jsonOf("sid" to id, "death" to Wire.death(death)))
             }
             override fun onResourcePack(url: String, hash: String) = mine {
-                if (url.startsWith("http") && (box.packs.size < 8 || url in box.packs)) {
-                    // 이번 실행에서 처음 온 주소면 이미 받아 둔(또는 받지 못하는) 팩도 채팅 창에 한 줄 알린다
-                    val first = url !in box.packs
-                    box.packs[url] = hash
-                    requestPack(h, box, url, hash, announce = first)
-                    publishPacks(h, box)
+                // 지금 보이는 것과 같은 팩을 다시 보내면 아무것도 안 한다 (받는 동안 다시 보내도 받기·알림은 한 번)
+                if (url.startsWith("http") && box.packs[url] != hash && (box.packs.size < 8 || url in box.packs)) {
+                    val pair = url + "\n" + hash
+                    val fresh = pair !in box.packTried
+                    // 한 접속에서 받게 하는 팩은 MAX_RUN_PACKS 개까지 — 넘는 것은 받지도 보이지도 않는다
+                    if (!fresh || box.packTried.size < MAX_RUN_PACKS) {
+                        // 이번 실행에서 처음 온 주소면 이미 받아 둔(또는 받지 못하는) 팩도 채팅 창에 한 줄 알린다
+                        val first = url !in box.packs
+                        box.packs[url] = hash
+                        if (fresh) {
+                            box.packTried += pair
+                            requestPack(h, box, url, hash, announce = first)
+                        }
+                        publishPacks(h, box)
+                    }
                 }
             }
             override fun onDuplicateLogin() = mine { box.duplicateAt = System.currentTimeMillis() }
@@ -1691,6 +1706,8 @@ class SessionManager(
         private const val AUTHOR_SCAN = 256
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
+        /** 한 접속에서 그림 글자를 받게 하는 서로 다른 리소스팩 수 (엔진의 PackLimiter 와 같은 16) */
+        const val MAX_RUN_PACKS = 16
         /** moveTick 이 멈춤 입력을 이미 보낸 세션의 moveUntil */
         private const val MOVE_STOPPED = -1L
         /** 다른 클라이언트(PC 게임)에 밀려난 뒤 이 시간 동안은 "다른 곳에서 접속 중일 수 있음"으로 표시하고 확인을 받는다 */

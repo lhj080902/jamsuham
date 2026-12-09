@@ -29,18 +29,24 @@ object NetGuard {
     /**
      * 리소스팩 주소 (3.5.0 — 연결마다: 처음 주소와 리디렉션한 주소). http·https 만, 주소 글자 검사, 그리고 [allowPrivate] 가 아니면
      * 포트는 80·443·1024 이상만, 이름이 가리키는 **모든** 주소가 공인 주소여야 한다. 막으면 IOException.
+     * 돌려주는 것은 이름이 가리키는 주소들([allowPrivate] 여도 묻는다) — 평문 http 는 그 주소로 바로 붙는다 ([Packs])
      */
     @Throws(java.io.IOException::class)
-    fun checkPackUrl(url: java.net.URL, allowPrivate: Boolean) {
+    fun checkPackUrl(
+        url: java.net.URL,
+        allowPrivate: Boolean,
+        resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName,
+    ): List<InetAddress> {
         val scheme = url.protocol?.lowercase()
         if (scheme != "http" && scheme != "https") throw java.io.IOException("리소스팩 주소는 http·https 만 받습니다")
         val host = url.host.orEmpty().removePrefix("[").removeSuffix("]")
         if (!HOST.matches(host)) throw java.io.IOException("리소스팩 주소에 쓸 수 없는 글자가 있습니다")
-        if (allowPrivate) return
         val port = if (url.port == -1) url.defaultPort else url.port
-        if (port != 80 && port != 443 && port < 1024) throw java.io.IOException("이 포트($port)의 리소스팩은 받지 않습니다 (80·443·1024 이상만)")
-        val addrs = InetAddress.getAllByName(host)
-        if (addrs.isEmpty() || !addrs.all { isPublic(it) && !isLocal(it) }) throw java.io.IOException("리소스팩 주소가 내부망·특수 주소라 받지 않습니다")
+        if (!allowPrivate && port != 80 && port != 443 && port < 1024) throw java.io.IOException("이 포트($port)의 리소스팩은 받지 않습니다 (80·443·1024 이상만)")
+        val addrs = resolve(host)
+        if (addrs.isEmpty()) throw java.net.UnknownHostException(host)
+        if (!allowPrivate && !addrs.all { isPublic(it) && !isLocal(it) }) throw java.io.IOException("리소스팩 주소가 내부망·특수 주소라 받지 않습니다")
+        return addrs.toList()
     }
 
     fun isPublic(a: InetAddress): Boolean {

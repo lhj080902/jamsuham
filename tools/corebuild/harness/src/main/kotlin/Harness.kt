@@ -30,6 +30,8 @@ fun waitFor(timeoutMs: Long, cond: () -> Boolean): Boolean {
 }
 
 fun main(args: Array<String>) {
+    // 클라우드 Main 과 같게 (Packs 가 평문 http 를 확인한 IP 로 붙으며 Host 머리를 보낸다)
+    System.setProperty("sun.net.http.allowRestrictedHeaders", "true")
     val mode = args[0]
     if (System.getenv("EN") == "1") kr.jamsuham.core.Lang.english = true
     val rec = Rec()

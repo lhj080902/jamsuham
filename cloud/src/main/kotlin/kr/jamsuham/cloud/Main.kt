@@ -11,6 +11,9 @@ import kotlin.system.exitProcess
  *   jamsu-cloud worker [설정 파일]           접속용 서버로 실행 (기본 worker.properties, docs/CLOUD.md "접속용 서버 붙이기")
  */
 fun main(args: Array<String>) {
+    // 리소스팩을 평문 http 로 받을 때 확인한 IP 로 바로 붙으면서 원래 이름을 Host 머리로 보낸다 (Packs, DNS rebinding 막기).
+    // JVM 은 Host 머리를 막으므로 HttpURLConnection 을 처음 쓰기 전에 풀어 둔다
+    System.setProperty("sun.net.http.allowRestrictedHeaders", "true")
     if (args.firstOrNull() == "worker") {
         kr.jamsuham.cloud.link.workerMain(File(args.getOrNull(1) ?: "worker.properties"))
         return

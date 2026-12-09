@@ -15,7 +15,10 @@ import kr.jamsuham.core.pack.PackNet
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.http.HttpClient
@@ -202,6 +205,23 @@ private fun fetch(packs: Packs, member: String, url: String, hash: String, ms: L
     return first to (if (first.state == "loading") q.poll(ms, TimeUnit.MILLISECONDS) else null)
 }
 
+/** 오류 답의 error */
+private fun errOf(r: HttpResponse<ByteArray>): String? = try {
+    JsonParser.parseString(r.body().toString(Charsets.UTF_8)).asJsonObject.get("error")?.asString
+} catch (e: Exception) {
+    null
+}
+
+/** 요청만 보내고 답은 읽지 않는 받기 (아주 느리게 읽는 사람) */
+private fun stall(port: Int, path: String, token: String): Socket {
+    val s = Socket()
+    s.receiveBufferSize = 4096
+    s.connect(InetSocketAddress("127.0.0.1", port), 3000)
+    s.getOutputStream().write("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\n\r\n".toByteArray())
+    s.getOutputStream().flush()
+    return s
+}
+
 private fun tableOf(packs: Packs, id: String): JsonObject? = packs.fonts(id)?.let { JsonParser.parseString(it.readText()).asJsonObject }
 
 private fun storeTests(
@@ -211,8 +231,12 @@ private fun storeTests(
     server: () -> RangeServer,
     stores: MutableList<Packs>,
 ) {
-    fun store(dir: File, allowPrivate: Boolean = true, dayQuota: Long = Packs.DAY_QUOTA, diskCap: Long = Packs.DISK_CAP, clock: () -> Long) =
-        Packs(dir, allowPrivate, dayQuota, diskCap, clock).also { stores += it }
+    fun store(
+        dir: File, allowPrivate: Boolean = true, dayQuota: Long = Packs.DAY_QUOTA, diskCap: Long = Packs.DISK_CAP,
+        dayStarts: Int = Packs.DAY_STARTS, memberActive: Int = Packs.MEMBER_ACTIVE, deadlineMs: Long = Packs.DEADLINE_MS,
+        maxImages: Int = Packs.MAX_IMAGES, maxPacks: Int = Packs.MAX_PACKS,
+        resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName, clock: () -> Long,
+    ) = Packs(dir, allowPrivate, dayQuota, diskCap, clock, dayStarts, memberActive, deadlineMs, maxImages, maxPacks, resolve).also { stores += it }
     var now = System.currentTimeMillis()
     val root = fresh("store")
     val packs = store(root) { now }
@@ -353,6 +377,109 @@ private fun storeTests(
         println("    → 7일: $aged · 합계: $kept → 마지막 $gone")
         aged && kept == listOf(false, false, true) && gone
     }
+
+    // ---- 3.5.0 마지막 검토: 받는 수·시간·그림 수·정리·DNS
+    attempt("하루에 새로 받기 시작하는 팩 수: 넘으면 failed(글)·요청 없음·쉬는 횟수에 안 셈, 받아 둔 팩은 그대로, 다음 날 다시") {
+        var snow = System.currentTimeMillis()
+        val sp = store(fresh("starts"), dayStarts = 2) { snow }
+        val ss = server().apply { body = tinyPack() }
+        val first = listOf("s1", "s2").map { h -> fetch(sp, "S", ss.url, h).let { (f, d) -> (d ?: f).state } }
+        val before = ss.requests.get()
+        val notes = (1..3).map { fetch(sp, "S", ss.url, "s3").let { (f, d) -> (d ?: f).note } }
+        val none = ss.requests.get() == before
+        val cached = sp.request("S", ss.url, "s1") {}.state
+        val other = fetch(sp, "T", ss.url, "s3").let { (f, d) -> (d ?: f).state }
+        snow += 24L * 60 * 60 * 1000
+        val next = fetch(sp, "S", ss.url, "s4").let { (f, d) -> (d ?: f).state }
+        println("    → $first · 글 ${notes.map { it?.take(30) }} · 요청 그대로 $none · 받아 둔 것 $cached · 다른 회원 $other · 다음 날 $next")
+        first == listOf("ready", "ready") && notes.all { it?.startsWith("오늘 이 회원이 새로 받을 수 있는 리소스팩 수(2개)") == true } && none &&
+            cached == "ready" && other == "ready" && next == "ready"
+    }
+    attempt("회원마다 동시에 받는 팩 수: 넘으면 failed(글)·쉬는 횟수에 안 셈, 다른 회원은 받음") {
+        val ap = store(fresh("active"), memberActive = 2) { System.currentTimeMillis() }
+        val slow = server().apply { body = tinyPack(); delayMs = 300 }
+        val q = LinkedBlockingQueue<Packs.State>()
+        val running = listOf("a1", "a2").map { h -> ap.request("M", slow.url, h) { q.put(it) }.state }
+        val refused = (1..3).map { ap.request("M", slow.url, "a3") { q.put(it) } }
+        val other = ap.request("N", slow.url, "b1") { q.put(it) }.state
+        val done = (1..3).mapNotNull { q.poll(15, TimeUnit.SECONDS)?.state }
+        val again = fetch(ap, "M", slow.url, "a3").let { (f, d) -> (d ?: f).state }
+        println("    → $running · 거절 ${refused.map { it.state + " " + it.note?.take(20) }} · 다른 회원 $other · 끝 $done · 다시 $again")
+        running == listOf("loading", "loading") &&
+            refused.all { it.state == "failed" && it.note == "이 회원의 리소스팩을 이미 여러 개 받고 있어 다음 접속 때 다시 받습니다" } &&
+            other == "loading" && done == listOf("ready", "ready", "ready") && again == "ready"
+    }
+    attempt("느리게 흘려 보내는 서버: 정한 시간(시험은 1.5초)이 지나면 그만두고 다음 팩을 받음") {
+        val dp = store(fresh("drip"), deadlineMs = 1500) { System.currentTimeMillis() }
+        val ds = server().apply { body = tinyPack(); ranges = false; dripMs = 100 }
+        val t0 = System.nanoTime()
+        val st = fetch(dp, "D", ds.url, "d", ms = 12_000).let { (f, d) -> d ?: f }
+        val took = (System.nanoTime() - t0) / 1_000_000
+        val good = server().apply { body = tinyPack() }
+        val next = fetch(dp, "D", good.url, "g").let { (f, d) -> (d ?: f).state }
+        println("    → ${st.state} ${st.note} · ${took}ms · 보낸 바이트 ${ds.served.get()}/${tinyPack().size} · 다음 팩 $next")
+        st.state == "failed" && st.note?.contains("너무 오래") == true && took < 6000 && next == "ready"
+    }
+    attempt("그림 파일 수 한도: 넘는 그림과 그 글자는 빼고 상태 글에 알림") {
+        val ip = store(fresh("images"), maxImages = 2) { System.currentTimeMillis() }
+        val isv = server().apply {
+            body = craftZip(
+                listOf(
+                    CraftEntry(
+                        "assets/minecraft/font/default.json",
+                        fontJson(listOf(Provider("a.png", listOf(0xE001)), Provider("b.png", listOf(0xE002)), Provider("c.png", listOf(0xE003)))),
+                    ),
+                    CraftEntry("assets/minecraft/textures/font/a.png", realPng(8, 8)),
+                    CraftEntry("assets/minecraft/textures/font/b.png", realPng(8, 8)),
+                    CraftEntry("assets/minecraft/textures/font/c.png", realPng(8, 8)),
+                ),
+            )
+        }
+        val st = fetch(ip, "I", isv.url, "i").let { (f, d) -> d ?: f }
+        val id = Packs.id(isv.url, "i")
+        val files = File(ip.root, "$id/img").list()?.sorted()
+        val cps = rowsOf(tableOf(ip, id)).map { it[0] }
+        println("    → ${st.state} 글자 ${st.glyphs} · 그림 파일 $files · 글자 ${cps.map { "%X".format(it) }} · 알림 ${st.report}")
+        st.state == "ready" && st.glyphs == 2 && files == listOf("0.png", "1.png") && cps == listOf(0xE001, 0xE002) &&
+            st.report?.contains("그림 파일이 너무 많아") == true
+    }
+    attempt("http 는 확인한 주소로 바로 붙고 Host 는 원래 이름 (이름을 다시 묻지 않음)") {
+        val hs = server().apply { body = tinyPack() }
+        val port = URL(hs.url).port
+        val asked = CopyOnWriteArrayList<String>()
+        val hp = store(fresh("pin"), resolve = { host ->
+            asked += host
+            if (host == "pack.invalid") arrayOf(InetAddress.getByName("127.0.0.1")) else InetAddress.getAllByName(host)
+        }) { System.currentTimeMillis() }
+        val st = fetch(hp, "H", "http://pack.invalid:$port/pack.zip", "h").let { (f, d) -> d ?: f }
+        println("    → ${st.state} ${st.note} · Host ${hs.hosts.distinct()} · 물은 이름 ${asked.distinct()}")
+        st.state == "ready" && hs.hosts.isNotEmpty() && hs.hosts.all { it == "pack.invalid:$port" } && asked.contains("pack.invalid")
+    }
+    attempt("정리: 팩 수가 넘으면 안 쓰는 것을 오래된 것부터 지움") {
+        val cnow = System.currentTimeMillis()
+        val nr = fresh("count")
+        val np = store(nr, maxPacks = 2) { cnow }
+        val ids = listOf("n1", "n2", "n3").map { h -> fetch(np, "C", ps.url, h); Packs.id(ps.url, h) }
+        ids.forEachIndexed { i, id -> File(nr, "$id/used").setLastModified(cnow - (3 - i) * 60_000L) }
+        np.prune(setOf(ids[0]))
+        val kept = ids.map { File(nr, it).isDirectory }
+        println("    → $kept")
+        kept == listOf(true, false, true)
+    }
+    attempt("정리: 파일 하나는 적어도 4KB 로 셈 (작은 파일이 많은 팩)") {
+        val mnow = System.currentTimeMillis()
+        val mr = fresh("min4k")
+        val mp = store(mr) { mnow }
+        val ids = listOf("m1", "m2", "m3").map { h -> fetch(mp, "K", ps.url, h); Packs.id(ps.url, h) }
+        ids.forEachIndexed { i, id -> File(mr, "$id/used").setLastModified(mnow - (3 - i) * 60_000L) }
+        val files = File(mr, ids[0]).walkTopDown().count { it.isFile }
+        val bytes = ids.sumOf { id -> File(mr, id).walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+        val cap = 2L * files * 4096
+        store(mr, diskCap = cap) { mnow }.prune(emptySet())
+        val kept = ids.map { File(mr, it).isDirectory }
+        println("    → 팩마다 파일 $files 개 · 실제 합계 ${bytes}B · 한도 ${cap}B → $kept")
+        bytes < cap && kept == listOf(false, true, true)
+    }
 }
 
 /** 세션·설정·REST·SSE (Task 3): 가짜 실행기로 접속한 잠수가 리소스팩 소식을 받으면 본 서버가 그림 글자를 받아 소식·스냅샷·REST 로 내준다 */
@@ -474,6 +601,28 @@ private fun sessionTests(
             img.statusCode() == 200 && img.headers().firstValue("Content-Type").orElse(null) == "image/png" && sig == listOf(0x89, 0x50, 0x4E, 0x47) &&
             img.headers().firstValue("Cache-Control").orElse("").contains("immutable")
     }
+    attempt("표 gzip 은 저장할 때 만든 fonts.json.gz 를 그대로 보냄") {
+        val gen = packIn(packEvents("p1").lastOrNull(), id1)?.get("gen")?.asLong
+        val dir = File(app.packs.root, id1)
+        val plain = File(dir, "fonts.json").readBytes()
+        val gz = File(dir, "fonts.json.gz")
+        val stored = try {
+            java.util.zip.GZIPInputStream(gz.inputStream()).use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        }
+        val marker = "{\"images\":[],\"fonts\":{},\"spaces\":{},\"marker\":1}".toByteArray()
+        java.util.zip.GZIPOutputStream(gz.outputStream()).use { it.write(marker) }
+        val r = get(p, "pack/$id1/fonts?g=$gen", gzip = true)
+        val body = try {
+            java.util.zip.GZIPInputStream(r.body().inputStream()).readBytes()
+        } catch (e: Exception) {
+            null
+        }
+        java.util.zip.GZIPOutputStream(gz.outputStream()).use { it.write(plain) }
+        println("    → 저장한 gz 가 표와 같음 ${stored?.contentEquals(plain)} · 보낸 것 ${body?.toString(Charsets.UTF_8)?.take(60)}")
+        stored?.contentEquals(plain) == true && body?.contentEquals(marker) == true
+    }
     attempt("그 팩이 없는 회원·없는 그림·이상한 id 는 404") {
         val other = get(o, "pack/$id1/fonts")
         val noImg = get(p, "pack/$id1/img/5")
@@ -486,6 +635,21 @@ private fun sessionTests(
         }
         println("    → 다른 회원 ${other.statusCode()} ${err(other)} · 없는 그림 ${noImg.statusCode()} · 이상한 id ${badId.statusCode()} · 로그인 없음 ${noLogin.statusCode()}")
         other.statusCode() == 404 && err(other) == "not_found" && noImg.statusCode() == 404 && badId.statusCode() == 404 && noLogin.statusCode() == 401
+    }
+    attempt("한 회원이 그림 글자 파일을 동시에 너무 많이 받으면 429 busy, 끝나면 다시 받음") {
+        val big = server().apply { body = packOf(listOf(0xE00C), noisyPng(1400, 1200, 5)) }
+        val idBig = Packs.id(big.url, "big")
+        run.events.onResourcePack(big.url, "big")
+        val ready = waitFor(60_000) { packIn(packEvents("p1").lastOrNull(), idBig)?.get("state")?.asString == "ready" }
+        val gen = packIn(packEvents("p1").lastOrNull(), idBig)?.get("gen")?.asLong
+        val size = File(app.packs.root, "$idBig/img/0.png").length()
+        val held = (1..8).map { stall(port, "/api/pack/$idBig/img/0?g=$gen", p.token!!) }
+        Thread.sleep(700)
+        val ninth = get(p, "pack/$idBig/img/0?g=$gen")
+        held.forEach { try { it.close() } catch (_: Exception) {} }
+        val after = waitFor(10_000) { get(p, "pack/$idBig/img/0?g=$gen").statusCode() == 200 }
+        println("    → ready $ready 그림 ${size}B · 아홉째 ${ninth.statusCode()} ${errOf(ninth)} · 닫은 뒤 $after")
+        ready && size > 4_000_000 && ninth.statusCode() == 429 && errOf(ninth) == "busy" && after
     }
     attempt("설정 끄기 → 소식 off, 표 404, 다시 받지 않음") {
         val before = packEvents("p1").size
@@ -533,4 +697,47 @@ private fun sessionTests(
         println("    → p2 ${sessionOf(h, "p2")?.get("packGlyphs")} · p3 ${sessionOf(h, "p3")?.get("packGlyphs")}")
         sessionOf(h, "p2")?.get("packGlyphs")?.asBoolean == false && sessionOf(h, "p3")?.get("packGlyphs")?.asBoolean == true
     }
+
+    // ---- 한 접속에서 받는 팩 (3.5.0 마지막 검토 #1)
+    val events2 = CopyOnWriteArrayList<Pair<String, JsonObject>>()
+    val stream2 = CloudStream(p, { null }, object : CloudStream.Listener {
+        override fun onEvent(type: String, data: JsonObject, id: Long?) {
+            events2 += type to data
+        }
+    })
+    stream2.start()
+    waitFor(5000) { events2.any { it.first == "hello" } }
+    p.start("p3")
+    waitFor(3000) { runner.runs.isNotEmpty() }
+    val run3 = runner.runs.last()
+    run3.online()
+    attempt("같은 팩을 받는 동안 다시 보내도 한 번만 받고 한 줄만 알림") {
+        val slow = server().apply { body = tinyPack(); delayMs = 300 }
+        repeat(6) {
+            run3.events.onResourcePack(slow.url, "x")
+            Thread.sleep(50)
+        }
+        val done = waitFor(15_000) { app.packs.state(slow.url, "x")?.state == "ready" }
+        Thread.sleep(500)
+        val lines = events2.count { e ->
+            e.first == "line" && e.second.get("sid")?.asString == "p3" &&
+                e.second.getAsJsonArray("spans").joinToString("") { it.asJsonObject.get("t").asString } == "리소스팩 그림 글자 2개를 불러왔습니다"
+        }
+        println("    → ready $done · 확인 요청 ${slow.probes.get()} · 알린 줄 $lines")
+        done && slow.probes.get() == 1 && lines == 1
+    }
+    attempt("같은 주소에 hash 만 바꿔 보내도 한 접속에서 받는 팩은 16개까지") {
+        val many = server().apply { body = tinyPack() }
+        val got = (1..15).map { i ->
+            run3.events.onResourcePack(many.url, "r$i")
+            waitFor(8000) { app.packs.state(many.url, "r$i")?.state == "ready" }
+        }
+        run3.events.onResourcePack(many.url, "r16")
+        Thread.sleep(700)
+        val shown = sessionOf(hello(), "p3")?.getAsJsonArray("packs")?.map { it.asJsonObject }
+            ?.firstOrNull { it.get("url")?.asString == many.url }?.get("hash")?.asString
+        println("    → 받음 ${got.count { it }}/15 · 확인 요청 ${many.probes.get()} · r16 ${app.packs.state(many.url, "r16")?.state} · 보이는 hash $shown")
+        got.all { it } && many.probes.get() == 15 && app.packs.state(many.url, "r16") == null && shown == "r15"
+    }
+    stream2.stop()
 }

@@ -19,6 +19,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 요청을 이 응답으로 끝낸다 */
 class ApiError(val status: Int, val code: String, message: String, val extra: JsonObject? = null) : Exception(message)
@@ -548,38 +549,68 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    /** `pack/{id}/fonts` · `pack/{id}/img/{n}`. 주소에 ?g=<적은 시각> 이 붙으므로 오래 캐시한다 (다시 받으면 시각이 바뀐다) */
+    /** 그림 글자 파일을 보내고 있는 수, 회원마다 [MAX_PACK_FILES_MEMBER]까지 (아주 느리게 읽는 받기 하나가 일꾼 스레드 하나를 붙잡는다 — 3.5.0 마지막 검토) */
+    private val packFiles = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** 서버 전체에서 동시에 보내는 그림 글자 파일 수 */
+    private val packFileSlots = Semaphore(MAX_PACK_FILES)
+
+    /**
+     * `pack/{id}/fonts` · `pack/{id}/img/{n}`. 주소에 ?g=<적은 시각> 이 붙으므로 오래 캐시한다 (다시 받으면 시각이 바뀐다).
+     * 파일은 디스크에서 흘려 보내고, 표의 gzip 은 저장할 때 줄여 둔 fonts.json.gz 를 그대로 보낸다 (받을 때마다 통째로 읽거나 줄이지 않는다)
+     */
     private fun pack(ex: HttpExchange, w: Who, id: String, what: String?, n: String?, parts: Int) {
-        val file = when {
-            !PACK_ID.matches(id) || !sessions.packAllowed(w.member.id, id) -> null
+        val allowed = PACK_ID.matches(id) && sessions.packAllowed(w.member.id, id)
+        val accepts = ex.requestHeaders["Accept-Encoding"].orEmpty().any { h -> h.split(',').any { it.substringBefore(';').trim().equals("gzip", ignoreCase = true) } }
+        val gz = if (allowed && what == "fonts" && parts == 3 && accepts) packs.fontsGz(id) else null
+        val file = gz ?: when {
+            !allowed -> null
             what == "fonts" && parts == 3 -> packs.fonts(id)
             what == "img" && parts == 4 && n != null && PACK_IMAGE.matches(n) -> packs.image(id, n.toInt())
             else -> null
         } ?: throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
-        val bytes = try {
-            file.readBytes()
-        } catch (e: IOException) {
-            // 정리가 방금 지운 경우
-            throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
+        val mine = packFiles.computeIfAbsent(w.member.id) { AtomicInteger() }
+        if (mine.incrementAndGet() > MAX_PACK_FILES_MEMBER) {
+            mine.decrementAndGet()
+            throw ApiError(429, "busy", "그림 글자를 한꺼번에 너무 많이 받고 있습니다. 잠시 뒤 다시 해 주세요")
         }
-        ex.responseHeaders.set("Cache-Control", "private, max-age=31536000, immutable")
-        if (what == "img") {
-            ex.responseHeaders.set("Content-Type", "image/png")
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-            return
+        try {
+            if (!packFileSlots.tryAcquire()) throw ApiError(429, "busy", "그림 글자를 받는 사람이 많습니다. 잠시 뒤 다시 해 주세요")
+            try {
+                val input = try {
+                    java.io.FileInputStream(file)
+                } catch (e: IOException) {
+                    // 정리가 방금 지운 경우
+                    throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
+                }
+                input.use {
+                    val length = it.channel.size()
+                    ex.responseHeaders.set("Cache-Control", "private, max-age=31536000, immutable")
+                    if (what == "img") {
+                        ex.responseHeaders.set("Content-Type", "image/png")
+                    } else {
+                        ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                        ex.responseHeaders.set("Vary", "Accept-Encoding")
+                        if (gz != null) ex.responseHeaders.set("Content-Encoding", "gzip")
+                    }
+                    ex.sendResponseHeaders(200, if (length == 0L) -1 else length)
+                    ex.responseBody.use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var left = length
+                        while (left > 0) {
+                            val got = it.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (got < 0) break
+                            out.write(buf, 0, got)
+                            left -= got
+                        }
+                    }
+                }
+            } finally {
+                packFileSlots.release()
+            }
+        } finally {
+            mine.decrementAndGet()
         }
-        ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
-        ex.responseHeaders.set("Vary", "Accept-Encoding")
-        val accepts = ex.requestHeaders["Accept-Encoding"].orEmpty().any { h -> h.split(',').any { it.substringBefore(';').trim().equals("gzip", ignoreCase = true) } }
-        val out = if (accepts) {
-            ex.responseHeaders.set("Content-Encoding", "gzip")
-            java.io.ByteArrayOutputStream(bytes.size / 4 + 64).also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(bytes) } }.toByteArray()
-        } else {
-            bytes
-        }
-        ex.sendResponseHeaders(200, out.size.toLong())
-        ex.responseBody.use { it.write(out) }
     }
 
     /** 기기 코드·시험 로그인의 마무리: [logIn] 한 뒤 JSON 으로 답한다 (토큰 원문은 앱에게만 — 웹은 쿠키로 받았다) */
@@ -875,6 +906,9 @@ class HttpApi(app: CloudApp) {
         private const val MAX_STREAMS = 450
         /** 서버 전체에서 동시에 보내는 하루치 채팅 기록 수 (회원마다는 하나) */
         private const val MAX_LOG_DOWNLOADS = 8
+        /** 회원마다·서버 전체에서 동시에 보내는 그림 글자 파일 수 (웹은 한 화면에서 그림을 넷까지 같이 받는다) */
+        private const val MAX_PACK_FILES_MEMBER = 8
+        private const val MAX_PACK_FILES = 64
         private val TYPES = mapOf(
             "html" to "text/html; charset=utf-8",
             "js" to "text/javascript; charset=utf-8",
