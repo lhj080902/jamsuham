@@ -478,6 +478,11 @@ const PACK_PORT = process.argv[4];
     page.on('request', onMapReq);
     await page.waitForTimeout(1300);
     const rBefore = mapReqs.length ? mapReqs[mapReqs.length - 1].r : null;
+    // 지형은 화면 밖으로 10칸 더 받는다 (3.6.2 — 예전 2칸이면 걸을 때 진행 방향 가장자리가 잠깐 비었다)
+    const visHalf = await page.evaluate(() => { const c = document.getElementById('map'); const cell = Number(localStorage.getItem('jamsu_map_cell') || 6);
+      return Math.ceil(Math.max(c.clientWidth, c.clientHeight) / 2 / cell); });
+    console.log('        → 지도 반경', rBefore, '· 화면 반', visHalf);
+    check('지도: 화면 밖으로 10칸 더 받음 (반경 = 화면 반 + 10)', rBefore === Math.min(160, Math.max(4, visHalf)) + 10);
     const zoomIn = await page.isVisible('#map-in');
     if (zoomIn) await page.click('#map-in');
     await page.waitForTimeout(800);
@@ -668,12 +673,56 @@ const PACK_PORT = process.argv[4];
       wpAfterEnter === wpBefore + 1 && postsEnter === 1 && postsOther === 1 && editStillOpen && doubleTitle === '웨이포인트 만들기' && wpAfterDouble === wpBefore + 2 && wpPosts.length === 2);
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
+    // 지도 이어 그리기 (3.6.2): 걷는 동안 웨이포인트 표시가 그림마다 조금씩 움직인다 — 예전에는 위치 소식(0.25초)마다 한 칸쯤씩 툭툭.
+    // 내 줄(같은 z)의 동쪽 12칸에 눈에 띄는 색(0xFF00FF)의 웨이포인트를 두고, 그림마다 지도 가운데 줄 ±4px 에서 그 색 화소의 가운데를 잰다
+    const zNow = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
+    const worldNow = await page.evaluate(async () => (await import('/map.js')).currentWorld());
+    const glideWp = await ctx.request.post(`http://127.0.0.1:18787/api/servers/${walkSid}/waypoints`, { headers: { 'X-Jamsu': '1' },
+      data: { name: '이음', world: worldNow, x: Math.floor(x0) + 12, y: 64, z: Math.floor(zNow), color: 0xFF00FF } });
+    for (let i = 0; i < 30; i++) {
+      if (await page.evaluate(async () => { const { state } = await import('/state.js'); return (state.sessions.get(state.selected).waypoints || []).some((w) => w.name === '이음'); })) break;
+      await page.waitForTimeout(100);
+    }
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const c = document.getElementById('map');
+      const copy = document.createElement('canvas');
+      const g = copy.getContext('2d', { willReadFrequently: true });
+      const rec = window.__glide = { on: true, xs: [] };
+      const step = (ts) => {
+        if (!rec.on) return;
+        if (copy.width !== c.width || copy.height !== c.height) { copy.width = c.width; copy.height = c.height; }
+        g.clearRect(0, 0, copy.width, copy.height);
+        g.drawImage(c, 0, 0);
+        const dpr = c.width / c.clientWidth;
+        const y0 = Math.round((c.clientHeight / 2 - 4) * dpr), hh = Math.max(1, Math.round(8 * dpr));
+        const d = g.getImageData(0, y0, copy.width, hh).data;
+        let sum = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 255) { sum += (i / 4) % copy.width; n++; }
+        rec.xs.push([ts, n ? sum / n / dpr : null]);
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
     await page.keyboard.down('d');
     await page.waitForTimeout(1300);
     await page.screenshot({ path: S + '/shots/22-move.png' });
     await page.keyboard.up('d');
     await page.waitForTimeout(900);
     const x1 = await xOf();
+    {
+      const track = await page.evaluate(() => { window.__glide.on = false; return window.__glide.xs; });
+      const pts = track.filter((p) => p[1] !== null);
+      const firstX = pts.length ? pts[0][1] : 0, lastX = pts.length ? pts[pts.length - 1][1] : 0;
+      let changed = 0, fastest = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const dx = Math.abs(pts[i][1] - pts[i - 1][1]), dt = Math.max(1, pts[i][0] - pts[i - 1][0]);
+        if (dx > 0.01) { changed++; fastest = Math.max(fastest, dx / dt); }
+      }
+      console.log('        → 웨이포인트 표시: 그림', track.length, '(보인 것', pts.length + ') · 움직인 그림', changed, '· 가장 빠른 한 번', fastest.toFixed(3),
+        'px/ms · 옮겨 간 거리', (firstX - lastX).toFixed(1), 'px · 만들기', glideWp.status());
+      check('지도: 걷는 동안 그림마다 조금씩 이어 움직임 (위치 소식마다 툭툭 끊기지 않음)', glideWp.ok() && firstX - lastX > 15 && changed >= 20 && fastest <= 0.15);
+    }
     await page.waitForTimeout(1200);
     const x2 = await xOf();
     console.log('        x', x0, '→', x1, '→', x2);

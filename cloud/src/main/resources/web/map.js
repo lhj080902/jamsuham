@@ -1,6 +1,7 @@
 // 도트 지도 (3.4.0): 오른쪽 칸 맨 위(좁은 화면은 [지도] 탭). 앱 MapPanel.onDraw 와 같은 그림 — 블록 한 칸 = 칸 크기(2~16px).
 // 격자(위에서 본 색)는 클라우드가 만들고(POST servers/{id}/map), 지도가 보일 때만 1초에 한 번·하나씩 묻는다.
 // 같은 격자면 클라우드가 격자를 빼고 답한다(key). 위치는 실시간 pos 소식(움직이는 동안 0.25초)을 쓰고 없으면 지도 답의 위치.
+// 3.6.2: 위치 소식 사이를 이어 그린다(glide.js — 약 0.3초 늦게 따라감), 지형은 화면 밖으로 10칸 더 받고 격자 가운데에서 멀어지면 1초를 기다리지 않는다.
 import { $, t } from './ui.js';
 import { state } from './state.js';
 import { isLight } from './settings.js';
@@ -8,6 +9,7 @@ import { api } from './api.js';
 import { shown } from './session.js';
 import { renderMove } from './move.js';
 import { openWaypoint, openWaypointList } from './waypoint.js';
+import { glider, gridDrift, GRID_MARGIN } from './glide.js';
 
 const CELL_KEY = 'jamsu_map_cell';
 const OTHER = '#4DABF7'; // 다른 플레이어 (앱과 같은 색)
@@ -19,7 +21,9 @@ function loadCell() {
 }
 
 // sid = 지금 격자·답이 속한 서버. grid = { x0, z0, size, feet, world, canvas, dy } (dy −128 = 빈칸)
-const m = { cell: loadCell(), sid: null, key: null, grid: null, view: null, busy: false, failed: false, soon: null, radius: 0 };
+// glide = 화면에 그리는 내 위치(위치 소식 사이를 이어 그림), frame = 기다리는 그림 주기, early = 마지막으로 일찍 물은 시각, look = renderMap 이 읽어 둔 색
+const m = { cell: loadCell(), sid: null, key: null, grid: null, view: null, busy: false, failed: false, soon: null, radius: 0,
+  glide: glider(), frame: 0, early: 0, look: null };
 
 /** 그 서버의 지난 지도를 버린다 (서버를 바꿈, 접속이 끊김) */
 function reset(sid) {
@@ -28,6 +32,7 @@ function reset(sid) {
   m.grid = null;
   m.view = null;
   m.failed = false;
+  m.glide.clear(); // 다음 위치는 이어 그리지 않고 바로
 }
 
 const session = () => state.sessions.get(state.selected);
@@ -53,9 +58,14 @@ function me(s) {
   return m.view ? { x: m.view.x, y: m.view.y, z: m.view.z } : null;
 }
 
-/** 반경 = 칸이 다 덮이게 (앱과 같은 계산) */
+/** 화면 가운데에 그리는 내 위치 — 위치 소식 사이를 이어 그린 자리. 그리기·누르기 모두 이것을 기준으로 해서 보이는 대로 눌린다 */
+function shownPos(s) {
+  return (m.sid === state.selected && m.glide.at(performance.now())) || me(s);
+}
+
+/** 반경 = 칸이 다 덮이게 (앱과 같은 계산) + 화면 밖 여유 10칸 (걸어도 가장자리가 비지 않게 — 서버는 162 까지만 준다) */
 function radiusFor(w, h) {
-  return Math.min(160, Math.max(4, Math.ceil(Math.max(w, h) / 2 / m.cell))) + 2;
+  return Math.min(160, Math.max(4, Math.ceil(Math.max(w, h) / 2 / m.cell))) + GRID_MARGIN;
 }
 
 /** 지도를 물어도 되는가: 문서가 보이고, 지도 칸이 보이고(오른쪽 칸을 접으면 크기 0), 고른 서버가 접속 중 */
@@ -129,22 +139,26 @@ function zoom(dir) {
   askSoon();
 }
 
-/** 웨이포인트의 화면 자리 (가장자리로 옮기기 전). inside = 가장자리 14px 안 */
-export function mapPointOf(wp) {
-  const c = $('map');
-  const p = me(session());
-  if (!c || !p) return null;
-  const w = c.clientWidth, h = c.clientHeight;
+/** 웨이포인트의 화면 자리 (가장자리로 옮기기 전) — p = 화면 가운데의 내 위치, w·h = 지도 크기. inside = 가장자리 14px 안 */
+function pointOf(wp, p, w, h) {
   const x = w / 2 + (wp.x + 0.5 - p.x) * m.cell;
   const y = h / 2 + (wp.z + 0.5 - p.z) * m.cell;
   const edge = 14;
   return { x, y, inside: x >= edge && x <= w - edge && y >= edge && y <= h - edge };
 }
 
+/** 웨이포인트의 화면 자리 (가장자리로 옮기기 전). inside = 가장자리 14px 안 */
+export function mapPointOf(wp) {
+  const c = $('map');
+  const p = shownPos(session());
+  if (!c || !p) return null;
+  return pointOf(wp, p, c.clientWidth, c.clientHeight);
+}
+
 /** 지도 위 화면 자리 → 블록 { x, y, z }. y = 그 칸 격자의 맨 위 블록 + 1 (빈칸·격자 밖이면 내 발 높이) */
 export function mapCellAt(clientX, clientY) {
   const c = $('map');
-  const p = me(session());
+  const p = shownPos(session());
   if (!c || !p) return null;
   const r = c.getBoundingClientRect();
   const bx = Math.floor(p.x + (clientX - r.left - r.width / 2) / m.cell);
@@ -185,18 +199,45 @@ export function renderMap() {
   if (!w || !h) return;
   // 칸 넓이가 바뀌어 반경이 달라지면 기다리지 않고 묻는다
   if (online(s) && m.radius && radiusFor(w, h) !== m.radius) askSoon();
+  const at = online(s) ? me(s) : null;
+  if (at) {
+    const now = performance.now();
+    m.glide.to(at, now); // 새 위치면 지금 보이는 자리에서 0.3초 동안 이어 그린다 (같은 위치면 그대로)
+    // 지형 격자의 가운데에서 5칸 넘게 벗어나면(빠르게 밀려남·순간이동) 1초를 기다리지 않고 바로 묻는다 — 0.4초에 한 번까지, 받기에 실패하는 동안은 1초 주기만
+    if (m.grid && !m.busy && !m.failed && now - m.early >= 400 && gridDrift(at, m.grid) > GRID_MARGIN / 2) {
+      m.early = now;
+      fetchMap();
+    }
+  }
+  // 화면 색은 여기서 읽어 둔다 — 이어 그리는 그림 주기마다 읽지 않게 (디자인·밝기가 바뀌면 화면이 renderMap 을 다시 부른다)
+  const css = getComputedStyle(document.documentElement);
+  m.look = {
+    light: isLight(),
+    accent: css.getPropertyValue('--accent').trim() || '#FFC93C',
+    card: css.getPropertyValue('--card').trim() || '#172231',
+    text: css.getPropertyValue('--text').trim() || '#E6EDF3',
+  };
+  draw();
+}
+
+/** 지도 그림 (renderMap 이 읽어 둔 색으로). 이어 그리는 동안은 그림 주기마다 다시 그리고 다 따라가면 멈춘다 */
+function draw() {
+  const c = $('map');
+  const s = session();
+  // 서버를 바꾼 사이에 남은 그림 주기 — 옛 서버의 격자를 새 위치에 그리지 않는다 (renderMap 이 곧 다시 그린다)
+  if (!c || !m.look || m.sid !== state.selected) return;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
   const dpr = window.devicePixelRatio || 1;
   const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
   if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const light = isLight();
+  const { light, accent } = m.look;
   g.fillStyle = light ? '#E9EEF4' : '#101720';
   g.fillRect(0, 0, w, h);
-  const p = online(s) ? me(s) : null;
+  const p = online(s) ? shownPos(s) : null;
   if (!p || !m.view) return;
-  const css = getComputedStyle(document.documentElement);
-  const accent = css.getPropertyValue('--accent').trim() || '#FFC93C';
   const cell = m.cell, cx = w / 2, cy = h / 2;
   const world = worldNow(s);
   const sx = (x) => cx + (x - p.x) * cell;
@@ -223,8 +264,7 @@ export function renderMap() {
   const edge = 14;
   for (const wp of s.waypoints || []) {
     if (!wpVisible(wp, world)) continue;
-    const pt = mapPointOf(wp);
-    if (!pt) continue;
+    const pt = pointOf(wp, p, w, h);
     let x = pt.x, y = pt.y;
     if (!pt.inside) {
       const dx = x - cx, dy = y - cy;
@@ -277,13 +317,16 @@ export function renderMap() {
   g.stroke();
 
   // 북쪽 표시
-  g.fillStyle = css.getPropertyValue('--card').trim() || '#172231';
+  g.fillStyle = m.look.card;
   g.beginPath();
   if (g.roundRect) g.roundRect(6, 6, 24, 22, 6); else g.rect(6, 6, 24, 22);
   g.fill();
-  g.fillStyle = css.getPropertyValue('--text').trim() || '#E6EDF3';
+  g.fillStyle = m.look.text;
   g.textAlign = 'left';
   g.fillText('N ↑', 9, 22);
+
+  // 아직 이어 그리는 중이면 다음 그림 주기에 다시 (화면이 뒤로 가면 브라우저가 쉬었다가 돌아오면 잇는다)
+  if (!m.frame && m.glide.busy(performance.now())) m.frame = requestAnimationFrame(() => { m.frame = 0; draw(); });
 }
 
 /** 지도를 누름 (앱 tapAt 과 같음): 가까운(22px 안) 웨이포인트면 고치기, 아니면 그 칸에 새로. 접속 중이 아니면 지금 위치 없이 새로 */
