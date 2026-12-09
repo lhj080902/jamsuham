@@ -317,7 +317,7 @@ fun nodeUnitTest(): Boolean {
         val startS = r.sessions.start(s, "h1", false)
         println("        → S: ${(startS as? StartResult.Limit)?.message ?: startS.javaClass.simpleName}")
         c.check(
-            "targetLimits 에 적은 서버는 클라우드 전체 상한: 회원 셋이 3개를 채우면 넷째는 자리 없음",
+            "targetLimits 에 적은 서버는 클라우드 전체 상한: 회원 둘이 3개를 채우면 다른 회원의 넷째는 자리 없음",
             ok.all { it == StartResult.Ok } && claimed && startS is StartResult.Limit && startS.message.contains("자리(3개)가 모두 찼습니다"),
         )
         // 접속할 때(IP:포트): 같은 서버를 다른 이름(localhost)으로 적어도 적어 둔 서버의 IP:포트면 그 전체 상한
@@ -329,6 +329,29 @@ fun nodeUnitTest(): Boolean {
         r.sessions.stop(q.id, "h1")
         val again = claimErr(runOf(w1, r, s, "h2"), "127.0.0.1", 25599)
         c.check("targetLimits: 하나가 끊기면 다른 이름으로 적은 것도 접속", again == null)
+        r.close()
+    }
+
+    // 시작하자마자 끊으면 엔진은 그 뒤에야 자리를 물을 수 있다 (접속 전에 끊으면 "끊었습니다" 가 먼저 온다) — 늦게 온 물음이 자리를 남기면
+    // 그 회원은 그 서버에 계정 하나를 덜 쓰고, 지운 서버면 본 서버를 다시 켤 때까지 남는다 (3.6.4 마지막 검토)
+    Rig("seatleak", "maxAccountsPerTarget=2\n").let { r ->
+        val w1 = FakeRunner("w1")
+        r.scheduler.add(w1)
+        val a = r.user("Leak_A")
+        val a2 = (r.link(a, "Leak_A2") as LinkResult.Linked).account.uuid
+        val a3 = (r.link(a, "Leak_A3") as LinkResult.Linked).account.uuid
+        r.sessions.putEntry(a.id, CloudEntry(id = "h2", name = "같은 서버 2", address = "mc.example.org"), a2)
+        r.sessions.putEntry(a.id, CloudEntry(id = "h3", name = "같은 서버 3", address = "mc.example.org"), a3)
+        r.sessions.start(a, "h1", false)
+        val late = runOf(w1, r, a, "h1")
+        r.sessions.stop(a.id, "h1")
+        val lateErr = claimErr(late, "127.0.0.1", 25599)
+        r.sessions.start(a, "h2", false)
+        r.sessions.start(a, "h3", false)
+        val e2 = claimErr(runOf(w1, r, a, "h2"), "127.0.0.1", 25599)
+        val e3 = claimErr(runOf(w1, r, a, "h3"), "127.0.0.1", 25599)
+        println("        → 늦은 물음: $lateErr / 둘째: $e2 / 셋째: $e3")
+        c.check("끊은 뒤에 늦게 온 자리 물음은 자리를 남기지 않음 (같은 서버에 계정 둘이 그대로 들어감)", r.state(a) == SessionState.STOPPED && lateErr == null && e2 == null && e3 == null)
         r.close()
     }
 

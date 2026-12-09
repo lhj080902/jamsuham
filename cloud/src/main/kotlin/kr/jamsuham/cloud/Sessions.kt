@@ -315,6 +315,8 @@ class SessionManager(
             activeByKey.computeIfAbsent(key) { AtomicInteger() }.incrementAndGet()
             box.runner?.let { r -> scheduler.placed(r, key); box.countedRunner = r }
         } else {
+            // IP:포트 자리는 세어 두지 않았어도 뺀다 (남은 것이 있으면)
+            releaseIp(box)
             val key = box.activeKey ?: return
             box.activeKey = null
             activeTotal.decrementAndGet()
@@ -322,7 +324,6 @@ class SessionManager(
             activeByKey.computeIfPresent(key) { _, n -> if (n.decrementAndGet() <= 0) null else n }
             box.countedRunner?.let { scheduler.released(it, key) }
             box.countedRunner = null
-            releaseIp(box)
         }
     }
 
@@ -339,19 +340,24 @@ class SessionManager(
      * 실제로 접속하는 IP·포트 기준의 자리 확인 (세션 스레드에서, 주소를 확인한 직후에 부른다).
      * 같은 서버를 다른 이름(별칭 도메인·숫자 IP)으로 적어 자리 수 제한을 피하는 것을 막는다: 이 회원의 계정 수([Config.maxAccountsPerTarget]),
      * 그리고 targetLimits 에 적은 서버면 클라우드 전체 수. 자리가 없으면 예외 → 세션이 그 문구로 멈춘다.
+     * 지금 도는 실행([gen])이 잠수 중으로 세어져 있을 때만 자리를 잡는다: 시작하자마자 끊으면 끊었다는 소식(→ [countActive] 의 정리)이
+     * 이 물음보다 먼저 올 수 있어, 그 뒤에 잡은 자리는 아무도 빼지 않는다 (3.6.4 마지막 검토).
      */
-    private fun claimIp(memberId: String, box: SessionBox, ipKey: String) {
+    private fun claimIp(h: MemberHub, box: SessionBox, gen: Any, ipKey: String) {
         if (box.ipKey == ipKey) return
-        releaseIp(box)
-        // 이름을 찾을 수 있어 잠그기 전에 (잠근 채 DNS 를 기다리지 않게)
+        // 상한은 잠그기 전에 (적어 둔 주소를 찾느라 DNS 를 기다릴 수 있다)
         val total = listOfNotNull(config.targetLimits[Wire.addressKey(box.entry.address)], listedCap(ipKey)).filter { it > 0 }.minOrNull()
         val perMember = config.maxAccountsPerTarget
-        synchronized(activeByIp) {
-            val here = activeByIp[ipKey]
-            if (perMember > 0 && (here?.values?.count { it == memberId } ?: 0) >= perMember) throw IllegalArgumentException(memberSeatsText(perMember))
-            if (total != null && (here?.size ?: 0) >= total) throw IllegalArgumentException(fullSeatsText(total))
-            activeByIp.getOrPut(ipKey) { HashMap() }[box] = memberId
-            box.ipKey = ipKey
+        synchronized(h) {
+            if (box.gen !== gen || box.activeKey == null) return
+            releaseIp(box)
+            synchronized(activeByIp) {
+                val here = activeByIp[ipKey]
+                if (perMember > 0 && (here?.values?.count { it == h.memberId } ?: 0) >= perMember) throw IllegalArgumentException(memberSeatsText(perMember))
+                if (total != null && (here?.size ?: 0) >= total) throw IllegalArgumentException(fullSeatsText(total))
+                activeByIp.getOrPut(ipKey) { HashMap() }[box] = h.memberId
+                box.ipKey = ipKey
+            }
         }
     }
 
@@ -807,7 +813,7 @@ class SessionManager(
                 return auth.credentials(uuid, h.memberId, forceRefresh)
             }
             override fun claimTarget(connectHost: String, connectPort: Int) {
-                if (box.gen === gen) claimIp(h.memberId, box, "$connectHost:$connectPort")
+                if (box.gen === gen) claimIp(h, box, gen, "$connectHost:$connectPort")
             }
         }
         // 실행기가 바로 접속을 시작하지만, 그쪽 소식은 이 회원의 잠금이 풀린 뒤에야 처리되므로 아래 "준비 중" 이 먼저 나간다

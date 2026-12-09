@@ -214,6 +214,7 @@ http://localhost:8787 을 열면 됩니다. (또는 8번을 먼저 하고 그 �
     한 서버에 너무 많이 들어가면 그 서버에서 이 IP 가 통째로 차단될 수 있습니다.
     규칙이 엄한 서버는 targetLimits 에 그보다 적은 수를 적고 (예: targetLimits=play.example.kr=3),
     운영진에게 허용을 받은 서버는 허용받은 수를 적으세요.
+    targetLimits 는 모든 회원을 합친 수입니다. 한 회원이 그 서버에 넣는 계정은 그래도 maxAccountsPerTarget 까지입니다.
 
 
 8. 인터넷에 공개하기 (HTTPS)

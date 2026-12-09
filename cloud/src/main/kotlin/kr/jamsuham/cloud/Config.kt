@@ -82,7 +82,6 @@ class Config(val file: File) {
         if (i <= 0) null else part.substring(i + 1).trim().toIntOrNull()?.let { kr.jamsuham.core.cloud.Wire.addressKey(part.substring(0, i)) to it }
     }.toMap()
 
-
     /** 내부망·이 컴퓨터 주소(127.0.0.1, 192.168.x.x 등)로 접속 허용. 시험할 때만 켠다 */
     val allowPrivateTargets = bool("allowPrivateTargets", false)
 
