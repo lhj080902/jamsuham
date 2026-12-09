@@ -6,14 +6,18 @@ import { api, act } from './api.js';
 
 export const won = (n) => t(`${n.toLocaleString('ko-KR')}원`, `KRW ${n.toLocaleString('en-US')}`);
 
-/** 머리 줄에 쓰는 짧은 글 ('' = 보이지 않음: premiumMode=open 이라 이용권이 필요 없을 때) */
-function allowanceLabel(a) {
+// 폰 위 줄의 이용권 날짜 (3.6.2): '월.일' 만
+const kstMonthDay = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit' });
+const monthDay = (ms) => { const p = {}; for (const x of kstMonthDay.formatToParts(new Date(ms))) p[x.type] = x.value; return p.month + '.' + p.day; };
+
+/** 머리 줄에 쓰는 짧은 글 ('' = 보이지 않음: premiumMode=open 이라 이용권이 필요 없을 때). [short] = 폰 위 줄용 (기한은 '~월.일') */
+function allowanceLabel(a, short = false) {
   if (!a || a.source === 'open') return '';
   if (a.source === 'suspended') return t('정지됨', 'Suspended');
   if (!a.active) return t('이용권 없음', 'No licence');
   if (a.source === 'free') return t('무료 이용', 'Free access');
   if (a.forever) return t('무기한', 'Unlimited');
-  return t('이용권 ~ ', 'Licence until ') + kstDate(a.until);
+  return short ? '~' + monthDay(a.until) : t('이용권 ~ ', 'Licence until ') + kstDate(a.until);
 }
 
 export function renderLicenseBadge() {
@@ -25,7 +29,8 @@ export function renderLicenseBadge() {
     text += t(` · 동시 ${n}/${a.sessions}`, ` · ${n}/${a.sessions} concurrent`);
   }
   b.hidden = !text;
-  b.textContent = text;
+  // 폰(560px 이하)은 짧은 글만 보인다 (style.css 의 .lic-long·.lic-short) — 동시 접속 수는 빼고, 누르면 계정 창의 이용권 칸
+  b.replaceChildren(el('span', 'lic-long', text), el('span', 'lic-short', allowanceLabel(a, true)));
   $('btn-admin').hidden = !state.admin;
 }
 

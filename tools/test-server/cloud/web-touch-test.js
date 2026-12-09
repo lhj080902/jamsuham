@@ -93,6 +93,41 @@ async function run(browser, label, device, results, wide = false) {
   await page.waitForTimeout(900);
   check('채팅 보내기', (await page.inputValue('#input')) === '');
 
+  // 위 줄 (3.6.2, 사용자 요청 "위에 잠수크래프트 클라우드가 지금 아래로 내려가있어서 화면을 많이 차지"): 제목이 꺾이지 않고 위 줄이 낮게.
+  // 이용권 표시(유료 회원)가 있어도 그대로 — 단추가 화면 밖으로 밀리지 않고, 폰(560px 이하)은 이용권을 짧게(~월.일)
+  const topBar = () => page.evaluate(() => {
+    const vis = (e) => !!e && e.getClientRects().length > 0;
+    const b = document.querySelector('.title b'), cs = getComputedStyle(b);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25;
+    const btns = [...document.querySelectorAll('.top > button')].filter(vis);
+    const lic = document.getElementById('lic');
+    return {
+      h: Math.round(document.querySelector('.top').getBoundingClientRect().height),
+      lines: Math.round(b.getBoundingClientRect().height / lh),
+      inside: btns.every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5; }),
+      fits: document.documentElement.scrollWidth <= innerWidth + 1,
+      lic: vis(lic) ? lic.innerText.trim() : '',
+      licCut: vis(lic) && lic.scrollWidth > lic.clientWidth + 1,
+    };
+  });
+  const setLicense = (lic) => page.evaluate(async (lic) => {
+    const { state } = await import('/state.js');
+    const { renderLicenseBadge } = await import('/license.js');
+    state.license = lic;
+    renderLicenseBadge();
+  }, lic);
+  const top0 = await topBar();
+  await setLicense({ active: true, source: 'key', until: Date.now() + 30 * 86400e3, forever: false, sessions: 3 });
+  const top1 = await topBar();
+  await setLicense({ active: true, source: 'open', until: null, forever: true, sessions: 0 });
+  const small = await page.evaluate(() => innerWidth <= 560);
+  console.log('        위 줄', JSON.stringify(top0), '· 이용권 표시', JSON.stringify(top1));
+  check('위 줄: 제목 한 줄, 낮게, 버튼이 화면 안', top0.lines === 1 && top0.h <= 56 && top0.inside && top0.fits);
+  check('위 줄: 이용권 표시가 있어도 한 줄·버튼이 화면 안' + (small ? ', 폰은 짧게(~월.일)' : ''),
+    top1.lines === 1 && top1.h <= 56 && top1.inside && top1.fits && !!top1.lic && !top1.licCut && (!small || /^~\d{2}\.\d{2}$/.test(top1.lic)));
+  // 한 칸 화면(폰·세로 태블릿)에서 서버를 보는 동안은 바닥글을 숨긴다 (서버 목록·로그인 화면에는 그대로)
+  if (phone) check('한 칸 화면: 서버를 보는 동안 바닥글 숨김', !(await page.isVisible('#main > .foot')));
+
   // 서버 메뉴: 열기 → 아이템 누르기
   await page.waitForSelector('#s-menu:not([hidden])');
   await page.tap('#btn-menu');
@@ -145,6 +180,7 @@ async function run(browser, label, device, results, wide = false) {
   if (phone) {
     await page.tap('#btn-back');
     check('← 로 서버 목록으로', await page.isVisible('#servers') && !(await page.isVisible('#session')));
+    check('서버 목록 화면에는 바닥글(공식 제품 아님·약관)', await page.isVisible('#main > .foot'));
     await page.screenshot({ path: `${S}/shots/touch-${label}-list.png` });
   }
 
@@ -211,6 +247,18 @@ async function run(browser, label, device, results, wide = false) {
   console.log('        웅크리기 켠 동안 보낸 수', sneakSends, '·', sneakLabel);
   check('웅크리기 버튼: 켜 둔 동안 다시 보내고 다시 누르면 끔', sneakSends >= 3 && sneakLabel.includes('웅크리는 중') && moves.length > 0 && moves[moves.length - 1].sneak === false);
   check('문 버튼: 손이 닿는 문이 없으면 흐리게', (await page.isVisible('#btn-door')) && (await page.isDisabled('#btn-door')));
+
+  // 세로로 든 큰 태블릿(834px, iPad Pro 11)도 한 칸: 3단이면 오른쪽 칸이 260px 안팎이라 웅크리기·문 단추 글자가 잘렸다 (3.6.2)
+  if (label === '태블릿') {
+    await page.setViewportSize({ width: 834, height: 1112 });
+    await page.waitForTimeout(400);
+    const one = await page.evaluate(() => getComputedStyle(document.querySelector('#session > .tabs')).display !== 'none');
+    if (one) { await page.tap('#session > .tabs [data-tab=move]'); await page.waitForTimeout(300); }
+    const cut = await page.evaluate(() => ['btn-sneak', 'btn-door'].some((id) => { const b = document.getElementById(id); return b.scrollWidth > b.clientWidth + 1; }));
+    console.log('        834px 세로: 한 칸', one, '· 단추 글자 잘림', cut);
+    check('세로로 든 큰 태블릿(834px)도 한 칸, 이동 버튼 글자가 안 잘림', one && !cut);
+    await page.setViewportSize(device.viewport);
+  }
 
   check('브라우저 오류 없음', problems.length === 0);
   if (problems.length) console.log(problems);

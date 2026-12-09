@@ -62,7 +62,8 @@
   <header class="top">
     <img src="icon.png" alt="" class="logo">
     <div class="title">
-      <b data-t="잠수크래프트 클라우드|Jamsucraft Cloud"></b>
+      <!-- 폰(560px 이하)은 '잠수크래프트' 만 보인다 (style.css 의 .brand-cloud) -->
+      <b><span data-t="잠수크래프트|Jamsucraft"></span> <span class="brand-cloud" data-t="클라우드|Cloud"></span></b>
       <span id="acct" class="muted"></span>
     </div>
     <span id="conn" class="pill" hidden></span>
@@ -130,7 +131,7 @@
           <span id="s-menu-text" class="grow"></span>
           <button id="btn-menu" class="plain small" data-t="열기|Open"></button>
         </div>
-        <!-- 좁은 화면(760px 이하)의 위 탭. 넓은 화면은 3단이라 숨기고, 접속자·인벤토리만 오른쪽 칸 아래 탭(side-tabs)으로 -->
+        <!-- 좁은 화면(900px 이하 — 폰·세로로 든 태블릿)의 위 탭. 넓은 화면은 3단이라 숨기고, 접속자·인벤토리만 오른쪽 칸 아래 탭(side-tabs)으로 -->
         <nav class="tabs">
           <button data-tab="chat" class="tab on" data-t="채팅|Chat"></button>
           <button data-tab="players" class="tab" id="tab-players"></button>

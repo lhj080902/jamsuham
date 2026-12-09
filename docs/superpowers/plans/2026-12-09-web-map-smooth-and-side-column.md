@@ -172,3 +172,17 @@
   - main 에 빨리 감기 푸시 → `cloud.yml` 실행 → `cloud-7`.
   - 확인할 것: v3.6.2, `--latest=false`, `.sha256`, `build.yml` 은 안 돎.
   - 릴리스 글에 이번 바뀐 점과 노트북 업데이트(`sudo /opt/jamsu-cloud/bin/update.sh`)를 적는다. 메모리를 고친다.
+
+### Task 5: 폰·태블릿 화면 (구현 도중 사용자 추가 요청 — 설계 문서 "추가: 폰·태블릿 화면")
+
+Task 4 의 버전·문서 단계 뒤, 전체 시험·검토·릴리스 단계 앞에 한다 (3.6.2 에 같이 나감).
+
+**Files:**
+- Modify: `cloud/src/main/resources/web/index.html` (제목을 "잠수크래프트" + " 클라우드" 두 조각, 760 주석), `style.css` (위 줄 한 줄·560px 폰·900px 경계·한 칸에서 서버를 볼 때 바닥글), `layout.js` (`NARROW` 900), `license.js` (짧은 이용권 글 `.lic-short`)
+- Test: `tools/test-server/cloud/web-touch-test.js`
+
+- [ ] **Step 1: 시험** (채팅 보내기 뒤): `위 줄: 제목 한 줄, 낮게, 버튼이 화면 안`(제목 줄 수 1 · `.top` ≤ 56px · 단추가 화면 안 · 옆 넘침 없음), `위 줄: 이용권 표시가 있어도 …`(`state.license` 를 유료로 바꿔 `renderLicenseBadge()` — 560px 이하는 보이는 글이 `/^~\d{2}\.\d{2}$/`), `한 칸 화면: 서버를 보는 동안 바닥글 숨김`, `서버 목록 화면에는 바닥글`, (세로 태블릿 기기) `세로로 든 큰 태블릿(834px)도 한 칸, 이동 버튼 글자가 안 잘림`.
+- [ ] **Step 2: 실행** → 폰의 위 줄 두 항목·바닥글, 태블릿의 바닥글·834px 이 실패.
+- [ ] **Step 3: 구현** (설계 문서 "정한 것" 1~4).
+- [ ] **Step 4: installDist → `webrun.sh … both`** → touch 전부 통과, web 134 그대로.
+- [ ] **Step 5: 커밋** "웹(3.6.2): 폰·세로 태블릿 — 위 줄 한 줄, 서버를 보는 동안 바닥글 숨김, 900px 까지 한 칸"

@@ -1,6 +1,6 @@
 // 큰 화면(3단)과 좁은 화면(한 칸 + 위 탭)의 경계, 그리고 넓은 화면에서 칸 사이 막대를 끌어 크기 바꾸기.
-// 경계는 style.css 의 @media (max-width: 760px) 와 같은 조건이어야 한다
-const NARROW = '(max-width: 760px)';
+// 경계는 style.css 의 @media (max-width: 900px) 와 같은 조건이어야 한다 (3.6.2 전에는 760px — 세로로 든 태블릿도 한 칸으로)
+const NARROW = '(max-width: 900px)';
 // 창이 이만큼 넓으면 4칸 (3.6.2): 접속자·인벤토리 상자를 상태 아래에서 채팅과 오른쪽 칸 사이로 옮긴다 (CSS 는 .sess-body > .side-box 로 맞춤)
 const FOUR = '(min-width: 1200px)';
 const KEY = 'jamsu_layout';
