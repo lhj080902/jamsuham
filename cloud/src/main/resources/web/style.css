@@ -152,6 +152,9 @@ body.legal { height: auto; }
 #right-low > #p-status { flex: none; max-height: 50%; }
 .side-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+/* 4칸 (창 1200px 이상 — layout.js 가 .side-box 를 채팅과 오른쪽 칸 사이로 옮긴다): 접속자·인벤토리 칸 너비, 상태는 지도 아래를 다 쓴다 */
+.sess-body > .side-box { width: var(--mid, 260px); flex: none; min-width: 0; }
+#right-low > #p-status:only-child { flex: 1; max-height: none; }
 #session > .tabs { display: none; }
 /* 칸 사이 막대: 마우스를 올리거나 끄는 동안 강조색 (끌기·두 번 누르기는 layout.js) */
 .handle { flex: none; position: relative; touch-action: none; user-select: none; }

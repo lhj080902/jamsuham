@@ -138,7 +138,8 @@
           <button data-tab="move" class="tab" data-t="지도|Map"></button>
           <button data-tab="status" class="tab" data-t="상태|Status"></button>
         </nav>
-        <!-- 넓은 화면: 채팅 | 막대 | 오른쪽 칸(지도 자리 / 막대 / 상태·[접속자][인벤토리]). 좁은 화면에서는 오른쪽 칸의 상자들이 display: contents 로 풀려 패널이 한 줄로 선다 -->
+        <!-- 넓은 화면: 채팅 | 막대 | 오른쪽 칸(지도 자리 / 막대 / 상태·[접속자][인벤토리]). 좁은 화면에서는 오른쪽 칸의 상자들이 display: contents 로 풀려 패널이 한 줄로 선다.
+             창이 1200px 이상이면 4칸 (3.6.2): layout.js 가 [접속자][인벤토리] 상자(.side-box)를 #reopen-mid 앞으로 옮긴다 → 채팅 | 막대 | 접속자·인벤토리 | 막대 | 오른쪽 칸(지도 / 상태) -->
         <div class="sess-body">
         <div id="p-chat" class="panel">
           <div id="chat" class="chat"></div>
@@ -148,6 +149,8 @@
             <button class="primary" data-t="전송|Send"></button>
           </form>
         </div>
+        <div id="h-mid" class="handle v" hidden></div>
+        <button id="reopen-mid" class="reopen" type="button" hidden data-t="◀ 접속자·인벤토리|◀ Players · Inventory"></button>
         <div id="h-right" class="handle v"></div>
         <div id="rightcol">
         <div id="p-move" class="panel" hidden>

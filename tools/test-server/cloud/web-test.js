@@ -295,6 +295,76 @@ const PACK_PORT = process.argv[4];
   const near = (a, b) => Math.abs(a - b) <= 2;
   const reselect = async () => { await page.reload(); await page.waitForSelector('#main:not([hidden])'); await page.waitForSelector('.server'); await page.click('.server');
     await page.waitForSelector('#session:not([hidden])'); await page.waitForTimeout(300); };
+
+  // 4칸 (3.6.2): 창이 1200px 이상이면 접속자·인벤토리가 채팅과 지도·상태 사이의 따로 된 칸 — 그 칸도 막대로 크기·접기, 브라우저마다 기억
+  const inBody = () => page.evaluate(() => document.querySelector('.side-box').parentElement.classList.contains('sess-body'));
+  // 막대·단추가 없으면(예전 화면) 기다리지 않고 그 항목만 실패로
+  const fourCheck = async (name, fn) => {
+    let ok = false;
+    try {
+      if (!(await page.$('#h-mid')) || !(await page.$('#reopen-mid'))) throw new Error('#h-mid·#reopen-mid 없음');
+      ok = await fn();
+    } catch (e) { console.log('        (오류)', e.message.split('\n')[0]); }
+    check(name, ok);
+  };
+  {
+    const c = await box('#p-chat'), b = await box('.side-box'), r = await box('#rightcol'), st = await box('#p-status');
+    const order = !!(c && b && r) && c.x + c.w <= b.x + 0.5 && b.x + b.w <= r.x + 0.5;
+    const four = (await inBody()) && order && (await page.isVisible('#h-mid')) && near(b.w, 260) && near(st.y + st.h, r.y + r.h);
+    await page.click('[data-side=inv]');
+    const invInBox = await page.evaluate(() => { const p = document.getElementById('p-inv'); return !p.hidden && p.getClientRects().length > 0 && !!p.closest('.sess-body > .side-box'); });
+    await page.click('[data-side=players]');
+    await page.screenshot({ path: S + '/shots/24b-four.png' });
+    console.log('        → 채팅', c && c.w, '· 접속자·인벤토리', b && b.w, '· 오른쪽 칸', r && r.w, '· 상태 아래 끝', st && st.y + st.h, '/', r && r.y + r.h);
+    check('넓은 창(1280px)은 4칸: 채팅 | 접속자·인벤토리(260px, 탭 그대로) | 지도·상태(상태가 아래를 다 씀)', four && invInBox);
+  }
+  await fourCheck('접속자·인벤토리 칸도 막대로 크기 조절, 다시 열어도 그대로, 두 번 누르면 260', async () => {
+    const h = await box('#h-mid');
+    await dragTo('#h-mid', h.x + h.w / 2 - 60); // 1280px 에서는 채팅 340px 를 남기려고 352px 까지만 넓어진다
+    const w1 = (await box('.side-box')).w;
+    await reselect();
+    const w2 = (await box('.side-box')).w;
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('jamsu_layout') || '{}'));
+    await page.dblclick('#h-mid');
+    await page.waitForTimeout(150);
+    const w3 = (await box('.side-box')).w;
+    console.log('        → 접속자·인벤토리 칸', w1, '→ 새로고침', w2, '· 저장', JSON.stringify(saved), '· 두 번 누르면', w3);
+    return near(w1, 320) && near(w2, 320) && near(saved.mid, 320) && near(w3, 260);
+  });
+  await fourCheck('4칸: 막대를 끝까지 끌어도 채팅 340px 는 남고 다른 칸은 그대로', async () => {
+    // 끄는 칸만 바뀐다 — 새 칸이 오른쪽 칸을 밀거나 오른쪽 칸이 새 칸을 밀지 않는다
+    await dragTo('#h-mid', 200);
+    const c1 = (await box('#p-chat')).w, r1 = (await box('#rightcol')).w;
+    await page.dblclick('#h-mid');
+    await page.waitForTimeout(150);
+    await dragTo('#h-right', 200);
+    const c2 = (await box('#p-chat')).w, b2 = (await box('.side-box')).w;
+    await page.dblclick('#h-right');
+    await page.waitForTimeout(150);
+    console.log('        → 끝까지 끈 뒤 채팅', c1, c2, '· 오른쪽 칸', r1, '· 접속자·인벤토리', b2);
+    return near(c1, 340) && near(r1, 340) && near(c2, 340) && near(b2, 260);
+  });
+  await fourCheck('접속자·인벤토리 칸도 끝까지 밀면 접히고, 1200px 보다 좁으면 지금처럼 상태 아래 탭, 넓히면 다시 접힌 채 ◀ 로 열기', async () => {
+    const r = await box('#rightcol');
+    await dragTo('#h-mid', r.x - 4);
+    const folded = (await page.isHidden('.side-box')) && (await page.isVisible('#reopen-mid'));
+    await page.screenshot({ path: S + '/shots/24c-four-folded.png' });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.waitForTimeout(400);
+    const three = (await page.evaluate(() => document.querySelector('.side-box').parentElement.id === 'right-low')) &&
+      (await page.isVisible('.side-box')) && (await page.isVisible('.side-tabs')) && (await page.isHidden('#h-mid')) && (await page.isHidden('#reopen-mid'));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(400);
+    const stillFolded = (await inBody()) && (await page.isHidden('.side-box')) && (await page.isVisible('#reopen-mid'));
+    await page.click('#reopen-mid');
+    await page.waitForTimeout(150);
+    const reopened = (await page.isVisible('.side-box')) && near((await box('.side-box')).w, 260) && (await page.isHidden('#reopen-mid'));
+    console.log('        → 접음', folded, '· 1100px', three, '· 다시 넓힘', stillFolded, '· ◀', reopened);
+    return folded && three && stillFolded && reopened;
+  });
+  // 아래 3단 막대 시험은 1100px(3단)에서
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.waitForTimeout(300);
   {
     const h = await box('#h-right');
     await dragTo('#h-right', h.x + h.w / 2 - 100);
@@ -308,7 +378,7 @@ const PACK_PORT = process.argv[4];
   await page.dblclick('#h-right');
   await page.waitForTimeout(150);
   check('두 번 누르면 원래 크기', near((await box('#rightcol')).w, 340));
-  await dragTo('#h-right', 1279);
+  await dragTo('#h-right', 1099);
   const folded = (await page.isHidden('#rightcol')) && (await page.isVisible('#reopen'));
   await page.screenshot({ path: S + '/shots/25-folded.png' });
   await page.click('#reopen');

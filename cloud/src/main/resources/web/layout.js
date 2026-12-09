@@ -1,16 +1,23 @@
 // 큰 화면(3단)과 좁은 화면(한 칸 + 위 탭)의 경계, 그리고 넓은 화면에서 칸 사이 막대를 끌어 크기 바꾸기.
 // 경계는 style.css 의 @media (max-width: 760px) 와 같은 조건이어야 한다
 const NARROW = '(max-width: 760px)';
+// 창이 이만큼 넓으면 4칸 (3.6.2): 접속자·인벤토리 상자를 상태 아래에서 채팅과 오른쪽 칸 사이로 옮긴다 (CSS 는 .sess-body > .side-box 로 맞춤)
+const FOUR = '(min-width: 1200px)';
 const KEY = 'jamsu_layout';
 // 기본 크기와 한도 (설계 6.6 — 시안 docs/superpowers/specs/2026-12-05-web-layout-a.html 의 값)
-const DEF = { side: 190, right: 340, map: 420 }; // 지도 칸 420 (3.4.0 — 지도가 조이스틱 위에 들어가서)
+const DEF = { side: 190, right: 340, map: 420, mid: 260 }; // 지도 칸 420 (3.4.0 — 지도가 조이스틱 위에 들어가서), mid = 4칸의 접속자·인벤토리 칸
 const SIDE_MIN = 130, SIDE_MAX = 300; // 서버 목록
 const RIGHT_MIN = 200, RIGHT_FOLD = 170, CHAT_MIN = 340; // 오른쪽 칸 (170px 밑으로 밀면 접힘, 채팅은 340px 남김)
 const MAP_MIN = 170, LOW_MIN = 190; // 지도 칸 (그 아래 상태·접속자 칸은 190px 남김)
+const MID_MIN = 200, MID_FOLD = 170; // 4칸의 접속자·인벤토리 칸 (170px 밑으로 밀면 접힘)
+const REOPEN = 32; // 접은 칸 대신 서는 ◀ 단추 자리 (style.css 의 .reopen 너비 26 + 왼쪽 여백 6)
 const HANDLE = 10; // style.css 의 .handle.v 너비·.handle.h 높이
 
 /** 넓은 화면(3단)인가 */
 export const isWide = () => !window.matchMedia(NARROW).matches;
+
+/** 4칸인가 (창이 1200px 이상) */
+const isFour = () => isWide() && window.matchMedia(FOUR).matches;
 
 const byId = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
@@ -21,21 +28,28 @@ function load() {
   try { v = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { v = null; }
   const o = v && typeof v === 'object' ? v : {};
   const ok = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-  return { side: ok(o.side) ? o.side : DEF.side, right: ok(o.right) ? o.right : DEF.right, map: ok(o.map) ? o.map : DEF.map };
+  return { side: ok(o.side) ? o.side : DEF.side, right: ok(o.right) ? o.right : DEF.right, map: ok(o.map) ? o.map : DEF.map, mid: ok(o.mid) ? o.mid : DEF.mid };
 }
-const st = load(); // 사용자가 고른 크기 (창이 작으면 줄여서 보여 줘도 이 값은 그대로). right 0 = 접음
-const eff = { side: DEF.side, right: DEF.right, map: DEF.map }; // 지금 보여 주는 크기
+const st = load(); // 사용자가 고른 크기 (창이 작으면 줄여서 보여 줘도 이 값은 그대로). right·mid 0 = 접음
+const eff = { side: DEF.side, right: DEF.right, map: DEF.map, mid: DEF.mid }; // 지금 보여 주는 크기
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) { /* 저장 못 해도 화면은 그대로 */ }
 }
 
-/** 오른쪽 칸이 가질 수 있는 가장 큰 너비 — 채팅이 340px 남게 (창 너비는 늘 보이는 .layout 으로 잰다) */
-function rightMax() {
+/** 채팅을 340px 남기고 오른쪽 칸(4칸이면 접속자·인벤토리 칸과 합쳐서)이 가질 수 있는 너비 (창 너비는 늘 보이는 .layout 으로 잰다) */
+function room() {
   const cs = getComputedStyle(document.querySelector('.sess-body'));
   const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-  return document.querySelector('.layout').getBoundingClientRect().width - eff.side - HANDLE - pad - CHAT_MIN - HANDLE;
+  const handles = isFour() ? 3 : 2; // 서버 목록 옆·오른쪽 칸 앞 막대 (+ 4칸이면 접속자·인벤토리 칸 앞 막대)
+  return document.querySelector('.layout').getBoundingClientRect().width - eff.side - pad - CHAT_MIN - handles * HANDLE;
 }
+
+/** 오른쪽 칸이 가질 수 있는 가장 큰 너비 — 4칸이면 접속자·인벤토리 칸의 지금 너비(접었으면 ◀ 단추)를 빼고 (끌어도 그 칸을 밀지 않는다) */
+const rightMax = () => room() - (isFour() ? eff.mid || REOPEN : 0);
+
+/** 4칸의 접속자·인벤토리 칸이 가질 수 있는 가장 큰 너비 — 오른쪽 칸의 지금 너비(접었으면 ◀ 단추)를 빼고 */
+const midMax = () => room() - (eff.right || REOPEN);
 
 /** 지도 칸이 가질 수 있는 가장 큰 높이 — 그 아래 칸이 190px 남게 (오른쪽 칸이 안 보이면 한도 없음) */
 function mapMax() {
@@ -43,24 +57,42 @@ function mapMax() {
   return h > 0 ? h - LOW_MIN - HANDLE : Infinity;
 }
 
-/** 고른 크기를 지금 창에 맞춰 보여 준다 (창이 좁아지면 채팅이 먼저 준다) */
+/** 고른 크기를 지금 창에 맞춰 보여 준다 (창이 좁아지면 채팅이 먼저 준다 — 4칸이면 그다음 접속자·인벤토리 칸, 그다음 오른쪽 칸) */
 function apply() {
   const main = byId('main'), rc = byId('rightcol'), reopen = byId('reopen');
+  const box = document.querySelector('.side-box'), low = byId('right-low'), hMid = byId('h-mid'), reopenMid = byId('reopen-mid');
+  const four = isFour();
+  // 접속자·인벤토리 상자: 4칸이면 채팅과 오른쪽 칸 사이(◀ 단추 앞), 아니면 상태 아래 (좁은 화면의 위 탭도 이 자리에서 풀린다)
+  if (four && box.nextElementSibling !== reopenMid) reopenMid.before(box);
+  else if (!four && box.parentElement !== low) low.append(box);
+  hMid.hidden = !four;
   if (!isWide()) {
-    // 좁은 화면은 CSS 그대로 — 크기를 남기지 않고, 접어 둔 오른쪽 칸도 푼다 (그 안의 패널이 위 탭으로 보여야 하므로)
-    for (const k of ['--side', '--right', '--map']) main.style.removeProperty(k);
+    // 좁은 화면은 CSS 그대로 — 크기를 남기지 않고, 접어 둔 칸도 푼다 (그 안의 패널이 위 탭으로 보여야 하므로)
+    for (const k of ['--side', '--right', '--map', '--mid']) main.style.removeProperty(k);
     rc.hidden = false;
     reopen.hidden = true;
+    box.hidden = false;
+    reopenMid.hidden = true;
     return;
   }
   eff.side = clamp(st.side, SIDE_MIN, SIDE_MAX);
-  eff.right = st.right === 0 ? 0 : clamp(st.right, RIGHT_MIN, rightMax());
+  if (four) {
+    // 창에 다 안 들어가면 접속자·인벤토리 칸이 먼저 준다 (막대를 끌 때는 서로 밀지 않는다 — rightMax·midMax)
+    const r = room();
+    eff.right = st.right === 0 ? 0 : clamp(st.right, RIGHT_MIN, r - (st.mid === 0 ? REOPEN : MID_MIN));
+    eff.mid = st.mid === 0 ? 0 : clamp(st.mid, MID_MIN, r - (eff.right || REOPEN));
+  } else {
+    eff.right = st.right === 0 ? 0 : clamp(st.right, RIGHT_MIN, rightMax());
+  }
   eff.map = clamp(st.map, MAP_MIN, mapMax());
   main.style.setProperty('--side', eff.side + 'px');
   if (eff.right) main.style.setProperty('--right', eff.right + 'px');
+  if (four && eff.mid) main.style.setProperty('--mid', eff.mid + 'px');
   main.style.setProperty('--map', eff.map + 'px');
   rc.hidden = eff.right === 0;
   reopen.hidden = eff.right !== 0;
+  box.hidden = four && eff.mid === 0; // 3단에서는 4칸에서 접어 둔 것도 보인다
+  reopenMid.hidden = !(four && eff.mid === 0);
 }
 
 /** 막대 하나: 끌면 [set](끌기 시작 때 크기, 움직인 거리), 두 번 누르면 [reset]. 놓치면(pointercancel·lostpointercapture) 거기서 끝 */
@@ -93,9 +125,10 @@ function wireHandle(handle, axis, current, set, reset) {
   handle.addEventListener('dblclick', () => { reset(); apply(); save(); });
 }
 
-/** 화면이 경계를 넘나들 때마다 [onModeChange] 를 부르고, 넓은 화면의 막대 셋·◀ 다시 열기를 붙인다 */
+/** 화면이 경계를 넘나들 때마다 [onModeChange] 를 부르고, 넓은 화면의 막대(4칸이면 넷)·◀ 다시 열기를 붙인다 */
 export function wireLayout(onModeChange) {
   window.matchMedia(NARROW).addEventListener('change', () => { apply(); onModeChange(); });
+  window.matchMedia(FOUR).addEventListener('change', () => apply()); // 3단 ↔ 4칸: 보이는 패널은 그대로, 상자만 옮긴다
   wireHandle(byId('h-side'), 'x', () => eff.side,
     (s, d) => { st.side = Math.round(clamp(s + d, SIDE_MIN, SIDE_MAX)); },
     () => { st.side = DEF.side; });
@@ -105,7 +138,11 @@ export function wireLayout(onModeChange) {
   wireHandle(byId('h-map'), 'y', () => eff.map,
     (s, d) => { st.map = Math.round(clamp(s + d, MAP_MIN, mapMax())); },
     () => { st.map = DEF.map; });
+  wireHandle(byId('h-mid'), 'x', () => eff.mid,
+    (s, d) => { const w = s - d; st.mid = w < MID_FOLD ? 0 : Math.round(clamp(w, MID_MIN, midMax())); },
+    () => { st.mid = DEF.mid; });
   byId('reopen').onclick = () => { st.right = DEF.right; apply(); save(); };
+  byId('reopen-mid').onclick = () => { st.mid = DEF.mid; apply(); save(); };
   // 창 크기·알림 줄 때문에 칸 높이가 바뀌면 다시 맞춘다 (다음 그림에서 — 관찰 중에 크기를 바꾸면 브라우저가 경고한다)
   let queued = false;
   const later = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; apply(); }); };
