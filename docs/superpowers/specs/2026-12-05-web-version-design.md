@@ -271,6 +271,7 @@
 - 서버마다 그림 글자를 받을지 고르는 설정(`packGlyphs`, 기본 켜짐)은 `CloudEntry` 밖에 둔다(위 6.1 의 `account` 와 같은 까닭).
 
 ### 6단계 — 설정 (v3.6.0)
+- 계획 `docs/superpowers/plans/2026-12-09-web-phase6-settings.md`, 구현하며 정한 것·남은 일 `docs/superpowers/plans/2026-12-09-web-phase6-settings-decisions.md`
 - 회원별 화면 설정을 서버에 저장(여러 기기에서 같게): 디자인 3종(앱의 `Palette` 색을 CSS 변수로), 밝게/어둡게/기기 따라, 언어, 글자 크기, 채팅 글자 크기, 시간 표시. 새 서버 기본값.
 
 ### 7단계 — 자동결제 (사업자 등록 뒤)

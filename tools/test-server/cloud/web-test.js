@@ -477,10 +477,12 @@ const PACK_PORT = process.argv[4];
 
     // 다른 월드의 격자 (월드를 옮긴 직후 옛 격자가 남아 있는 경우): 그리지 않는다. 격자가 새로 오게 칸 크기를 바꾼다
     const otherWorld = async (route) => {
-      const res = await route.fetch();
-      const body = await res.json();
-      if (body.view && body.view.grid) body.view.grid.world = 'minecraft:the_nether';
-      await route.fulfill({ status: res.status(), contentType: 'application/json', body: JSON.stringify(body) });
+      try {
+        const res = await route.fetch();
+        const body = await res.json();
+        if (body.view && body.view.grid) body.view.grid.world = 'minecraft:the_nether';
+        await route.fulfill({ status: res.status(), contentType: 'application/json', body: JSON.stringify(body) });
+      } catch (_) { /* 가로채기를 푸는 사이에 걸린 요청 — Playwright 가 이미 그대로 보냈다 */ }
     };
     await page.route('**/api/servers/*/map', otherWorld);
     if (await page.isVisible('#map-out')) await page.click('#map-out');
