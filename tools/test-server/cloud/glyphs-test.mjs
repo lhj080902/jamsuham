@@ -2,7 +2,7 @@
 // 실행: node tools/test-server/cloud/glyphs-test.mjs   (마지막 줄 RESULT glyphs n/n, 하나라도 실패면 종료 코드 1)
 import {
   DEFAULT_FONT, isPrivateUse, mergeTables, glyphOf, textGlyph, advanceOf, heightEm,
-  trimWidth, isSolid, tintRgba, backgroundMarks, describe,
+  trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, BOOST,
 } from '../../../cloud/src/main/resources/web/glyphrules.js';
 
 const results = [];
@@ -93,6 +93,29 @@ check('describe: 그림 글자가 없는 줄', describe([{ t: '   ' }], one, cel
 check('describe: 영어', describe([{ t: '' }], null, cell(6, 8), (k, e) => e), "Resource pack glyphs for this server aren't loaded yet");
 const many = describe([{ g: ''.repeat(200) }], one, cell(6, 8), ko).split('\n').length;
 check('describe: 줄 수 한도 (앱처럼 81줄)', many, 81);
+
+// ---- 화면 화소 수에 맞춘 그림 (3.7.0): 줄일 때 한 화소짜리 획이 통째로 빠지지 않게 면적 평균 + 투명도 1.4배
+const WHITE = [255, 255, 255, 255];
+/** w×h 그림: [px](x, y) 가 준 [r, g, b, a] (없으면 투명) */
+function draw(w, h, px) {
+  const a = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a.set(px(x, y) || [0, 0, 0, 0], (y * w + x) * 4);
+  return a;
+}
+const peak = (a) => { let m = 0; for (let i = 3; i < a.length; i += 4) m = Math.max(m, a[i]); return m; };
+const all = (n) => Array.from({ length: n }, (_, i) => i);
+for (const [h, th] of [[16, 13], [24, 13], [32, 13], [16, 20], [32, 20]]) {
+  check(`${h}줄 → ${th}줄: 한 화소짜리 가로획이 어느 줄에 있어도 남음`, all(h).filter((row) => peak(fitRgba(draw(h, h, (x, y) => y === row && WHITE), h, h, th, th)) < 64), []);
+  check(`${h}줄 → ${th}줄: 세로획도`, all(h).filter((col) => peak(fitRgba(draw(h, h, (x) => x === col && WHITE), h, h, th, th)) < 64), []);
+}
+check('맞춤: 투명한 곳은 투명', peak(fitRgba(draw(16, 16, () => null), 16, 16, 13, 13)), 0);
+check('맞춤: 꽉 찬 흰 칸은 그대로 흰색', [...new Set(fitRgba(draw(16, 16, () => WHITE), 16, 16, 13, 13))], [255]);
+check('맞춤: 투명한 검정이 색에 섞이지 않음', (() => { const a = fitRgba(draw(16, 16, (x, y) => (x + y) % 2 && [255, 0, 0, 255]), 16, 16, 13, 13); return [...a.slice(0, 3)]; })(), [255, 0, 0]);
+check('맞춤: 색은 투명도만큼 (진한 빨강 + 옅은 파랑)', [...fitRgba(draw(2, 1, (x) => (x ? [0, 0, 255, 50] : [255, 0, 0, 200])), 2, 1, 1, 1)], [204, 0, 51, 175]);
+// 폭과 높이가 다르고 키우는 쪽(19×10 → 32×17)이어도 제자리: 왼쪽 위·오른쪽 아래 구석의 점
+const corner = (cx, cy) => { const a = fitRgba(draw(19, 10, (x, y) => x === cx && y === cy && WHITE), 19, 10, 32, 17); const on = []; for (let i = 0; i < 32 * 17; i++) if (a[i * 4 + 3]) on.push([i % 32, Math.floor(i / 32)]); return on; };
+check('맞춤: 구석의 점은 구석에', [corner(0, 0), corner(18, 9)], [[[0, 0], [1, 0], [0, 1], [1, 1]], [[30, 15], [31, 15], [30, 16], [31, 16]]]);
+check('맞춤: 정한 값', [SHARP, BOOST], [2, 1.4]);
 
 const passed = results.filter(Boolean).length;
 console.log(`RESULT glyphs ${passed}/${results.length}`);

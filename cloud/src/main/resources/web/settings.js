@@ -5,6 +5,7 @@
 // 이 화면이 바꾼 것은 한 번에 하나씩 차례대로 보내고, 보내는 중인 키는 서버 소식이 와도 이 화면 값을 둔다 (빨리 여러 번 바꿀 때 늦게 온 내 소식이 되돌리지 않게)
 import { el, t, toast, dialog, actions, isEnglish, setEnglish } from './ui.js';
 import { api } from './api.js';
+import { refitGlyphs } from './glyphs.js';
 
 export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true });
 const KEY = 'jamsu_settings';
@@ -64,7 +65,10 @@ let drawnLight = null;
 let openDraw = null;
 function apply() {
   const s = current();
-  lookHooks.keep(() => { if (window.jamsuLook) window.jamsuLook(s); });
+  lookHooks.keep(() => {
+    if (window.jamsuLook) window.jamsuLook(s);
+    refitGlyphs();
+  });
   const en = wantsEnglish(s.lang);
   const relang = en !== isEnglish();
   if (relang) setEnglish(en);

@@ -245,6 +245,7 @@ function spanEl(sp, clickable) {
   if (sp.h) e.title = sp.h;
   if (clickable && sp.ck) {
     e.classList.add('click');
+    e.classList.toggle('link', sp.ck.a === 'OPEN_URL');
     e.onclick = () => clickAction(sp.ck);
   }
   return e;

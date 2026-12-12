@@ -15,6 +15,9 @@ const PACK_PORT = process.argv[4];
   const problems = [];
   const results = [];
   const check = (name, pass) => { results.push([name, pass]); console.log((pass ? '  통과  ' : '  실패  ') + name); };
+  const papi = (pg, method, p, body) => pg.evaluate(([method, p, body]) => fetch('/api/' + p, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) })), [method, p, body]);
+  const SETTINGS_DEFAULTS = { theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true };
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
   await page.goto('http://127.0.0.1:18787/');
@@ -935,19 +938,45 @@ const PACK_PORT = process.argv[4];
     await page.click('.dialog .actions .primary');
     await page.waitForFunction(() => document.getElementById('s-name').textContent === '그림 글자', null, { timeout: 8000 });
     await page.click('#btn-toggle');
-    // "철수" 가 든 줄들의 그림이 모두 n 개가 될 때까지 (U+E001 6×8, 鱗 4×8, 금색 U+E100 19×10 — make.py 의 icons.png·rank.png)
+    // "철수" 가 든 줄들의 그림이 모두 n 개가 될 때까지 (원본 U+E001 6×8, 鱗 4×8, 금색 U+E100 19×10 — make.py 의 icons.png·rank.png)
     const glyphLines = (n, timeout) => page.waitForFunction((n) => {
       const ls = [...document.querySelectorAll('#chat .line')].filter((l) => l.textContent.includes('철수'));
       // 그림은 다 풀린 것만 센다 (data URL 도 비동기로 풀린다 — 크기를 재기 전에)
       return ls.length > 0 && ls.every((l) => { const im = l.querySelectorAll('img.glyph'); return im.length === n && [...im].every((i) => i.complete && i.naturalWidth > 0); });
     }, n, { timeout: timeout || 30000 }).then(() => true, () => false);
-    const g1 = await glyphLines(3) && await page.evaluate(() => {
+    const readGlyphs = () => page.evaluate(() => {
       const l = [...document.querySelectorAll('#chat .line')].find((x) => x.textContent.includes('철수'));
-      return { text: l.textContent, imgs: [...l.querySelectorAll('img.glyph')].map((i) => { const cs = getComputedStyle(i); return { w: i.naturalWidth, h: i.naturalHeight, px: parseFloat(cs.height), font: parseFloat(cs.fontSize) }; }) };
+      return { text: l.textContent, imgs: [...l.querySelectorAll('img.glyph')].map((i) => { const cs = getComputedStyle(i);
+        return { w: i.naturalWidth, h: i.naturalHeight, pw: parseFloat(cs.width), px: parseFloat(cs.height), font: parseFloat(cs.fontSize), draw: cs.imageRendering }; }) };
     });
+    const g1 = await glyphLines(3) && await readGlyphs();
     console.log('        그림 글자', JSON.stringify(g1 && g1.imgs));
     const heights = !!g1 && g1.imgs.length === 3 && g1.imgs.every((i, k) => Math.abs(i.px - i.font * [0.95, 0.95, 1.1875][k]) < 0.6);
-    check('그림 글자: 채팅 줄에 그림 3개(U+E001·鱗·U+E100)', !!g1 && g1.imgs.map((i) => i.w + 'x' + i.h).join() === '6x8,4x8,19x10' && heights && !g1.text.includes('鱗'));
+    check('그림 글자: 채팅 줄에 그림 3개(U+E001·鱗·U+E100)', !!g1 && heights && !g1.text.includes('鱗'));
+    // 3.7.0: 원본 한 줄이 화면 두 화소보다 작으면 화면 화소 수에 딱 맞는 그림을 만들어 쓴다 (브라우저가 골라 줄이면 획이 통째로 빠진다).
+    // 글자 크기나 화면 배율이 바뀌면 다시 맞추고, 두 배 넘게 커지면 원본의 화소를 그대로 키운다
+    const sizesOf = (g) => g.imgs.map((i) => i.w + 'x' + i.h).join();
+    const exact = (g, dpr) => g.imgs.every((i) => Math.abs(i.px * dpr - i.h) < 0.05 && Math.abs(i.pw * dpr - i.w) < 0.05 && i.draw === 'auto');
+    const resized = async (want) => { for (let i = 0; i < 40; i++) { const g = await readGlyphs(); if (sizesOf(g) === want && g.imgs.every((x) => x.w)) return g; await page.waitForTimeout(100); } return readGlyphs(); };
+    const at14 = await resized('10x13,7x13,32x17');
+    await papi(page, 'POST', 'settings', { chatSize: 16 });
+    const at16 = await resized('11x15,8x15,36x19');
+    const zoom = await ctx.newCDPSession(page);
+    // 브라우저의 확대처럼: 배율이 커지는 만큼 화면 폭(CSS)이 준다
+    const scaleTo = (deviceScaleFactor) => zoom.send('Emulation.setDeviceMetricsOverride', { width: Math.round(1280 / deviceScaleFactor), height: Math.round(800 / deviceScaleFactor), deviceScaleFactor, mobile: false });
+    await papi(page, 'POST', 'settings', { chatSize: 14 });
+    await resized('10x13,7x13,32x17');
+    await scaleTo(1.1);
+    const atZoom = await resized('11x15,7x15,35x18');
+    await scaleTo(1);
+    await papi(page, 'POST', 'settings', { chatSize: 24 });
+    const at24 = await resized('6x8,4x8,19x10');
+    await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+    const back14 = await resized('10x13,7x13,32x17');
+    console.log('        맞춘 크기: 14px', sizesOf(at14), '· 16px', sizesOf(at16), '· 14px 110%', sizesOf(atZoom), '· 24px', sizesOf(at24), '· 다시 14px', sizesOf(back14));
+    check('그림 글자: 화면 화소 수에 딱 맞는 그림, 글자 크기·배율을 바꾸면 다시', sizesOf(at14) === '10x13,7x13,32x17' && exact(at14, 1) && sizesOf(at16) === '11x15,8x15,36x19' && exact(at16, 1) &&
+      sizesOf(atZoom) === '11x15,7x15,35x18' && exact(atZoom, 1.1) && sizesOf(back14) === sizesOf(at14));
+    check('그림 글자: 두 배 넘게 커지면 원본 화소 그대로', sizesOf(at24) === '6x8,4x8,19x10' && at24.imgs.every((i, k) => i.draw === 'pixelated' && Math.abs(i.px - i.font * [0.95, 0.95, 1.1875][k]) < 0.1));
     const gold = await page.evaluate(() => {
       const l = [...document.querySelectorAll('#chat .line')].find((x) => x.textContent.includes('철수'));
       const i = l && l.querySelectorAll('img.glyph')[2];
@@ -1032,6 +1061,16 @@ const PACK_PORT = process.argv[4];
     await page.waitForTimeout(300);
     const s3 = await spot(s0 && s0.i);
     await page.unroute('**/api/pack/*/img/*', slowImg);
+    // 글자 크기를 바꿔도 (그림 글자를 다시 맞추면서 줄 높이가 바뀜)
+    const sizedSpots = [];
+    for (const chatSize of [17, 11, 14]) {
+      await papi(page, 'POST', 'settings', { chatSize });
+      await page.waitForFunction((px) => getComputedStyle(document.getElementById('chat')).fontSize === px, chatSize + 'px', { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      sizedSpots.push(await spot(s0 && s0.i));
+    }
+    console.log('        글자 크기를 바꾼 뒤 읽던 줄', JSON.stringify(sizedSpots));
+    check('그림 글자: 글자 크기를 바꿔도 읽던 줄 제자리', !!s0 && sizedSpots.every((a) => a && Math.abs(a.off - s3.off) <= 1));
     console.log('        읽던 줄 (번호·거리·그림 수)', JSON.stringify([s0, s1, s2, s3]), off, on, '그림 글자 줄', glyphRows);
     const same = (a) => !!a && !!s0 && Math.abs(a.off - s0.off) <= 3;
     check('그림 글자: 위로 올려 읽는 중 그림이 생기거나 사라져도 읽던 줄 제자리',
@@ -1136,6 +1175,17 @@ const PACK_PORT = process.argv[4];
   const runDialog = gotClick2 && await page.waitForSelector('.dialog', { timeout: 3000 }).then(async () => (await page.textContent('.dialog')).includes('/tpaccept'), () => false);
   if (runDialog) { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); }
   check('누르는 채팅: 슬래시 없는 명령은 입력칸으로', putOk && runDialog);
+  // 밑줄은 인터넷 주소에만 (3.7.0, 앱과 같음). 나머지 누르는 글은 손가락 커서, 마우스를 올린 동안만 밑줄
+  await say('say 영희 https://example.com/a 보세요');
+  const linked = await lineWith('https://example.com/a');
+  const linkLook = (text) => page.locator('#chat .click', { hasText: text }).last().evaluate((e) => { const cs = getComputedStyle(e); return cs.textDecorationLine + ' ' + cs.cursor; });
+  await page.mouse.move(2, 2);
+  const looks = linked && gotClick2 ? [await linkLook('https://example.com/a'), await linkLook('[실행]')] : [];
+  await page.locator('#chat .click', { hasText: '[실행]' }).last().hover();
+  const hovered = gotClick2 && await linkLook('[실행]');
+  await page.mouse.move(2, 2);
+  console.log('        → 주소·명령', JSON.stringify(looks), '· 명령에 마우스를 올림', hovered);
+  check('밑줄은 인터넷 주소에만, 나머지 누르는 글은 올렸을 때만', looks.join() === 'underline pointer,none pointer' && hovered === 'underline pointer');
 
   // 브라우저에 1만 줄까지 (서버가 다시 보내 주는 것은 1,500줄)
   await say('flood 5000');
@@ -1414,12 +1464,9 @@ const PACK_PORT = process.argv[4];
   await closeDialog();
 
   // ---- 화면 설정 적용 (3.6.0): 서버에 저장한 회원 설정 → 이 화면·같은 회원의 다른 기기·새로 연 탭(그리기 전에)·약관 페이지
-  const papi = (pg, method, p, body) => pg.evaluate(([method, p, body]) => fetch('/api/' + p, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-    .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) })), [method, p, body]);
   const lookOf = (pg) => pg.evaluate(() => document.documentElement.dataset.look || '');
   const lookIs = (pg, x) => pg.waitForFunction((x) => (document.documentElement.dataset.look || '') === x, x, { timeout: 5000 }).then(() => true, () => false);
   const cssVar = (pg, name) => pg.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim().toLowerCase(), name);
-  const SETTINGS_DEFAULTS = { theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true };
   await page.emulateMedia({ colorScheme: 'light' });
   await papi(page, 'POST', 'settings', { theme: 'pixel', night: 'dark' });
   const pixelDark = await lookIs(page, 'pixel-dark');

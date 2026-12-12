@@ -111,6 +111,44 @@ export function tintRgba(rgba, color) {
   return out;
 }
 
+/** 원본 한 줄이 화면 화소로 이만큼은 되어야 원본 화소를 그대로 키운다. 그보다 작으면 [fitRgba] */
+export const SHARP = 2;
+/** 고르게 줄이면 얇은 획이 옅어진다 — 투명도에 곱해 되살린다 */
+export const BOOST = 1.4;
+
+/** 원본 [n] 칸을 [t] 칸에 고르게 나눈 것: 칸마다 [[원본 칸, 몫]…] (몫의 합 = 1) */
+function shares(n, t) {
+  const size = n / t;
+  return Array.from({ length: t }, (_, k) => {
+    const from = k * size, to = from + size;
+    const out = [];
+    for (let i = Math.floor(from); i < n && i < to; i++) out.push([i, (Math.min(to, i + 1) - Math.max(from, i)) / size]);
+    return out;
+  });
+}
+
+/**
+ * w×h 그림을 tw×th 로: 칸마다 덮는 원본의 평균. 브라우저처럼 가까운 화소 하나만 고르면 한 화소짜리 획이 통째로 빠진다.
+ * 색은 투명도만큼만 섞고(투명한 곳의 검정이 번지지 않게), 투명도는 [BOOST] 배
+ */
+export function fitRgba(rgba, w, h, tw, th) {
+  const out = new Uint8ClampedArray(tw * th * 4);
+  const cols = shares(w, tw);
+  shares(h, th).forEach((rows, y) => cols.forEach((across, x) => {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (const [j, sy] of rows) for (const [i, sx] of across) {
+      const p = (j * w + i) * 4;
+      const k = rgba[p + 3] * sx * sy;
+      r += rgba[p] * k;
+      g += rgba[p + 1] * k;
+      b += rgba[p + 2] * k;
+      a += k;
+    }
+    if (a) out.set([r / a, g / a, b / a, a * BOOST], (y * tw + x) * 4); // 반올림과 255 한도는 배열이 한다
+  }));
+  return out;
+}
+
 /** 조각들의 글자를 차례대로: {key: "조각:부분(0 = t, 1 = g):UTF-16 위치", font, cp} */
 function sequence(spans) {
   const seq = [];

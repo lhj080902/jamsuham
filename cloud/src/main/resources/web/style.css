@@ -195,10 +195,14 @@ body.legal { height: auto; }
 .line .time { color: var(--muted); font-size: .86em; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .no-time .line .time { display: none; }
 .line.system { color: var(--info); } .line.error { color: var(--err); }
-.click { text-decoration: underline; cursor: pointer; }
-/* 리소스팩 그림 글자 (3.5.0): 조각 묶음은 칸을 만들지 않고, 그림은 픽셀 그대로 기준선에 */
+/* 누르는 글: 밑줄은 인터넷 주소에만 (앱과 같음). 나머지는 마우스를 올린 동안만 */
+.click { cursor: pointer; }
+.click.link { text-decoration: underline; }
+@media (hover: hover) { .click:hover { text-decoration: underline; } }
+/* 리소스팩 그림 글자 (3.5.0): 조각 묶음은 칸을 만들지 않고, 그림은 기준선에. 원본 픽셀 그대로 키우거나, 화면 화소 수에 맞춰 만든 것(fit) */
 .spans { display: contents; }
 img.glyph { image-rendering: pixelated; vertical-align: baseline; }
+img.glyph.fit { image-rendering: auto; }
 .send { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--divider); }
 .suggest { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 8px 0; }
 .suggest button { padding: 4px 10px; font-size: calc(13px * var(--ts)); }
