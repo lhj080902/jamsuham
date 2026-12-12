@@ -455,6 +455,7 @@ fun main(args: Array<String>) {
         "door" -> ok = doorTest(args[1])
         "doorvia" -> ok = doorViaTest(args[1])
         "chatsearch" -> ok = chatSearchTest()
+        "goback" -> ok = goBackTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)
