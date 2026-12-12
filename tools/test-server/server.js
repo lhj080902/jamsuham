@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           door = 문 우클릭 시험 (door.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph·menu·menuclose — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
+//           door = 문 우클릭 시험 (door.js) / course = 장애물·이동 패킷 세기 (course.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph·menu·menuclose — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -133,6 +133,11 @@ server.on('playerJoin', (client) => {
   if (scenario === 'door') {
     // 문 우클릭 시험 (door.js): 1.21.4 = 문이 있는 평평한 땅, 다른 버전 = 받은 우클릭·팔만 돌려줌
     require('./door')({ mcData, text, sendChat, sendPosition, sendFlatChunks, sendLogin, safe, log })(client)
+    return
+  }
+  if (scenario === 'course') {
+    // 이동 시험 (course.js, 1.21.4 전용): 장애물을 놓고 받은 이동 패킷을 센다
+    require('./course')({ mcData, sendChat, sendPosition, sendFlatChunks, safe })(client)
     return
   }
   if (scenario === 'showcase') {

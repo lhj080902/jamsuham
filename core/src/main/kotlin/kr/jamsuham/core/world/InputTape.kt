@@ -15,6 +15,17 @@ class TapeFrame(val east: Int, val south: Int, val bits: Int) {
 }
 
 /**
+ * 틱 하나가 끝난 순간의 몸과 녹음 한 벌. [run] = 열려 있는 녹음(없으면 null — 이때 [tick]·[next] 는 0),
+ * [tick] = 그 녹음에서 재생한 틱 수, [next] = 받은 틱 수. 속도는 칸/틱
+ */
+data class MoveState(
+    val run: String?, val tick: Int, val next: Int,
+    val x: Double, val y: Double, val z: Double,
+    val vx: Double, val vy: Double, val vz: Double,
+    val ground: Boolean, val sneak: Boolean, val yaw: Float,
+)
+
+/**
  * 웹 화면이 보낸 입력 녹음을 엔진의 틱마다 하나씩 꺼내 준다.
  *
  * 화면은 누르는 즉시 혼자 걷고, 같은 입력을 틱 단위로 적어 보낸다. 여기서 그것을 한 틱도 빼거나 더하지 않고 그대로 재생하면

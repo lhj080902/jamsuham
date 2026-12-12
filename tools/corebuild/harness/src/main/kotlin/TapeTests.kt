@@ -1,7 +1,12 @@
+import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.InputTape
 import kr.jamsuham.core.world.InputTape.Poll
+import kr.jamsuham.core.world.MoveState
 import kr.jamsuham.core.world.TapeFrame
+import kr.jamsuham.core.world.World
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 private fun f(e: Int, s: Int, b: Int = 0) = TapeFrame(e, s, b)
 
@@ -106,5 +111,216 @@ fun tapeTest(): Boolean {
     c.check("입력이 없어도 속도가 남아 있으면 움직임", b3.advance(0.0, 0.0, false, true) && b3.x > 8.5)
     val b4 = Body(flatWorld()).apply { x = 8.5; y = 64.0; z = 8.5 }
     c.check("입력도 속도도 없으면 그대로 false", !b4.advance(0.0, 0.0, false, true) && b4.x == 8.5)
+    return c.done()
+}
+
+/** 틱 하나가 끝난 순간의 몸 */
+private class Step(val x: Double, val y: Double, val z: Double, val vx: Double, val vy: Double, val vz: Double, val ground: Boolean, val sneak: Boolean)
+
+/** 같은 입력을 서버 없이 걸어 본 자취 (0번 = 시작 자리) */
+private fun walkTrack(world: World, from: MoveState, frames: List<TapeFrame>): List<Step> {
+    val b = Body(world).apply { x = from.x; y = from.y; z = from.z; onGround = from.ground; sneaking = from.sneak; knock(from.vx, from.vy, from.vz) }
+    fun now() = Step(b.x, b.y, b.z, b.vx, b.vy, b.vz, b.onGround, b.sneaking)
+    return listOf(now()) + frames.map { f ->
+        val loaded = world.isLoaded(kotlin.math.floor(b.x).toInt(), kotlin.math.floor(b.z).toInt())
+        b.wantSneak(f.sneak, loaded)
+        b.advance(f.dx, f.dz, f.jump, loaded)
+        now()
+    }
+}
+
+/**
+ * 입력 녹음을 실제 연결로 재생(`harness tapewalk <포트>`, 시험 서버 장면 `course` 1.21.4):
+ * 서버 없이 같은 입력으로 걸은 자리와 한 치도 다르지 않은지, 알리는 상태가 늘 그 틱의 값인지,
+ * 인터넷이 흔들려도 서버에는 초당 20번보다 빨리 움직이지 않는지.
+ */
+fun tapeWalkTest(port: String): Boolean {
+    val c = Checks("tapewalk")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(15_000) { l.has("READY") && s.liveConnection?.canWalk == true })
+    val conn = s.liveConnection ?: return c.done()
+    fun state() = conn.moveState
+    fun x() = conn.currentX
+    fun z() = conn.currentZ
+    fun cmd(text: String, reply: String): String? {
+        val m = l.got.size
+        s.sendChat(text)
+        waitFor(5_000) { l.got.toList().drop(m).any { it.contains(reply) } }
+        return l.got.toList().drop(m).firstOrNull { it.contains(reply) }
+    }
+    /** 멈춰서 처음 자리에 다시 섬 */
+    fun home() {
+        waitFor(4_000) { state()?.run == null }
+        cmd("tp 10.5 64 -3.5", "TP")
+        waitFor(3_000) { abs(x() - 10.5) < 1e-9 && abs(z() + 3.5) < 1e-9 && state()?.let { it.x == 10.5 && it.vx == 0.0 } == true }
+        Thread.sleep(150)
+    }
+    fun String?.num(key: String) = this?.substringAfter(" $key=")?.substringBefore(' ')?.toDoubleOrNull() ?: Double.NaN
+    fun stat(key: String) = cmd("stat", "STAT").num(key)
+    /** 그 녹음이 열렸다가 닫힐 때까지 */
+    fun closed(run: String) = waitFor(1_000) { state()?.run == run } && waitFor(8_000) { state()?.run == null }
+    fun same(a: Double, b: Double) = abs(a - b) < 1e-9
+    var runs = 0
+    fun name() = "t-${++runs}"
+    /** 화면처럼 0.1초마다 그때까지 적은 틱을 보낸다 (확인받은 다음부터 전부) */
+    fun play(run: String, frames: List<TapeFrame>, hold: () -> Long = { 100L }) {
+        var sent = 0
+        var due = System.nanoTime()
+        while (sent < frames.size) {
+            sent = minOf(frames.size, sent + 2)
+            val from = state()?.takeIf { it.run == run }?.next ?: 0
+            conn.offerTape(run, from, frames.subList(from, sent), sent == frames.size)
+            due += hold() * 1_000_000
+            Thread.sleep(maxOf(0L, (due - System.nanoTime()) / 1_000_000))
+        }
+    }
+
+    Thread.sleep(400)
+    c.check("가만히 있을 때의 상태: 녹음 없음, 지금 자리", state()?.let { it.run == null && it.tick == 0 && it.next == 0 && it.x == 10.5 && it.z == -3.5 && it.ground } == true)
+
+    // ---- 40틱 걷고 멈춤: 같은 계산, 알린 상태는 그 틱의 값
+    val run1 = name()
+    val f1 = List(40) { f(71, -71) } + List(12) { f(0, 0) }
+    val want = walkTrack(conn.world, state()!!, f1)
+    val seen = java.util.concurrent.ConcurrentHashMap<Int, MoveState>()
+    val watching = AtomicBoolean(true)
+    val watcher = kotlin.concurrent.thread {
+        while (watching.get()) {
+            state()?.let { if (it.run == run1) seen[it.tick] = it }
+            Thread.sleep(5)
+        }
+    }
+    play(run1, f1)
+    waitFor(3_000) { state()?.run == null }
+    Thread.sleep(200)
+    watching.set(false)
+    watcher.join()
+    c.check("40틱 걷기: 멈춘 자리가 계산과 똑같음 (${x()}, ${z()})", same(x(), want.last().x) && same(z(), want.last().z) && x() - 10.5 > 5)
+    val wrong = seen.values.filter { val w = want[it.tick]; !(it.x == w.x && it.y == w.y && it.z == w.z && it.vx == w.vx && it.vz == w.vz && it.ground == w.ground && it.sneak == w.sneak) }
+    c.check("알린 상태는 모두 그 틱의 값 (${seen.size}개, 다른 것 ${wrong.map { it.tick }})", seen.size > 30 && wrong.isEmpty())
+    c.check("서버가 받은 마지막 자리도 같음", same(stat("x"), want.last().x) && same(stat("z"), want.last().z))
+
+    // ---- 조각이 겹치고·빠지고·순서가 바뀌어 와도
+    home()
+    val run2 = name()
+    val f2 = List(16) { f(100, if (it % 3 == 0) 40 else -20) }
+    val want2 = walkTrack(conn.world, state()!!, f2 + List(20) { f(0, 0) })
+    fun part(run: String, all: List<TapeFrame>, from: Int, to: Int, end: Boolean = false) = conn.offerTape(run, from, all.subList(from, to), end)
+    part(run2, f2, 0, 4); part(run2, f2, 0, 2); part(run2, f2, 6, 9); part(run2, f2, 2, 10); part(run2, f2, 8, 12); part(run2, f2, 0, 16, end = true)
+    closed(run2)
+    Thread.sleep(700)
+    c.check("조각이 겹치고 순서가 바뀌어도 같은 자리", same(x(), want2.last().x) && same(z(), want2.last().z))
+
+    // ---- 도중에 비면 그 자리에서 기다렸다 이어 걸음 (속도도 그대로)
+    home()
+    val run3 = name()
+    val f3 = List(20) { f(0, 100) }
+    val want3 = walkTrack(conn.world, state()!!, f3 + List(20) { f(0, 0) })
+    part(run3, f3, 0, 10)
+    waitFor(3_000) { state()?.tick == 10 }
+    Thread.sleep(150)
+    val z1 = z()
+    Thread.sleep(300)
+    val stillDuringGap = z() == z1 && same(z1, want3[10].z) && state()?.run == run3
+    part(run3, f3, 10, 20, end = true)
+    closed(run3)
+    Thread.sleep(700)
+    c.check("비면 그 자리에서 기다렸다 이어 걸음", stillDuringGap && same(z(), want3.last().z))
+
+    // ---- 1.5초 넘게 비면 버림
+    home()
+    val run4 = name()
+    part(run4, List(6) { f(100, 0) }, 0, 6)
+    Thread.sleep(2_600)
+    val x4 = x()
+    Thread.sleep(300)
+    c.check("1.5초 넘게 비면 버리고 멈춤", state()?.let { it.run == null && it.vx == 0.0 } == true && x() == x4 && x4 > 11)
+    part(run4, List(8) { f(100, 0) }, 0, 8)
+    Thread.sleep(400)
+    c.check("버린 번호의 뒤늦은 조각으로는 다시 안 걸음", x() == x4 && state()?.run == null)
+
+    // ---- 녹음이 열리면 예전 방식의 방향·점프는 꺼짐 (녹음이 닫힌 뒤 저절로 걸어가지 않게)
+    home()
+    s.setStick(1f, 0f)
+    Thread.sleep(150)
+    val run5 = name()
+    part(run5, List(3) { f(0, 0) }, 0, 3, end = true)
+    closed(run5)
+    Thread.sleep(700)
+    val x5 = x()
+    Thread.sleep(300)
+    c.check("녹음이 열리면 조이스틱 입력은 지워짐", x() == x5)
+
+    // ---- 차례를 기다렸다 하는 일
+    home()
+    val run6 = name()
+    val f6 = List(12) { f(100, 0) }
+    val want6 = walkTrack(conn.world, state()!!, f6)
+    val at = java.util.concurrent.ConcurrentHashMap<String, Double>()
+    conn.afterTape(run6, 12) { at["after"] = x() } // 조각보다 먼저 와도 기다린다
+    part(run6, f6, 0, 12)
+    conn.afterTape(run6, 4) { at["mid"] = x() }
+    waitFor(3_000) { at.containsKey("after") }
+    conn.afterTape(run6, 3) { at["past"] = x() }
+    Thread.sleep(200)
+    c.check("차례: 그 틱이 끝난 뒤에, 이미 지난 틱은 바로", same(at["mid"] ?: 0.0, want6[4].x) && same(at["after"] ?: 0.0, want6[12].x) && at.containsKey("past"))
+    val t0 = System.nanoTime()
+    conn.afterTape("nobody", 1) { at["unknown"] = (System.nanoTime() - t0) / 1e6 }
+    waitFor(4_000) { at.containsKey("unknown") }
+    c.check("차례: 모르는 번호는 2초까지만 기다림 (${at["unknown"]}ms)", (at["unknown"] ?: 0.0) in 1_900.0..2_500.0)
+
+    // ---- 흔들리게 보내고 웅크리기·순간이동·밀림을 섞어도 초당 20번
+    home()
+    cmd("clear", "CLEAR")
+    val rnd = java.util.Random(7)
+    val busy = kotlin.concurrent.thread {
+        repeat(4) { i ->
+            Thread.sleep(700)
+            s.sendChat(if (i % 2 == 0) "vel 0.3 0.35 -0.2" else "tp ${10.5 + i} 64 -3.5")
+        }
+    }
+    repeat(3) {
+        play(name(), List(22) { i -> f(if (i / 5 % 2 == 0) 80 else -80, 30, (if (i % 9 == 0) 1 else 0) or (if (i / 6 % 2 == 1) 2 else 0)) }) { (20 + rnd.nextInt(180)).toLong() }
+    }
+    busy.join()
+    waitFor(3_000) { state()?.run == null }
+    val max = stat("max").toInt()
+    c.check("흔들리게 보내고 웅크리기·순간이동·밀림을 섞어도 1초에 21개까지 (max $max)", max in 1..21)
+
+    // ---- 쉬다가 톡톡 눌러도 (녹음과 예전 방식 모두)
+    home()
+    cmd("clear", "CLEAR")
+    repeat(14) {
+        part(name(), listOf(f(if (it % 2 == 0) 100 else -100, 0), f(0, 0)), 0, 2, end = true)
+        Thread.sleep(60L + rnd.nextInt(200))
+    }
+    Thread.sleep(300)
+    repeat(20) {
+        s.setStick(if (it % 2 == 0) 1f else -1f, 0f)
+        Thread.sleep(15L + rnd.nextInt(60))
+        s.setStick(0f, 0f)
+        s.setSneak(it % 3 == 0)
+        Thread.sleep(15L + rnd.nextInt(120))
+    }
+    s.setSneak(false)
+    Thread.sleep(500)
+    val max2 = stat("max").toInt()
+    c.check("쉬다가 톡톡 눌러도 1초에 21개까지 (max $max2)", max2 in 1..21)
+
+    // ---- 곧게 오래 걷는 동안 틱이 밀리지 않음 (예전에는 '처리가 끝난 뒤 50ms' 라 조금씩 늦어졌다)
+    home()
+    cmd("clear", "CLEAR")
+    s.setStick(0f, 1f)
+    Thread.sleep(5_000)
+    val walked = cmd("stat", "STAT")
+    s.setStick(0f, 0f)
+    val rate = (walked.num("n") - 1) / (walked.num("span") / 1000)
+    c.check("곧게 걷는 동안 초당 20번 (${"%.2f".format(rate)})", rate in 19.9..20.1)
+
+    c.check("끝까지 접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    c.check("끊으면 상태도 없음", conn.moveState == null && !conn.offerTape(name(), 0, listOf(f(1, 0)), false))
     return c.done()
 }

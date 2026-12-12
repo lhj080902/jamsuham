@@ -4,6 +4,7 @@ import kr.jamsuham.core.world.DoorTargeting
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
+import kr.jamsuham.core.world.TapeFrame
 import kotlin.math.abs
 
 // 문 우클릭 시험. 설계: docs/superpowers/specs/2026-12-04-door-interaction-design.md
@@ -511,6 +512,33 @@ fun doorTest(port: String): Boolean {
     Thread.sleep(600)
     c.check("없어진 문에는 우클릭을 보내지 않음 (${since(m)})", since(m).none { it.contains("USE") })
     c.check("문 되돌리기", cmd("doors", "DOORS"))
+
+    // 15. 입력 녹음의 차례 (웹): 화면은 노트북보다 앞서 걷는다 — 문까지 걷는 녹음의 마지막 틱 뒤에 눌러야 손이 닿는다
+    c.check("인벤토리 처음대로 (녹음)", cmd("reset", "RESET"))
+    c.check("손이 닿지 않는 곳으로 (녹음)", tp("far", 10.5, 0.5))
+    val walk = List(18) { TapeFrame(0, -100, 0) } + List(8) { TapeFrame(0, 0, 0) }
+    m = l.got.size
+    c.check("걷는 녹음을 보냄", conn.offerTape("door-1", 0, walk, true))
+    val pressed = java.util.concurrent.atomic.AtomicReference<DoorUse>()
+    conn.afterTape("door-1", walk.size) { pressed.set(s.useDoor().result) }
+    val early = s.useDoor().result
+    c.check("바로 누르면 아직 손이 닿는 문이 없음 ($early)", early == DoorUse.NO_DOOR)
+    c.check("그 틱까지 걸은 뒤에 누르면 열림 (${pressed.get()})", waitLine(m, "DOOR open") && pressed.get() == DoorUse.SENT)
+    // 가방을 쓰는 누르기(핫바 가득): 녹음이 열려 있어도 빈 틱이면 되고, 눌린 틱이면 걷는 중이라 거절
+    Thread.sleep(400)
+    c.check("핫바 가득 (녹음)", cmd("fill", "FILLED"))
+    c.check("철문 앞으로 (녹음)", tp("iron", 16.5, -3.5))
+    m = l.got.size
+    conn.offerTape("door-2", 0, List(40) { TapeFrame(0, 0, 0) }, false)
+    waitFor(2_000) { (conn.moveState?.tick ?: 0) >= 2 }
+    val still = s.useDoor()
+    c.check("빈 틱을 재생하는 중에는 가방으로 옮겨 누름 (${still.result})", still.result == DoorUse.SENT && still.backpack && waitLine(m, "DOOR "))
+    Thread.sleep(1_000)
+    conn.offerTape("door-3", 0, List(20) { TapeFrame(0, 100, 0) }, true)
+    waitFor(2_000) { conn.moveState?.let { it.run == "door-3" && it.tick >= 3 } == true }
+    val walking = s.useDoor().result
+    c.check("걷는 틱을 재생하는 중에는 거절 ($walking)", walking == DoorUse.MOVING)
+    Thread.sleep(1_500)
 
     c.check("접속 유지", l.state == SessionState.ONLINE)
     s.stop(); Thread.sleep(500)

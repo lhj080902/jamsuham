@@ -41,6 +41,9 @@ import kr.jamsuham.core.world.DoorTargeting
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.DoorUseResult
 import kr.jamsuham.core.world.Doors
+import kr.jamsuham.core.world.InputTape
+import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.TapeFrame
 import kr.jamsuham.core.world.World
 import java.io.IOException
 import java.math.BigInteger
@@ -614,6 +617,8 @@ class McConnection(
                 doorJobActive.set(false)
                 lookHold = 0
                 pendingUnstash.clear()
+                dropTape()
+                fastTick = false
                 needPlayerLoaded = true
                 startPositionReminder()
             }
@@ -631,7 +636,7 @@ class McConnection(
                 try {
                     if (buf.readVarInt() == selfEntityId) {
                         body.knock(buf.readShort() / 8000.0, buf.readShort() / 8000.0, buf.readShort() / 8000.0)
-                        wakeIfIdle()
+                        wakeTicks()
                     }
                 } catch (_: Exception) {
                 }
@@ -642,7 +647,7 @@ class McConnection(
                     buf.skipBytes(24)
                     if (buf.readBoolean()) {
                         body.push(buf.readDouble(), buf.readDouble(), buf.readDouble())
-                        wakeIfIdle()
+                        wakeTicks()
                     }
                 } catch (_: Exception) {
                 }
@@ -709,8 +714,11 @@ class McConnection(
             PlayIn.START_CONFIGURATION -> {
                 world.clear()
                 positionTask?.cancel(false)
+                fastTick = false // 틱을 끊었다 — 켜진 채로 두면 다시 들어왔을 때 깨우기가 먹지 않는다
                 hasPosition = false
+                moveState = null
                 state = State.CONFIG
+                dropTape()
                 send(PlayOut.CONFIGURATION_ACKNOWLEDGED)
             }
             PlayIn.COOKIE_REQUEST -> cookieResponse(PlayOut.COOKIE_RESPONSE, buf)
@@ -1202,13 +1210,14 @@ class McConnection(
                 return@execute
             }
             doorJob = DoorJob(target.x, target.y, target.z, plan.switchTo, heldSlot, plan.stashTo)
-            wakeIfIdle()
+            wakeTicks()
         }
         return DoorUseResult(DoorUse.SENT, target, backpack = plan.stashTo != null)
     }
 
-    /** 이동 입력(조이스틱·방향·점프)이 있는지 — 아무 스레드에서나 */
-    private fun inputMoving() = (movementInput and 0x1F) != 0 || stickX != 0f || stickZ != 0f
+    /** 이동 입력(조이스틱·방향·점프)이 있는지 — 아무 스레드에서나. 녹음이 열려 있으면 마지막에 재생한 틱을 본다 */
+    private fun inputMoving() = (movementInput and 0x0F) != 0 ||
+        (tapePressed ?: ((movementInput and 0x10) != 0 || stickX != 0f || stickZ != 0f))
 
     /**
      * 인벤토리 창에서 가방 칸 [slot] 과 핫바 [hotbar] 를 바꾸고(숫자 키) 인벤토리를 닫는다 — 사람이 인벤토리를 열어 옮기고 닫을 때와 같은 패킷.
@@ -1451,49 +1460,136 @@ class McConnection(
     private fun startPositionReminder() {
         val ch = channel ?: return
         lastIdleSendMs = 0L
-        ch.eventLoop().execute { scheduleTick(50) }
+        ch.eventLoop().execute { scheduleTick(System.nanoTime() + TICK_NS) }
     }
 
     /**
-     * 다음 틱 예약 (네티 이벤트 루프에서만 부른다).
+     * 다음 틱을 [at] (nanoTime) 에 예약 (네티 이벤트 루프에서만 부른다).
      * 움직이거나 떨어지는 중이면 바닐라처럼 50ms(초당 20번), 땅에 가만히 서 있으면 1초에 한 번만 깨어난다.
      * 화면을 끈 잠수 중에 폰이 초당 20번씩 깨어나지 않게 해서 배터리를 아낀다 (서버에 보내는 내용은 같음: 1초마다 위치).
+     *
+     * 빠른 틱은 "앞 예정 + 50ms" 로 센다. 처리가 끝난 때부터 세면 틱마다 조금씩 밀려서 초당 20번이 안 되고, 먼저 걷고 있는 웹 화면이
+     * 점점 앞서 나간다. 그 시각이 이미 지났으면 지금부터 다시 센다 — 밀린 틱을 몰아서 하면 서버에는 빠르게 움직이는 핵처럼 보인다.
      */
-    private fun scheduleTick(delayMs: Long) {
+    private fun scheduleTick(at: Long) {
         val ch = channel ?: return
         positionTask?.cancel(false)
         if (!ch.isActive || closed.get()) return
         positionTask = ch.eventLoop().schedule({
             var active = false
             if (state == State.PLAY && hasPosition && ch.isActive) {
+                tickedAt = System.nanoTime()
                 try {
                     active = tickMovement()
                 } catch (t: Throwable) {
                     log.w("이동 처리 오류", t)
                 }
+                moveState = MoveState(tape.run, tape.tick, tape.next, x, y, z, body.vx, body.vy, body.vz, body.onGround, body.sneaking, yaw)
             }
             if (state == State.PLAY) {
                 fastTick = active
-                scheduleTick(if (active) TICK_MS else IDLE_TICK_MS)
+                val now = System.nanoTime()
+                scheduleTick(if (!active) now + IDLE_TICK_MS * 1_000_000 else if (at + TICK_NS - now > 0) at + TICK_NS else now + TICK_NS)
             }
-        }, delayMs, TimeUnit.MILLISECONDS)
+            runAfterTape()
+        }, at - System.nanoTime(), TimeUnit.NANOSECONDS)
     }
 
     /** 지금 50ms 틱이 돌고 있는지 (이벤트 루프에서만 읽고 쓴다) */
     private var fastTick = false
 
-    /**
-     * 서버가 준 속도처럼 "쉬고 있으면 바로 움직여야 하는 것"에 쓴다 (이벤트 루프에서만).
-     * 이미 50ms 틱이 도는 중에 다음 틱을 또 당기면 초당 20틱을 넘어서, 서버에는 빠르게 움직이는 핵처럼 보인다.
-     */
-    private fun wakeIfIdle() {
-        if (!fastTick) wakeTicks()
-    }
+    /** 마지막으로 틱을 한 때 (nanoTime, 이벤트 루프에서만) */
+    private var tickedAt = System.nanoTime() - TICK_NS
 
-    /** 이동 버튼·텔레포트처럼 바로 움직여야 할 때 느린 틱에서 깨운다 (아무 스레드에서나) */
+    /**
+     * 이동 버튼·텔레포트·서버가 준 속도처럼 바로 움직여야 할 때 느린 틱에서 깨운다 (아무 스레드에서나).
+     * 이미 50ms 틱이 도는 중이면 다음 틱이 알아서 하고, 쉬는 중이어도 앞 틱에서 50ms 는 지난 뒤에 한다 —
+     * 틱을 당기면 초당 20틱을 넘어서, 서버에는 빠르게 움직이는 핵처럼 보인다.
+     */
     private fun wakeTicks() {
         val ch = channel ?: return
-        ch.eventLoop().execute { if (state == State.PLAY) scheduleTick(0) }
+        ch.eventLoop().execute {
+            if (state != State.PLAY || fastTick) return@execute
+            val now = System.nanoTime()
+            scheduleTick(if (tickedAt + TICK_NS - now > 0) tickedAt + TICK_NS else now)
+        }
+    }
+
+    // ------------------------------------------------------------------ 입력 녹음 (웹 화면이 먼저 걷고 보낸 틱별 입력)
+
+    /** 이벤트 루프에서만 */
+    private val tape = InputTape()
+
+    /** 녹음이 열려 있으면 마지막에 재생한 틱에 방향·점프가 눌려 있었는지, 닫혀 있으면 null (다른 스레드가 보는 사본) */
+    @Volatile private var tapePressed: Boolean? = null
+
+    /** 마지막 틱이 끝난 순간의 몸과 녹음. 플레이 상태가 아니거나 위치를 모르면 null */
+    @Volatile var moveState: MoveState? = null
+        private set
+        get() = field.takeUnless { closed.get() }
+
+    /** 어느 녹음의 어느 틱까지 재생한 뒤에 할 일 (이벤트 루프에서만) */
+    private class AfterTape(val run: String, val tick: Int, val action: () -> Unit)
+    private val afterTape = ArrayList<AfterTape>()
+
+    /** 멈추지 않는 시계 (컴퓨터 시각을 맞춰도 녹음이 끊기지 않게) */
+    private fun tapeClock() = System.nanoTime() / 1_000_000
+
+    /**
+     * 입력 녹음의 조각을 받는다 ([InputTape.offer] 규칙). 아무 스레드에서나, 플레이 상태가 아니면 false.
+     * 녹음이 열리면 그때까지의 조이스틱·점프 입력은 지우고, 닫힐 때까지 녹음만 본다.
+     */
+    fun offerTape(run: String, from: Int, frames: List<TapeFrame>, end: Boolean): Boolean {
+        val ch = channel ?: return false
+        if (state != State.PLAY || !ch.isActive || closed.get()) return false
+        ch.eventLoop().execute {
+            if (state != State.PLAY) return@execute
+            val before = tape.run
+            tape.offer(run, from, frames, end, tapeClock())
+            if (tape.run != null && tape.run != before) {
+                stickX = 0f
+                stickZ = 0f
+                movementInput = movementInput and 0x0F
+            }
+            syncTape()
+            wakeTicks()
+            runAfterTape()
+        }
+        return true
+    }
+
+    /**
+     * [run] 녹음의 [tick] 번째 틱까지 재생한 뒤에 [action] 을 이벤트 루프에서 한 번 부른다 — 화면이 노트북보다 앞서 걸으므로,
+     * 누른 순간의 자리에 노트북이 닿은 뒤에 해야 하는 일(문 누르기)에 쓴다. 이미 지났으면 바로, 오지 않아도 2초 뒤에는 부른다.
+     */
+    fun afterTape(run: String, tick: Int, action: () -> Unit) {
+        val ch = channel ?: return action()
+        ch.eventLoop().execute {
+            if (state != State.PLAY || tape.played(run, tick)) return@execute action()
+            val todo = AfterTape(run, tick, action)
+            afterTape.add(todo)
+            ch.eventLoop().schedule({ if (afterTape.remove(todo)) action() }, AFTER_TAPE_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun runAfterTape() {
+        if (afterTape.isEmpty()) return
+        val ready = afterTape.filter { tape.played(it.run, it.tick) }
+        afterTape.removeAll(ready.toSet())
+        ready.forEach { it.action() }
+    }
+
+    /** 틱 밖에서 녹음이 달라졌다: 다른 스레드가 보는 값을 맞춘다 (이벤트 루프에서만) */
+    private fun syncTape() {
+        tapePressed = if (tape.run != null) tape.pressed else null
+        moveState = moveState?.copy(run = tape.run, tick = tape.tick, next = tape.next)
+    }
+
+    /** 서버가 바뀌었다: 열려 있던 녹음을 버린다 (이벤트 루프에서만) */
+    private fun dropTape() {
+        tape.drop()
+        syncTape()
+        runAfterTape()
     }
 
     private var lastIdleSendMs = 0L
@@ -1561,32 +1657,38 @@ class McConnection(
     val currentZ: Double get() = z
     val currentYaw: Float get() = yaw
 
-    /** 한 틱 처리. 물리(이동·낙하)를 계산했으면 true (= 계속 빠른 틱이 필요) */
+    /** 한 틱 처리. 물리(이동·낙하)를 계산했거나 녹음이 열려 있으면 true (= 계속 빠른 틱이 필요) */
     private fun tickMovement(): Boolean {
         // 가방을 쓰는 누르기 동안은 인벤토리를 연 사람처럼 움직이지 않는다 (남은 속도는 그대로 줄어든다)
         val frozen = doorJob?.stash != null
         val input = if (frozen) 0 else movementInput
+        // 녹음은 틱마다 하나만 꺼낸다. 방향 비트(접속 직후 걷기)와 가방을 쓰는 누르기가 녹음보다 앞선다 — 그동안의 녹음 틱은 버린다
+        val polled = tape.poll(tapeClock())
+        tapePressed = if (tape.run != null) tape.pressed else null
+        val taped = !frozen && input and 0x0F == 0
+        if (taped && polled === InputTape.Poll.Wait) return tickWaiting()
+        val frame = if (taped) (polled as? InputTape.Poll.Play)?.frame else null
         var dx = 0.0
         var dz = 0.0
         if (input and 1 != 0) dz -= 1.0
         if (input and 2 != 0) dz += 1.0
         if (input and 4 != 0) dx -= 1.0
         if (input and 8 != 0) dx += 1.0
-        // 방향 비트가 없으면 조이스틱 방향 (아무 방향이나)
-        if (dx == 0.0 && dz == 0.0 && !frozen) {
+        // 방향 비트가 없으면 녹음, 녹음도 없으면 조이스틱 방향 (아무 방향이나)
+        if (frame != null) {
+            dx = frame.dx
+            dz = frame.dz
+            sneakWanted = frame.sneak
+        } else if (dx == 0.0 && dz == 0.0 && !frozen) {
             dx = stickX.toDouble()
             dz = stickZ.toDouble()
         }
-        val wantsJump = input and 16 != 0
+        val wantsJump = frame?.jump ?: (input and 16 != 0)
         val moving = dx != 0.0 || dz != 0.0
         applySneak(moving, wantsJump)
         // 문 누르기: 우클릭은 실제 게임처럼 그 틱의 이동 패킷보다 먼저 나간다
         doorBeforeMove()
-        val physics = (moving || wantsJump || body.active) && Collision.loaded &&
-            world.isLoaded(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt())
-        if (!physics) {
-            // 걸을 수 없는 동안(발밑 청크가 아직 없음) 받은 속도는 버린다 — 청크가 온 뒤에 뒤늦게 날아가지 않게
-            body.stop()
+        if (!body.advance(dx, dz, wantsJump, canWalk)) {
             doorLook()
             val now = System.currentTimeMillis()
             val turned = yaw != sentYaw || pitch != sentPitch
@@ -1596,12 +1698,7 @@ class McConnection(
             if (turned && remind) {
                 sendPosRot()
             } else if (turned) {
-                send(PlayOut.MOVE_PLAYER_ROT) {
-                    it.writeFloat(yaw); it.writeFloat(pitch)
-                    it.writeByte(if (body.onGround) 0x01 else 0x00)
-                }
-                sentYaw = yaw
-                sentPitch = pitch
+                sendRot()
             } else if (remind) {
                 send(PlayOut.MOVE_PLAYER_POS) {
                     it.writeDouble(x); it.writeDouble(y); it.writeDouble(z)
@@ -1610,16 +1707,36 @@ class McConnection(
             }
             if (lookHold > 0) lookHold--
             // 가방을 쓰는 누르기가 이 틱에 끝났으면 한 틱 더 빠르게 — 그동안 눌러 둔 조이스틱으로 바로 걷기 시작하게
-            return doorJob != null || frozen
+            return doorJob != null || frozen || tape.run != null
         }
         lastIdleSendMs = System.currentTimeMillis()
         // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X). 문을 누르는 동안은 문 쪽을 그대로 본다
         if (moving && lookHold == 0) yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
-        body.tick(dx, dz, wantsJump)
         doorLook()
         sendPosRot()
         if (lookHold > 0) lookHold--
         return true
+    }
+
+    /**
+     * 녹음의 다음 틱을 기다리는 틱: 몸은 그 자리에 두고(속도도 버리지 않는다) 문 누르기만 이어 간다.
+     * 여기서 미끄러지거나 떨어지면 화면이 계산한 길과 달라진다.
+     */
+    private fun tickWaiting(): Boolean {
+        doorBeforeMove()
+        doorLook()
+        if (yaw != sentYaw || pitch != sentPitch) sendRot()
+        if (lookHold > 0) lookHold--
+        return true
+    }
+
+    private fun sendRot() {
+        send(PlayOut.MOVE_PLAYER_ROT) {
+            it.writeFloat(yaw); it.writeFloat(pitch)
+            it.writeByte(if (body.onGround) 0x01 else 0x00)
+        }
+        sentYaw = yaw
+        sentPitch = pitch
     }
 
     private fun sendPosRot() {
@@ -1641,9 +1758,7 @@ class McConnection(
      */
     private fun applySneak(moving: Boolean, jumping: Boolean) {
         val asked = sneakWanted
-        if (asked != body.sneaking) {
-            if (!asked && canWalk && !body.canStand()) sneakWanted = true else body.sneaking = asked
-        }
+        if (body.wantSneak(asked, canWalk) != asked) sneakWanted = !asked
         // 서버에는 마지막으로 알린 것과 달라졌을 때만 보낸다 (서버가 바뀌거나 리스폰하면 sneakTold 가 꺼져서 다시 알리게 된다)
         val want = body.sneaking
         if (want == sneakTold) return
@@ -1828,8 +1943,10 @@ class McConnection(
     companion object {
         const val READ_TIMEOUT_SEC = 30
         const val PLAYER_ENTITY_TYPE = 147 // 1.21.4 엔티티 종류 번호
-        /** 바닐라 틱 (움직이거나 떨어지는 중) */
-        const val TICK_MS = 50L
+        /** 바닐라 틱 50ms (움직이거나 떨어지는 중) */
+        private const val TICK_NS = 50_000_000L
+        /** 녹음의 차례를 기다리는 일([afterTape])을 이만큼만 기다린다 */
+        private const val AFTER_TAPE_MS = 2000L
         // 문 누르기 단계
         private const val DOOR_SWITCH = 0
         private const val DOOR_LOOK = 1
