@@ -59,7 +59,7 @@ server.on('playerJoin', (client) => {
 
   if (scenario === 'lobby') {
     // 접속은 그대로인데 서버가 로비로 옮기는 시험 (lobby.js): 로그인 패킷부터 스스로 보낸다
-    safe(() => require('./lobby')({ mcData, sendChat, sendPosition, safe, log })(client))
+    safe(() => require('./lobby')({ mcData, sendChat, sendPosition, sendFlatChunks, safe, log })(client))
     return
   }
   try {

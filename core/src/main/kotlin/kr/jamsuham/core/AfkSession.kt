@@ -8,6 +8,7 @@ import kr.jamsuham.core.net.MojangStatus
 import kr.jamsuham.core.net.RawDnsQuery
 import kr.jamsuham.core.net.StatusPinger
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.text.CommandPrivacy
 import kr.jamsuham.core.via.ViaSetup
 import java.io.File
 import java.util.Locale
@@ -103,6 +104,15 @@ class AfkSession(
     @Volatile private var totalOnlineShared = 0L
     @Volatile private var status = SessionStatus(SessionState.IDLE)
 
+    private val joinCommands = config.joinCommands.map { it.trim() }.filter { it.isNotEmpty() }
+    /** 잠수 자리로 돌아갈 때 보낼 명령어. 비밀번호가 든 것(/login …)과 그냥 채팅(인사말)은 접속할 때만 보낸다 */
+    private val returnCommands = joinCommands.filter { it.startsWith("/") && !CommandPrivacy.isSensitive(it) }
+    /** 접속은 그대로인데 로비로 옮겨진 것을 알아내고 돌아갈 때를 정한다. 보낼 명령어가 없으면 null (아무것도 하지 않음) */
+    private val back = if (returnCommands.isEmpty()) null else AfkReturn()
+    private var placeTask: ScheduledFuture<*>? = null
+    /** 지금 보내는 자동 명령어 묶음의 번호. 새 묶음을 시작하면 앞 묶음은 남은 명령어를 보내지 않는다 */
+    private var commandRun = 0
+
     val currentStatus: SessionStatus get() = status
 
     /** 이 잠수를 시작한 뒤의 데이터 사용량 (아무 스레드에서나) */
@@ -160,6 +170,14 @@ class AfkSession(
 
     fun sendChat(text: String): Boolean {
         val c = connection ?: return false
+        val cmd = text.trim()
+        if (cmd in returnCommands) {
+            // 자동 명령어를 직접 친 것: 이것으로 옮겨져도 자동 명령어로 간 것과 같다
+            val here = c.place
+            userActed(canMove = false) { b, at -> b.sent(at, here, first = true, last = false) }
+        } else {
+            userActed(canMove = cmd.startsWith("/"))
+        }
         return c.sendChat(text)
     }
 
@@ -182,18 +200,29 @@ class AfkSession(
     val sneaking: Boolean get() = connection?.sneakWanted ?: false
 
     /** 열린 메뉴의 칸 클릭 (왼쪽 클릭) */
-    fun clickMenu(slot: Int): Boolean = connection?.clickMenuSlot(slot) ?: false
+    fun clickMenu(slot: Int): Boolean {
+        userActed(canMove = true)
+        return connection?.clickMenuSlot(slot) ?: false
+    }
 
     /** 인벤토리 아이템 우클릭 사용 */
-    fun useItem(slot: Int): Boolean = if (status.state == SessionState.ONLINE) connection?.useItem(slot) ?: false else false
+    fun useItem(slot: Int): Boolean {
+        userActed(canMove = true)
+        return if (status.state == SessionState.ONLINE) connection?.useItem(slot) ?: false else false
+    }
 
     /** 손이 닿는 가장 가까운 문 우클릭 (열지 말지는 서버가 정함). 접속 중이 아니면 NOT_READY */
-    fun useDoor(): kr.jamsuham.core.world.DoorUseResult =
-        (if (status.state == SessionState.ONLINE) connection?.useDoor() else null)
+    fun useDoor(): kr.jamsuham.core.world.DoorUseResult {
+        userActed(canMove = true)
+        return (if (status.state == SessionState.ONLINE) connection?.useDoor() else null)
             ?: kr.jamsuham.core.world.DoorUseResult(kr.jamsuham.core.world.DoorUse.NOT_READY, null)
+    }
 
     /** 인벤토리 아이템 버리기 ([all] = 한 묶음 전부). 서버 메뉴가 열려 있으면 false */
-    fun dropItem(slot: Int, all: Boolean): Boolean = if (status.state == SessionState.ONLINE) connection?.dropItem(slot, all) ?: false else false
+    fun dropItem(slot: Int, all: Boolean): Boolean {
+        userActed(canMove = false)
+        return if (status.state == SessionState.ONLINE) connection?.dropItem(slot, all) ?: false else false
+    }
 
     /** 열린 메뉴 닫기 */
     fun closeMenu() {
@@ -393,8 +422,22 @@ class AfkSession(
                     authKicks = 0
                 }
             }, 60, TimeUnit.SECONDS)
+            back?.joined()
             if (config.walkOnJoin) scheduleJoinWalk(gen)
-            scheduleJoinCommands(gen)
+            runCommands(gen, joinCommands, config.joinCommandDelaySec)
+        }
+
+        override fun onMoved(from: Place, to: Place, died: Boolean) {
+            val b = back ?: return
+            // 옮겨진 순간의 값을 여기서 집는다 (그 뒤에 걸은 것을 옮겨지기 전에 걸은 것으로 보지 않게)
+            val at = clock()
+            val walkedAt = connection?.walkedAt
+            submit {
+                if (generation != gen) return@submit
+                walkedAt?.let { b.acted(it, canMove = true) }
+                b.moved(at, from, to, died)
+                watchPlace()
+            }
         }
 
         override fun onChat(text: ChatText, system: Boolean) {
@@ -431,20 +474,74 @@ class AfkSession(
         override fun onClosed(reason: CloseReason) = submit { if (generation == gen) handleClosed(reason) }
     }
 
+    // ------------------------------------------------------------------ 잠수 자리로 돌아가기 (판단은 [AfkReturn])
+
+    /** 멈추지 않는 시계의 ms ([McConnection.walkedAt] 과 같은 시계) */
+    private fun clock() = System.nanoTime() / 1_000_000
+
+    /** 사용자가 무엇을 하기 **바로 전에** 부른다 (서버가 그 일로 옮긴 것보다 먼저 적히게). [canMove] = 나를 옮길 수 있는 일 */
+    private fun userActed(canMove: Boolean, then: (AfkReturn, at: Long) -> Unit = { _, _ -> }) {
+        val b = back ?: return
+        val at = clock()
+        submit {
+            b.acted(at, canMove)
+            then(b, at)
+        }
+    }
+
+    /** [AfkReturn] 이 하라는 일을 하고, 다음에 볼 때를 잡는다 (세션 스레드에서만) */
+    private fun watchPlace() {
+        val b = back ?: return
+        placeTask?.cancel(false)
+        placeTask = null
+        val conn = connection ?: return
+        if (status.state != SessionState.ONLINE || userStopped) return
+        conn.walkedAt?.let { b.acted(it, canMove = true) }
+        when (b.poll(clock(), conn.place)) {
+            AfkReturn.Todo.RETURN -> {
+                line(LogLine.Kind.SYSTEM, tr("잠수 자리에서 다른 곳으로 옮겨졌습니다. 자동 명령어로 돌아갑니다", "You were moved out of your AFK spot. Going back with the auto commands"))
+                if (config.walkOnJoin) scheduleJoinWalk(generation)
+                runCommands(generation, returnCommands, config.joinCommandDelaySec, returning = true)
+            }
+            AfkReturn.Todo.RETRY -> runCommands(generation, returnCommands, 0, returning = true)
+            AfkReturn.Todo.WAITING ->
+                line(LogLine.Kind.SYSTEM, tr("잠수 자리로 아직 돌아가지 못했습니다. 될 때까지 자동 명령어를 다시 보냅니다", "Not back at your AFK spot yet. The auto commands will be sent again until it works"))
+            AfkReturn.Todo.KICKED_TOO_OFTEN -> {
+                commandRun++
+                line(LogLine.Kind.SYSTEM, tr("1시간 안에 4번 옮겨져서 더 돌아가지 않습니다. 이 서버가 잠수를 막는 것일 수 있습니다", "You were moved out 4 times within an hour, so AFK stays here. This server may not allow AFK"))
+            }
+            AfkReturn.Todo.GAVE_UP ->
+                line(LogLine.Kind.SYSTEM, tr("자동 명령어로 잠수 자리에 돌아가지 못해서 여기에 머뭅니다", "The auto commands didn't bring you back, so AFK stays here"))
+            null -> {}
+        }
+        val next = b.wakeAt ?: return
+        placeTask = exec.schedule({ watchPlace() }, (next - clock()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+    }
+
     /**
-     * 재접속하면 로비로 떨어지는 서버가 많아서, 접속할 때마다 잠수 명령어를 다시 보낸다.
+     * 자동 명령어를 차례로 보낸다. 재접속하면 로비로 떨어지는 서버가 많아서 접속할 때마다 보내고,
+     * 접속 중에 로비로 옮겨졌을 때도 보낸다([returning] — 첫 명령어를 보내기 전에 이미 돌아와 있으면 그만둔다).
      * 서버 메뉴(리소스팩 적용 창 등)가 열려 있으면 명령어가 메뉴를 날려 버릴 수 있으므로,
      * 메뉴가 닫힐 때까지(직접 고르거나 자동 클릭) 기다렸다가 2초 뒤에 이어서 보낸다. 최대 2분까지만 기다린다.
      */
-    private fun scheduleJoinCommands(gen: Int) {
-        val commands = config.joinCommands.map { it.trim() }.filter { it.isNotEmpty() }
+    private fun runCommands(gen: Int, commands: List<String>, delaySec: Int, returning: Boolean = false) {
         if (commands.isEmpty()) return
-        val firstAt = System.currentTimeMillis() + config.joinCommandDelaySec.coerceAtLeast(0) * 1000L
+        val run = ++commandRun
+        val firstAt = System.currentTimeMillis() + delaySec.coerceAtLeast(0) * 1000L
+        val firstReturn = commands.indexOfFirst { it in returnCommands }
+        val lastReturn = commands.indexOfLast { it in returnCommands }
         var waitingForMenu = false
 
         fun step(i: Int) {
-            if (generation != gen || status.state != SessionState.ONLINE || userStopped || i >= commands.size) return
+            if (generation != gen || status.state != SessionState.ONLINE || userStopped || run != commandRun || i >= commands.size) return
             val conn = connection
+            if (returning && i == 0 && back != null) {
+                if (back.settling || conn?.place == null) { // 옮겨지는 중: 어디로 가는지 보고 나서
+                    exec.schedule({ step(i) }, 500, TimeUnit.MILLISECONDS)
+                    return
+                }
+                if (!back.out) return
+            }
             val menuOpen = conn?.hasOpenMenu == true
             if (menuOpen && System.currentTimeMillis() - firstAt < MENU_WAIT_MAX_MS) {
                 if (!waitingForMenu) {
@@ -462,9 +559,15 @@ class AfkSession(
                 return
             }
             val cmd = commands[i]
+            val here = conn?.place
             val ok = conn?.sendChat(cmd) == true
+            if (cmd in returnCommands) {
+                // 못 보냈어도 적는다 — 그래야 결과를 보고 다시 보낸다
+                back?.sent(clock(), here, first = i == firstReturn, last = i == lastReturn)
+                watchPlace()
+            }
             // 비밀번호가 든 명령어(/login …)는 화면과 채팅 기록에 가려서 적는다 (서버에는 그대로 보냈다)
-            val shown = kr.jamsuham.core.text.CommandPrivacy.mask(cmd)
+            val shown = CommandPrivacy.mask(cmd)
             line(LogLine.Kind.SYSTEM, if (ok) tr("자동 실행: $shown", "Auto command: $shown") else tr("자동 실행 실패: $shown", "Auto command failed: $shown"))
             // 다음 명령어까지 서버별 간격만큼 기다린다 (최소 0.5초)
             val intervalMs = (config.joinCommandIntervalSec.coerceIn(0, 120) * 1000L).coerceAtLeast(500L)
@@ -510,7 +613,9 @@ class AfkSession(
         connection?.let { c ->
             rxDone += c.bytesReceived
             txDone += c.bytesSent
+            back?.closed(c.place)
         }
+        placeTask?.cancel(false)
         connection = null
         listener.onPlayers(PlayerList.EMPTY)
         listener.onMenu(null)

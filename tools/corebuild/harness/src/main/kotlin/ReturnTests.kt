@@ -1,10 +1,12 @@
 import kr.jamsuham.core.AfkReturn
 import kr.jamsuham.core.AfkReturn.Todo
+import kr.jamsuham.core.AfkSession
 import kr.jamsuham.core.CloseReason
 import kr.jamsuham.core.CoreLog
 import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.Place
 import kr.jamsuham.core.ResolvedTarget
+import kr.jamsuham.core.SessionConfig
 import kr.jamsuham.core.net.ConnectionEvents
 import kr.jamsuham.core.net.McConnection
 import kr.jamsuham.core.text.ChatText
@@ -66,10 +68,10 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
 
     /** 자동 명령어 하나를 보내고, 서버가 옮겨 주면 옮겨진다 */
     fun command(first: Boolean = true, last: Boolean = true): Trip {
-        val from = here ?: return this
+        val from = here
         sends += Math.round(now).toInt()
         r.sent(ms(now), from, first, last)
-        server(from)?.let { go(it) }
+        if (from != null) server(from)?.let { go(it) }
         return this
     }
 
@@ -186,6 +188,8 @@ fun goBackTest(): Boolean {
     same("위치를 모른 채 끊겨도 앞의 자리를 기억", unknown.kinds, listOf(Todo.WAITING))
     val moving = Trip(LOBBY).settled().apply { server = { null } }.rejoin(LOBBY).wait(10).apply { here = null }.wait(5).apply { here = LOBBY }.wait(2)
     same("확인할 때 위치를 모르면 1초 뒤 다시 봄", moving.kinds, listOf(Todo.WAITING))
+    val blind = Trip(LOBBY).settled().apply { server = { null } }.rejoin(LOBBY).apply { here = null }.wait(4).apply { here = LOBBY }.wait(16)
+    same("위치를 받기 전에 보낸 명령어를 텔레포트된 것으로 보지 않음", blind.kinds, listOf(Todo.WAITING))
     same("재접속하면 내보내진 횟수를 처음부터 셈", kicked(15, 3).rejoin(LOBBY).wait(60).go(LOBBY).wait(60).kinds, back)
 
     // ---- 이름도 지문도 모르는 서버 (1.14 이하: ViaVersion 이 채운 값)
@@ -214,7 +218,87 @@ fun goBackTest(): Boolean {
 fun lobbyTest(port: Int, version: String): Boolean {
     val c = Checks("lobby")
     leaving(c, port, version)
+    returning(c, port, version)
     return c.done()
+}
+
+/** 장면을 정하는 닉네임([role], lobby.js 머리말)으로 잠수 하나를 돌린다 */
+private class Afk(port: Int, role: String, commands: List<String> = listOf("/잠수 이동"), delay: Int = 1, interval: Int = 1, walk: Boolean = false) {
+    val lines = Lines()
+    val session = AfkSession(File("$TMP/data"),
+        SessionConfig("127.0.0.1:$port", joinCommands = commands, joinCommandDelaySec = delay, joinCommandIntervalSec = interval, walkOnJoin = walk),
+        { JoinCredentials.offline(role) }, lines, log = CoreLog { _, _, _ -> }, dns = null).also { it.start() }
+    /** 서버가 받은 명령어와 그때 있던 곳 */
+    val sent get() = lines.got.filter { it.startsWith("CMD ") }.map { it.removePrefix("CMD ") }
+    val here get() = session.liveConnection?.place?.let(::spot)
+    fun count(text: String) = lines.got.count { it.contains(text) }
+}
+
+private fun returning(c: Checks, port: Int, version: String) {
+    val go = "/잠수 이동 @lobby"
+    fun same(name: String, actual: Any?, expected: Any?) = c.check(if (actual == expected) name else "$name — 기대 $expected, 실제 $actual", actual == expected)
+    val t0 = System.currentTimeMillis()
+    /** 시작하고 [sec] 초가 될 때까지 */
+    fun until(sec: Int) = Thread.sleep((t0 + sec * 1000 - System.currentTimeMillis()).coerceAtLeast(0))
+
+    val world = Afk(port, "World")
+    val proxy = Afk(port, "Proxy")
+    val all = arrayListOf(world, proxy)
+    if (version != "1.21.4") {
+        until(22)
+        same("로비로 옮겨지면 명령어를 다시 보내 돌아감 (월드)", world.sent to world.here, listOf(go, go) to "afk")
+        same("로비로 옮겨지면 명령어를 다시 보내 돌아감 (프록시)", proxy.sent to proxy.here, listOf(go, go) to "afk")
+        all.forEach { it.session.shutdown() }
+        return
+    }
+    val walk = Afk(port, "World2", delay = 3, walk = true)
+    val down = Afk(port, "Down")
+    val kick = Afk(port, "Kick")
+    val quick = Afk(port, "Quick", listOf("/잠수 이동", "/afk"), interval = 3)
+    val skin = Afk(port, "Skin")
+    val own = Afk(port, "Own")
+    val login = Afk(port, "Login", listOf("/login pw", "/잠수 이동"))
+    val again = Afk(port, "Again")
+    val relog = Afk(port, "Relog", listOf("/login pw", "/잠수 이동"))
+    val undone = Afk(port, "Back", delay = 3)
+    // 옮기기는 모두 "go lobby" 라는 그냥 채팅으로 시킨다 — 그 앞에 사용자가 한 일만 다르다
+    val acts: List<Triple<String, Boolean, (AfkSession) -> Unit>> = listOf(
+        Triple("걷기", true) { it.setStick(0f, 1f); Thread.sleep(200); it.setStick(0f, 0f) },
+        Triple("메뉴 누르기", true) { it.clickMenu(0) },
+        Triple("아이템 사용", true) { it.useItem(36) },
+        Triple("문 우클릭", true) { it.useDoor() },
+        Triple("아이템 버리기", false) { it.dropItem(36, false) },
+        Triple("그냥 채팅", false) {},
+    )
+    val hands = acts.indices.map { Afk(port, "Hand${it + 2}") }
+    val none = Afk(port, "Hand9", listOf("/login pw", "안녕하세요")) // 돌아갈 명령어가 없음
+    all += listOf(walk, down, kick, quick, skin, own, login, again, relog, undone, none) + hands
+    until(5)
+    same("직접 치기 전에는 잠수 자리", own.here, "afk")
+    own.session.sendChat("/로비")
+    acts.forEachIndexed { i, (_, _, act) -> act(hands[i].session); hands[i].session.sendChat("go lobby respawn") }
+    none.session.sendChat("go afk respawn")
+    until(30)
+    same("로비로 옮겨지면 명령어를 다시 보내 돌아감 (월드)", world.sent to world.here, listOf(go, go) to "afk")
+    same("그때 한 번 알림", world.count("다른 곳으로 옮겨졌습니다"), 1)
+    same("로비로 옮겨지면 명령어를 다시 보내 돌아감 (프록시)", proxy.sent to proxy.here, listOf(go, go) to "afk")
+    same("돌아갈 때도 명령어 전에 한두 걸음", walk.count("한두 걸음") to walk.here, 2 to "afk")
+    same("네 번째로 내보내지면 그만두고 알림", Triple(kick.sent, kick.here, kick.count("더 돌아가지 않습니다")), Triple(listOf(go, go, go, go), "lobby", 1))
+    same("앞 묶음의 남은 명령어는 보내지 않음", quick.sent to quick.here, listOf(go, go, "/afk @afk") to "afk")
+    same("같은 자리 RESPAWN·죽고 같은 월드: 안 보냄", skin.sent to skin.here, listOf(go) to "afk+40")
+    same("직접 친 명령어로 간 곳에서는 안 보냄", own.sent to own.here, listOf(go, "/로비 @afk") to "lobby")
+    acts.forEachIndexed { i, (name, moves, _) ->
+        same("$name 뒤에 옮겨짐: ${if (moves) "직접 간 것" else "내보내진 것"}", hands[i].sent to hands[i].here, if (moves) listOf(go) to "lobby" else listOf(go, go) to "afk")
+    }
+    same("첫 명령어를 보내기 전에 서버가 되돌려 주면 안 보냄", undone.sent to undone.here, listOf(go) to "afk")
+    same("돌아갈 명령어가 없으면 아무것도 안 함", Triple(none.sent, none.here, none.count("옮겨졌습니다")), Triple(listOf("/login pw @lobby"), "afk", 0))
+    same("돌아갈 때 비밀번호 명령어는 안 보냄", login.sent to login.here, listOf("/login pw @auth", go, go) to "afk")
+    until(62)
+    same("잠수 서버가 꺼져 있으면 켜질 때까지 다시", down.sent to down.here, listOf(go, go, go) to "afk")
+    same("재접속했는데 못 갔으면 알리고 다시", Triple(again.sent, again.here, again.count("아직 돌아가지 못했습니다")), Triple(listOf(go, go, go), "afk", 1))
+    same("로그인 서버를 거쳐 재접속해도 같음", Triple(relog.sent, relog.here, relog.count("아직 돌아가지 못했습니다")), Triple(listOf("/login pw @auth", go, "/login pw @auth", go, go), "afk", 1))
+    same("그 뒤로는 조용함", listOf(world, proxy, login).map { it.sent.size }, listOf(2, 2, 3))
+    all.forEach { it.session.shutdown() }
 }
 
 private fun leaving(c: Checks, port: Int, version: String) {

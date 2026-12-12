@@ -187,7 +187,7 @@ class AfkReturn {
     private fun arrived(now: Long, here: Place): Todo? {
         val sent = sentAt
         // 월드는 그대로인데 명령어가 텔레포트해 준 것. 사용자가 그사이 무엇을 했으면 걸어간 것일 수 있어서 보지 않는다
-        val teleported = sent != null && (touchedAt ?: sent) <= sent && origins.none { near(it, here) }
+        val teleported = sent != null && (touchedAt ?: sent) <= sent && origins.isNotEmpty() && origins.none { near(it, here) }
         when (state) {
             State.JOINING -> {
                 if (movesMe && !teleported && home?.let { same(it, here) } == false) {
