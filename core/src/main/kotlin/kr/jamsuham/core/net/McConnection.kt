@@ -27,6 +27,7 @@ import kr.jamsuham.core.Menu
 import kr.jamsuham.core.MenuItem
 import kr.jamsuham.core.PlayerInfo
 import kr.jamsuham.core.PlayerList
+import kr.jamsuham.core.Place
 import kr.jamsuham.core.ResolvedTarget
 import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.DeathInfo
@@ -73,6 +74,8 @@ interface ConnectionEvents {
     fun onDeath(death: DeathInfo) {}
     /** 서버가 리소스팩을 보내라고 함 (그림 글자를 읽어 오는 데 씀). [hash] = SHA-1 (없으면 빈 글자) */
     fun onResourcePack(url: String, hash: String) {}
+    /** 접속은 그대로인데 서버가 월드나 서버를 바꿔 [from] 에서 [to] 로 옮겼다 ([died] = 죽어서 되살아난 것). 같은 자리로 올 때도 있다 */
+    fun onMoved(from: Place, to: Place, died: Boolean) {}
 }
 
 /**
@@ -596,6 +599,7 @@ class McConnection(
     private fun handlePlay(id: Int, buf: ByteBuf) {
         when (id) {
             PlayIn.LOGIN -> {
+                leave()
                 try {
                     selfEntityId = buf.readInt() // 내 엔티티 번호 (최대 체력 속성·흡수 체력을 내 것만 골라 읽는 데 씀)
                     buf.readBoolean() // 하드코어
@@ -604,6 +608,7 @@ class McConnection(
                     buf.readBoolean(); buf.readBoolean(); buf.readBoolean()
                     applyDimension(buf.readVarInt()) // 차원 종류 → 월드 아래 끝 높이
                     worldName = buf.readMcString()
+                    worldSeed = buf.readLong()
                 } catch (_: Exception) {
                 }
                 if (!joined) {
@@ -693,10 +698,12 @@ class McConnection(
                 scheduleRespawn()
             }
             PlayIn.RESPAWN -> {
+                leave()
                 var dimType: Int? = null
                 try {
                     dimType = buf.readVarInt()
                     worldName = buf.readMcString()
+                    worldSeed = buf.readLong()
                 } catch (_: Exception) {
                 }
                 world.clear()
@@ -712,6 +719,7 @@ class McConnection(
             }
             PlayIn.CHUNK_BATCH_FINISHED -> send(PlayOut.CHUNK_BATCH_RECEIVED) { it.writeFloat(10f) }
             PlayIn.START_CONFIGURATION -> {
+                leave()
                 world.clear()
                 positionTask?.cancel(false)
                 fastTick = false // 틱을 끊었다 — 켜진 채로 두면 다시 들어왔을 때 깨우기가 먹지 않는다
@@ -719,7 +727,9 @@ class McConnection(
                 moveState = null
                 state = State.CONFIG
                 dropTape()
-                send(PlayOut.CONFIGURATION_ACKNOWLEDGED)
+                // 이 패킷을 다 처리한 뒤에 답한다: 1.20.1 이하 서버가 LOGIN 을 또 보내면(프록시의 서버 이동) ViaVersion 이 이 패킷을 만들어 건네는데,
+                // 건네는 도중에 바로 답하면 ViaVersion 이 아직 답을 기다리지 않아서 그 뒤로 아무것도 오지 않는다
+                channel?.eventLoop()?.execute { send(PlayOut.CONFIGURATION_ACKNOWLEDGED) }
             }
             PlayIn.COOKIE_REQUEST -> cookieResponse(PlayOut.COOKIE_RESPONSE, buf)
             PlayIn.TRANSFER -> transfer(buf)
@@ -1450,6 +1460,38 @@ class McConnection(
         }
         // 위치가 바뀌었으니 느린 틱이었으면 바로 깨운다
         wakeTicks()
+        // ViaVersion 은 예전 버전 서버의 RESPAWN 바로 뒤에 "있던 자리 그대로"(셋 다 상대값)를 하나 끼워 넣는다 — 새 위치는 그다음에 온다
+        if (!inTransit || flags and 0x07 == 0x07) return
+        inTransit = false
+        val from = leftFrom
+        val died = leftDead
+        leftFrom = null
+        leftDead = false
+        if (from != null) place?.let { events.onMoved(from, it, died) }
+    }
+
+    /** 지금 월드의 시드 지문 (0 = 모름) */
+    private var worldSeed = 0L
+
+    /** 죽고 아직 되살아나지 않음. 체력으로 보지 않는다 — ViaVersion 이 1.16 이하 서버의 RESPAWN 바로 앞에 체력 20 을 끼워 넣는다 */
+    private var dead = false
+
+    /** 옮겨지는 중이면 떠난 곳과, 죽어서 되살아나는 것인지 (이벤트 루프에서만) */
+    private var leftFrom: Place? = null
+    private var leftDead = false
+
+    /** 월드나 서버가 바뀌었는데 새 위치는 아직 못 받음 */
+    @Volatile private var inTransit = false
+
+    /** 지금 있는 곳. 위치를 모르거나 옮겨지는 중이면 null */
+    val place: Place? get() = if (hasPosition && !inTransit) Place(worldName, worldSeed, x, y, z) else null
+
+    /** 월드나 서버가 바뀌기 시작했다. 월드 이름·위치를 버리기 전에 부른다 (이어서 또 바뀌면 처음 떠난 곳을 둔다) */
+    private fun leave() {
+        if (leftFrom == null) leftFrom = place
+        leftDead = leftDead || dead
+        dead = false
+        inTransit = true
     }
 
     /** 바닐라 클라이언트처럼 1초마다 현재 위치를 다시 보낸다 */
@@ -1652,6 +1694,10 @@ class McConnection(
         }
     }
 
+    /** 사용자가 마지막으로 걷거나 점프한 때 ([tapeClock]). 접속 직후의 한두 걸음(방향 비트)은 빼고 */
+    @Volatile var walkedAt: Long? = null
+        private set
+
     val currentX: Double get() = x
     val currentY: Double get() = y
     val currentZ: Double get() = z
@@ -1685,6 +1731,7 @@ class McConnection(
         }
         val wantsJump = frame?.jump ?: (input and 16 != 0)
         val moving = dx != 0.0 || dz != 0.0
+        if ((moving || wantsJump) && input and 0x0F == 0) walkedAt = tapeClock()
         applySneak(moving, wantsJump)
         // 문 누르기: 우클릭은 실제 게임처럼 그 틱의 이동 패킷보다 먼저 나간다
         doorBeforeMove()
@@ -1774,6 +1821,7 @@ class McConnection(
     }
 
     private fun scheduleRespawn() {
+        dead = true
         if (respawnPending) return
         respawnPending = true
         val ch = channel ?: return

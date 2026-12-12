@@ -456,6 +456,7 @@ fun main(args: Array<String>) {
         "doorvia" -> ok = doorViaTest(args[1])
         "chatsearch" -> ok = chatSearchTest()
         "goback" -> ok = goBackTest()
+        "lobby" -> ok = lobbyTest(args[1].toInt(), args.getOrElse(2) { "1.21.4" })
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)

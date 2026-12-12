@@ -1,6 +1,16 @@
 import kr.jamsuham.core.AfkReturn
 import kr.jamsuham.core.AfkReturn.Todo
+import kr.jamsuham.core.CloseReason
+import kr.jamsuham.core.CoreLog
+import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.Place
+import kr.jamsuham.core.ResolvedTarget
+import kr.jamsuham.core.net.ConnectionEvents
+import kr.jamsuham.core.net.McConnection
+import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.via.ViaSetup
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 private val LOBBY = Place("minecraft:lobby", 1, 0.5, 64.0, 0.5)
 private val AFK = Place("minecraft:afk", 2, 100.5, 64.0, 0.5)
@@ -196,3 +206,83 @@ fun goBackTest(): Boolean {
     same("사용자가 로비를 걸어 다닌 것은 텔레포트가 아님", strolled.kinds.take(2), listOf(Todo.RETURN, Todo.RETRY))
     return c.done()
 }
+
+/**
+ * 접속은 그대로인데 서버가 로비로 옮기는 것(`harness lobby <포트> [버전]`, 시험 서버 장면 `lobby`).
+ * 앞부분 = 엔진의 연결 하나가 옮겨진 것을 알리는지, 뒷부분 = 잠수가 자동 명령어로 돌아가는지.
+ */
+fun lobbyTest(port: Int, version: String): Boolean {
+    val c = Checks("lobby")
+    leaving(c, port, version)
+    return c.done()
+}
+
+private fun leaving(c: Checks, port: Int, version: String) {
+    class Moved(val from: Place, val to: Place, val died: Boolean) {
+        override fun toString() = "${spot(from)}>${spot(to)}${if (died) " 죽음" else ""}"
+    }
+    val seeds = version != "1.12.2"
+    val moves = CopyOnWriteArrayList<Moved>()
+    val chat = CopyOnWriteArrayList<String>()
+    val events = object : ConnectionEvents {
+        override fun onJoined() {}
+        override fun onChat(text: ChatText, system: Boolean) { chat += text.plain }
+        override fun onInfo(message: String) {}
+        override fun onClosed(reason: CloseReason) { chat += "끊김"; println("        끊긴 까닭 $reason") }
+        override fun onMoved(from: Place, to: Place, died: Boolean) { moves += Moved(from, to, died) }
+    }
+    ViaSetup.init(File("$TMP/data/via"))
+    val v = ViaSetup.versionByName(version)!!
+    ViaSetup.prepare(v)
+    val conn = McConnection(ResolvedTarget("127.0.0.1", port, "127.0.0.1", port), v, JoinCredentials.offline("Hand"), events, CoreLog { l, m, t -> println("        [$l] $m ${t ?: ""}"); t?.printStackTrace() })
+    c.check("들어가기 전에는 자리를 모름", conn.place == null)
+    conn.connect()
+    c.check("들어감", waitFor(10_000) { "READY" in chat })
+    /** 한 일 뒤에 온 알림들 */
+    fun after(cmd: String): String {
+        val n = moves.size
+        conn.sendChat(cmd)
+        waitFor(3_000) { moves.size > n }
+        Thread.sleep(400) // 두 번 알리지 않는지
+        return moves.drop(n).joinToString()
+    }
+    fun same(name: String, actual: Any?, expected: Any?) = c.check(if (actual == expected) name else "$name — 기대 $expected, 실제 $actual", actual == expected)
+
+    same("처음 들어간 것은 알리지 않음, 자리는 앎", moves.size to conn.place?.let(::spot), 0 to "lobby")
+    same("월드가 바뀜 (RESPAWN)", after("go afk respawn"), "lobby>afk")
+    same("떠난 자리와 새 자리의 시드 지문", moves.lastOrNull()?.let { it.from.seed to it.to.seed }, if (seeds) 1L to 2L else 0L to 0L)
+    same("옮겨진 뒤의 자리", conn.place?.let(::spot), "afk")
+    same("RESPAWN 이 두 번 이어져도 한 번 (번지코드)", after("go lobby double"), "afk>lobby")
+    same("서버가 바뀜 (LOGIN 다시)", after("go afk login"), "lobby>afk")
+    if (version == "1.21.4") {
+        same("서버가 바뀜 (설정 단계를 거침)", after("go lobby config"), "afk>lobby")
+        same("설정 단계를 거친 뒤에도 앎", after("go afk respawn"), "lobby>afk")
+    }
+    same("같은 자리로 온 RESPAWN 도 그대로 알림", after("skin"), "afk>afk")
+    same("죽어서 되살아남", after("die lobby"), "afk>lobby 죽음")
+    same("그 뒤로 옮겨진 것은 죽은 것이 아님", after("go farm respawn"), "lobby>farm")
+
+    same("걷지 않았으면 걸은 때도 없음", conn.walkedAt, null)
+    conn.movementInput = 1 // 접속 직후 한두 걸음이 쓰는 방향 비트
+    Thread.sleep(300)
+    conn.movementInput = 0
+    Thread.sleep(200)
+    same("접속 직후의 한두 걸음은 걸은 것이 아님", conn.walkedAt, null)
+    val t0 = System.nanoTime() / 1_000_000
+    conn.setStick(0f, 1f)
+    Thread.sleep(300)
+    conn.setStick(0f, 0f)
+    val walked = conn.walkedAt
+    c.check("조이스틱으로 걸은 때를 적음", walked != null && walked - t0 in 0..400)
+    conn.movementInput = 16
+    Thread.sleep(200)
+    conn.movementInput = 0
+    c.check("점프도", (conn.walkedAt ?: 0) > (walked ?: 0))
+    c.check("끝까지 접속 유지", "끊김" !in chat)
+    conn.disconnect()
+    waitFor(3_000) { "끊김" in chat }
+}
+
+/** 장면 `lobby` 의 어느 곳인지 (1.12.2 는 이름을 모르므로 좌표로) */
+private fun spot(p: Place): String = when (Math.round(p.x - 0.5).toInt()) { 0 -> "lobby"; 100 -> "afk"; 140 -> "afk+40"; 200 -> "queue"; 300 -> "auth"; 400 -> "farm"; else -> "(${p.x})" } +
+    if (p.seed == 0L || p.world == "minecraft:" + listOf("", "lobby", "afk", "queue", "farm", "auth").getOrNull(p.seed.toInt())) "" else "?${p.world}"
