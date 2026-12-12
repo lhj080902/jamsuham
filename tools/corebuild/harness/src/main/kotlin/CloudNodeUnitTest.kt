@@ -196,6 +196,10 @@ private fun motionUnit(c: Checks) {
     val third = feed.next(500, me.copy(tick = 8), "k", players)
     c.check("다른 사람은 0.2초에 한 번, 달라진 사람만", first?.others?.map { it.id } == listOf(1, 2) && second?.others?.isEmpty() == true && second.me?.tick == 8 &&
         third?.others?.map { it.id to it.x } == listOf(2 to 2.5) && third.me == null)
+    val jittery = MotionFeed().apply { watch(0) }
+    var walked = 0.0
+    val looked = (1..20).map { it * 100L - it % 3 }.filter { now -> jittery.next(now, null, null) { listOf(at(1, walked++)) } != null }
+    c.check("차례(0.1초)가 몇 ms 일찍 와도 0.2초마다 봄 (0.3초로 늘어지지 않음)", looked.size == 10 && looked.zipWithNext { a, b -> b - a }.all { it in 195..205 })
     c.check("지형 열쇠만 바뀌어도 me 를 보냄", feed.next(600, me.copy(tick = 8), "k2", players)?.let { it.me?.tick == 8 && it.nk == "k2" } == true)
     ps = listOf(at(2, 2.5))
     c.check("범위 밖으로 간 사람은 g 에", feed.next(700, me.copy(tick = 8), "k2", players)?.let { it.gone == listOf(1) && it.others.isEmpty() } == true)

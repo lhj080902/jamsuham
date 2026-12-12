@@ -18,6 +18,8 @@ const OTHER = '#4DABF7'; // 다른 플레이어 (앱과 같은 색)
 const EASE_MS = 200;
 /** 노트북의 소식이 이만큼 없었으면(지도를 안 보던 동안) 이어 그리지 않고, 늘 오는 pos 소식의 자리를 쓴다 */
 const STALE_MS = 2500;
+/** 둘레 블록이 바뀐 지형을 받은 뒤 이만큼은 또 바뀌어도 1초 주기에 맡긴다 */
+const CHANGED_MS = 1200;
 /** 지형을 키워 둔 그림의 한 변 한도(화소), 만들어 두는 이름표 수 */
 const TERRAIN_PX = 4096, LABELS = 400;
 const LABEL_FONT = 'bold 11px system-ui, sans-serif';
@@ -31,9 +33,9 @@ function loadCell() {
 }
 
 // sid = 지금 격자·답이 속한 서버. grid = { x0, z0, size, feet, world, canvas, dy } (dy −128 = 빈칸)
-// frame = 기다리는 그림 주기, early = 마지막으로 일찍 물은 시각, look = renderMap 이 읽어 둔 색
+// frame = 기다리는 그림 주기, early = 마지막으로 일찍 물은 시각, changed = 둘레 블록이 바뀐 지형을 받은 시각, look = renderMap 이 읽어 둔 색
 const m = { cell: loadCell(), sid: null, key: null, grid: null, view: null, busy: false, failed: false, soon: null, radius: 0,
-  frame: 0, early: 0, look: null, names: null, namesOf: null };
+  frame: 0, early: 0, changed: 0, look: null, names: null, namesOf: null };
 
 // 움직임 — me·t = 노트북이 마지막으로 알린 내 상태와 그 시각(노트북의 시계), heardAt = 그것을 받은 때, clock = 그 시계의 지금 값
 // mine = 따라가기, others = 엔티티 번호 → { u 계정 번호(모르면 없음), t 마지막 소식, path }, gone = 사라진 번호 → 그 소식의 시각
@@ -185,6 +187,7 @@ async function fetchMap() {
   const r = radiusFor(c.clientWidth, c.clientHeight);
   m.radius = r;
   m.busy = true;
+  const at = performance.now();
   let res = null;
   try {
     res = await api('POST', `servers/${sid}/map`, { r, k: m.key, nk: steer.regionKey() });
@@ -192,6 +195,7 @@ async function fetchMap() {
     res = { error: 'failed' }; // 로그아웃·서버 삭제는 실시간 소식이 따로 처리한다
   } finally {
     m.busy = false;
+    steer.took(performance.now() - at);
   }
   if (m.sid !== sid || sid !== state.selected) return; // 그사이 서버를 바꿈 — 늦게 온 답은 버린다
   if (res.error) {
@@ -205,14 +209,29 @@ async function fetchMap() {
     if (m.view && m.view.world !== v.world) resetMotion();
     m.view = v;
     m.key = v.key;
-    if (v.near) steer.region(v.near);
+    if (v.near) {
+      if (areaOf(v.near.k) === areaOf(steer.regionKey())) m.changed = performance.now();
+      steer.region(v.near);
+    }
     moved(v.t, v.me, [], [], v.players);
   }
   renderMove(); // 위치 줄의 "주변 N명" 도 (가만히 있으면 위치 소식이 오지 않는다) — 지도도 그 안에서 그린다
 }
 
+/** 발 둘레 지형의 열쇠(x0:y0:z0:모양)에서 어느 구역인지 */
+const areaOf = (key) => key && key.slice(0, key.lastIndexOf(':'));
+
 /**
- * 1초를 기다리지 않고 묻는 때: 지형 격자의 가운데에서 5칸 넘게 벗어남, 발 둘레 지형이 가진 것과 다름(8칸 걸음·문이 열림·블록이 바뀜),
+ * 발 둘레 지형이 가진 것과 다른가: 구역을 옮김(8칸 걸음), 문이 열림·블록이 바뀜. 블록만 바뀐 것은 방금도 바뀌어 새로 받은 참이면
+ * 넘긴다 — 자동 농장 옆에서는 쉬지 않고 바뀌어서, 그때마다 물으면 지도 요청이 두세 배가 된다
+ */
+function newRegion(now) {
+  const want = mo.me && mo.me.nk, have = steer.regionKey();
+  return !!want && want !== have && (areaOf(want) !== areaOf(have) || now - m.changed > CHANGED_MS);
+}
+
+/**
+ * 1초를 기다리지 않고 묻는 때: 지형 격자의 가운데에서 5칸 넘게 벗어남, 발 둘레 지형이 가진 것과 다름,
  * 누구인지 모르는 사람, 지도를 처음 보거나 다시 봄 — 0.4초에 한 번까지, 받기에 실패하는 동안은 1초 주기만
  */
 function askEarly() {
@@ -220,7 +239,7 @@ function askEarly() {
   if (m.busy || m.failed || now - m.early < 400 || !wanted()) return;
   const p = shownPos();
   const need = (m.grid && p && gridDrift({ x: p.x, z: p.z, world: worldNow(session()) }, m.grid) > GRID_MARGIN / 2) ||
-    (mo.me && mo.me.nk && mo.me.nk !== steer.regionKey()) ||
+    newRegion(now) ||
     [...mo.others.values()].some((o) => !o.u) ||
     now - mo.heardAt > STALE_MS;
   if (!need) return;

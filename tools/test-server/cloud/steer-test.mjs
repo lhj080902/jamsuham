@@ -112,8 +112,8 @@ function world({ net = FAST, near = flat.near, start = rest(3.5, 3.5), frame = 1
     p.send = () => {
       const piece = p.out(w.now);
       if (!piece) return;
-      const back = pipe();
-      up(() => { if (w.online) lap.offer(piece, w.now); back(() => p.done()); });
+      const back = pipe(), at = w.now;
+      up(() => { if (w.online) lap.offer(piece, w.now); back(() => p.done(w.now - at)); });
     };
     p.hold = (e, s, k) => { p.press(e, s, k, w.now); p.send(); };
     return p;
@@ -129,7 +129,7 @@ function world({ net = FAST, near = flat.near, start = rest(3.5, 3.5), frame = 1
     for (const q of w.pilots) q.down(() => q.me(me, t, w.now));
   });
   // 1초마다의 지도 답에도 내 상태가 있다
-  every(1000, 700, () => { if (w.online) { const me = lap.me(), t = w.now; for (const q of w.pilots) q.down(() => q.me(me, t, w.now)); } });
+  every(1000, 700, () => { if (w.online) { const me = lap.me(), t = w.now, asked = t - net.delay(rand); for (const q of w.pilots) q.down(() => { q.took(w.now - asked); q.me(me, t, w.now); }); } });
   if (timer) every(timer, timer, () => { if (!w.frozen) for (const q of w.pilots) { q.tick(w.now); q.send(); } });
   every(frame, frame, () => {
     if (w.frozen) return;
@@ -198,6 +198,19 @@ for (const net of [FAST, SLOW]) {
   w.until(2000);
   const z = w.views.map((v) => v.z), moved = z.map((v, i) => (i ? v - z[i - 1] : 0)).filter((d) => d > 1e-6);
   check(`4칸 어긋나면 약 0.2초에 걸쳐 (그림 ${moved.length}장, 가장 크게 ${Math.max(...moved).toFixed(2)}칸)`, moved.length >= 11 && moved.length <= 14 && Math.max(...moved) < 0.45, true);
+}
+
+// ---------------- 느린 인터넷(왕복 1.1~1.3초): 4초 누르면 끝까지 걷고 되돌아가지 않는다 — 언제 눌러도 (1초마다의 지도 답이 첫 확인보다 먼저 올 수 있다)
+{
+  const bad = [];
+  for (let i = 0; i < 20; i++) {
+    const at = 2000 + i * 53;
+    const w = world({ net: { delay: (rand) => 550 + rand() * 100 }, near: floor(-8), start: rest(0.5, 3.5), seed: i + 1 }).keys([[at, 100, 0], [at + 4000, 0, 0]]);
+    w.until(at + 9000);
+    const seen = w.views.filter(Boolean);
+    if (w.lap.b.x < 17 || w.p.fixes || dist(w.last, w.lap.b) > 1e-9 || seen.some((v, j) => j && v.x < seen[j - 1].x - 0.01)) bad.push(`${at}ms: ${(w.lap.b.x - 0.5).toFixed(1)}칸`);
+  }
+  check('왕복 1.1~1.3초: 4초 누르면 16.5칸 넘게 걷고 되돌아가지 않음', bad, []);
 }
 
 // ---------------- 두 창
@@ -276,8 +289,23 @@ const ready = (id = 'w') => { const p = pilot(id); p.live(true); p.region(flat.n
   p.tick(300);
   p.tick(350);
   check('답을 기다리는 요청은 4개까지', [!!p.out(350), p.out(460)], [true, null]);
-  p.done();
+  p.done(100);
   check('답이 오면 다시 보냄', !!p.out(460), true);
+}
+{
+  // 답이 1.2초 걸리는 인터넷: 넷을 몰아 보내고 쉬지 않고 0.3초마다 나누어 보낸다
+  const p = ready();
+  p.took(1200);
+  p.press(100, 0, 0, 0);
+  const sent = [];
+  for (let t = 0; t <= 1800; t += 50) {
+    p.tick(t);
+    if (sent.includes(t - 1200)) p.done(1200);
+    if (p.out(t)) sent.push(t);
+  }
+  check('답이 늦으면 걸린 시간의 1/4 마다', sent, [0, 300, 600, 900, 1200, 1500, 1800]);
+  for (let i = 0; i < 3; i++) p.done(100);
+  check('다시 빨라지면 0.1초마다', [!!p.out(1900), p.out(1950), !!p.out(2000)], [true, null, true]);
 }
 {
   const p = ready();
@@ -389,14 +417,15 @@ const ready = (id = 'w') => { const p = pilot(id); p.live(true); p.region(flat.n
   p.press(100, 0, 0, 0);
   p.me({ run: 'other-9', tick: 50, next: 52, ...rest(3.5, 3.5), yaw: 0 }, 1100, 300);
   p.me({ tick: 0, next: 0, ...rest(3.5, 3.5), yaw: 0 }, 1200, 900);
+  p.me({ run: 'other-9', tick: 68, next: 70, ...rest(3.5, 3.5), yaw: 0 }, 2000, 1900);
   const early = p.open();
-  p.me({ run: 'other-9', tick: 70, next: 72, ...rest(3.5, 3.5), yaw: 0 }, 2100, 1100);
-  check('첫 확인 전 1초 동안은 다른 번호를 넘기고, 그 뒤에는 짐', [early, p.open()], [true, false]);
-  p.press(0, 0, 0, 1200);
-  p.press(100, 0, 0, 1300);
-  p.me({ run: 'w-2', tick: 0, next: 1, ...rest(3.5, 3.5), yaw: 0 }, 2300, 1400);
-  p.me({ tick: 0, next: 0, ...rest(3.5, 3.5), yaw: 0 }, 2400, 1500);
-  p.tick(1510);
+  p.me({ run: 'other-9', tick: 70, next: 72, ...rest(3.5, 3.5), yaw: 0 }, 2100, 2000);
+  check('첫 확인 전 2초 동안은 다른 번호를 넘기고, 그 뒤에는 짐', [early, p.open()], [true, false]);
+  p.press(0, 0, 0, 2200);
+  p.press(100, 0, 0, 2300);
+  p.me({ run: 'w-2', tick: 0, next: 1, ...rest(3.5, 3.5), yaw: 0 }, 2300, 2400);
+  p.me({ tick: 0, next: 0, ...rest(3.5, 3.5), yaw: 0 }, 2400, 2500);
+  p.tick(2510);
   check('졌다가 다시 눌러 연 것은 노트북이 버려도 이어서 새로 엶', p.spot()?.run, 'w-3');
 }
 {

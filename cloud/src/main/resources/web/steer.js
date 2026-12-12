@@ -9,13 +9,14 @@ const TICK_MS = 50;
 const BEHIND = 6, SLOW_TICK_MS = 52.5;
 /** 화면이 멈췄다 돌아오면 밀린 틱은 이만큼만 하고 나머지 시간은 버린다 */
 const CATCH_UP = 4;
+/** 조각은 0.1초마다, 답을 기다리는 것은 4개까지. 답이 늦는 인터넷에서는 넷을 몰아 보내고 쉬지 않게 답이 걸린 시간에 나누어 보낸다 */
 const SEND_MS = 100, WAITING = 4;
 /** 노트북이 받았다는 말이 없는 틱이 이만큼을 넘으면 녹음을 버린다 */
 const UNHEARD = 40;
 /** 견주어 볼 앞 틱 수 */
 const REMEMBER = 60;
 /** 첫 확인이 올 때까지 다른 녹음의 소식을 넘기는 시간 */
-const FIRST_MS = 1000;
+const FIRST_MS = 2000;
 /** 뗀 뒤 몸이 안 멈춰도(떨어지는 중) 닫는 틱 수 = 3초 */
 const LINGER = 60;
 const SAME = 0.001, FIX_MS = 200;
@@ -39,6 +40,8 @@ function pack(frames) {
 export function pilot(id) {
   let seq = 0, alive = false, waiting = 0, fixes = 0;
   let keys = [0, 0, 0];
+  /** 마지막 답이 걸린 시간 */
+  let answer = 0;
   /** 다른 창에 졌다: 모두 뗄 때까지 새로 열지 않는다 */
   let lost = false;
   /** 누르고 있는데 녹음이 없어졌고 노트북의 새 자리를 받았다: 다음 틱에 다시 연다 */
@@ -180,13 +183,16 @@ export function pilot(id) {
     out(now) {
       if (!tape || waiting >= WAITING) return null;
       const end = !pressed(keys) && (tape.still || count() - tape.lastPressed >= LINGER);
-      if (!end && now - tape.sentAt < SEND_MS) return null;
+      if (!end && now - tape.sentAt < Math.max(SEND_MS, answer / WAITING)) return null;
       const p = piece(end);
       if (end) tape = null; else tape.sentAt = now;
       waiting++;
       return p;
     },
-    done() { waiting--; },
+    /** 보낸 조각의 답이 [ms] 만에 옴 */
+    done(ms) { waiting--; answer = ms; },
+    /** 지도 답이 [ms] 만에 옴 — 걷기 전부터 인터넷이 얼마나 느린지 안다 */
+    took(ms) { answer = ms; },
     /** 창이 가려지거나 닫힘: 모두 뗀 것으로 보고, 바로 보낼 마지막 조각을 준다 (답은 기다리지 않는다 — done() 없음) */
     hide() {
       keys = [0, 0, 0];

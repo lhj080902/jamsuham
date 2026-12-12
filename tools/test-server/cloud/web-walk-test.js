@@ -2,7 +2,7 @@
 // 설계의 성공 기준 1~9 — docs/superpowers/specs/2026-12-12-web-smooth-move-and-chat-text-design.md
 // 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 <코스 포트> course`·`node server.js 1.21.4 <문 포트> door`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true — 새 데이터 폴더로)
-// 실행: node web-walk-test.js <스크린샷 폴더> <코스 포트> <문 포트>   (지연 중계 18811·18812 는 스스로 띄운다, 약 3분)
+// 실행: node web-walk-test.js <스크린샷 폴더> <코스 포트> <문 포트>   (지연 중계 18811·18812 는 스스로 띄운다, 약 4분)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -33,8 +33,9 @@ const f3 = (p) => p.map((v) => v.toFixed(3)).join(' ');
     await ctx.addInitScript(() => {
       window.__draws = [];
       window.__keys = [];
+      window.__dots = []; // 다른 사람의 점 (지도 가운데에서 몇 칸 동쪽인지)
       const P = CanvasRenderingContext2D.prototype;
-      const { drawImage, moveTo } = P;
+      const { drawImage, moveTo, arc } = P;
       let arrow = null;
       P.drawImage = function (img, x, y, w) {
         const c = this.canvas;
@@ -52,6 +53,10 @@ const f3 = (p) => p.map((v) => v.toFixed(3)).join(' ');
           if (Math.abs(Math.hypot(dx, dy) - 12.6) < 0.01) arrow = Math.atan2(-dx, dy) * 180 / Math.PI;
         }
         return moveTo.apply(this, arguments);
+      };
+      P.arc = function (x, y, r) {
+        if (this.canvas.id === 'map' && r === 5) window.__dots.push({ t: performance.now(), x: (x - this.canvas.clientWidth / 2) / Number(localStorage.getItem('jamsu_map_cell') || 6) });
+        return arc.apply(this, arguments);
       };
       addEventListener('keydown', (e) => { if (!e.repeat) window.__keys.push([e.code, performance.now()]); }, true);
     });
@@ -261,6 +266,38 @@ const f3 = (p) => p.map((v) => v.toFixed(3)).join(' ');
         console.log(`        ${n} ${what}: 1초 뒤 화면 ${f3(shown.at)} 실제 ${f3(real.at)} (${gap.toFixed(4)}칸), 고침 ${shown.fixes - was.fixes}번`);
         check(`${n}: 4. ${what} 뒤 1초 안에 실제 자리`, gap <= SAME);
       }
+
+      // ------------------------------------------------ 다른 사람: 걷는 동안 점이 멈췄다 뛰지 않는다
+      await ready(pg);
+      await pg.evaluate(() => { window.__dots.length = 0; });
+      await tell('코스', 'walker -4.5 -9.5 30', 'WALKER');
+      await sleep(7000); // 30칸 = 6.95초
+      const dots = await pg.evaluate(() => window.__dots);
+      const paces = []; // 0.1초 동안의 빠르기들. 처음과 끝 1초쯤은 뺀다
+      for (let i = 0, j = 0; i < dots.length; i++) {
+        while (dots[i].t - dots[j].t > 110) j++;
+        if (dots[j].x > dots[0].x + 4 && dots[i].x < dots[dots.length - 1].x - 4 && dots[i].t - dots[j].t > 80) paces.push((dots[i].x - dots[j].x) / (dots[i].t - dots[j].t) * 1000);
+      }
+      console.log(`        ${n}: 다른 사람의 점 ${dots.length}장, 0.1초마다의 빠르기 ${Math.min(...paces).toFixed(2)}~${Math.max(...paces).toFixed(2)}칸/초`);
+      check(`${n}: 다른 사람의 점이 걷는 동안 멈추거나 튀지 않음`, paces.length > 150 && Math.min(...paces) > 1 && Math.max(...paces) < 2.2 * WALK);
+
+      // ------------------------------------------------ 발 둘레 블록이 바뀜: 한 번이면 바로 새 지형, 쉬지 않고 바뀌면(자동 농장 옆) 1초에 한 번쯤만 묻는다
+      const isMap = (r) => r.method() === 'POST' && r.url().endsWith('/map');
+      const was = (await ready(pg)).key;
+      await pg.waitForResponse((r) => isMap(r.request())); // 막 받은 참 — 다음 주기의 답은 1초 뒤
+      const [, set] = await tell('코스', 'set 14 64 -9 stone', 'SET');
+      for (let i = 0; i < 60 && (await inPage.look(pg)).key === was; i++) await sleep(10);
+      const fresh = performance.timeOrigin + performance.now() - set;
+      let asked = 0;
+      const count = (r) => { if (isMap(r)) asked++; };
+      await tell('코스', 'farm 12 64 -9', 'FARM');
+      await sleep(1000);
+      pg.on('request', count);
+      await sleep(6000);
+      pg.off('request', count);
+      await tell('코스', 'clear', 'CLEAR');
+      console.log(`        ${n}: 블록 하나가 바뀌고 ${fresh.toFixed(0)}ms 뒤 새 지형, 쉬지 않고 바뀌는 6초 동안 지도 요청 ${asked}번`);
+      check(`${n}: 둘레 블록이 바뀌면 바로 새 지형을 받고, 쉬지 않고 바뀌어도 지도는 1초에 한 번쯤만 물음`, fresh < 750 && asked >= 5 && asked <= 8);
 
       // ------------------------------------------------ 8: 걸어가다 멈추는 즉시 F
       await tell('문', 'doors', 'DOORS');

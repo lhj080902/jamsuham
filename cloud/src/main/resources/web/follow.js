@@ -32,6 +32,7 @@ export function serverClock() {
 /**
  * 한 명의 자리를 [delay] ms 뒤에서 이어 그린다. 소식은 달라졌을 때만 오므로, 한참 만에 온 자리는
  * 그 [hold] ms 전까지 앞 자리에 있던 것으로 본다 (안 그러면 가만히 있던 시간 내내 천천히 미끄러진다).
+ * 노트북의 차례 하나(0.1초)쯤 늦은 것은 걷던 중으로 본다 (서 있던 것으로 보면 걷는 사람이 멈췄다 뛴다).
  */
 export function track(delay, hold) {
   let pts = [];
@@ -44,7 +45,7 @@ export function track(delay, hold) {
       const q = { t, x: p.x, z: p.z };
       if (p.y !== undefined) q.y = p.y;
       if (pts.length && Math.hypot(q.x - prev.x, q.z - prev.z) > SNAP) pts = [];
-      else if (pts.length && t - prev.t > hold + 50) pts.push({ ...prev, t: t - hold });
+      else if (pts.length && t - prev.t > hold + 150) pts.push({ ...prev, t: t - hold });
       pts.push(q);
       // 이어 그리는 데 쓰지 않는 앞 자리는 버린다
       while (pts.length > 2 && pts[1].t < t - delay - 1000) pts.shift();

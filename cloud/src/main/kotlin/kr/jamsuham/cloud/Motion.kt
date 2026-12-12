@@ -172,7 +172,9 @@ class MotionFeed {
 
     private companion object {
         const val WATCH_MS = 3000L
-        const val OTHERS_MS = 200L
+
+        /** 차례가 0.1초마다라 실제로는 0.2초 간격. 차례가 몇 ms 일찍 와도 다음 차례(0.3초)로 밀리지 않게 사이의 값으로 */
+        const val OTHERS_MS = 150L
     }
 }
 

@@ -67,7 +67,7 @@ function pump() {
   }
   steer.tick(now);
   const piece = steer.out(now);
-  if (piece) send(piece).finally(steer.done);
+  if (piece) send(piece).finally(() => steer.done(performance.now() - now));
   // 서서 웅크리기. 녹음이 열려 있는 동안은 녹음에 들어 있고, 닫히면 바로 이어받는다
   if (!on || steer.open()) {
     mv.told = false;

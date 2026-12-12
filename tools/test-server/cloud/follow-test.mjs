@@ -77,8 +77,18 @@ check('비우면 처음처럼', other.at(0), null);
 
 const late = track(300, 200);
 late.push(0, { x: 0, z: 0 });
-late.push(240, { x: 1, z: 0 });
-check('조금 늦게 온 것(0.25초까지)은 곧게 이음', X(late.at(420)), 0.5);
+late.push(340, { x: 1, z: 0 });
+check('조금 늦게 온 것(0.35초까지)은 곧게 이음', X(late.at(470)), 0.5);
+
+// 노트북이 바쁘면 0.2초마다 오던 소식이 0.3초로 늘어진다 — 걷는 사람을 서 있던 것으로 보면 멈췄다 뛴다
+const uneven = track(300, 200);
+const gaps = [200, 300, 200, 200, 300, 300], seenX = [];
+for (let now = 0, at = 0, i = 0; now <= 5000; now += 16) {
+  while (at <= now) { uneven.push(at, { x: 4.317 * at / 1000, z: 0 }); at += gaps[i++ % gaps.length]; }
+  if (now > 400) seenX.push(uneven.at(now).x);
+}
+const pace = seenX.slice(1).map((x, i) => (x - seenX[i]) / 0.016);
+check(`소식이 0.2~0.3초로 들쭉날쭉해도 고르게 걸음 (${Math.min(...pace).toFixed(2)}~${Math.max(...pace).toFixed(2)}칸/초)`, Math.min(...pace) > 4.3 && Math.max(...pace) < 4.35, true);
 
 // 가만히 서 있는 동안 1초마다 같은 자리가 온다 (지도 답) — 그릴 것이 없다
 const still = track(150, 100);
