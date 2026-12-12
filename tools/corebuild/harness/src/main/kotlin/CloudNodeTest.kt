@@ -6,6 +6,7 @@ import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.Scheduler
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import kr.jamsuham.cloud.link.FrameCipher
 import kr.jamsuham.cloud.link.Hello
 import kr.jamsuham.cloud.link.LinkCrypto
@@ -22,6 +23,7 @@ import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.StatusPinger
+import kr.jamsuham.core.world.Body
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -29,6 +31,7 @@ import java.net.Socket
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 // 클라우드 멀티 노드(본 서버 + 접속용 서버) 시험. 계획: docs/superpowers/plans/2026-11-27-cloud-multinode.md
 
@@ -437,6 +440,20 @@ fun cloudNodeTest(install: String, stayPort: String, walkPort: String): Boolean 
         Thread.sleep(1500)
         val x3 = a.seen.pos("h3")?.x ?: 0.0
         c.check("입력이 끊기면 스스로 멈춤", x2 == x3 && x2 - x1 < 9.0)
+
+        // 입력 녹음 (3.7.0, link 4): 접속용 서버의 캐릭터도 보낸 틱 그대로 걷고, 틱마다의 자리가 motion 소식으로 온다 — 엔진의 계산과 견준다
+        val body = Body(flatWorld()).apply { x = 2.5; y = 64.0; z = 8.5; onGround = true }
+        val want = List(33) { i -> if (i > 0) body.advance(if (i <= 20) 1.0 else 0.0, 0.0, false, true); body.x - 2.5 }
+        fun me(o: JsonObject) = o.get("me") as? JsonObject
+        val start = me(a.app.request("POST", "servers/h3/map", JsonObject().apply { addProperty("r", 20) }).getAsJsonObject("view"))?.get("x")?.asDouble ?: Double.NaN
+        a.app.request("POST", "servers/h3/move", JsonParser.parseString("""{"run":"node-1","from":0,"f":[[20,100,0,0],[12,0,0,0]],"end":true}""").asJsonObject)
+        Thread.sleep(3000)
+        val moves = a.seen.events.filter { it.first == "motion" && it.second.get("sid")?.asString == "h3" }.mapNotNull { me(it.second) }
+        val steered = moves.filter { (it.get("run") as? JsonPrimitive)?.asString == "node-1" }
+        val off = steered.maxOfOrNull { abs(it.get("x").asDouble - start - want[it.get("tick").asInt]) }
+        val end = moves.lastOrNull()?.get("x")?.asDouble ?: Double.NaN
+        println("        → 녹음 소식 ${steered.size}번, 가장 많이 어긋난 거리 $off, 멈춘 자리 ${"%.4f".format(end - start)} / ${"%.4f".format(want[32])}")
+        c.check("원격 이동: 녹음한 틱 그대로 걷고 그 자리에 멈춤, motion 이 옴", steered.size >= 8 && off != null && off <= 0.001 && abs(end - start - want[32]) <= 0.001)
         a.app.stop("h3")
 
         b.app.stop("h1")

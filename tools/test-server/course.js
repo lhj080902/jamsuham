@@ -1,6 +1,6 @@
 // 이동 시험 장면 (server.js 의 course, 1.21.4 전용): 평평한 땅(y 63 까지 돌)에 장애물을 놓고, 받은 이동 패킷을 센다.
 // 처음 자리 (10.5, 64, -3.5). 준비되면 "READY". 채팅 명령 (답은 채팅 한 줄):
-//   set x y z 블록      블록을 놓음 → "SET". 블록 = 이름(stone)·이름:순번(그 블록의 첫 상태에서 몇 번째)·상태 번호
+//   set x y z 블록      블록을 놓음 → "SET". 블록 = 이름(stone)·이름:순번(그 블록의 첫 상태에서 몇 번째)·상태 번호. 여럿은 ; 로 이어서
 //   tp x y z            텔레포트 → "TP"
 //   vel vx vy vz        내 속도(칸/틱) → "VEL"
 //   die                 체력 0 → "DIE". 앱이 리스폰을 청하면 처음 자리에서 되살림 → "RESPAWN"
@@ -59,9 +59,11 @@ module.exports = ({ mcData, sendChat, sendPosition, sendFlatChunks, safe }) => (
     const [cmd, ...a] = d.message.split(' ')
     const n = a.map(Number)
     if (cmd === 'set') {
-      const type = stateOf(a[3])
-      placed.set(a.slice(0, 3).join(' '), type)
-      block(n[0], n[1], n[2], type)
+      for (const one of d.message.slice(4).split(';')) {
+        const [x, y, z, name] = one.split(' ')
+        placed.set(`${x} ${y} ${z}`, stateOf(name))
+        block(Number(x), Number(y), Number(z), stateOf(name))
+      }
       say('SET')
     }
     if (cmd === 'tp') { sendPosition(client, n[0], n[1], n[2]); say('TP') }

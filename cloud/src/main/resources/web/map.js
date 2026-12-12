@@ -86,6 +86,7 @@ export function moved(t, me, others = [], gone = [], all = null) {
   mo.clock.seen(t, now);
   mo.heardAt = now;
   if (me) {
+    if (steer.view(now)) mo.mine.clear(); // 이 화면이 걷는 동안은 마지막 자리만 — 다 걷고 따라가기로 바뀔 때 0.15초 전 자리로 밀리지 않게
     mo.mine.push(t, me);
     if (t >= mo.t) { mo.me = me; mo.t = t; }
   }
