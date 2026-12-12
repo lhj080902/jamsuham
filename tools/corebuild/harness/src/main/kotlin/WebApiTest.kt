@@ -404,7 +404,7 @@ fun webApiTest(): Boolean {
         println("        → 지도 ${mapNone.status} ${mapOff.status} ${mapOff.json} / ${mapOn.status} key=${mapOn.json?.getAsJsonObject("view")?.get("key")} / 물은 것 ${mapRun?.mapAsks}")
         c.check("지도: 없는 서버 404, 접속 전 view=null, 접속 중이면 실행기의 답 (반경·key 를 넘김)",
             mapNone.status == 404 && errorOf(mapNone) == "not_found" && mapOff.status == 200 && mapOff.json?.get("view")?.isJsonNull == true &&
-                mapOn.status == 200 && mapOn.json?.getAsJsonObject("view")?.get("key")?.asString == "wk" && mapRun?.mapAsks?.firstOrNull() == (40 to "old"))
+                mapOn.status == 200 && mapOn.json?.getAsJsonObject("view")?.get("key")?.asString == "wk" && mapRun?.mapAsks?.firstOrNull() == Triple(40, "old", null))
         val (gzStatus, gzEnc, gzBytes) = cb.callGzip("POST", "servers/c1/map", mapBody(40))
         val gzView = try {
             val text = java.util.zip.GZIPInputStream(gzBytes.inputStream()).readBytes().toString(Charsets.UTF_8)

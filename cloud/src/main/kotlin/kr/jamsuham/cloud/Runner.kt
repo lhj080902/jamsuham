@@ -11,11 +11,15 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.net.CommandSuggestions
+import kr.jamsuham.core.net.McConnection
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
+import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.NearCache
 import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -43,6 +47,9 @@ interface LaunchHooks {
 
     /** 실제로 접속할 IP·포트의 자리를 잡는다. 자리가 없으면 IllegalArgumentException(사용자에게 보일 문구) */
     fun claimTarget(connectHost: String, connectPort: Int)
+
+    /** 움직임 소식 (3.7.0). 지도를 보는 창이 있거나 입력 녹음을 재생하는 동안, 달라진 것이 있을 때 초당 10번까지 */
+    fun motion(m: Motion) {}
 }
 
 /**
@@ -87,8 +94,11 @@ interface RunHandle {
     /** 손이 닿는 문 ([doorAimKind]), 없으면 null */
     fun doorAim(): String?
 
-    /** 문 우클릭. 답은 [callback] 으로 한 번 (보냈으면 1.5초 뒤 확인까지, 답을 못 받으면 null). false = 보내지 못함 */
-    fun useDoor(callback: (DoorReply?) -> Unit): Boolean
+    /**
+     * 문 우클릭. 답은 [callback] 으로 한 번 (보냈으면 1.5초 뒤 확인까지, 답을 못 받으면 null). false = 보내지 못함.
+     * [after] 가 있으면 그 녹음을 그 틱까지 재생한 뒤에 문을 고르고 누른다 (화면이 먼저 걸으므로 — 이미 닫힌 녹음이면 바로)
+     */
+    fun useDoor(after: TapeSpot?, callback: (DoorReply?) -> Unit): Boolean
 
     /** 창 0 의 칸 번호 (9~45). 핫바 칸이면 그 칸을 들고, 가방 칸이면 든 칸과 바꿔 쓴다 */
     fun useItem(slot: Int): Boolean
@@ -100,9 +110,18 @@ interface RunHandle {
 
     /**
      * 위에서 본 지도. 답은 [callback] 으로 한 번 — null = 보여 줄 것이 없음(연결 없음·발밑 지형을 아직 못 받음).
-     * 만든 지도의 key 가 [known] 과 같으면 격자는 빼고 위치·플레이어·문만. false = 물을 수 없음(연결이 끊김, 만드는 줄이 가득)
+     * 만든 지도의 key 가 [known] 과 같으면 격자는 빼고 위치·플레이어·문만, 발 둘레 지형의 열쇠가 [nearKnown] 과 같으면 지형도 뺀다.
+     * false = 물을 수 없음(연결이 끊김, 만드는 줄이 가득). 물은 뒤 3초 동안은 [LaunchHooks.motion] 도 온다
      */
-    fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean
+    fun mapView(radius: Int, known: String?, nearKnown: String?, callback: (MapView?) -> Unit): Boolean
+
+    // ---- 입력 녹음 (3.7.0, LINK_VERSION 4)
+
+    /** 화면이 먼저 걷고 보낸 녹음 조각. 녹음이 열려 있는 동안은 [setStick]·[setMovement]·[setSneak] 을 무시한다. false = 걸을 수 없음(접속 중이 아님) */
+    fun steer(piece: TapePiece): Boolean
+
+    /** 지금 녹음을 재생하는 중인지 */
+    fun steering(): Boolean
 }
 
 interface Runner {
@@ -136,10 +155,10 @@ class LocalRunner(
             },
         )
         s.start()
-        return LocalHandle(s)
+        return LocalHandle(s, hooks)
     }
 
-    private class LocalHandle(private val s: AfkSession) : RunHandle {
+    private class LocalHandle(private val s: AfkSession, private val hooks: LaunchHooks) : RunHandle {
         companion object {
             /** 문을 누른 뒤 1.5초 확인을 기다리는 곳 (실행기 전체에 하나) */
             private val doorChecks = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "door-check").apply { isDaemon = true } }
@@ -151,16 +170,47 @@ class LocalRunner(
 
             /** 지도에 찍는 다른 플레이어 수 상한 */
             private const val MAP_PLAYERS = 200
+
+            /** 마지막 조각을 받거나 재생한 뒤 이만큼은 소식을 더 본다 (녹음이 닫힌 것과 멈춘 자리까지 알리게) */
+            private const val AFTER_TAPE_MS = 3000L
+
+            /** 움직임 소식을 볼 잠수: 보고 있거나 녹음을 재생하는 것만 */
+            private val moving: MutableSet<LocalHandle> = ConcurrentHashMap.newKeySet()
+
+            init {
+                // 움직임 소식을 만드는 곳 (실행기 전체에 하나, 0.1초마다)
+                Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "jamsu-motion").apply { isDaemon = true } }.scheduleAtFixedRate({
+                    for (h in moving) try {
+                        h.pumpMotion()
+                    } catch (t: Throwable) {
+                        // 잠수 하나의 오류가 다른 잠수의 소식을 막지 않게
+                        Log.w("움직임 소식 오류", t)
+                    }
+                }, 100, 100, TimeUnit.MILLISECONDS)
+            }
+
+            /** 움직임 소식과 지도 답의 시계. 컴퓨터 시각을 맞춰도 뒤로 가지 않는다 */
+            private fun clock() = System.nanoTime() / 1_000_000
         }
 
         /** 이 잠수의 지도 (창이 여럿이어도 같이 쓴다) */
         private val mapCache = MapCache()
+        private val nearCache = NearCache()
+
+        /**
+         * 무엇을 알렸는지. 시계와 상태를 읽는 일도 모두 이 잠금 안에서 **시계 → 상태** 순서로 한다 —
+         * 그래야 지도 답과 움직임 소식 가운데 `t` 가 큰 쪽이 늘 새 값이다
+         */
+        private val feed = MotionFeed()
+
+        /** 마지막으로 녹음 조각을 받거나 재생한 때 ([feed] 잠금 안에서) */
+        private var tapedAt = clock() - AFTER_TAPE_MS
 
         override fun stop() = s.stop()
         override fun shutdown() = s.shutdown()
         override fun sendChat(text: String) = s.sendChat(text)
-        override fun setStick(east: Float, south: Float) = s.setStick(east, south)
-        override fun setMovement(mask: Int) = s.setMovement(mask)
+        override fun setStick(east: Float, south: Float) { if (!steering()) s.setStick(east, south) }
+        override fun setMovement(mask: Int) { if (!steering()) s.setMovement(mask) }
         override fun clickMenu(slot: Int) = s.clickMenu(slot)
         override fun closeMenu() = s.closeMenu()
         override fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit) = s.requestSuggestions(text, callback)
@@ -172,16 +222,29 @@ class LocalRunner(
             return Wire.Pos(c.currentX, c.currentY, c.currentZ, c.worldName)
         }
 
-        override fun setSneak(on: Boolean) = s.setSneak(on)
+        override fun setSneak(on: Boolean) { if (!steering()) s.setSneak(on) }
         override fun doorAim(): String? = s.liveConnection?.doorTarget()?.let { doorAimKind(it.door.byHand, it.door.open) }
 
-        override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
+        override fun useDoor(after: TapeSpot?, callback: (DoorReply?) -> Unit): Boolean {
+            val c = s.liveConnection
+            if (after == null || c == null) pressDoor(callback) else c.afterTape(after.run, after.tick) {
+                try {
+                    pressDoor(callback)
+                } catch (t: Throwable) {
+                    Log.w("문을 누르지 못했습니다", t)
+                    callback(null)
+                }
+            }
+            return true
+        }
+
+        private fun pressDoor(callback: (DoorReply?) -> Unit) {
             val pressedAt = System.currentTimeMillis()
             val r = s.useDoor()
             val t = r.target
             if (r.result != DoorUse.SENT || t == null) {
                 callback(DoorReply(r.result.name))
-                return true
+                return
             }
             // 앱의 MapPanel.checkDoorLater 와 같은 확인: 1.5초 뒤 가방 옮기기가 실패했거나 문의 열림이 그대로면 알린다
             val iron = !t.door.byHand
@@ -199,16 +262,15 @@ class LocalRunner(
                 }
                 callback(DoorReply(DoorUse.SENT.name, check, iron))
             }, 1500, TimeUnit.MILLISECONDS)
-            return true
         }
 
         override fun useItem(slot: Int) = s.useItem(slot)
         override fun dropItem(slot: Int, all: Boolean) = s.dropItem(slot, all)
 
-        override fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean = try {
+        override fun mapView(radius: Int, known: String?, nearKnown: String?, callback: (MapView?) -> Unit): Boolean = try {
             mapBuilder.execute {
                 val v = try {
-                    buildMap(radius, known)
+                    buildMap(radius, known, nearKnown)
                 } catch (t: Throwable) {
                     Log.w("지도를 만들지 못했습니다", t)
                     null
@@ -220,7 +282,7 @@ class LocalRunner(
             false
         }
 
-        private fun buildMap(radius: Int, known: String?): MapView? {
+        private fun buildMap(radius: Int, known: String?, nearKnown: String?): MapView? {
             val c = s.liveConnection ?: return null
             if (!c.canWalk) return null
             val x = c.currentX
@@ -228,11 +290,54 @@ class LocalRunner(
             val z = c.currentZ
             val name = c.worldName
             val (key, grid) = mapCache.get(c.world, name, floor(x).toInt(), floor(z).toInt(), floor(y).toInt(), radius, System.currentTimeMillis(), known)
-            // 다른 플레이어는 내 발 높이에서 위아래 5칸 안만 (앱 v2.5.1 과 같음)
-            val players = c.world.players.values.asSequence().filter { abs(it.y - y) <= 5.0 }.take(MAP_PLAYERS)
-                .map { MapPlayer(it.uuid.toString(), it.x, it.z) }.toList()
             val door = c.doorTarget()
-            return MapView(key, x, y, z, c.currentYaw, name, players, door?.x, door?.z, grid)
+            return synchronized(feed) {
+                val now = clock()
+                feed.watch(now)
+                moving += this
+                val me = c.moveState
+                val near = near(c, me, now)
+                MapView(
+                    key, x, y, z, c.currentYaw, name, playersNear(c), door?.x, door?.z, grid,
+                    now, me, near?.key, near?.takeIf { it.key != nearKnown },
+                )
+            }
+        }
+
+        /** 내 발 높이에서 위아래 5칸 안의 다른 플레이어만 (앱 v2.5.1 과 같음) */
+        private fun playersNear(c: McConnection): List<MapPlayer> {
+            val y = c.currentY
+            return c.world.players.values.asSequence().filter { abs(it.y - y) <= 5.0 }.take(MAP_PLAYERS)
+                .map { MapPlayer(it.id, it.uuid.toString(), it.x, it.z) }.toList()
+        }
+
+        private fun near(c: McConnection, me: MoveState?, now: Long) = me?.let { nearCache.get(c.world, it.x, it.y, it.z, now) }
+
+        override fun steer(piece: TapePiece): Boolean {
+            if (s.liveConnection?.offerTape(piece.run, piece.from, piece.frames, piece.end) != true) return false
+            synchronized(feed) {
+                tapedAt = clock()
+                moving += this
+            }
+            return true
+        }
+
+        override fun steering(): Boolean = s.liveConnection?.moveState?.run != null
+
+        private fun pumpMotion() {
+            val m = synchronized(feed) {
+                val now = clock()
+                val c = s.liveConnection
+                val me = c?.moveState
+                if (me?.run != null) tapedAt = now
+                val watched = feed.watched(now)
+                if (!watched && now - tapedAt >= AFTER_TAPE_MS) {
+                    moving -= this
+                    return
+                }
+                feed.next(now, me, if (watched && c != null) near(c, me, now)?.key else null) { c?.let { playersNear(it) } ?: emptyList() }
+            }
+            if (m != null) hooks.motion(m)
         }
     }
 }

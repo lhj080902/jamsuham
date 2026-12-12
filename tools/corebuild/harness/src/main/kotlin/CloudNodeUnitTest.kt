@@ -16,6 +16,9 @@ import kr.jamsuham.cloud.MapReply
 import kr.jamsuham.cloud.MapView
 import kr.jamsuham.cloud.MemberRec
 import kr.jamsuham.cloud.Members
+import kr.jamsuham.cloud.Motion
+import kr.jamsuham.cloud.MotionFeed
+import kr.jamsuham.cloud.Moved
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.Premium
 import kr.jamsuham.cloud.Presence
@@ -27,6 +30,8 @@ import kr.jamsuham.cloud.SessionBox
 import kr.jamsuham.cloud.SessionManager
 import kr.jamsuham.cloud.StartResult
 import kr.jamsuham.cloud.Subscriber
+import kr.jamsuham.cloud.TapePiece
+import kr.jamsuham.cloud.TapeSpot
 import kr.jamsuham.cloud.Vault
 import kr.jamsuham.cloud.isActive
 import kr.jamsuham.cloud.link.Hello
@@ -37,6 +42,7 @@ import kr.jamsuham.cloud.link.LinkPeer
 import kr.jamsuham.cloud.link.MasterLink
 import kr.jamsuham.cloud.link.Worker
 import kr.jamsuham.cloud.link.WorkerConfig
+import kr.jamsuham.cloud.tapePiece
 import kr.jamsuham.core.Inventory
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
@@ -51,6 +57,7 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.world.MoveState
 import java.io.File
 import java.time.LocalDate
 import java.util.Base64
@@ -100,8 +107,10 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         override fun setSneak(on: Boolean) { sneaks += on }
         @Volatile var aimCalls = 0
         override fun doorAim(): String? { aimCalls++; return aim }
-        override fun useDoor(callback: (DoorReply?) -> Unit): Boolean {
+        val doorSpots = CopyOnWriteArrayList<TapeSpot?>()
+        override fun useDoor(after: TapeSpot?, callback: (DoorReply?) -> Unit): Boolean {
             doorCalls++
+            doorSpots += after
             callback(reply)
             return true
         }
@@ -111,12 +120,18 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         @Volatile var pos: Wire.Pos? = null
         override fun position(): Wire.Pos? = pos
 
-        // 지도 (3.4.0): 받은 반경·key 를 기록하고 정해 둔 답을 준다 ([mapSilent] 면 답하지 않음)
-        val mapAsks = CopyOnWriteArrayList<Pair<Int, String?>>()
+        // 입력 녹음 (3.7.0): 받은 조각을 기록한다
+        val pieces = CopyOnWriteArrayList<TapePiece>()
+        @Volatile var tapeOpen = false
+        override fun steer(piece: TapePiece): Boolean { pieces += piece; return true }
+        override fun steering() = tapeOpen
+
+        // 지도 (3.4.0): 받은 반경·key·지형 열쇠를 기록하고 정해 둔 답을 준다 ([mapSilent] 면 답하지 않음)
+        val mapAsks = CopyOnWriteArrayList<Triple<Int, String?, String?>>()
         @Volatile var mapAnswer: MapView? = null
         @Volatile var mapSilent = false
-        override fun mapView(radius: Int, known: String?, callback: (MapView?) -> Unit): Boolean {
-            mapAsks += radius to known
+        override fun mapView(radius: Int, known: String?, nearKnown: String?, callback: (MapView?) -> Unit): Boolean {
+            mapAsks += Triple(radius, known, nearKnown)
             if (!mapSilent) callback(mapAnswer)
             return true
         }
@@ -126,6 +141,70 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
     val runs = CopyOnWriteArrayList<Run>()
 
     override fun launch(req: LaunchRequest, events: SessionListener, hooks: LaunchHooks): RunHandle = Run(req, events, hooks).also { runs += it }
+}
+
+/** 모두 거절해야 하는 녹음 조각 (3.7.0). [WebApiTest] 도 같은 것을 보내 본다 */
+val BAD_TAPES = listOf(
+    """{"run":"a b","from":0,"f":[]}""", """{"run":"a","from":-1,"f":[]}""", """{"run":"a","from":0.5,"f":[]}""", """{"run":"a","from":0,"f":[[1,101,0,0]]}""",
+    """{"run":"a","from":0,"f":[[61,0,0,0]]}""", """{"run":"a","from":0,"f":[[0,0,0,0]]}""", """{"run":"a","from":0,"f":[[1,0,0,4]]}""", """{"run":"a","from":0,"f":[[1.5,0,0,0]]}""",
+    """{"run":"a","from":0,"f":5}""", """{"from":0,"f":[]}""",
+    """{"run":"","from":0,"f":[]}""", """{"run":"${"a".repeat(33)}","from":0,"f":[]}""", """{"run":7,"from":0,"f":[]}""", """{"run":"a","f":[]}""", """{"run":"a","from":1e12,"f":[]}""",
+    """{"run":"a","from":"0","f":[]}""", """{"run":"a","from":0}""", """{"run":"a","from":0,"f":[[1,0,0]]}""", """{"run":"a","from":0,"f":[[1,0,0,0,0]]}""", """{"run":"a","from":0,"f":[[1,"0",0,0]]}""",
+    """{"run":"a","from":0,"f":[{"0":1}]}""", """{"run":"a","from":0,"f":[[1,0,0,-1]]}""", """{"run":"a","from":0,"f":[[-3,0,0,0],[4,0,0,0]]}""", """{"run":"a","from":0,"f":[[1,0,-100.5,0]]}""",
+    """{"run":"a","from":0,"f":[[1,1e400,0,0]]}""", """{"run":"a","from":0,"f":[[40,0,0,0],[21,100,0,0]]}""", """{"run":"a","from":0,"f":[],"end":1}""",
+    """{"run":"a","from":0,"f":[${List(61) { "[1,0,0,0]" }.joinToString(",")}]}""",
+)
+
+/** 녹음 조각·움직임 소식의 모양과, 무엇을 언제 보낼지 (3.7.0) */
+private fun motionUnit(c: Checks) {
+    fun obj(s: String) = JsonParser.parseString(s).asJsonObject
+    val accepted = BAD_TAPES.filter { tapePiece(obj(it)) != null }
+    c.check("망가진 녹음 조각은 모두 거절 $accepted", accepted.isEmpty())
+    val piece = tapePiece(obj("""{"run":"w-1","from":3,"f":[[3,100,-50,1],[2,0,0,2]],"end":true}"""))
+    val back = piece?.let { tapePiece(obj(it.json().toString())) }
+    c.check("조각 왕복: 묶은 틱을 풀고 다시 묶음", piece != null && back != null && back.run == "w-1" && back.from == 3 && back.end && back.frames.size == 5 &&
+        back.frames[2].let { it.east == 100 && it.south == -50 && it.bits == 1 } && back.frames[3].bits == 2 && piece.json() == back.json())
+    val limit = tapePiece(obj("""{"run":"${"a".repeat(32)}","from":0,"f":[${List(60) { "[1,${if (it % 2 == 0) 100 else -100},0,3]" }.joinToString(",")}]}"""))
+    c.check("60틱·60묶음·32글자까지는 받음, 끝 표시만 있는 조각도", limit?.frames?.size == 60 && !limit.end &&
+        tapePiece(obj("""{"run":"a","from":9,"f":[],"end":true}"""))?.let { it.end && it.frames.isEmpty() } == true)
+
+    val me = MoveState("a-1", 7, 9, 10.123456789012345, 63.99999999999999, -3.5000000000000004, 0.1 + 0.2, -0.0784, -1e-17, true, false, 123.4f)
+    val m = Motion(1234, me, "k1", listOf(Moved(5, 1.25, -2.0)), listOf(8, 9))
+    val mb = Motion.parse(obj(m.json().toString()))
+    c.check("motion 왕복: 좌표가 한 비트도 안 바뀜", mb != null && mb.me == me && mb.nk == "k1" && mb.t == 1234L && mb.others.single().let { it.id == 5 && it.x == 1.25 && it.z == -2.0 } && mb.gone == listOf(8, 9))
+    val small = Motion(5, null, null, emptyList(), emptyList()).json()
+    c.check("motion: 없는 것은 JSON 에서도 뺌", small.keySet() == setOf("t"))
+    c.check("motion: 숫자가 아닌 자리는 싣지 않음", !Motion(5, me.copy(x = Double.NaN), "k", emptyList(), emptyList()).json().has("me") &&
+        !Motion(5, me.copy(vy = Double.POSITIVE_INFINITY), "k", emptyList(), emptyList()).json().has("me"))
+    c.check("motion: 엉뚱한 모양은 null", listOf("""{}""", """{"t":"x"}""", """{"t":1,"o":[[1,2]]}""", """{"t":1,"o":[${List(501) { "[$it,0,0]" }.joinToString(",")}]}""", """{"t":1,"me":{"x":1}}""")
+        .all { Motion.parse(obj(it)) == null })
+
+    // ---- 무엇을 언제 보낼지
+    fun at(id: Int, x: Double) = MapPlayer(id, "u$id", x, 0.0)
+    var ps = listOf(at(1, 1.0), at(2, 2.0))
+    var asked = 0
+    val players = { asked++; ps }
+    val feed = MotionFeed()
+    c.check("보는 창이 없으면 다른 사람은 찾지도 않고 me 만", !feed.watched(0) && feed.next(0, me, null, players)?.let { it.me == me && it.others.isEmpty() } == true && asked == 0)
+    feed.watch(100)
+    val first = feed.next(100, me, "k", players)
+    val same = feed.next(200, me, "k", players)
+    c.check("달라진 것이 없으면 안 보냄", first != null && same == null && feed.next(300, me, "k", players) == null)
+    ps = listOf(at(1, 1.0), at(2, 2.5))
+    val second = feed.next(400, me.copy(tick = 8), "k", players) // 다른 사람은 300 에 보았다
+    val third = feed.next(500, me.copy(tick = 8), "k", players)
+    c.check("다른 사람은 0.2초에 한 번, 달라진 사람만", first?.others?.map { it.id } == listOf(1, 2) && second?.others?.isEmpty() == true && second.me?.tick == 8 &&
+        third?.others?.map { it.id to it.x } == listOf(2 to 2.5) && third.me == null)
+    c.check("지형 열쇠만 바뀌어도 me 를 보냄", feed.next(600, me.copy(tick = 8), "k2", players)?.let { it.me?.tick == 8 && it.nk == "k2" } == true)
+    ps = listOf(at(2, 2.5))
+    c.check("범위 밖으로 간 사람은 g 에", feed.next(700, me.copy(tick = 8), "k2", players)?.let { it.gone == listOf(1) && it.others.isEmpty() } == true)
+    ps = listOf(MapPlayer(2, "u2", 2.504, -0.004), MapPlayer(3, "u3", 7.126, Double.NaN))
+    val fine = feed.next(900, null, null, players)
+    c.check("좌표는 소수 2자리, 그보다 작은 움직임은 안 보냄", fine?.others?.map { Triple(it.id, it.x, it.z) } == listOf(Triple(3, 7.13, 0.0)))
+    ps = emptyList()
+    val late = feed.next(3100, me, "k2", players)
+    c.check("지도를 물은 지 3초가 지나면 me 만", feed.watched(3099) && !feed.watched(3100) && late?.me == me && late.others.isEmpty() && late.gone.isEmpty())
+    c.check("LINK_VERSION 4", LinkCrypto.LINK_VERSION == 4)
 }
 
 /** 임시 폴더에 꾸린 본 서버의 잠수 관리부 (웹·접속용 서버 연결 없이) */
@@ -203,6 +282,7 @@ fun nodeUnitTest(): Boolean {
     System.setProperty("jamsu.queueRetryMs", "500")
     System.setProperty("jamsu.queueMaxMs", "3000")
     val c = Checks("nodeunit")
+    motionUnit(c)
 
     // ---------------- 본 서버: 끊기 요청이 닿지 않은 채 접속용 서버가 끊겼을 때 ----------------
     Rig("stop").let { r ->
@@ -441,7 +521,7 @@ fun nodeUnitTest(): Boolean {
         val bigMap = r.sessions.map(a.id, "h1", 10000, "old")
         val smallMap = r.sessions.map(a.id, "h1", 0, null)
         c.check("지도: 본 서버가 반경을 4~162 로 잘라 실행기에 묻고 답을 그대로",
-            run.mapAsks.toList() == listOf(162 to "old", 4 to null) && (bigMap as? MapReply.View)?.view?.key == "k1" && smallMap is MapReply.View)
+            run.mapAsks.toList() == listOf(Triple(162, "old", null), Triple(4, null, null)) && (bigMap as? MapReply.View)?.view?.key == "k1" && smallMap is MapReply.View)
         run.mapSilent = true
         val mapT0 = System.currentTimeMillis()
         val silentMap = r.sessions.map(a.id, "h1", 20, null)
@@ -755,7 +835,7 @@ fun nodeUnitTest(): Boolean {
                     })
                     if (msg.get("t")?.asString == "map" && answerMap) p.send(JsonObject().apply {
                         addProperty("t", "mapR"); add("rid", msg.get("rid"))
-                        add("v", MapView("wk", 1.0, 64.0, 2.0, 45f, "overworld", listOf(MapPlayer("u1", 3.0, 4.0)), 5, 6, linkGrid).json())
+                        add("v", MapView("wk", 1.0, 64.0, 2.0, 45f, "overworld", listOf(MapPlayer(9, "u1", 3.0, 4.0)), 5, 6, linkGrid).json())
                     })
                 }
                 override fun onClosed() {}
@@ -772,7 +852,7 @@ fun nodeUnitTest(): Boolean {
         val h = r.box(a).run!!
         h.setSneak(true); h.useItem(37); h.dropItem(36, true)
         var answer: DoorReply? = null
-        val doorAsked = h.useDoor { answer = it }
+        val doorAsked = h.useDoor(null) { answer = it }
         val answered = waitFor(3000) { answer != null }
         fun sent(t: String) = got.firstOrNull { it.get("t")?.asString == t && it.get("run")?.asString == runId }
         c.check("link: 웅크리기·사용·버리기를 접속용 서버에 보냄", sent("sneak")?.get("on")?.asBoolean == true && sent("use")?.get("slot")?.asInt == 37 &&
@@ -781,19 +861,53 @@ fun nodeUnitTest(): Boolean {
         ev("door", com.google.gson.JsonPrimitive("ironOpen"))
         c.check("link: 손이 닿는 문 소식을 기억함", waitFor(2000) { h.doorAim() == "ironOpen" })
         var mapGot: MapView? = null
-        val mapAsked = h.mapView(20, "k0") { mapGot = it }
+        val mapAsked = h.mapView(20, "k0", null) { mapGot = it }
         val mapAnswered = waitFor(3000) { mapGot != null }
         val mapSent = sent("map")
         val mg = mapGot
         c.check("link: 지도는 rid·반경·key 로 묻고 mapR 의 답을 그대로 (격자·플레이어·문)",
             mapAsked && mapAnswered && mapSent?.get("r")?.asInt == 20 && mapSent.get("k")?.asString == "k0" && mapSent.get("rid") != null &&
                 mg != null && mg.key == "wk" && mg.grid?.cells?.contentEquals(linkGrid.cells) == true && mg.players.singleOrNull()?.uuid == "u1" && mg.doorX == 5)
+
+        // 입력 녹음 (3.7.0): 조각·문 차례·지형 열쇠를 접속용 서버로, 움직임 소식은 그 실행의 hooks 로
+        val piece = tapePiece(JsonParser.parseString("""{"run":"a-1","from":2,"f":[[3,100,-50,1],[1,0,0,0]],"end":true}""").asJsonObject)!!
+        val motions = CopyOnWriteArrayList<Motion>()
+        val tr = r.scheduler.runners().first { it.id == "z3" }.launch(
+            LaunchRequest("tape-run", "u", CloudEntry(id = "h9", name = "녹음", address = "mc.example.org")), object : SessionListener {},
+            object : LaunchHooks {
+                override fun credentials(forceRefresh: Boolean) = error("묻지 않는다")
+                override fun claimTarget(connectHost: String, connectPort: Int) {}
+                override fun motion(m: Motion) { motions += m }
+            },
+        )
+        fun asked(t: String) = got.lastOrNull { it.get("t")?.asString == t && it.get("run")?.asString == "tape-run" }
+        val steered = tr.steer(piece)
+        tr.useDoor(TapeSpot("a-1", 7)) {}
+        tr.mapView(20, null, "nk1") {}
+        waitFor(3000) { asked("map") != null }
+        val doorP = asked("door")?.getAsJsonObject("p")
+        c.check("link: 녹음 조각·문 차례·지형 열쇠를 접속용 서버에 보냄", steered && asked("tape")?.getAsJsonObject("p") == piece.json() &&
+            doorP?.get("run")?.asString == "a-1" && doorP.get("tick")?.asInt == 7 && asked("map")?.get("nk")?.asString == "nk1")
+        val state = MoveState("a-1", 3, 5, 10.123456789012345, 64.0, -3.5, 0.11, 0.0, -0.2, true, false, 90f)
+        fun tapeEv(k: String, v: JsonObject) = peer?.send(JsonObject().apply { addProperty("t", "ev"); addProperty("run", "tape-run"); addProperty("k", k); add("v", v) })
+        val before = tr.steering()
+        tapeEv("motion", Motion(50, state, "nk1", listOf(Moved(9, 1.25, -2.0)), listOf(4)).json())
+        waitFor(3000) { motions.isNotEmpty() }
+        val m1 = motions.singleOrNull()
+        c.check("link: 움직임 소식이 본 서버의 hooks 로, 재생 중인지도 앎", !before && tr.steering() && m1?.me == state && m1.nk == "nk1" && m1.t == 50L &&
+            m1.others.single().let { it.id == 9 && it.x == 1.25 && it.z == -2.0 } && m1.gone == listOf(4))
+        tapeEv("motion", Motion(60, null, null, listOf(Moved(9, 1.5, -2.0)), emptyList()).json())
+        waitFor(3000) { motions.size == 2 }
+        val stillOpen = tr.steering()
+        tapeEv("status", Wire.status(SessionStatus(SessionState.WAITING_RECONNECT, "다시 붙는 중")))
+        c.check("link: 다른 사람만 온 소식으로는 안 바뀌고, 접속이 끊기면 재생 중이 아님", stillOpen && waitFor(3000) { !tr.steering() })
+
         answerDoor = false
         answerMap = false
         var lost = false
         var mapLost = false
-        h.useDoor { if (it == null) lost = true }
-        h.mapView(20, null) { if (it == null) mapLost = true }
+        h.useDoor(null) { if (it == null) lost = true }
+        h.mapView(20, null, null) { if (it == null) mapLost = true }
         Thread.sleep(300)
         peer?.close()
         c.check("link: 끊기면 기다리던 문·지도 요청은 바로 null", waitFor(5000) { lost && mapLost })
@@ -881,8 +995,30 @@ fun nodeUnitTest(): Boolean {
         val mapR10 = waitFor(3000) { got.any { it.get("t")?.asString == "mapR" && it.get("rid")?.asLong == 10L } }
         val r10 = got.firstOrNull { it.get("t")?.asString == "mapR" && it.get("rid")?.asLong == 10L }
         c.check("접속용 서버: map 을 실행기에 묻고 같은 rid 의 mapR 로 답함 (답이 없으면 v 없이)",
-            mapR9 && mapR10 && run.mapAsks.toList() == listOf(30 to "k0", 30 to null) && r9?.get("rid")?.asLong == 9L &&
+            mapR9 && mapR10 && run.mapAsks.toList() == listOf(Triple(30, "k0", null), Triple(30, null, null)) && r9?.get("rid")?.asLong == 9L &&
                 r9.getAsJsonObject("v")?.let { MapView.parse(it) }?.grid?.size == 3 && r10?.has("v") == false)
+
+        // 입력 녹음 (3.7.0): 조각은 p 안에 (링크의 run 은 실행 번호라서), 망가진 조각은 버림, 움직임 소식은 그대로 본 서버로
+        fun obj(s: String) = JsonParser.parseString(s).asJsonObject
+        fun ctlP(t: String, p: JsonObject, vararg kv: Pair<String, Any>) = master?.send(JsonObject().apply {
+            addProperty("t", t); addProperty("run", "r1"); add("p", p)
+            for ((k, v) in kv) if (v is Number) addProperty(k, v) else addProperty(k, v.toString())
+        })
+        for (b in BAD_TAPES) ctlP("tape", obj(b))
+        ctlP("tape", obj("""{"run":"a-1","from":0,"f":[[2,100,0,0]]}"""))
+        ctlP("door", obj("""{"run":"a-1","tick":7}"""), "rid" to 11)
+        ctl("map", "rid" to 12, "r" to 30, "nk" to "nk1")
+        waitFor(3000) { run.mapAsks.size == 3 }
+        c.check("접속용 서버: 녹음 조각·문 차례·지형 열쇠를 실행기로 (망가진 조각은 버림)",
+            run.pieces.singleOrNull()?.let { it.run == "a-1" && it.from == 0 && it.frames.size == 2 && !it.end } == true &&
+                run.doorSpots.last()?.let { it.run == "a-1" && it.tick == 7 } == true && run.mapAsks.last().third == "nk1")
+        got.clear()
+        val sentMotion = Motion(70, MoveState("a-1", 1, 2, 1.0, 64.0, 2.0, 0.0, 0.0, 0.0, true, false, 0f), null, emptyList(), emptyList())
+        run.hooks.motion(sentMotion)
+        waitFor(3000) { "motion" in kinds() }
+        c.check("접속용 서버: 실행기의 움직임 소식을 본 서버로",
+            got.singleOrNull { it.get("k")?.asString == "motion" }?.let { it.get("run")?.asString == "r1" && it.getAsJsonObject("v") == sentMotion.json() } == true)
+
         got.clear()
         run.aim = "open"
         val aimSent = waitFor(2000) { got.any { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" } }

@@ -10,11 +10,14 @@ import kr.jamsuham.cloud.LaunchHooks
 import kr.jamsuham.cloud.LaunchRequest
 import kr.jamsuham.cloud.LocalRunner
 import kr.jamsuham.cloud.Log
+import kr.jamsuham.cloud.Motion
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
 import kr.jamsuham.cloud.TopView
 import kr.jamsuham.cloud.cloudCoreLog
 import kr.jamsuham.cloud.jsonOf
+import kr.jamsuham.cloud.tapePiece
+import kr.jamsuham.cloud.tapeSpot
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.Inventory
@@ -274,9 +277,10 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             "sneak" -> h.setSneak(msg.bool("on") == true)
             "use" -> h.useItem(msg.int("slot") ?: return)
             "drop" -> h.dropItem(msg.int("slot") ?: return, msg.bool("all") == true)
+            "tape" -> h.steer(tapePiece(msg.obj("p") ?: return) ?: return)
             "door" -> {
                 val rid = msg.long("rid") ?: return
-                val asked = h.useDoor { r ->
+                val asked = h.useDoor(msg.obj("p")?.let { tapeSpot(it) }) { r ->
                     p.send((r?.json() ?: JsonObject()).apply { addProperty("t", "doorR"); addProperty("rid", rid) })
                 }
                 if (!asked) p.send(jsonOf("t" to "doorR", "rid" to rid))
@@ -295,7 +299,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             "map" -> {
                 val rid = msg.long("rid") ?: return
                 // 만드는 줄이 가득이면 답하지 않는다 (본 서버가 3초 뒤 '답 없음'으로 끝냄)
-                h.mapView(msg.int("r") ?: TopView.MIN_RADIUS, msg.str("k")?.take(200)) { v ->
+                h.mapView(msg.int("r") ?: TopView.MIN_RADIUS, msg.str("k")?.take(200), msg.str("nk")?.take(200)) { v ->
                     p.send(jsonOf("t" to "mapR", "rid" to rid, "v" to v?.json()))
                 }
             }
@@ -350,6 +354,8 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                 val r = ask(p, jsonOf("t" to "claimQ", "run" to runId, "host" to connectHost, "port" to connectPort))
                 r.str("error")?.let { throw IllegalArgumentException(it) }
             }
+
+            override fun motion(m: Motion) = ev("motion", m.json())
         }
         runs[runId] = runner.launch(LaunchRequest(runId, uuid, entry), listener, hooks)
     }

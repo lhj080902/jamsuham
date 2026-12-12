@@ -1,11 +1,24 @@
+import kr.jamsuham.cloud.LaunchHooks
+import kr.jamsuham.cloud.LaunchRequest
+import kr.jamsuham.cloud.LocalRunner
+import kr.jamsuham.cloud.MapView
+import kr.jamsuham.cloud.Motion
+import kr.jamsuham.cloud.TapePiece
+import kr.jamsuham.cloud.TapeSpot
 import kr.jamsuham.cloud.json
+import kr.jamsuham.core.CoreLog
+import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.SessionState
+import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.InputTape
 import kr.jamsuham.core.world.InputTape.Poll
 import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.NearShapes
 import kr.jamsuham.core.world.TapeFrame
 import kr.jamsuham.core.world.World
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -323,7 +336,82 @@ fun tapeWalkTest(port: String): Boolean {
     c.check("끝까지 접속 유지", l.state == SessionState.ONLINE)
     s.stop(); Thread.sleep(500)
     c.check("끊으면 상태도 없음", conn.moveState == null && !conn.offerTape(name(), 0, listOf(f(1, 0)), false))
+    runnerTape(c, port, f1, want.last())
     return c.done()
+}
+
+/**
+ * 클라우드의 내장 실행기(LocalRunner)를 거친 녹음: 움직임 소식이 언제 무엇을 담아 오는지, 지도 답의 내 상태·발 둘레 지형, 문의 차례.
+ * [want] = 처음 자리에서 [frames] 로 걸은 끝
+ */
+private fun runnerTape(c: Checks, port: String, frames: List<TapeFrame>, want: Step) {
+    val l = Lines()
+    val got = CopyOnWriteArrayList<Motion>()
+    val h = LocalRunner("local", 2, File(TMP, "data"), true, CoreLog { _, _, _ -> }).launch(
+        LaunchRequest("r1", "u", CloudEntry(id = "h1", name = "시험", address = "127.0.0.1:$port", walkOnJoin = false)), l,
+        object : LaunchHooks {
+            override fun credentials(forceRefresh: Boolean) = JoinCredentials.offline("Tester_R")
+            override fun claimTarget(connectHost: String, connectPort: Int) {}
+            override fun motion(m: Motion) { got += m }
+        },
+    )
+    c.check("실행기: 접속", waitFor(15_000) { l.has("READY") && h.position() != null })
+    fun map(nk: String? = null): MapView? {
+        var v: MapView? = null
+        h.mapView(20, null, nk) { v = it }
+        waitFor(3_000) { v != null }
+        return v
+    }
+    fun last() = got.lastOrNull { it.me != null }?.me
+    fun at(x: Double, z: Double) = last()?.let { it.run == null && abs(it.x - x) < 1e-9 && abs(it.z - z) < 1e-9 && it.vx == 0.0 && it.vz == 0.0 } == true
+
+    h.setStick(1f, 0f); Thread.sleep(300); h.setStick(0f, 0f); Thread.sleep(400)
+    c.check("실행기: 보는 창도 녹음도 없으면 소식 없음", got.isEmpty())
+    h.sendChat("tp 10.5 64 -3.5")
+    waitFor(3_000) { l.has("TP") }
+    Thread.sleep(400)
+
+    // ---- 녹음만
+    h.steer(TapePiece("r-1", 0, frames, true))
+    waitFor(1_000) { h.steering() }
+    val opened = h.steering()
+    h.setStick(0f, 1f); h.setMovement(16); h.setSneak(true) // 예전 방식의 요청은 무시
+    waitFor(6_000) { at(want.x, want.z) }
+    Thread.sleep(300)
+    val ticks = got.mapNotNull { it.me }.filter { it.run == "r-1" }.map { it.tick }
+    val busiest = got.maxOf { a -> got.count { it.t >= a.t && it.t - a.t < 1000 } }
+    c.check("실행기: 녹음대로 걷고, 멈춘 자리와 녹음이 닫힌 것까지 알림 (예전 방식 요청은 무시)", opened && !h.steering() && at(want.x, want.z) && last()?.sneak == false)
+    c.check("실행기: 녹음만 있으면 me 만, 틱은 늘어나기만, 1초에 11번까지 (${ticks.size}번, $busiest)", got.all { it.others.isEmpty() && it.gone.isEmpty() && it.nk == null } &&
+        ticks.size > 20 && ticks == ticks.sorted() && busiest <= 11)
+    Thread.sleep(3_200)
+    got.clear()
+    h.setStick(1f, 0f); Thread.sleep(300); h.setStick(0f, 0f); Thread.sleep(400)
+    c.check("실행기: 녹음이 닫히고 3초가 지나면 다시 조용함", got.isEmpty())
+
+    // ---- 지도를 보는 동안
+    val v1 = map()
+    val me = v1?.me
+    val v2 = map(v1?.nk)
+    c.check("실행기: 지도 답에 시계·내 상태·발 둘레 지형, 가진 열쇠와 같으면 지형은 뺌", me != null && me.run == null && me.ground && v1.t > 0 && v1.near?.key == v1.nk &&
+        v1.near?.x0 == NearShapes.start(me.x) && v2?.near == null && v2?.nk == v1.nk && v2!!.t > v1.t)
+    h.sendChat("set 12 64 -5 stone")
+    c.check("실행기: 블록이 바뀌면 새 열쇠를 알림", waitFor(1_500) { got.any { it.nk != null && it.nk != v1?.nk } })
+    c.check("실행기: 소식과 지도 답은 같은 시계", got.all { it.t > v1!!.t })
+
+    // ---- 문의 차례: 화면은 먼저 문 앞에 가 있고, 여기는 아직 멀다
+    h.sendChat("tp 10.5 64 -3.5"); h.sendChat("set 10 64 -14 oak_door"); h.sendChat("set 10 65 -14 oak_door:3")
+    Thread.sleep(700)
+    val answers = java.util.concurrent.ConcurrentHashMap<String, String>()
+    h.useDoor(null) { answers["far"] = it?.result ?: "null" }
+    h.steer(TapePiece("r-2", 0, List(30) { f(0, -100) } + List(14) { f(0, 0) }, true))
+    h.useDoor(TapeSpot("r-2", 30)) { answers["turn"] = "${it?.result} ${it?.check}" }
+    waitFor(8_000) { answers.size == 2 }
+    c.check("실행기: 문은 그 틱까지 걸은 뒤에 고르고 누름 $answers", answers["far"] == "NO_DOOR" && answers["turn"] == "SENT not_opened")
+
+    h.stop()
+    waitFor(3_000) { l.state == SessionState.STOPPED }
+    c.check("실행기: 끊으면 녹음을 받지 않음", !h.steer(TapePiece("r-3", 0, listOf(f(1, 0)), false)) && !h.steering() && map() == null)
+    h.shutdown()
 }
 
 /**

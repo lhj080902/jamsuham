@@ -5,7 +5,11 @@ import kr.jamsuham.cloud.MapGrid
 import kr.jamsuham.cloud.MapPlayer
 import kr.jamsuham.cloud.MapView
 import kr.jamsuham.cloud.TopView
+import kr.jamsuham.cloud.json
+import kr.jamsuham.cloud.parseNear
 import kr.jamsuham.core.world.BlockColors
+import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.NearShapes
 import java.util.Base64
 
 // 지도 격자 시험 (`harness mapgrid`, 서버 없이). 계획: docs/superpowers/plans/2026-12-08-web-phase4-map.md Task 1
@@ -72,16 +76,31 @@ fun mapGridTest(): Boolean {
 
     // ---- 응답 모양
     val uuid = "0f3c1f9e-7f3a-4a66-9d1e-2b9c0e4a1b2c"
-    val v = MapView("k1", 10.5, 64.0, -3.5, 90f, "minecraft:overworld", listOf(MapPlayer(uuid, 1.26, -2.0)), 10, -6, g2)
+    val me = MoveState(null, 0, 0, 10.500000000000002, 64.0, -3.5, 0.0, 0.0, 0.0, true, false, 90f)
+    val near = NearShapes.of(w2, 8.5, 64.0, 8.5)!!
+    val v = MapView("k1", 10.5, 64.0, -3.5, 90f, "minecraft:overworld", listOf(MapPlayer(77, uuid, 1.256, -2.0)), 10, -6, g2, 4321, me, near.key, near)
     val back = MapView.parse(v.json())
     val bg = back?.grid
     c.check("JSON 왕복",
         back != null && back.key == "k1" && back.world == "minecraft:overworld" && back.x == 10.5 && back.y == 64.0 && back.z == -3.5 && back.yaw == 90f &&
             back.doorX == 10 && back.doorZ == -6 && bg != null && bg.size == 9 && bg.x0 == 4 && bg.z0 == 4 &&
             bg.feet == 64 && bg.world == "w" && bg.cells.contentEquals(g2.cells) &&
-            back.players.singleOrNull()?.let { it.uuid == uuid && it.x == 1.3 && it.z == -2.0 } == true)
+            back.players.singleOrNull()?.let { it.id == 77 && it.uuid == uuid && it.x == 1.26 && it.z == -2.0 } == true)
+    val nb = back?.near
+    c.check("JSON 왕복: 시계·내 상태(반올림 없이)·발 둘레 지형 (3.7.0)", back != null && back.t == 4321L && back.me == me && back.nk == near.key && nb != null && nb.key == near.key &&
+        nb.x0 == near.x0 && nb.y0 == near.y0 && nb.z0 == near.z0 && nb.minY == near.minY && nb.cells.contentEquals(near.cells) &&
+        nb.shapes.map { it.toList() } == near.shapes.map { it.toList() })
+    fun nearWith(change: (JsonObject) -> Unit) = parseNear(near.json().also(change))
+    fun shapes(vararg s: List<Int>) = JsonArray().also { a -> for (l in s) a.add(JsonArray().also { b -> for (n in l) b.add(n) }) }
+    val full = listOf(0, 0, 0, 32, 32, 32)
+    c.check("망가진 발 둘레 지형은 null", nearWith {} != null &&
+        nearWith { it.addProperty("cells", Base64.getEncoder().encodeToString(ByteArray(100))) } == null && nearWith { it.addProperty("cells", "!!") } == null &&
+        nearWith { it.add("shapes", shapes(emptyList())) } == null && nearWith { it.add("shapes", shapes(emptyList(), full.dropLast(1))) } == null &&
+        nearWith { it.add("shapes", shapes(emptyList(), listOf(0, 0, 0, 32, 65, 32))) } == null && nearWith { it.add("shapes", shapes(emptyList(), listOf(0, -33, 0, 32, 32, 32))) } == null &&
+        nearWith { it.add("shapes", shapes(*Array(257) { full })) } == null && nearWith { it.addProperty("sx", 41) } == null && nearWith { it.remove("k") } == null && nearWith { it.remove("minY") } == null &&
+        nearWith { o -> o.addProperty("cells", Base64.getEncoder().encodeToString(ByteArray(near.cells.size) { -1 })) } == null)
     val bare = MapView("k2", 0.0, 64.0, 0.0, 0f, "w", emptyList(), null, null, null).json()
-    c.check("격자·문이 없으면 JSON 에도 없음", !bare.has("grid") && !bare.has("door") && MapView.parse(bare)?.let { it.grid == null && it.doorX == null } == true)
+    c.check("격자·문·내 상태·지형이 없으면 JSON 에도 없음", !bare.has("grid") && !bare.has("door") && !bare.has("me") && !bare.has("near") && MapView.parse(bare)?.let { it.grid == null && it.doorX == null } == true)
 
     fun withGrid(size: Int, bytes: Int): JsonObject = v.json().also {
         it.getAsJsonObject("grid").addProperty("size", size)
@@ -90,7 +109,7 @@ fun mapGridTest(): Boolean {
     c.check("격자 길이가 틀리면 null", MapView.parse(withGrid(9, 10)) == null)
     c.check("격자 크기는 1~325", MapView.parse(withGrid(325, 325 * 325 * 4)) != null && MapView.parse(withGrid(326, 326 * 326 * 4)) == null &&
         MapView.parse(withGrid(0, 0)) == null)
-    val crowd = v.json().also { o -> o.add("players", JsonArray().also { a -> repeat(501) { a.add(JsonObject().apply { addProperty("u", uuid); addProperty("x", 0); addProperty("z", 0) }) } }) }
+    val crowd = v.json().also { o -> o.add("players", JsonArray().also { a -> repeat(501) { a.add(JsonObject().apply { addProperty("id", 1); addProperty("u", uuid); addProperty("x", 0); addProperty("z", 0) }) } }) }
     c.check("플레이어는 500명까지", MapView.parse(crowd) == null)
     c.check("엉뚱한 JSON 은 null (예외 없음)", MapView.parse(JsonObject()) == null && MapView.parse(JsonObject().apply { addProperty("key", 3) }) == null)
 

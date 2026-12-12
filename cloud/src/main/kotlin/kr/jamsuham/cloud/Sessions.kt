@@ -1428,7 +1428,7 @@ class SessionManager(
         val latch = CountDownLatch(1)
         val out = AtomicReference<MapView?>(null)
         val r = radius.coerceIn(TopView.MIN_RADIUS, TopView.MAX_RADIUS)
-        if (!run.mapView(r, known?.take(200)) { v -> out.set(v); latch.countDown() }) return MapReply.NoAnswer
+        if (!run.mapView(r, known?.take(200), null) { v -> out.set(v); latch.countDown() }) return MapReply.NoAnswer
         if (!latch.await(3, TimeUnit.SECONDS)) return MapReply.NoAnswer
         return out.get()?.let { MapReply.View(it) } ?: MapReply.NoView
     }
@@ -1445,7 +1445,7 @@ class SessionManager(
         } ?: return DoorReply("NOT_ONLINE")
         val latch = CountDownLatch(1)
         val out = AtomicReference<DoorReply?>(null)
-        if (!run.useDoor { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
+        if (!run.useDoor(null) { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
         latch.await(4, TimeUnit.SECONDS)
         return out.get() ?: DoorReply("NO_ANSWER")
     }
