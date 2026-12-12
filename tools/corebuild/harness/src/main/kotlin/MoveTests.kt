@@ -13,8 +13,10 @@ fun shapeStates(): Map<String, Int> {
 }
 
 /** 시험용 월드: 청크 (0,0) 에 y -64~63 이 돌인 평평한 땅 (윗면 64). 그 위는 공기 */
-fun flatWorld(): World {
-    val w = World()
+fun flatWorld(): World = World().apply { setDimensionMinY(-64); loadFlat(this, 0, 0) }
+
+/** 그 자리에 y -64~63 이 돌인 청크를 넣는다 */
+fun loadFlat(w: World, cx: Int, cz: Int) {
     val buf = io.netty.buffer.Unpooled.buffer()
     repeat(24) { i ->
         val stone = i < 8
@@ -22,9 +24,7 @@ fun flatWorld(): World {
         buf.writeByte(0); writeVar(buf, if (stone) 1 else 0); writeVar(buf, 0)
         buf.writeByte(0); writeVar(buf, 1); writeVar(buf, 0)
     }
-    w.setDimensionMinY(-64)
-    w.loadChunk(0, 0, buf)
-    return w
+    w.loadChunk(cx, cz, buf)
 }
 
 private fun Checks.near(name: String, got: Double, want: Double, tolerance: Double = 1e-6) =

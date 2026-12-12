@@ -48,6 +48,9 @@ class World {
 
     fun isLoaded(bx: Int, bz: Int) = chunks.containsKey(key(bx shr 4, bz shr 4))
 
+    /** 그 청크의 섹션들 (아래부터, 공기뿐이면 null). 청크가 없으면 null. 고치지 말 것 ([NearShapes] 가 칸마다 청크를 찾지 않고 훑는 데 씀) */
+    internal fun sections(cx: Int, cz: Int): Array<ShortArray?>? = chunks[key(cx, cz)]?.sections
+
     // ------------------------------------------------------------ 블록
 
     fun stateAt(bx: Int, by: Int, bz: Int): Int {
@@ -263,17 +266,30 @@ object Collision {
     private val NONE = DoubleArray(0)
     private val FULL = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
 
-    private val table: Array<DoubleArray> by lazy {
+    /** [ids] = 상태 번호 → 모양 번호, [shapes] = 모양 번호 → 상자들(1/32칸). 0 = 빈 모양, 1 = 한 칸 블록 */
+    private class Shapes(val ids: ShortArray, val shapes: List<IntArray>)
+
+    private val data: Shapes by lazy {
+        val shapes = arrayListOf(IntArray(0), intArrayOf(0, 0, 0, 32, 32, 32))
         try {
             Collision::class.java.getResourceAsStream("/jamsuham/shapes-1.21.4.bin")!!.use { raw ->
                 val d = java.io.DataInputStream(GZIPInputStream(raw).buffered())
                 val states = d.readInt()
-                val shapes = Array(d.readInt()) { DoubleArray(d.readUnsignedByte() * 6) { d.readByte() / 32.0 } }
-                Array(states) { shapes[d.readUnsignedShort()] }
+                val id = IntArray(d.readInt()) {
+                    val shape = IntArray(d.readUnsignedByte() * 6) { d.readByte().toInt() }
+                    val known = (0..1).firstOrNull { shapes[it].contentEquals(shape) }
+                    known ?: shapes.size.also { shapes.add(shape) }
+                }
+                Shapes(ShortArray(states) { id[d.readUnsignedShort()].toShort() }, shapes)
             }
         } catch (t: Throwable) {
-            emptyArray()
+            Shapes(ShortArray(0), shapes.take(2))
         }
+    }
+
+    private val table: Array<DoubleArray> by lazy {
+        val boxes = data.shapes.map { s -> DoubleArray(s.size) { s[it] / 32.0 } }
+        Array(data.ids.size) { boxes[shapeId(it)] }
     }
 
     /** 공기·통과하는 블록은 빈 배열. 청크가 없는 곳(음수)과 표에 없는 번호는 한 칸 블록으로 본다. 돌려준 배열은 고치지 말 것 */
@@ -285,6 +301,18 @@ object Collision {
     }
 
     val loaded: Boolean get() = table.isNotEmpty()
+
+    internal val shapeCount: Int get() = data.shapes.size
+
+    /** [boxes] 와 같은 규칙의 모양 번호 (0 = 통과). [state] 는 0 이상 */
+    internal fun shapeId(state: Int): Int {
+        if (state == 0) return 0
+        val ids = data.ids
+        return if (state >= ids.size) 1 else ids[state].toInt() and 0xFFFF
+    }
+
+    /** 그 번호의 상자들 (1/32칸). 고치지 말 것 */
+    internal fun shape(id: Int): IntArray = data.shapes[id]
 }
 
 /** 미니맵 색: 1.21.4 블록 상태 번호 → ARGB (0 = 투명, 위에서 내려다볼 때 지나침) */

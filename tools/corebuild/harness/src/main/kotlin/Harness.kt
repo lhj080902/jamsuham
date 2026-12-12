@@ -446,6 +446,7 @@ fun main(args: Array<String>) {
         "physics" -> ok = physicsTest()
         "tape" -> ok = tapeTest()
         "tapewalk" -> ok = tapeWalkTest(args[1])
+        "near" -> ok = nearTest()
         "knock" -> ok = knockTest(args[1])
         "sneak" -> ok = sneakTest(args[1])
         "sneakroof" -> ok = sneakRoofTest(args[1])
