@@ -80,6 +80,12 @@ input, textarea, select {
   padding: 10px 12px; width: 100%; min-width: 0;
 }
 textarea { resize: vertical; min-height: 64px; }
+/* 터치 기기에서는 화면을 확대하지 않는다 (3.7.1 — 글자 크기는 설정에서). 아이폰은 글자가 16px 보다 작은 입력칸을 누르면 화면을 저절로 키우므로
+   입력칸은 글자를 작게 해도 16px 이상. 아이폰 사파리는 viewport 의 user-scalable=no 를 듣지 않아서 touch-action 으로도 막는다 */
+@media (pointer: coarse) {
+  html { touch-action: pan-x pan-y; }
+  input:not([type=checkbox]):not([type=radio]), textarea, select { font-size: max(16px, calc(15px * var(--ts))); }
+}
 label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: calc(13px * var(--ts)); }
 label.check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: calc(15px * var(--ts)); }
 label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
@@ -203,6 +209,9 @@ body.legal { height: auto; }
 .spans { display: contents; }
 img.glyph { image-rendering: pixelated; vertical-align: baseline; }
 img.glyph.fit { image-rendering: auto; }
+/* 밝은 화면에서 묻히는 색 그림(색 그림에 흰 글자가 섞인 것, 연한 색 글자)의 테두리 (3.7.1, glyphrules.js 의 paleKind). 배치는 그대로 */
+img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow(calc(var(--o) * -1) 0 0 #4A5566) drop-shadow(0 var(--o) 0 #4A5566) drop-shadow(0 calc(var(--o) * -1) 0 #4A5566); }
+@media (min-resolution: 2dppx) { img.glyph.pale { --o: .7px; } }
 .send { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--divider); }
 .suggest { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 8px 0; }
 .suggest button { padding: 4px 10px; font-size: calc(13px * var(--ts)); }

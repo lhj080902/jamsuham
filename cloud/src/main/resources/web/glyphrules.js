@@ -111,6 +111,40 @@ export function tintRgba(rgba, color) {
   return out;
 }
 
+/**
+ * 밝은 화면에서 묻히는 그림인지 (3.7.1): 'letter' = 흰색·회색뿐인 밝은 그림(흰 글자) → [inkRgba] 로 글자처럼 그린다,
+ * 'pale' = 색이 있으면서 가장자리가 밝은 그림(색 그림에 흰 글자가 섞인 것, 연한 색 글자) → 테두리를 두른다, '' = 그대로 두어도 보인다.
+ * 투명한 곳과 맞닿은 화소의 1/3 이상이 밝은지(보통 글자의 readable 과 같은 기준 200)만 본다 — 색 배지 안의 흰 글자는 이미 잘 보인다
+ */
+export function paleKind(rgba, w, h) {
+  const seen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && rgba[(y * w + x) * 4 + 3] >= 128;
+  let all = 0, gray = 0, edge = 0, bright = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!seen(x, y)) continue;
+      const p = (y * w + x) * 4;
+      const r = rgba[p], g = rgba[p + 1], b = rgba[p + 2];
+      all++;
+      if (Math.max(r, g, b) - Math.min(r, g, b) <= 24) gray++;
+      if (seen(x - 1, y) && seen(x + 1, y) && seen(x, y - 1) && seen(x, y + 1)) continue;
+      edge++;
+      if (0.299 * r + 0.587 * g + 0.114 * b > 200) bright++;
+    }
+  }
+  if (!edge || bright * 3 < edge) return '';
+  return gray >= all * 0.9 ? 'letter' : 'pale';
+}
+
+/** 흰색·회색 그림을 [color] 한 가지로 그린다: 밝을수록 진하고 어두울수록 옅다 (검은 그림자·검은 글자는 투명해져 바탕이 비친다) */
+export function inkRgba(rgba, color) {
+  const out = new Uint8ClampedArray(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const lum = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+    out.set([(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff, (rgba[i + 3] * lum) / 255], i);
+  }
+  return out;
+}
+
 /** 원본 한 줄이 화면 화소로 이만큼은 되어야 원본 화소를 그대로 키운다. 그보다 작으면 [fitRgba] */
 export const SHARP = 2;
 /** 고르게 줄이면 얇은 획이 옅어진다 — 투명도에 곱해 되살린다 */

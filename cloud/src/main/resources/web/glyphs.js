@@ -4,11 +4,14 @@ import { el, t } from './ui.js';
 import { state } from './state.js';
 import {
   DEFAULT_FONT, isPrivateUse, mergeTables, glyphOf, textGlyph, advanceOf, heightEm,
-  trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP,
+  trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, paleKind, inkRgba,
 } from './glyphrules.js';
 
-/** chat.js·session.js 가 채운다: keep = 칸 안의 내용을 바꾸는 동안 채팅의 읽던 자리를 지키는 감싸개, changed = 고른 서버의 겹친 표가 바뀜 */
-export const glyphHooks = { keep: (fn) => fn(), changed: () => {} };
+/**
+ * chat.js·session.js 가 채운다: keep = 칸 안의 내용을 바꾸는 동안 채팅의 읽던 자리를 지키는 감싸개, changed = 고른 서버의 겹친 표가 바뀜,
+ * ink = 밝은 화면에서 이 색의 흰 글자 그림을 그릴 색 (보통 글자와 같은 색), 어둡게면 null
+ */
+export const glyphHooks = { keep: (fn) => fn(), changed: () => {}, ink: () => null };
 
 const SHEET_BYTES = 64 * 1024 * 1024; // 풀어 둔 그림 합계 (앱과 같음)
 const MADE_BYTES = 24 * 1024 * 1024; // 만든 글자 합계 (앱과 같음)
@@ -179,7 +182,7 @@ function evictSheets(keep) {
 /** 'pk:gen:img|열|행' → {w: 자른 폭, h: 칸 높이, x0, y0, solid} 또는 null (그릴 것 없음 — 모두 투명·너무 큼·그림 밖) */
 const cells = new Map();
 /**
- * 'pk:gen:img|열|행|색' → {key, w, h, rgba: 자르고 물들인 원본 화소, urls: Map('가로x세로' 또는 원본이면 '' → data URL), bytes}
+ * 'pk:gen:img|열|행|색|밝기' → {key, w, h, rgba: 자르고 물들인 원본 화소, pale: 테두리가 필요한지, urls: Map('가로x세로' 또는 원본이면 '' → data URL), bytes}
  * (Map 차례 = 오래 안 쓴 것부터). 화면에 있는 그림은 [drawn] 이 들고 있어서, 여기서 내려가도 크기를 다시 맞출 수 있다
  */
 const made = new Map();
@@ -209,10 +212,14 @@ function cellInfo(g, wait) {
   return info;
 }
 
-/** 자른 칸에 글자 색을 곱한 화소 (칸·색마다 한 번). 그림 파일을 내려 두었으면 다시 받는다 → PENDING */
+/**
+ * 자른 칸에 글자 색을 곱한 화소 (칸·색·밝기마다 한 번). 그림 파일을 내려 두었으면 다시 받는다 → PENDING.
+ * 밝은 화면에서 묻히는 그림은 [paleKind] 로 가려 흰 글자면 보통 글자처럼 진하게 그리고, 색이 섞인 것이면 pale 을 켠다 (테두리는 style.css)
+ */
 function tinted(g, info, tint, wait) {
   const s = sheetOf(g);
-  const key = `${s.key}|${g.col}|${g.row}|${tint == null ? '' : tint}`;
+  const ink = glyphHooks.ink(tint == null ? 0xFFFFFF : tint);
+  const key = `${s.key}|${g.col}|${g.row}|${tint == null ? '' : tint}|${ink == null ? '' : 'light'}`;
   const hit = made.get(key);
   if (hit) {
     made.delete(key);
@@ -222,7 +229,9 @@ function tinted(g, info, tint, wait) {
   if (s.state !== 'ready') return pending(s, wait) ? PENDING : null;
   touchSheet(s);
   const data = s.ctx.getImageData(info.x0, info.y0, info.w, info.h).data;
-  const m = { key, w: info.w, h: info.h, rgba: tint == null ? data : tintRgba(data, tint), urls: new Map(), bytes: 0 };
+  const kind = ink == null ? '' : paleKind(data, info.w, info.h);
+  const rgba = kind === 'letter' ? inkRgba(data, ink) : tint == null ? data : tintRgba(data, tint);
+  const m = { key, w: info.w, h: info.h, rgba, pale: kind === 'pale', urls: new Map(), bytes: 0 };
   made.set(key, m);
   grow(m, info.w * info.h * 4);
   return m;
@@ -318,7 +327,7 @@ function glyphNode(g, tint, wait) {
   const m = tinted(g, info, tint, wait);
   if (!m || m === PENDING) return false;
   const img = document.createElement('img');
-  img.className = 'glyph';
+  img.className = m.pale ? 'glyph pale' : 'glyph';
   img.alt = '';
   img.draggable = false;
   drawn.set(img, { m, em: heightEm(g.h) });

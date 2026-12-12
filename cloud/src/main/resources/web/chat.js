@@ -153,6 +153,7 @@ export function wireChat() {
   new ResizeObserver(restore).observe(box);
   // 늦게 온 그림 글자가 줄 안에 들어가 줄 높이가 바뀌어도 읽던 자리 그대로 (줄 칸은 그대로라 칸 기준으로 적어 둔 자리가 맞다)
   glyphHooks.keep = keepReading;
+  glyphHooks.ink = (rgb) => (dark() ? null : parseInt(readable(rgb).slice(1), 16));
   wireLineMenu(box);
   $('btn-chatlog').onclick = () => openChatLog(state.selected);
 }

@@ -988,6 +988,52 @@ const PACK_PORT = process.argv[4];
     console.log('        금색 그림의 가운데 화소', JSON.stringify(gold));
     check('그림 글자: 금색으로 물듦', !!gold && gold.join() === '255,133,0,255');
 
+    // 밝은 화면 (3.7.1 — 사용자 "라이트모드에서 이게 이름이 흰색인경우에 아에 안보여서"): 흰 글자 그림은 보통 흰 글자와 같은 진한 색으로,
+    // 색 그림에 흰 글자가 섞인 것은 테두리를 두르고, 색 배지는 그대로. 어둡게에서는 셋 다 예전 그대로.
+    // icons.png 를 흰 글자(U+E001)와 금색 + 흰 글자(鱗)로 바꿔 내준다
+    const paleIcons = Buffer.from(await page.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 16; c.height = 8;
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, 2, 8); x.fillRect(4, 0, 2, 8); x.fillRect(0, 3, 6, 2); x.fillRect(10, 0, 2, 8);
+      x.fillStyle = '#ffb000'; x.fillRect(8, 0, 1, 8);
+      return c.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    const lp = await ctx.newPage();
+    await lp.route('**/api/pack/*/img/*', async (r) => {
+      const res = await r.fetch();
+      const body = await res.body();
+      await r.fulfill({ response: res, body: body.readUInt32BE(16) === 16 ? paleIcons : body }).catch(() => {});
+    });
+    await lp.goto(page.url());
+    await lp.locator('.server', { hasText: '그림 글자' }).click();
+    // 그 줄의 그림마다 [불투명한 화소의 색, 테두리가 있는지]
+    const inks = async (night) => {
+      await papi(page, 'POST', 'settings', { night });
+      await lp.waitForFunction((n) => (document.documentElement.dataset.look || '').endsWith('-' + n), night, { timeout: 8000 }).catch(() => {});
+      return lp.waitForFunction(() => {
+        const l = [...document.querySelectorAll('#chat .line')].find((x) => x.textContent.includes('철수'));
+        const im = l ? [...l.querySelectorAll('img.glyph')] : [];
+        if (im.length !== 3 || !im.every((i) => i.complete && i.naturalWidth > 0)) return false;
+        return im.map((i) => {
+          const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+          const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0);
+          const d = x.getImageData(0, 0, c.width, c.height).data;
+          const seen = new Set();
+          for (let k = 0; k < d.length; k += 4) if (d[k + 3] === 255) seen.add([d[k], d[k + 1], d[k + 2]].join());
+          return [[...seen].sort().join(' '), getComputedStyle(i).filter !== 'none'];
+        });
+      }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+    };
+    const inDark = await inks('dark');
+    const inLight = await inks('light');
+    await lp.locator('#chat .line', { hasText: '철수' }).first().screenshot({ path: `${S}/shots/glyphs-light.png` }).catch(() => {});
+    await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+    await lp.close();
+    console.log('        어둡게', JSON.stringify(inDark), '· 밝게', JSON.stringify(inLight));
+    check('밝게: 흰 글자 그림은 진한 색으로 (보통 흰 글자와 같은 #4A5566)', !!inLight && inLight[0][0] === '74,85,102' && inLight[0][1] === false);
+    check('밝게: 색 그림에 흰 글자가 섞인 것은 테두리, 색 배지는 그대로', !!inLight && inLight[1][1] === true && inLight[1][0].includes('255,255,255') && inLight[2][0] === '255,133,0' && inLight[2][1] === false);
+    check('어둡게: 그림 글자는 예전 그대로', !!inDark && inDark[0][0] === '255,255,255' && inDark[2][0] === '255,133,0' && inDark.every((g) => g[1] === false));
+
     // 새로고침: 표·그림은 브라우저 캐시에서 (서버가 1년 immutable 로 내준다)
     const toPack = async () => { await page.waitForSelector('#main:not([hidden])'); await page.waitForSelector('.server');
       await page.locator('.server', { hasText: '그림 글자' }).click(); await page.waitForSelector('#session:not([hidden])'); };

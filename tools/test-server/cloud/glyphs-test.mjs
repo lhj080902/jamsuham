@@ -2,7 +2,7 @@
 // 실행: node tools/test-server/cloud/glyphs-test.mjs   (마지막 줄 RESULT glyphs n/n, 하나라도 실패면 종료 코드 1)
 import {
   DEFAULT_FONT, isPrivateUse, mergeTables, glyphOf, textGlyph, advanceOf, heightEm,
-  trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, BOOST,
+  trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, BOOST, paleKind, inkRgba,
 } from '../../../cloud/src/main/resources/web/glyphrules.js';
 
 const results = [];
@@ -116,6 +116,25 @@ check('맞춤: 색은 투명도만큼 (진한 빨강 + 옅은 파랑)', [...fitR
 const corner = (cx, cy) => { const a = fitRgba(draw(19, 10, (x, y) => x === cx && y === cy && WHITE), 19, 10, 32, 17); const on = []; for (let i = 0; i < 32 * 17; i++) if (a[i * 4 + 3]) on.push([i % 32, Math.floor(i / 32)]); return on; };
 check('맞춤: 구석의 점은 구석에', [corner(0, 0), corner(18, 9)], [[[0, 0], [1, 0], [0, 1], [1, 1]], [[30, 15], [31, 15], [30, 16], [31, 16]]]);
 check('맞춤: 정한 값', [SHARP, BOOST], [2, 1.4]);
+
+// ---- 밝은 바탕에서 묻히는 그림 (3.7.1): 투명한 곳과 맞닿은 화소가 밝으면 안 보인다
+// 그림을 글자로 적는다: W 흰색, G 어두운 회색(그림자), K 검정, R 빨강, Y 금색, P 연한 노랑, A 밝은 회색, w 반투명 흰색(거의 안 보임), . 투명
+const INK = { W: WHITE, G: [63, 63, 63, 255], K: [0, 0, 0, 255], R: [214, 48, 49, 255], Y: [255, 176, 0, 255], P: [255, 250, 150, 255], A: [170, 170, 170, 255], w: [255, 255, 255, 60] };
+const art = (...rows) => [draw(rows[0].length, rows.length, (x, y) => INK[rows[y][x]]), rows[0].length, rows.length];
+const kind = (...rows) => paleKind(...art(...rows));
+check('밝은 바탕: 흰 글자 = 글자', kind('W.W', 'WWW', 'W.W'), 'letter');
+check('밝은 바탕: 그림자가 있는 흰 글자도 글자', kind('W..W.', 'WGGWG', 'WWWWG', 'WGGWG', 'WG.WG', '.G..G'), 'letter');
+check('밝은 바탕: 흰 바탕에 검은 글자도 글자 (뒤집어도 읽힌다)', kind('WWWWW', 'WKWKW', 'WKKKW', 'WKWKW', 'WWWWW'), 'letter');
+check('밝은 바탕: 색 배지 안의 흰 글자는 그대로', kind('RRRRR', 'RWRWR', 'RWWWR', 'RWRWR', 'RRRRR'), '');
+check('밝은 바탕: 검은 바탕의 흰 글자도 그대로', kind('KKKKK', 'KWKWK', 'KWWWK', 'KWKWK', 'KKKKK'), '');
+check('밝은 바탕: 테두리를 두른 흰 글자도 그대로', kind('KKK', 'KWK', 'KWK', 'KKK'), '');
+check('밝은 바탕: 색 그림에 흰 글자가 섞임 = 연한 그림', kind('.Y..W.W', 'YYY.W.W', 'YYY.WWW', '.Y..W.W'), 'pale');
+check('밝은 바탕: 연한 색 글자 = 연한 그림', kind('P.P', 'PPP', 'P.P'), 'pale');
+check('밝은 바탕: 금색·밝은 회색은 보통 글자처럼 그대로 (readable 의 기준 200)', [kind('Y.Y', 'YYY'), kind('A.A', 'AAA')], ['', '']);
+check('밝은 바탕: 모두 투명·거의 안 보이는 화소뿐이면 그대로', [kind('...', '...'), kind('www', 'www')], ['', '']);
+// 글자로 그리기: 색은 하나, 밝을수록 진하게 (검은 그림자·검은 글자는 투명해져 바탕이 비친다)
+check('글자로: 흰색 = 그 색, 검정 = 투명, 회색 = 그만큼, 투명도는 곱함', [...inkRgba(art('WKGw')[0], 0x4A5566)],
+  [0x4A, 0x55, 0x66, 255, 0x4A, 0x55, 0x66, 0, 0x4A, 0x55, 0x66, 63, 0x4A, 0x55, 0x66, 60]);
 
 const passed = results.filter(Boolean).length;
 console.log(`RESULT glyphs ${passed}/${results.length}`);

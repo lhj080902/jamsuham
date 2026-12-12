@@ -92,6 +92,26 @@ async function run(browser, label, device, results, wide = false) {
   await page.tap('#send button');
   await page.waitForTimeout(900);
   check('채팅 보내기', (await page.inputValue('#input')) === '');
+  // 확대 (3.7.1 — 사용자 "채팅칠때마다 폰이 이게 확대가 되어버려서"): 아이폰은 글자가 16px 보다 작은 입력칸을 누르면 화면을 저절로 키운다(크롬은 안 그래서
+  // 글자 크기로 본다) → 글자를 작게 해도 입력칸은 16px 이상. 두 손가락으로 벌려도 커지지 않는다
+  await papi('POST', 'settings', { textScale: 'small' });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ts') === '0.9', null, { timeout: 5000 }).catch(() => {});
+  const inputPx = await page.evaluate(() => [...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]), textarea, select')].map((e) => parseFloat(getComputedStyle(e).fontSize)));
+  await papi('POST', 'settings', { textScale: 'normal' });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ts') === '1', null, { timeout: 5000 }).catch(() => {});
+  // 두 손가락으로 벌리기 (Input.synthesizePinchGesture 는 여기서 아무것도 안 한다 — 실제 터치 두 개로)
+  const mid = await page.evaluate(() => [Math.round(window.innerWidth / 2), Math.round(window.innerHeight / 2)]);
+  const two = (d) => [[mid[0] - 10 - d, mid[1]], [mid[0] + 10 + d, mid[1]]];
+  await touch('touchStart', two(0).slice(0, 1));
+  await touch('touchStart', two(0));
+  for (let d = 10; d <= 100; d += 10) { await touch('touchMove', two(d)); await page.waitForTimeout(16); }
+  await touch('touchEnd', []);
+  await page.waitForTimeout(300);
+  const pinched = await page.evaluate(() => window.visualViewport.scale);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  console.log('        입력칸 글자', JSON.stringify(inputPx), '· 두 손가락으로 벌린 뒤 배율', pinched);
+  check('입력칸 글자는 16px 이상 (아이폰이 저절로 확대하지 않게)', inputPx.length > 0 && inputPx.every((v) => v >= 16));
+  check('두 손가락으로 벌려도 화면이 커지지 않음', pinched === 1);
   // 서버 머리 줄 (3.6.3, 사용자 요청 "2도 줄여" — 폰에서 이름·상태·계정 세 줄 79px 이던 것): 이름 / 상태 · 계정 두 줄.
   // 마지막 검토: 한 줄로 줄이면 폰에서 계정 이름이 말줄임에 잘린다(계정 이름은 이 머리 줄에만 나옴) → 폰(560px 이하)은 "계정:" 글을 빼고,
   // 상태 글은 늘 다 보이고, 계정이 없을 때의 "계정 연결 필요" 는 상태 아래 따로 한 줄

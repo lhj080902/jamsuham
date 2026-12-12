@@ -235,6 +235,12 @@
   **못 본 것 → 사용자가 한 번씩**: 폰 데이터망에서 걷기, 실제 서버(안티치트)가 되돌리거나 킥하지 않는지, 자기 서버의 칭호 글씨.
   **검토에서 미뤄 둔 작은 것**: 업데이트 전에 열어 둔 창은 새로고침할 때까지 지도 답마다 지형 자료(줄이기 전 68KB)를 받음(`nk` 를 안 보내는 요청에는 `near` 를 빼면 됨, `Runner.kt` `mapView`) · 충돌 모양이 254가지를 넘는 구역에 들어가면 앞 구역의 지형을 계속 쥠(아주 드묾) ·
     실행기가 녹음을 안 받아도 이동 답은 성공 · 다른 사람 점의 빠르기가 조금 출렁임(약 ±2.6화소 — 없애려면 도착 시각을 보내고 0.4초 뒤를 따라가야 함) · `steer`·`follow`·`glyphs` 시험은 CI 에 없음(node 만 있으면 됨) · 새 코드의 `||=` 는 사파리 14·크롬 85(2020년) 이상에서만 돈다
+- **폰 화면 확대 막기·밝은 화면의 흰 이름 (3.7.1, 2026-12-13 사용자 요청 "이거 채팅칠때마다 폰이 이게 확대가 되어버려서 그리고, 라이트모드에서 이게 이름이 흰색인경우에 아에 안보여서 테두리를 추가하거나, 라이트모드에서 색을 좀 바꾸는식으로")**: 서버(Kotlin)는 그대로.
+  확대: 아이폰은 글자가 16px 보다 작은 입력칸을 누르면 화면을 저절로 키운다(우리 입력칸은 15px 이었음) → 터치 기기(`pointer: coarse`)의 입력칸은 늘 16px 이상. 손가락 확대도 막음(`index.html` viewport `user-scalable=no` + `html { touch-action: pan-x pan-y }` — 아이폰 사파리는 viewport 를 듣지 않음). 약관·방침 쪽은 그대로 확대된다.
+  흰 이름: 보통 글자는 전부터 `readable` 로 진하게 바꾸는데 **그림 글자만 빠져 있었다**(팩이 기본 글꼴의 글자를 그림으로 바꾸면 이름까지 그림이 된다). 밝은 화면에서만 `glyphrules.paleKind` 로 그림을 가린다(투명한 곳과 맞닿은 화소의 1/3 이상이 밝은지):
+  흰색·회색뿐인 그림 = 'letter' → 보통 글자와 같은 색으로(`inkRgba`, 밝을수록 진하게 — 검은 그림자는 거의 안 보이게 됨), 색이 섞인 것 = 'pale' → 테두리(`img.glyph.pale`, style.css), 색 배지·어두운 바탕은 그대로. 시안 비교에서 흰 글자에 테두리를 두르는 것은 속이 빈 글자가 되어 읽기 어려웠다. 어둡게는 전과 같다.
+  **앱(`Glyphs.kt`)의 밝은 화면도 같은 문제가 있다 → 앱 단계에서 같은 규칙으로.** `readable` 의 노랑·하늘 전용 색은 앞의 `lum > 200` 에 먼저 걸려 쓰이지 않는다(앱도 같음, 안 고침 — 모두 진한 회색이 된다).
+  시험: `glyphs-test.mjs` 62·`web-test.js` 146·`web-touch-test.js` 105(확대는 실제 터치 두 개로 — CDP `synthesizePinchGesture` 는 아무것도 안 한다). 아이폰의 저절로 확대는 크롬으로 흉내 낼 수 없어 글자 크기로만 본다 → 사용자가 폰에서 한 번
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
   원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄.
