@@ -182,7 +182,7 @@ internal fun round2(v: Double): Double = Math.round(v * 100) / 100.0
 // ------------------------------------------------------------ 발 둘레 지형
 
 private const val NEAR_CELLS = NearShapes.SX * NearShapes.SY * NearShapes.SZ
-private const val NEAR_KEY = 64
+internal const val NEAR_KEY = 64
 
 /** `{k, x0, y0, z0, sx, sy, sz, minY, shapes, cells}` — 화면의 `walk.js` `region` 이 읽는다 */
 fun NearShapes.json(): JsonObject = jsonOf(

@@ -58,6 +58,7 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.TapeFrame
 import java.io.File
 import java.time.LocalDate
 import java.util.Base64
@@ -516,12 +517,43 @@ fun nodeUnitTest(): Boolean {
         val doors = ofType("door")
         c.check("손이 닿는 문이 바뀌면 door 소식 한 번", doors.size - doorsBefore == 1 && doors.last().get("door")?.asString == "open")
 
+        // 입력 녹음 (3.7.0): 조각은 실행기에 그대로, 움직임 소식은 보는 창마다
+        fun piece(tape: String) = TapePiece(tape, 0, listOf(TapeFrame(100, 0, 2)), false)
+        val steered = r.sessions.steer(a.id, "h1", piece("a-1"))
+        val noServer = r.sessions.steer(a.id, "nope", piece("a-1"))
+        c.check("녹음: 실행기에 그대로 넘기고, 없는 서버는 거절", steered == null && run.pieces.singleOrNull()?.run == "a-1" && noServer != null)
+        run.tapeOpen = true
+        run.sneaks.clear()
+        Thread.sleep(2300)
+        val keptOpen = run.sneaks.isEmpty()
+        run.tapeOpen = false
+        Thread.sleep(900)
+        val keptClosed = run.sneaks.isEmpty()
+        c.check("녹음이 열린 동안은 1.5초가 지나도 안 풀고, 닫히면 1.5초 뒤 웅크리기를 풂", keptOpen && keptClosed && waitFor(1500) { run.sneaks.lastOrNull() == false })
+        r.sessions.door(a.id, "h1", TapeSpot("a-1", 7))
+        val spot = run.doorSpots.last()
+        r.sessions.door(a.id, "h1")
+        c.check("문: 차례를 실행기에 넘김", spot?.run == "a-1" && spot.tick == 7 && run.doorSpots.last() == null)
+        val slow = Subscriber("slow")
+        r.sessions.attach(a, slow, null)
+        slow.queue.clear()
+        repeat(50) { slow.offer(kr.jamsuham.cloud.Event("line", "{}")) }
+        val motion = Motion(5, null, null, listOf(Moved(1, 1.0, 2.0)), emptyList())
+        run.hooks.motion(motion)
+        val fast = ofType("motion")
+        val skipped = slow.queue.none { it.type == "motion" }
+        slow.queue.clear()
+        run.hooks.motion(motion)
+        c.check("움직임 소식은 보는 창마다, 줄이 50개 밀린 창은 건너뜀", fast.size == 1 && fast[0].get("sid")?.asString == "h1" && fast[0].get("t")?.asLong == 5L &&
+            fast[0].getAsJsonArray("o").size() == 1 && skipped && slow.queue.count { it.type == "motion" } == 1)
+        r.sessions.detach(a.id, slow)
+
         // 지도 (3.4.0): 본 서버가 반경을 자르고 실행기의 답을 그대로, 답이 없으면 3초 뒤 NoAnswer
         run.mapAnswer = MapView("k1", 0.5, 64.0, 0.5, 0f, "overworld", emptyList(), null, null, null)
         val bigMap = r.sessions.map(a.id, "h1", 10000, "old")
-        val smallMap = r.sessions.map(a.id, "h1", 0, null)
+        val smallMap = r.sessions.map(a.id, "h1", 0, null, "nk1")
         c.check("지도: 본 서버가 반경을 4~162 로 잘라 실행기에 묻고 답을 그대로",
-            run.mapAsks.toList() == listOf(Triple(162, "old", null), Triple(4, null, null)) && (bigMap as? MapReply.View)?.view?.key == "k1" && smallMap is MapReply.View)
+            run.mapAsks.toList() == listOf(Triple(162, "old", null), Triple(4, null, "nk1")) && (bigMap as? MapReply.View)?.view?.key == "k1" && smallMap is MapReply.View)
         run.mapSilent = true
         val mapT0 = System.currentTimeMillis()
         val silentMap = r.sessions.map(a.id, "h1", 20, null)
@@ -538,6 +570,14 @@ fun nodeUnitTest(): Boolean {
         c.check("지도: 접속 안 했으면 실행기에 묻지 않고 NoView", r.sessions.map(a.id, "h1", 20, null) == MapReply.NoView && run.mapAsks.size == asksBefore)
         val d2 = r.sessions.door(a.id, "h1")
         val u2 = r.sessions.useItem(a.id, "h1", 9, dirt)
+        val offline = r.sessions.steer(a.id, "h1", piece("a-2"))
+        val motionsBefore = ofType("motion").size
+        r.sessions.start(a, "h1", false)
+        run.hooks.motion(motion)
+        val stale = ofType("motion").size - motionsBefore
+        w1.runs.last().hooks.motion(motion)
+        c.check("녹음: 접속 중이 아니면 거절, 앞 실행의 늦은 움직임 소식은 버림", offline != null && run.pieces.size == 1 && w1.runs.last() !== run && stale == 0 &&
+            ofType("motion").size - motionsBefore == 1)
         r.sessions.deleteEntry(a.id, "h1")
         c.check("접속 안 했으면 NOT_ONLINE·not_online, 서버를 지우면 잠금도 지움", d2.result == "NOT_ONLINE" && u2 == "not_online" &&
             r.store.servers(a.id).let { sf -> synchronized(sf) { sf.locks["h1"] } } == null)

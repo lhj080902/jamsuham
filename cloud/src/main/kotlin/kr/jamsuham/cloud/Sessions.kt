@@ -389,6 +389,13 @@ class SessionManager(
         for (s in h.subs) s.offer(e)
     }
 
+    /** 움직임 소식 (3.7.0). 줄이 밀린 창은 건너뛴다 — 곧 새 소식이 오고, 빠뜨린 것은 지도 답이 바로잡는다 */
+    private fun publishMotion(h: MemberHub, box: SessionBox, m: Motion) {
+        if (h.subs.isEmpty()) return
+        val e = Event("motion", m.json().also { it.addProperty("sid", box.entry.id) }.toString())
+        for (s in h.subs) if (s.queue.size < MOTION_BEHIND) s.offer(e)
+    }
+
     /** 이 회원의 다른 화면들에 알림 하나를 보낸다 (새 기기 로그인 등) */
     fun notify(memberId: String, type: String, data: JsonObject) {
         val h = hubs[memberId] ?: return
@@ -814,6 +821,10 @@ class SessionManager(
             }
             override fun claimTarget(connectHost: String, connectPort: Int) {
                 if (box.gen === gen) claimIp(h, box, gen, "$connectHost:$connectPort")
+            }
+            override fun motion(m: Motion) {
+                // 초당 10번까지 오므로 회원 잠금을 잡지 않는다 (앞 실행의 늦은 소식만 버린다)
+                if (box.gen === gen) publishMotion(h, box, m)
             }
         }
         // 실행기가 바로 접속을 시작하지만, 그쪽 소식은 이 회원의 잠금이 풀린 뒤에야 처리되므로 아래 "준비 중" 이 먼저 나간다
@@ -1356,12 +1367,29 @@ class SessionManager(
         }
     }
 
+    /** 입력 녹음 한 조각 (3.7.0): 화면이 먼저 걸은 그대로 실행기가 다시 걷는다. 실패하면 이유를 돌려준다 */
+    fun steer(memberId: String, id: String, piece: TapePiece): String? {
+        val h = hub(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return "서버를 찾을 수 없습니다"
+            val s = box.run
+            if (s == null || box.status.state != SessionState.ONLINE) return "서버에 접속해 있을 때만 움직일 수 있습니다"
+            if (s.position() == null) return "아직 움직일 수 없습니다 (주변 지형을 받는 중입니다. 잠시 뒤 다시 해 주세요)"
+            s.steer(piece)
+            box.moveUntil = System.currentTimeMillis() + MOVE_HOLD_MS
+            moving[box] = h
+            return null
+        }
+    }
+
     /** 0.25초마다: 움직이는 세션의 위치를 알리고, 입력이 끊긴 세션은 멈춘다 */
     private fun moveTick() {
         try {
             val now = System.currentTimeMillis()
             for ((box, h) in moving) {
                 synchronized(h) {
+                    // 녹음이 열려 있는 동안은 녹음이 몸을 움직인다. 닫히고 1.5초가 지나면 아래에서 남은 웅크리기까지 푼다
+                    if (box.run?.steering() == true) box.moveUntil = now + MOVE_HOLD_MS
                     val stopped = now > box.moveUntil
                     if (stopped && box.moveUntil != MOVE_STOPPED) {
                         box.run?.setStick(0f, 0f)
@@ -1417,9 +1445,10 @@ class SessionManager(
 
     /**
      * 위에서 본 지도. 반경은 4~162 로 자르고, 접속 중(ONLINE)이 아니면 실행기에 묻지 않는다.
-     * [known] = 화면이 이미 가진 지도의 key (같으면 격자 없이). 실행기가 3초 안에 답하지 않으면 NoAnswer
+     * [known] = 화면이 이미 가진 지도의 key (같으면 격자 없이), [nearKnown] = 발 둘레 지형의 열쇠 (같으면 지형 없이).
+     * 실행기가 3초 안에 답하지 않으면 NoAnswer
      */
-    fun map(memberId: String, id: String, radius: Int, known: String?): MapReply {
+    fun map(memberId: String, id: String, radius: Int, known: String?, nearKnown: String? = null): MapReply {
         val h = hub(memberId)
         val run = synchronized(h) {
             val box = h.boxes[id] ?: return MapReply.NotFound
@@ -1428,7 +1457,7 @@ class SessionManager(
         val latch = CountDownLatch(1)
         val out = AtomicReference<MapView?>(null)
         val r = radius.coerceIn(TopView.MIN_RADIUS, TopView.MAX_RADIUS)
-        if (!run.mapView(r, known?.take(200), null) { v -> out.set(v); latch.countDown() }) return MapReply.NoAnswer
+        if (!run.mapView(r, known?.take(200), nearKnown?.take(NEAR_KEY)) { v -> out.set(v); latch.countDown() }) return MapReply.NoAnswer
         if (!latch.await(3, TimeUnit.SECONDS)) return MapReply.NoAnswer
         return out.get()?.let { MapReply.View(it) } ?: MapReply.NoView
     }
@@ -1436,8 +1465,11 @@ class SessionManager(
     // ------------------------------------------------------------ 조작 (3.1.0)
     // 실패하면 코드를 돌려준다 (화면은 코드로 자기 언어의 문구를 고른다, 문구는 controlMessage)
 
-    /** 문 우클릭. 보냈으면 실행기가 1.5초 뒤 확인까지 해서 답한다 (최대 4초 기다림) */
-    fun door(memberId: String, id: String): DoorReply {
+    /**
+     * 문 우클릭. 보냈으면 실행기가 1.5초 뒤 확인까지 해서 답한다 (최대 6초 기다림).
+     * [after] = 화면의 녹음에서 이 틱까지 걸은 뒤에 누른다 (3.7.0)
+     */
+    fun door(memberId: String, id: String, after: TapeSpot? = null): DoorReply {
         val h = hub(memberId)
         val run = synchronized(h) {
             val box = h.boxes[id] ?: return DoorReply("NOT_FOUND")
@@ -1445,8 +1477,8 @@ class SessionManager(
         } ?: return DoorReply("NOT_ONLINE")
         val latch = CountDownLatch(1)
         val out = AtomicReference<DoorReply?>(null)
-        if (!run.useDoor(null) { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
-        latch.await(4, TimeUnit.SECONDS)
+        if (!run.useDoor(after) { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
+        latch.await(6, TimeUnit.SECONDS)
         return out.get() ?: DoorReply("NO_ANSWER")
     }
 
@@ -1751,6 +1783,8 @@ class SessionManager(
         private const val AUTHOR_SCAN = 256
         /** 이동 입력 하나가 유효한 시간 (화면은 누르고 있는 동안 0.5초마다 다시 보낸다) */
         private const val MOVE_HOLD_MS = 1500L
+        /** 내보낼 것이 이만큼 밀린 창에는 움직임 소식을 보내지 않는다 */
+        private const val MOTION_BEHIND = 50
         /** 한 접속에서 그림 글자를 받게 하는 서로 다른 리소스팩 수 (엔진의 PackLimiter 와 같은 16) */
         const val MAX_RUN_PACKS = 16
         /** moveTick 이 멈춤 입력을 이미 보낸 세션의 moveUntil */

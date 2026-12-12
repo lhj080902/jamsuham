@@ -321,10 +321,11 @@ class HttpApi(app: CloudApp) {
         val method = ex.requestMethod
         val ip = clientIp(ex)
         guardWrite(ex)
-        limit("ip:$ip", 600, 60)
         val a = seg.getOrNull(0) ?: ""
         val b = seg.getOrNull(1)
         val c = seg.getOrNull(2)
+        // 이동·지도는 걷는 동안 계속 오므로 따로 센다 (한 집에서 여럿이 걸어도 다른 요청이 막히지 않게, 3.7.0)
+        if (a == "servers" && (c == "move" || c == "map") && method == "POST") limit("ipmove:$ip", 3000, 60) else limit("ip:$ip", 600, 60)
         when {
             // 누구나: 이 서버가 무엇인지 (앱이 주소를 확인할 때 씀)
             a == "info" && method == "GET" -> send(ex, 200, jsonOf(
@@ -728,7 +729,10 @@ class HttpApi(app: CloudApp) {
                 limit("move:$memberId", 1200, 60)
                 val o = body(ex)
                 fun f(k: String) = o.get(k)?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isNumber) it.asFloat else null } ?: 0f
-                sessions.move(memberId, id, f("east"), f("south"), o.bool("jump") == true, o.bool("sneak") == true)?.let { throw ApiError(409, "not_sent", it) }
+                // run 이 있으면 입력 녹음 (3.7.0), 없으면 새로고침하지 않은 예전 화면
+                val err = if (o.has("run")) sessions.steer(memberId, id, tapePiece(o) ?: throw ApiError(400, "bad_request", "이동 입력이 올바르지 않습니다"))
+                else sessions.move(memberId, id, f("east"), f("south"), o.bool("jump") == true, o.bool("sneak") == true)
+                err?.let { throw ApiError(409, "not_sent", it) }
                 ok(ex)
             }
             action == "menu" && sub == "click" && method == "POST" -> {
@@ -746,7 +750,9 @@ class HttpApi(app: CloudApp) {
             }
             action == "door" && method == "POST" -> {
                 limit("door:$memberId", 60, 60)
-                val r = sessions.door(memberId, id)
+                val o = body(ex)
+                val after = if (o.has("run")) tapeSpot(o) ?: throw ApiError(400, "bad_request", "누른 차례가 올바르지 않습니다") else null
+                val r = sessions.door(memberId, id, after)
                 if (r.result == "NOT_FOUND") throw ApiError(404, "not_found", controlMessage("not_found"))
                 ok(ex, "result" to r.result, "check" to r.check, "iron" to r.iron)
             }
@@ -798,7 +804,7 @@ class HttpApi(app: CloudApp) {
             action == "map" && method == "POST" -> {
                 limit("map:$memberId", 300, 60)
                 val o = body(ex)
-                when (val r = sessions.map(memberId, id, o.int("r") ?: TopView.MIN_RADIUS, o.str("k"))) {
+                when (val r = sessions.map(memberId, id, o.int("r") ?: TopView.MIN_RADIUS, o.str("k"), o.str("nk"))) {
                     MapReply.NotFound -> throw ApiError(404, "not_found", controlMessage("not_found"))
                     MapReply.NoView -> sendGzip(ex, jsonOf("ok" to true, "view" to JsonNull.INSTANCE))
                     MapReply.NoAnswer -> sendGzip(ex, jsonOf("ok" to true, "error" to "no_answer"))

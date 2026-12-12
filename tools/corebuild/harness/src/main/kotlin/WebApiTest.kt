@@ -405,6 +405,33 @@ fun webApiTest(): Boolean {
         c.check("지도: 없는 서버 404, 접속 전 view=null, 접속 중이면 실행기의 답 (반경·key 를 넘김)",
             mapNone.status == 404 && errorOf(mapNone) == "not_found" && mapOff.status == 200 && mapOff.json?.get("view")?.isJsonNull == true &&
                 mapOn.status == 200 && mapOn.json?.getAsJsonObject("view")?.get("key")?.asString == "wk" && mapRun?.mapAsks?.firstOrNull() == Triple(40, "old", null))
+
+        // ---- 입력 녹음 (3.7.0): 몸에 run 이 있으면 녹음, 틀리면 400 이고 잠수는 그대로. 이동·지도는 IP 마다의 600번 한도와 따로 센다
+        mapRun?.pos = Wire.Pos(10.5, 64.0, -3.5, "minecraft:overworld")
+        fun post(path: String, json: String) = cb.call("POST", path, JsonParser.parseString(json).asJsonObject)
+        val acceptedBad = BAD_TAPES.filter { "\"run\"" in it }.filter { b -> post("servers/c1/move", b).let { it.status != 400 || errorOf(it) != "bad_request" } }
+        val badDoor = post("servers/c1/door", """{"run":"a b","tick":7}""")
+        c.check("망가진 녹음·문 차례는 400 이고 잠수는 그대로 $acceptedBad", acceptedBad.isEmpty() && mapRun?.pieces?.isEmpty() == true &&
+            badDoor.status == 400 && errorOf(badDoor) == "bad_request" && mapRun.doorSpots.isEmpty())
+        val goodTape = post("servers/c1/move", """{"run":"w-1","from":0,"f":[[2,100,0,0],[1,0,0,0]],"end":false}""")
+        val offTape = post("servers/c2/move", """{"run":"w-1","from":0,"f":[[2,100,0,0]]}""")
+        val turnDoor = post("servers/c1/door", """{"run":"w-1","tick":3}""")
+        c.check("녹음은 실행기로, 접속 중이 아니면 409, 문에는 차례를", goodTape.status == 200 && mapRun?.pieces?.singleOrNull()?.frames?.size == 3 &&
+            offTape.status == 409 && errorOf(offTape) == "not_sent" && turnDoor.status == 200 && mapRun.doorSpots.singleOrNull()?.tick == 3)
+        c.check("예전 이동 요청도 그대로 됨", post("servers/c1/move", """{"east":1,"south":0}""").status == 200 && mapRun?.pieces?.size == 1)
+        val many = (1..700).map { post("servers/c1/move", """{"run":"w-1","from":3,"f":[]}""").status }
+        val infoAfter = cb.call("GET", "info")
+        c.check("이동은 IP 마다 분당 600번 한도와 따로 (${many.groupingBy { it }.eachCount()}, 다른 요청 ${infoAfter.status})", many.all { it == 200 } && infoAfter.status == 200)
+        val flat = flatWorld()
+        val near = kr.jamsuham.core.world.NearShapes.of(flat, 8.5, 64.0, 8.5)!!
+        mapRun?.mapAnswer = MapView("wk", 8.5, 64.0, 8.5, 0f, "w", emptyList(), null, null, null, 77,
+            kr.jamsuham.core.world.MoveState(null, 0, 0, 8.5, 64.0, 8.5, 0.0, 0.0, 0.0, true, false, 0f), near.key, near)
+        val moveMap = post("servers/c1/map", """{"r":40,"k":"wk","nk":"old"}""").json?.getAsJsonObject("view")
+        c.check("지도: 지형 열쇠를 넘기고, 답에 시계·내 상태·발 둘레 지형", mapRun?.mapAsks?.last() == Triple(40, "wk", "old") && moveMap?.get("t")?.asLong == 77L &&
+            moveMap.getAsJsonObject("me")?.get("nk")?.asString == near.key && moveMap.getAsJsonObject("near")?.get("k")?.asString == near.key)
+        mapRun?.mapAnswer = MapView("wk", 10.5, 64.0, -3.5, 0f, "minecraft:overworld", emptyList(), null, null,
+            MapGrid(-30, -44, 81, 64, "minecraft:overworld", ByteArray(81 * 81 * 4) { (it % 7).toByte() }))
+
         val (gzStatus, gzEnc, gzBytes) = cb.callGzip("POST", "servers/c1/map", mapBody(40))
         val gzView = try {
             val text = java.util.zip.GZIPInputStream(gzBytes.inputStream()).readBytes().toString(Charsets.UTF_8)
@@ -1202,6 +1229,7 @@ fun webApiTest(): Boolean {
             "/api/servers/srv-1/inventory/drop" to "/api/servers/{…}/inventory/drop",
             "/api/servers/srv-1/door" to "/api/servers/{…}/door",
             "/api/servers/srv-1/map" to "/api/servers/{…}/map",
+            "/api/servers/srv-1/move" to "/api/servers/{…}/move",
             "/api/servers/srv-1/waypoints" to "/api/servers/{…}/waypoints",
             "/api/servers/srv-1/waypoints/remove" to "/api/servers/{…}/waypoints/remove",
             "/api/admin/deposits/D12/reject" to "/api/admin/deposits/{…}/reject",
@@ -1218,7 +1246,7 @@ fun webApiTest(): Boolean {
         val lim = RateLimiter { fakeNow }
         // (키 앞부분, 최대, 창(초), 틀렸을 때만 세는 제한(isBlocked/countFailure)인지)
         val limits = listOf(
-            listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false),
+            listOf("ip:", 600, 60, false), listOf("login:", 8, 600, false), listOf("poll:", 120, 60, false), listOf("move:", 1200, 60, false), listOf("ipmove:", 3000, 60, false),
             listOf("suggest:", 120, 60, false), listOf("door:", 60, 60, false), listOf("inv:", 300, 60, false), listOf("map:", 300, 60, false), listOf("chatday:", 20, 60, false), listOf("wp:", 120, 60, false), listOf("deposit:", 10, 3600, false), listOf("loginStart:", 20, 600, false), listOf("loginCallback:", 30, 600, false),
             listOf("redeemfail:m:", 10, 600, true), listOf("redeemfail:ip:", 20, 600, true),
         )
