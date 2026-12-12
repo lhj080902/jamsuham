@@ -69,7 +69,8 @@ module.exports = ({ mcData, sendChat, sendPosition, sendFlatChunks, safe, log })
     const swap = (place) => go(place, role !== 'Proxy' ? 'respawn' : lp && lp.worldState ? 'config' : named ? 'login' : 'double')
     const die = (place, dx = 0) => { dead = [place, dx]; client.write('update_health', { health: 0, food: 20, foodSaturation: 5 }) }
     client.on('client_command', (d) => safe(() => {
-      if (!dead || (d.actionId !== 0 && d.actionId !== 'perform_respawn')) return
+      const action = d.actionId ?? d.payload // 1.8 은 payload
+      if (!dead || (action !== 0 && action !== 'perform_respawn')) return
       const [place, dx] = dead
       dead = null
       respawn(place)

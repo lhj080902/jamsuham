@@ -13,7 +13,7 @@
   - 앱은 항상 **1.21.4(프로토콜 769)** 로 말하고, ViaVersion 5.12.2 + ViaBackwards 5.12.2 + ViaRewind 4.2.0 이
     서버 버전(1.8 ~ 26.x)으로 변환한다. `core/libs/*-android.jar` 는 `tools/ViaPatcher.java` 로 안드로이드용 패치한 것
     (`tools/update-via.sh` 로 다시 만든다). 패치는 Runtime.version 등 안드로이드에 없는 API 를 `kr.jamsuham.compat` 로 돌림
-  - `AfkSession.kt` 접속·재접속·대기(서버 꺼짐 핑 대기, 모장 장애 대기, 백오프), 자동 명령어(메뉴 열려 있으면 미룸)
+  - `AfkSession.kt` 접속·재접속·대기(서버 꺼짐 핑 대기, 모장 장애 대기, 백오프), 자동 명령어(메뉴 열려 있으면 미룸), 접속 중 로비로 옮겨지면 다시(`AfkReturn.kt`, 클라우드 3.7.2 항목)
   - `net/McConnection.kt` 실제 패킷 처리 (네티 파이프라인: timeout → decrypt/encrypt → frame → (de)compress → via-codec → handler).
     1.21.4 패킷 번호는 파일 아래쪽 `PlayIn`/`PlayOut`/`ConfigIn` 상수. 상태 전환은 ACK 보내기 **전에** 바꿔야 함.
     메뉴가 열려 있는 동안 서버는 내 인벤토리 변화도 메뉴 창 번호로 보낸다(닫을 때 창 0 으로 다시 보내지 않음) → 그 창 아래쪽 36칸(크래프터는 9번 칸부터)에 들어온 **아이템만** 창 0 에도 적는다(`mirrorMenuSlot`, v2.6.0).
@@ -125,7 +125,7 @@
   `LoginFlow.kt`·`HttpLogin.kt`(돌아오는 방식 로그인: 인증 코드+PKCE+state, 공개 클라이언트), `Site.kt`(판매 설정 `site.json`), `Ledger.kt`(`ledger.jsonl` 덧붙이기+fsync)·`Keys.kt`(`keys.json`)·`License.kt`(기간 판단·변경, 잠금 하나)·`Deposits.kt`(`deposits.json`),
   `HttpLicense.kt`·`HttpAdmin.kt`(이용권·입금 / 운영자 API). 웹은 ES 모듈로 나눔(`web/*.js`: ui·state·api·login·chat·move·session·account·main·terms·license·admin·legal) + 약관·방침 html 4개.
   로그 줄 `로그인: 이름 (uuid)` 의 UUID 를 `admins=` 에 넣어 운영자가 된다. 켜는 로그 순서: 버전 줄 → (v3 데이터 옮기기·이어서 접속) → 설정 파일/데이터 폴더/웹 주소 → 경고 → `계정 N개` (README.txt 가 이 문구를 인용 — 바꾸면 같이 고칠 것)
-- 새 하네스 모드(서버 없이): `members`(16)·`license`(44)·`webapi`(151: 회원·로그인·약관·키·입금·운영자·조작·채팅 기록·차단·지도·웨이포인트·화면 설정 경로)·`chatlog`(19, 3.3.0)·`mapgrid`(29, 3.4.0)·`packweb`(36, 3.5.0)·`tape`(27, 3.7.0)·`near`(20, 3.7.0). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near` 와 걷기 견주기(`harness walktrace` → `walk-test.mjs`)가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(21)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
+- 새 하네스 모드(서버 없이): `members`(16)·`license`(44)·`webapi`(151: 회원·로그인·약관·키·입금·운영자·조작·채팅 기록·차단·지도·웨이포인트·화면 설정 경로)·`chatlog`(19, 3.3.0)·`mapgrid`(29, 3.4.0)·`packweb`(36, 3.5.0)·`tape`(27, 3.7.0)·`near`(20, 3.7.0). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near goback` 와 걷기 견주기(`harness walktrace` → `walk-test.mjs`)가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(21)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
 - **채팅 자동완성 (3.0.1, 설계 `docs/superpowers/specs/2026-12-08-web-autocomplete-design.md`)**: 치다가 0.25초 멈추면 저절로 — `/` 로 시작하면 마인크래프트 서버의 명령어 추천(`POST servers/{id}/suggest`, 저절로일 때는 오류를 알리지 않음), 그 추천이 비었고 글에 공백이 있으면(인자 자리) 접속자 닉네임(1글자부터), 일반 채팅은 마지막 단어를 접속자 닉네임으로(2글자부터). Tab = 떠 있는 첫 추천 적용, 없으면 바로 묻기(0글자부터, 한글 조합 중에는 무시). 늦게 온 답은 요청 번호·입력값·고른 서버로 버린다. 판단은 `web/complete.js`(`playerCompletion`·`applyCompletion`, 범위 규칙은 엔진 `CommandSuggestions.apply` 와 같음) → `node tools/test-server/cloud/complete-test.mjs`(21, CI 에는 없음), 화면은 `web-test.js` 의 자동완성 항목(전체 43 — 바닥글 버전 둘·조작(3.1.0) 포함, 0.25초 안에 보내기·▲▼·Tab 을 했을 때 기다리던 자동 추천을 버리는 것 포함, `cancelSuggest`). 앱의 닉네임 자동완성은 앱 단계에서
 - **버전 표시 (3.0.2)**: 웹 화면 바닥글 줄(공식 제품 아님 안내)의 오른쪽 끝에 작게 `v<서버 버전>`(`.foot-ver`, 로그인 화면·본 화면 바닥글 둘 다, `GET info` 의 version — 3.0.2 는 화면 구석에 따로 띄웠고 바닥글 안으로 옮긴 것은 다음 릴리스부터, 사용자 요청 "이 배너에 오른쪽 끝에 박아놓으라는 소리였는데"). Cloudflare 앞에서는 대시보드의 Browser Cache TTL 을 **Respect Existing Headers** 로 둘 것: 기본값 4시간이면 서버가 보내는 `no-cache` 를 `max-age=14400` 으로 덮어써서 업데이트 뒤에도 브라우저가 옛 js·css 를 쓴다 (2026-12-08 jamsucraft.com 에서 확인, `docs/CLOUD.md` 6번·README 8번·자주 겪는 문제)
 - **조작 (3.1.0, 계획 `docs/superpowers/plans/2026-12-08-web-phase2-controls.md` — 스펙 2단계를 사용자 결정으로 조작 3.1.0 / 3단 화면 3.2.0 으로 나눔)**:
@@ -241,6 +241,15 @@
   흰색·회색뿐인 그림 = 'letter' → 보통 글자와 같은 색으로(`inkRgba`, 밝을수록 진하게 — 검은 그림자는 거의 안 보이게 됨), 색이 섞인 것 = 'pale' → 테두리(`img.glyph.pale`, style.css), 색 배지·어두운 바탕은 그대로. 시안 비교에서 흰 글자에 테두리를 두르는 것은 속이 빈 글자가 되어 읽기 어려웠다. 어둡게는 전과 같다.
   **앱(`Glyphs.kt`)의 밝은 화면도 같은 문제가 있다 → 앱 단계에서 같은 규칙으로.** `readable` 의 노랑·하늘 전용 색은 앞의 `lum > 200` 에 먼저 걸려 쓰이지 않는다(앱도 같음, 안 고침 — 모두 진한 회색이 된다).
   시험: `glyphs-test.mjs` 62·`web-test.js` 146·`web-touch-test.js` 105(확대는 실제 터치 두 개로 — CDP `synthesizePinchGesture` 는 아무것도 안 한다). 아이폰의 저절로 확대는 크롬으로 흉내 낼 수 없어 글자 크기로만 본다 → 사용자가 폰에서 한 번
+- **로비로 옮겨지면 잠수 자리로 돌아가기 (3.7.2, 엔진 — 앱은 다음 앱 버전부터. 설계 `docs/superpowers/specs/2026-12-13-return-to-afk-place-design.md`, 계획 `docs/superpowers/plans/2026-12-13-return-to-afk-place.md`)**: 사용자 요청 "잠수서버에서 잠깐 튕기면 그대로 로비로 나가지는데 로비에서 그대로 잠수가 되어버리거든" → 돌아가는 길은 명령어(`/잠수 이동`), 내보내진 것은 저절로 알아냄(버튼·설정 없음, 사용자 결정).
+  판단은 core `AfkReturn.kt`(시각과 일어난 일 → 할 일, 서버 없이 시험): 접속은 그대로인데 월드나 서버가 바뀐 것(LOGIN 다시·RESPAWN, 1초 안에 이어지면 하나)이 — 자동 명령어를 보낸 뒤 5분 안이면 명령어로 간 것(단 그 묶음이 이미 옮겨 준 뒤 로비로 되돌아온 것은 튕긴 것), 사용자가 명령어·메뉴·아이템·문·걷기를 한 뒤 15초 안이면 직접 간 것, 그 밖은 **내보내진 것**.
+  같은 곳인지는 월드 이름 + 시드 지문(`Place`, 1.14 이하 서버는 둘 다 몰라서 좌표 8칸). 내보내지면 안내 줄 → 한두 걸음 → 자동 명령어(**`/` 로 시작하고 비밀번호 명령어가 아닌 것만** — 인사말을 되풀이하지 않게), 안 되면 30초 → 1분 → 2분 → 5분마다(사용자가 무엇을 하면 30초 뒤로), 재접속했는데 못 간 것도 같음.
+  옮겨 준 적 없는 명령어는 다시 보내기 3번에서, 1시간에 네 번째로 내보내지면 그만두고 채팅 줄로 알림(사용자가 무엇이든 하거나 재접속하면 처음부터). 처음 시작했을 때는 예전처럼 한 번만. 기억은 이 잠수 동안 메모리에만.
+  `McConnection` 은 `onMoved(from, to, died)`·`place`·`walkedAt` 만 알린다. ViaVersion 이 끼워 넣는 것 둘을 걸러야 했다: 1.16 이하 서버의 RESPAWN 앞 체력 20(→ 죽음은 `dead` 로 따로), RESPAWN 뒤 "있던 자리 그대로" 텔레포트(플래그 7 → 새 위치로 보지 않음).
+  **함께 고친 예전 버그**: 1.20.1 이하 서버가 LOGIN 을 또 보내면(Velocity 의 서버 이동) ViaVersion 이 설정 단계로 되돌리는 패킷을 만들어 건네는데, 엔진이 그 도중에 바로 답해서 ViaVersion 이 답을 못 보고 그 뒤로 아무것도 오지 않았다(약 30초 뒤 끊김) → 이벤트 루프의 다음 차례에 답한다.
+  비밀번호 명령어를 "사용자가 한 일"로 적지 말 것 — 로그인 서버를 거쳐 재접속하면 로비를 잠수 자리로 알게 된다(시험 `Relog`). 접속용 서버도 같은 엔진이라 함께 올려야 거기서도 된다(`LINK_VERSION` 4 그대로라 붙기는 함).
+  모자란 점은 설계 문서 끝(처음 시작할 때 잠수 서버가 꺼져 있으면 로비에 남음, 같은 월드 안의 스폰 텔레포트는 모름, 대기열 5분 넘음 등).
+  시험: `goback` 55(CI)·`lobby <포트> [버전]`(1.21.4 40, 1.8.8·1.12.2·1.16.5·1.18.2·1.20.1·1.21.8·26.1 18 — **장면을 새로 띄우고** 돌릴 것, 닉네임마다 접속 횟수를 센다)
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
   원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄.
@@ -364,6 +373,7 @@
   주의: 대화창(show_dialog)은 node 쪽 라이브러리가 첫 바이트를 가끔 쓰레기 값으로 보내 가끔 실패한다(앱 문제 아님)
   시나리오: `full`(이미 접속 킥 → 소켓 끊김 → 밴), `stay`(유지), `dupe`(중복 로그인 킥 → 앱이 멈춰야 함), `authkick`(정품 인증 실패 킥 → 2번 재시도 후 멈춤), `vitals`(1.21.4: 체력 31.5/최대 40/흡수 4 → 좀비에게 사망), `click`(누를 수 있는 채팅: [수락] 명령어 버튼 + 설명, 링크), `pack`(그림 글자 채팅, `PACK_URL=` 로 시험용 팩 서버 지정), `walk`(1.21.4 평평한 땅 청크만 보냄 → 접속 걷기 확인, 받은 위치를 로그로. `npm install --no-save prismarine-chunk` 불필요, 손으로 만든 청크), `drop`(인벤토리만 보내고 받은 창 클릭을 채팅으로 돌려줌 → `harness drop`, 1.8.8·1.12.2·1.21.4 확인), `knock`(1.21.4: 청크보다 먼저 온 속도 → 남의 속도 → 내 속도 → 넉백 없는 폭발 → 넉백 있는 폭발 → 속도가 실린 텔레포트, 차례를 채팅으로 알림 → `harness knock`), `sneak`(받은 웅크림을 채팅으로 돌려줌 → `harness sneak`, 1.8.8·1.12.2·1.21.4·1.21.8·26.1 확인), `sneakroof`(1.21.4: 머리 위 1.5칸에 천장이 있는 땅, 채팅 "relogin" = 로그인 패킷을 다시 보냄·"die" = 체력 0 → `harness sneakroof`),
   `course`(`tools/test-server/course.js`. 1.21.4: 평평한 땅에 블록을 놓아 가며 걷기를 재는 장면. 채팅 명령 `set x y z 블록[;…]`·`tp x y z`·`vel vx vy vz`(내 속도)·`die`·`clear`·`stat`(받은 이동 패킷 수·어느 1초에든 가장 많이 온 수·마지막 자리)·`walker x z 칸`(다른 사람 하나가 동쪽으로 걸어감)·`farm x y z`(0.1초마다 모양이 바뀌는 블록 줄, `clear` 까지) → `harness tapewalk`, 웹 `web-walk-test.js`),
+  `lobby`(`tools/test-server/lobby.js`. 잠수 자리에서 로비로 옮겨지는 서버 흉내 — 무엇을 할지는 닉네임(숫자 뺀 앞부분: World·Proxy·Down·Kick·Quick·Skin·Own·Login·Again·Relog·Back·Hand)이 정함, 곳은 auth·lobby·queue·afk·farm. 채팅 명령 `go <곳> [respawn|double|login|config]`·`die <곳>`·`skin` → `harness lobby`),
   `door`(`tools/test-server/door.js`. 1.21.4: 평평한 땅 + 북쪽을 보는 나무 문 A(10, 64~65, -6)·철문 B(16)·벽 뒤 문 C(4), 주 손에 돌. 받은 회전 `LOOK yaw pitch n=우클릭 뒤 이동 패킷 수`·우클릭 `USE …`·팔 `SWING`·든 칸 `HELD` 를 채팅으로 돌려주고,
   나무 문은 여닫고 철문은 `DOOR denied`(채팅 `lock` 뒤에는 열어 줌 = 잠금 플러그인 흉내). 채팅 명령 tp home|iron|wall|far·fill·offhand·reset·menu·reach N·relogin·count·tpnext·breaknext·doors·menugive·menucontent·menuempty(메뉴를 열고 닫으며 그 창으로 인벤토리를 보냄)
   ·fillall(핫바·가방 가득)·lockinv(인벤토리 클릭을 막고 전체를 다시 보냄)·muteinv(답 안 함)·inv(서버 쪽 핫바 0·가방 9)·menuonuse(다음 우클릭에 메뉴 열기)·tponswap(다음 바꾸기 뒤 텔레포트) → `harness door`.
@@ -377,6 +387,7 @@
   - 시험 프로그램: `./gradlew -p tools/corebuild :harness:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`
     모드: dupe, authkick, vitals, click, drop, walk, stick, miny, world, deathparse, packtest, packnet, overlay, report, prune, spaces, png, msa, demo, blockmatch, lockkey, pingpong, shapes(서버 없이 42: 블록 충돌 상자), physics(서버 없이 52: 걷기·문·넉백·뚫지 않음·웅크리기), knock(12), sneak(8), sneakroof(9),
     chatsearch(서버 없이 52: 채팅 검색의 찾기 규칙·조각별 하이라이트 자리·개수 글자·찾은 줄과 고른 줄(새 줄·빠진 줄·다시 채우기·같은 내용의 다른 줄)·읽던 자리 계산·1만 줄 검색 시간),
+    goback(서버 없이 55: 로비로 옮겨진 것 알아내기·다시 보내는 간격·그만두기), lobby(40, 장면 `lobby` 1.21.4: 잠수 여러 개를 함께 돌려 약 65초. 다른 버전은 `harness lobby <포트> <버전>` 18),
     doors(서버 없이 64: 문 판별·고르기·리치·가림·빈손 규칙·가방 빈칸), door(132, 장면 `door` 1.21.4: 여닫기·철문·잠금·핫바 가득 → 가방 빈칸(막는 서버·답 없는 서버·메뉴·텔레포트·걷는 중·누르는 동안 멈춤)·핫바와 가방 가득·웅크림·메뉴·메뉴로 받은 아이템·리치 밖·벽 너머·줄인 리치·다시 로그인·걷는 중·연타·텔레포트 취소·없어진 문), doorvia(6, 다른 버전에 낮은 단계 우클릭),
     서버 없이 playupdate(22: Play 업데이트 알림 판단)·errorreport(59: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(16: 악의적인 리소스팩 한도) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
@@ -391,6 +402,7 @@
 - 중복 로그인(다른 곳에서 같은 계정 접속, `duplicate_login`) → 멈춤 / 프록시 "already connected"(내 새 접속이 거절됨) → 기다렸다 재접속
 - 정품 인증 실패 킥 → 토큰 새로 받아 재시도, 3번 연속이면 멈춤 / 모장 429 → 60·120·300·600초 대기
 - 접속할 때마다(서버 설정 '들어가면 한두 걸음', 기본 켜짐) 발밑 청크가 오고 메뉴가 닫히면 북쪽 0.4초 → 남쪽 0.4초(약 1.3칸) 걸어 제자리 (`scheduleJoinWalk`)
+- 접속은 그대로인데 서버가 로비로 옮김(잠수 서버 재시작·월드 추방) → 자동 명령어를 다시 보내 돌아감 (`AfkReturn`, 규칙은 위 클라우드 3.7.2 항목)
 - 일반 킥이 8번 넘게 이어지면 최소 3분 대기 (수백 번 로그인해 429 를 부르지 않도록). 연속 횟수는 1분 이상 버텨야 초기화
 
 ## 다음 세션에서 이어서 할 일 (2026-12-04 기준: 앱 v2.7.0 = 빌드 #91, 채팅 검색·화면 채팅 1만 줄 — 아래 첫 항목. 그 전 v2.6.0 = 빌드 #90, 문 우클릭(핫바가 가득이면 가방 빈칸을 씀) — 아래 첫 항목. 그 전 v2.5.1 = 빌드 #88(지도에 위아래 5칸 안의 플레이어만). 그 전 2026-12-03 기준, 앱 v2.5.0 = 빌드 #86, Play 앱 안 업데이트·오류 보내기·보안 다지기. 그 전 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)

@@ -305,7 +305,7 @@ private fun leaving(c: Checks, port: Int, version: String) {
     class Moved(val from: Place, val to: Place, val died: Boolean) {
         override fun toString() = "${spot(from)}>${spot(to)}${if (died) " 죽음" else ""}"
     }
-    val seeds = version != "1.12.2"
+    val seeds = version != "1.12.2" && version != "1.8.8"
     val moves = CopyOnWriteArrayList<Moved>()
     val chat = CopyOnWriteArrayList<String>()
     val events = object : ConnectionEvents {
