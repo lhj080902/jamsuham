@@ -80,6 +80,14 @@ late.push(0, { x: 0, z: 0 });
 late.push(240, { x: 1, z: 0 });
 check('조금 늦게 온 것(0.25초까지)은 곧게 이음', X(late.at(420)), 0.5);
 
+// 가만히 서 있는 동안 1초마다 같은 자리가 온다 (지도 답) — 그릴 것이 없다
+const still = track(150, 100);
+still.push(0, { x: 1, z: 2, y: 64 });
+still.push(1000, { x: 1, z: 2, y: 64 });
+const quiet = still.busy(1000);
+still.push(2000, { x: 1, z: 2, y: 65 });
+check('같은 자리가 다시 와도 그릴 것 없음, 높이만 달라져도 이어 그림', [quiet, still.busy(2000), still.at(2100).y], [false, true, 64.5]);
+
 // 오래 걸어도(읽지 않아도) 앞 자리를 쌓아 두지 않음 — 아주 옛 시각을 물으면 남아 있는 가장 앞 자리가 나온다
 const long = track(150, 100);
 for (let i = 0; i < 1000; i++) long.push(i * 100, { x: i, z: 0 });

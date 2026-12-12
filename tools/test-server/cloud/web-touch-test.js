@@ -336,6 +336,8 @@ async function run(browser, label, device, results, wide = false) {
   const p0 = await coord();
   const box = await page.locator('#stick').boundingBox();
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const moves = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/move')) moves.push(JSON.parse(r.postData() || '{}')); });
   await touch('touchStart', [[cx, cy, 1]]);
   await touch('touchMove', [[cx + box.width / 2 - 6, cy, 1]]); // 오른쪽(동쪽)으로 끝까지
   await page.waitForTimeout(700);
@@ -354,15 +356,17 @@ async function run(browser, label, device, results, wide = false) {
   const p2 = await coord();
   console.log('        x', p0.x, '→', p1.x, '→', p2.x);
   check('조이스틱을 손가락으로 끌어 걷기', p1.x - p0.x > 3);
-  check('조이스틱을 누른 채 점프 버튼도 눌림', jumpOn);
+  // 3.7.0: 입력 녹음 {run, from, f: [[틱 수, 동, 남, 비트(1 점프)]…], end} — 걷는 중에 점프만 더 눌린 틱이 있고, 다 떼고 멈추면 end
+  const frames = moves.flatMap((m) => m.f || []);
+  console.log('        조이스틱 녹음: 조각', moves.length, '· 동쪽', frames.some((x) => x[1] >= 80), '· 동쪽+점프', frames.some((x) => x[1] >= 80 && x[3] === 1), '· 마지막', JSON.stringify(moves.at(-1)));
+  check('조이스틱을 누른 채 점프 버튼도 눌림', jumpOn && frames.some((x) => x[1] >= 80 && x[3] === 0) && frames.some((x) => x[1] >= 80 && x[3] === 1) && moves.at(-1).end === true);
   check('손을 떼면 멈춤', p1.x === p2.x);
   check('조이스틱을 끌어도 화면이 스크롤되지 않음', await page.evaluate(() => window.scrollY === 0 && document.getElementById('p-move').scrollTop === 0));
   // 웅크리기 버튼 (3.1.0): 눌러서 켜고 끔, 켜 둔 동안 이동과 같은 주기로 다시 보냄 (클라우드는 1.5초 동안 소식이 없으면 푼다)
-  const moves = [];
-  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/move')) moves.push(JSON.parse(r.postData() || '{}')); });
+  moves.length = 0;
   await page.tap('#btn-sneak');
   await page.waitForTimeout(1600);
-  const sneakSends = moves.filter((m) => m.sneak === true).length;
+  const sneakSends = moves.filter((m) => m.sneak === true && !m.run).length;
   const sneakLabel = await page.textContent('#btn-sneak');
   await page.tap('#btn-sneak');
   await page.waitForTimeout(500);

@@ -1,13 +1,15 @@
 // 서버 요청. 서버가 보내는 JSON 모양은 core 의 Wire.kt 와 같다 (키를 바꾸면 함께 고칠 것).
 import { t, toast } from './ui.js';
 
-export async function api(method, path, body) {
+/** [keepalive] = 창을 닫는 중에 보내는 것도 끝까지 나가게 */
+export async function api(method, path, body, { keepalive = false } = {}) {
   const res = await fetch('/api/' + path, {
     method,
     headers: { 'X-Jamsu': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
     cache: 'no-store',
+    keepalive,
   });
   let data = {};
   try { data = await res.json(); } catch (_) { /* 본문 없음 */ }

@@ -5,7 +5,7 @@ import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, drawChat, chatToBottom, appendSpans, redrawChat } from './chat.js';
 import { setPacks, glyphHooks, glyphStamp, glyphDiag } from './glyphs.js';
-import { moveStop, renderMove, renderDoor } from './move.js';
+import { leaveServer, onLive, onMotion, renderMove, renderDoor } from './move.js';
 import { renderMap } from './map.js';
 import { refreshWaypointList } from './waypoint.js';
 import { renderInventory } from './inventory.js';
@@ -33,9 +33,10 @@ export function startStream() {
     try { data = JSON.parse(ev.data); } catch (_) { return; } // 깨진 이벤트 하나 때문에 화면 전체가 멈추지 않게
     fn(data);
   });
-  es.onopen = () => { $('conn').hidden = true; };
+  es.onopen = () => { $('conn').hidden = true; onLive(true); };
   es.onerror = () => {
     if (source !== es) return;
+    onLive(false);
     $('conn').hidden = false;
     $('conn').textContent = t('다시 연결 중…', 'Reconnecting…');
     // 브라우저가 알아서 다시 붙지만, 로그인이 풀려 영영 닫힌 경우는 직접 확인한다
@@ -61,6 +62,7 @@ export function startStream() {
   on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; if (d.sid === state.selected) renderMenuNotice(); } });
   on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && shown('move')) renderMove(); } });
+  on('motion', onMotion);
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
   on('waypoints', (d) => { const s = state.sessions.get(d.sid); if (s) { s.waypoints = d.waypoints || []; if (d.sid === state.selected) { renderMap(); refreshWaypointList(); } } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
@@ -75,7 +77,7 @@ export function startStream() {
   on('entryRemoved', (d) => { state.sessions.delete(d.id); if (state.selected === d.id) select(null); renderList(); });
   on('presence', (d) => { state.presence = d.presence; renderList(); if (state.selected) renderSessionHead(); });
   on('newDevice', (d) => { toast(t(`이 계정에 새 기기가 로그인했습니다: ${d.label} (본인이 아니면 계정 → 기기에서 로그아웃시키세요)`, `A new device signed in to this account: ${d.label} (if this wasn't you, sign it out under Account)`)); });
-  on('bye', () => { showLogin(t('로그아웃되었습니다', 'You have been signed out')); });
+  on('bye', () => { leaveServer(); showLogin(t('로그아웃되었습니다', 'You have been signed out')); });
 }
 
 export function upsertSession(snap) {
@@ -188,7 +190,7 @@ export function renderList() {
 }
 
 export function select(id) {
-  moveStop();
+  leaveServer();
   state.selected = id;
   document.body.classList.toggle('viewing', !!id);
   renderList();

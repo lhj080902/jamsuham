@@ -460,6 +460,11 @@ const ready = (id = 'w') => { const p = pilot(id); p.live(true); p.region(flat.n
 }
 {
   const p = pilot('w');
+  const keys = [floor(-8), null, { ...floor(0), cells: '' }].map((near) => { p.region(near); return p.regionKey(); });
+  check('가진 구역의 열쇠: 없거나 모양이 틀리면 null', [pilot('w').regionKey(), ...keys], [null, 'floor-8', null, null]);
+}
+{
+  const p = pilot('w');
   p.live(true);
   p.me({ tick: 0, next: 0, ...rest(3.5, 3.5), yaw: 0 }, 1000, 0);
   p.press(100, 0, 0, 0);

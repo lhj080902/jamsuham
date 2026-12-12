@@ -213,7 +213,14 @@ const PACK_PORT = process.argv[4];
   // 조작 (3.1.0): 데스크톱(마우스·키보드)은 키보드 방식 — 조이스틱 대신 키 안내. 키는 어느 탭에서든 (글 쓰는 중·창이 열려 있을 때는 빼고)
   const keysHint = await page.locator('#p-move .keys-only').innerText().catch(() => '');
   check('키보드 방식: 조이스틱 숨김, 키 안내', !(await page.isVisible('#stick')) && keysHint.includes('Shift'));
+  // 3.7.0: 방향·점프는 입력 녹음 {run, from, f: [[틱 수, 동, 남, 비트(1 점프, 2 웅크리기)]…], end} 으로, 서서 웅크리기만 예전 방식 {sneak} 으로
   const moves = [];
+  const tapeClosed = async () => { // waitForFunction 은 약속(Promise)을 기다리지 않고 바로 참으로 본다
+    for (let i = 0; i < 60; i++) {
+      if (await page.evaluate(() => import('/move.js').then((m) => !m.steer || !m.steer.open()))) return;
+      await page.waitForTimeout(100);
+    }
+  };
   await page.route('**/api/servers/*/move', (route) => {
     moves.push(JSON.parse(route.request().postData() || '{}'));
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
@@ -222,20 +229,23 @@ const PACK_PORT = process.argv[4];
   await blur();
   await page.keyboard.down('Shift');
   await page.waitForTimeout(700);
-  const sneakOn = moves.some((m) => m.sneak === true);
+  const sneakOn = moves.some((m) => m.sneak === true && !m.run);
   await page.keyboard.up('Shift');
   await page.waitForTimeout(400);
   console.log('        → move 요청', JSON.stringify(moves));
-  check('채팅을 보는 중에도 Shift = 웅크리기 (떼면 풂)', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false);
+  check('채팅을 보는 중에도 Shift = 웅크리기 (떼면 풂), 서서 웅크리기는 예전 방식으로', sneakOn && moves.length > 0 && moves[moves.length - 1].sneak === false && !moves.some((m) => m.run));
   // 키는 글자가 아니라 자리로: 맥의 한글(두벌식) 입력 상태에서는 W 자리가 'ㅈ' 로 온다. 누르는 사이 한/영이 바뀌어 뗄 때 글자가 달라도 멈춘다
   moves.length = 0;
   const key = (type, k, code) => page.evaluate(([type, k, code]) => document.dispatchEvent(new KeyboardEvent(type, { key: k, code, bubbles: true })), [type, k, code]);
   await key('keydown', 'ㅈ', 'KeyW');
   await page.waitForTimeout(400);
-  const northKo = moves.some((m) => m.south === -1);
   await key('keyup', 'W', 'KeyW');
   await page.waitForTimeout(400);
-  check('한글 입력 상태에서도 W = 북쪽, 뗄 때 글자가 달라도 멈춤', northKo && moves.length > 0 && moves[moves.length - 1].south === 0);
+  const tapes = moves.filter((m) => m.run && Array.isArray(m.f) && m.f.length);
+  const lastFrame = tapes.length ? tapes[tapes.length - 1].f.at(-1) : [];
+  console.log('        → 녹음', JSON.stringify(tapes.slice(0, 2)), '…', JSON.stringify(tapes.at(-1)));
+  check('한글 입력 상태에서도 W = 북쪽(-100) 녹음, 뗄 때 글자가 달라도 빈 틱', tapes.some((b) => b.f.some((x) => x[2] === -100)) && lastFrame.slice(1).join() === '0,0,0');
+  await tapeClosed(); // 이 시험 서버는 답(motion)이 없어서 2초 뒤 버린다
   moves.length = 0;
   await page.click('#input');
   await page.keyboard.type('wasd');
@@ -757,36 +767,53 @@ const PACK_PORT = process.argv[4];
       wpAfterEnter === wpBefore + 1 && postsEnter === 1 && postsOther === 1 && editStillOpen && doubleTitle === '웨이포인트 만들기' && wpAfterDouble === wpBefore + 2 && wpPosts.length === 2);
     const xOf = async () => parseFloat((await page.textContent('#pos')).split('·')[0].replace('X', ''));
     const x0 = await xOf();
-    // 지도 이어 그리기 (3.6.2): 걷는 동안 웨이포인트 표시가 그림마다 조금씩 움직인다 — 예전에는 위치 소식(0.25초)마다 한 칸쯤씩 툭툭.
-    // 내 줄(같은 z)의 동쪽 12칸에 눈에 띄는 색(0xFF00FF)의 웨이포인트를 두고, 그림마다 지도 가운데 줄 ±4px 에서 그 색 화소의 가운데를 잰다
-    const zNow = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
-    const worldNow = await page.evaluate(async () => (await import('/map.js')).currentWorld());
-    const glideWp = await ctx.request.post(`http://127.0.0.1:18787/api/servers/${walkSid}/waypoints`, { headers: { 'X-Jamsu': '1' },
-      data: { name: '이음', world: worldNow, x: Math.floor(x0) + 12, y: 64, z: Math.floor(zNow), color: 0xFF00FF } });
-    for (let i = 0; i < 30; i++) {
-      if (await page.evaluate(async () => { const { state } = await import('/state.js'); return (state.sessions.get(state.selected).waypoints || []).some((w) => w.name === '이음'); })) break;
-      await page.waitForTimeout(100);
-    }
-    await page.waitForTimeout(300);
-    await page.evaluate(() => {
+    // 그림마다 지도 가운데에서 dz 칸 남쪽 줄(±4px)에 있는 그 색 화소들의 가운데 x 를 적는다 → recorded 가 멈추고 [[시각, x 또는 null]…]
+    const record = (name, rgb, dz) => page.evaluate(([name, rgb, dz]) => {
       const c = document.getElementById('map');
+      const cell = Number(localStorage.getItem('jamsu_map_cell') || 6);
       const copy = document.createElement('canvas');
       const g = copy.getContext('2d', { willReadFrequently: true });
-      const rec = window.__glide = { on: true, xs: [] };
+      const rec = (window.__marks = window.__marks || {})[name] = { on: true, xs: [] };
       const step = (ts) => {
         if (!rec.on) return;
         if (copy.width !== c.width || copy.height !== c.height) { copy.width = c.width; copy.height = c.height; }
         g.clearRect(0, 0, copy.width, copy.height);
         g.drawImage(c, 0, 0);
         const dpr = c.width / c.clientWidth;
-        const y0 = Math.round((c.clientHeight / 2 - 4) * dpr), hh = Math.max(1, Math.round(8 * dpr));
+        const y0 = Math.round((c.clientHeight / 2 + dz * cell - 4) * dpr), hh = Math.max(1, Math.round(8 * dpr));
         const d = g.getImageData(0, y0, copy.width, hh).data;
         let sum = 0, n = 0;
-        for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 255) { sum += (i / 4) % copy.width; n++; }
+        for (let i = 0; i < d.length; i += 4) if (((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) === rgb) { sum += (i / 4) % copy.width; n++; }
         rec.xs.push([ts, n ? sum / n / dpr : null]);
         requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
+    }, [name, rgb, dz]);
+    const recorded = (name) => page.evaluate((name) => { window.__marks[name].on = false; return window.__marks[name].xs; }, name);
+    /** 보인 그림들에서: 옮겨 간 거리(동쪽이 +), 움직인 그림 수, 가장 빠른 한 번(px/ms) */
+    const motionOf = (xs) => {
+      const pts = xs.filter((p) => p[1] !== null);
+      let changed = 0, fastest = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const dx = Math.abs(pts[i][1] - pts[i - 1][1]), dt = Math.max(1, pts[i][0] - pts[i - 1][0]);
+        if (dx > 0.01) { changed++; fastest = Math.max(fastest, dx / dt); }
+      }
+      return { frames: xs.length, seen: pts.length, moved: pts.length ? pts.at(-1)[1] - pts[0][1] : 0, changed, fastest };
+    };
+    // 걷는 동안 웨이포인트 표시가 그림마다 조금씩 움직인다. 내 줄(같은 z)의 동쪽 12칸에 눈에 띄는 색(0xFF00FF)의 웨이포인트를 둔다
+    const zNow = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
+    const worldNow = await page.evaluate(async () => (await import('/map.js')).currentWorld());
+    const markWp = await ctx.request.post(`http://127.0.0.1:18787/api/servers/${walkSid}/waypoints`, { headers: { 'X-Jamsu': '1' },
+      data: { name: '이음', world: worldNow, x: Math.floor(x0) + 12, y: 64, z: Math.floor(zNow), color: 0xFF00FF } });
+    for (let i = 0; i < 30; i++) {
+      if (await page.evaluate(async () => { const { state } = await import('/state.js'); return (state.sessions.get(state.selected).waypoints || []).some((w) => w.name === '이음'); })) break;
+      await page.waitForTimeout(100);
+    }
+    await page.waitForTimeout(300);
+    await record('wp', 0xFF00FF, 0);
+    await page.evaluate(() => {
+      const times = window.__posAt = [];
+      new MutationObserver(() => times.push(performance.now())).observe(document.getElementById('pos'), { childList: true, characterData: true, subtree: true });
     });
     await page.keyboard.down('d');
     await page.waitForTimeout(1300);
@@ -795,17 +822,49 @@ const PACK_PORT = process.argv[4];
     await page.waitForTimeout(900);
     const x1 = await xOf();
     {
-      const track = await page.evaluate(() => { window.__glide.on = false; return window.__glide.xs; });
-      const pts = track.filter((p) => p[1] !== null);
-      const firstX = pts.length ? pts[0][1] : 0, lastX = pts.length ? pts[pts.length - 1][1] : 0;
-      let changed = 0, fastest = 0;
-      for (let i = 1; i < pts.length; i++) {
-        const dx = Math.abs(pts[i][1] - pts[i - 1][1]), dt = Math.max(1, pts[i][0] - pts[i - 1][0]);
-        if (dx > 0.01) { changed++; fastest = Math.max(fastest, dx / dt); }
-      }
-      console.log('        → 웨이포인트 표시: 그림', track.length, '(보인 것', pts.length + ') · 움직인 그림', changed, '· 가장 빠른 한 번', fastest.toFixed(3),
-        'px/ms · 옮겨 간 거리', (firstX - lastX).toFixed(1), 'px · 만들기', glideWp.status());
-      check('지도: 걷는 동안 그림마다 조금씩 이어 움직임 (위치 소식마다 툭툭 끊기지 않음)', glideWp.ok() && firstX - lastX > 15 && changed >= 20 && fastest <= 0.15);
+      const m = motionOf(await recorded('wp'));
+      console.log('        → 웨이포인트 표시:', JSON.stringify(m), '· 만들기', markWp.status());
+      check('지도: 걷는 동안 그림마다 조금씩 이어 움직임 (위치 소식마다 툭툭 끊기지 않음)', markWp.ok() && m.moved < -15 && m.changed >= 20 && m.fastest <= 0.15);
+      const times = await page.evaluate(() => window.__posAt);
+      const most = Math.max(0, ...times.map((a) => times.filter((b) => b >= a && b < a + 1000).length));
+      console.log('        → 위치 줄을 바꾼 수', times.length, '· 어느 1초에 가장 많이', most);
+      check('위치 줄은 걷는 동안 초당 10번까지', most >= 5 && most <= 11);
+    }
+    // 다른 플레이어 (3.7.0): 0.2초마다 오는 자리를 이어 그린다. 지도 답에 한 명을 끼워 넣고 같은 길(초당 4.317칸, 남쪽 6칸 줄)의 움직임 소식을 준다
+    {
+      let clock = null;
+      const from = Math.floor(x1) - 6, row = zNow + 6;
+      const walkerAt = (t) => Math.round((from + 4.317 * (t - clock.t) / 1000) * 100) / 100;
+      const withWalker = async (route) => {
+        try {
+          const res = await route.fetch();
+          const body = await res.json();
+          if (body.view) {
+            if (!clock) clock = { t: body.view.t, at: Date.now() };
+            body.view.players.push({ id: 990001, u: '00000000-0000-0000-0000-000000990001', x: walkerAt(body.view.t), z: row });
+          }
+          await route.fulfill({ status: res.status(), contentType: 'application/json', body: JSON.stringify(body) });
+        } catch (_) { /* 가로채기를 푸는 사이에 걸린 요청 */ }
+      };
+      await page.route('**/api/servers/*/map', withWalker);
+      for (let i = 0; i < 40 && !clock; i++) await page.waitForTimeout(50);
+      await page.evaluate(async ({ clock, from, row }) => {
+        const { onMotion } = await import('/move.js');
+        const { state } = await import('/state.js');
+        window.__walker = setInterval(() => {
+          const t = clock.t + Date.now() - clock.at;
+          if (onMotion) onMotion({ sid: state.selected, t, o: [[990001, Math.round((from + 4.317 * (t - clock.t) / 1000) * 100) / 100, row]] });
+        }, 200);
+      }, { clock, from, row });
+      await page.waitForTimeout(600);
+      await record('other', 0x4DABF7, 6);
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: S + '/shots/22-other.png' });
+      const m = motionOf(await recorded('other'));
+      await page.evaluate(() => clearInterval(window.__walker));
+      await page.unroute('**/api/servers/*/map', withWalker);
+      console.log('        → 다른 플레이어 점:', JSON.stringify(m));
+      check('지도: 다른 플레이어 점이 그림마다 조금씩 (1초마다 순간이동하지 않음)', m.moved > 15 && m.changed >= 20 && m.fastest <= 0.15);
     }
     await page.waitForTimeout(1200);
     const x2 = await xOf();
@@ -821,6 +880,38 @@ const PACK_PORT = process.argv[4];
     const z1 = parseFloat((await page.textContent('#pos')).split('·')[2].replace('Z', ''));
     console.log('        z', z0, '→', z1);
     check('키보드 W 로 북쪽으로 걸음', z0 - z1 > 3);
+    // 걷는 도중 다른 서버를 고름: 앞 서버의 캐릭터는 멈추고(마지막 조각에 end), 새 서버는 손을 떼었다 다시 누를 때까지 안 움직인다
+    {
+      const staySid = await page.evaluate(async () => { const { state } = await import('/state.js'); return [...state.sessions.values()].find((s) => s.entry.name === '웹 시험 서버').entry.id; });
+      const sent = [];
+      const onMoveReq = (r) => { if (r.method() === 'POST' && r.url().endsWith('/move')) sent.push({ sid: r.url().split('/').at(-2), body: JSON.parse(r.postData() || '{}') }); };
+      const okMove = (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+      await page.route(`**/api/servers/${staySid}/move`, okMove); // 이 장면은 지형이 없어 진짜 답은 409
+      page.on('request', onMoveReq);
+      await page.keyboard.down('d');
+      await page.waitForTimeout(600);
+      await page.locator('.server', { hasText: '웹 시험 서버' }).click();
+      for (let i = 0; i < 8; i++) { await page.keyboard.down('d'); await page.waitForTimeout(60); } // 누르고 있으면 브라우저가 되풀이해 보내는 것
+      const old = sent.filter((s) => s.sid === walkSid);
+      const ended = old.length > 0 && old.at(-1).body.end === true;
+      const quiet = !sent.some((s) => s.sid === staySid);
+      await page.keyboard.up('d');
+      await page.keyboard.down('d');
+      await page.waitForTimeout(400);
+      await page.keyboard.up('d');
+      const moves2 = sent.filter((s) => s.sid === staySid && s.body.run).length;
+      page.off('request', onMoveReq);
+      console.log('        → 앞 서버의 마지막 조각', JSON.stringify(old.at(-1) && old.at(-1).body), '· 새 서버: 누른 채', quiet ? '조용' : '보냄', '· 다시 누르면', moves2);
+      await page.locator('.server', { hasText: '걷기 서버' }).click();
+      await page.unroute(`**/api/servers/${staySid}/move`, okMove);
+      await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 5000 });
+      await page.waitForTimeout(300);
+      const a = await xOf();
+      await page.waitForTimeout(1200);
+      const b = await xOf();
+      console.log('        → 돌아온 앞 서버의 x', a, '→', b);
+      check('걷다가 다른 서버를 고르면 앞 서버에 end, 새 서버는 다시 누를 때까지 안 움직임', ended && quiet && moves2 > 0 && a === b);
+    }
     await page.click('#btn-toggle');
     await page.click('.dialog .actions .primary');
     await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });

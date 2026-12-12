@@ -1,18 +1,28 @@
 // 도트 지도 (3.4.0): 오른쪽 칸 맨 위(좁은 화면은 [지도] 탭). 앱 MapPanel.onDraw 와 같은 그림 — 블록 한 칸 = 칸 크기(2~16px).
 // 격자(위에서 본 색)는 클라우드가 만들고(POST servers/{id}/map), 지도가 보일 때만 1초에 한 번·하나씩 묻는다.
-// 같은 격자면 클라우드가 격자를 빼고 답한다(key). 위치는 실시간 pos 소식(움직이는 동안 0.25초)을 쓰고 없으면 지도 답의 위치.
-// 3.6.2: 위치 소식 사이를 이어 그린다(glide.js — 약 0.3초 늦게 따라감), 지형은 화면 밖으로 10칸 더 받고 격자 가운데에서 멀어지면 1초를 기다리지 않는다.
+// 같은 격자면 클라우드가 격자를 빼고 답한다(key). 지형은 화면 밖으로 10칸 더 받고 격자 가운데에서 멀어지면 1초를 기다리지 않는다.
+// 3.7.0: 내 자리는 이 화면이 걷는 중이면 그 계산(steer.js), 아니면 노트북이 알린 자리를 이어 그린 것(follow.js — 0.15초 뒤).
+// 다른 플레이어는 0.3초 뒤에서 이어 그린다. 움직이는 것이 있는 동안만 그림 주기마다 그린다.
 import { $, t } from './ui.js';
 import { state } from './state.js';
 import { isLight } from './settings.js';
 import { api } from './api.js';
 import { shown } from './session.js';
-import { renderMove } from './move.js';
+import { renderMove, renderPos, steer } from './move.js';
 import { openWaypoint, openWaypointList } from './waypoint.js';
-import { glider, gridDrift, GRID_MARGIN } from './glide.js';
+import { GRID_MARGIN, SNAP, NEW_CLOCK, gridDrift, serverClock, track, turn } from './follow.js';
 
 const CELL_KEY = 'jamsu_map_cell';
 const OTHER = '#4DABF7'; // 다른 플레이어 (앱과 같은 색)
+/** 내 자리를 아는 길이 바뀔 때(걷기 시작·끝) 보이던 자리와의 차이를 없애는 시간 */
+const EASE_MS = 200;
+/** 노트북의 소식이 이만큼 없었으면(지도를 안 보던 동안) 이어 그리지 않고, 늘 오는 pos 소식의 자리를 쓴다 */
+const STALE_MS = 2500;
+/** 지형을 키워 둔 그림의 한 변 한도(화소), 만들어 두는 이름표 수 */
+const TERRAIN_PX = 4096, LABELS = 400;
+const LABEL_FONT = 'bold 11px system-ui, sans-serif';
+/** 이름표 그림의 높이와 글자 밑줄의 자리 (번짐이 잘리지 않게) */
+const LABEL_H = 20, LABEL_BASE = 14;
 
 function loadCell() {
   let v = 6;
@@ -21,9 +31,23 @@ function loadCell() {
 }
 
 // sid = 지금 격자·답이 속한 서버. grid = { x0, z0, size, feet, world, canvas, dy } (dy −128 = 빈칸)
-// glide = 화면에 그리는 내 위치(위치 소식 사이를 이어 그림), frame = 기다리는 그림 주기, early = 마지막으로 일찍 물은 시각, look = renderMap 이 읽어 둔 색
+// frame = 기다리는 그림 주기, early = 마지막으로 일찍 물은 시각, look = renderMap 이 읽어 둔 색
 const m = { cell: loadCell(), sid: null, key: null, grid: null, view: null, busy: false, failed: false, soon: null, radius: 0,
-  glide: glider(), frame: 0, early: 0, look: null };
+  frame: 0, early: 0, look: null, names: null, namesOf: null };
+
+// 움직임 — me·t = 노트북이 마지막으로 알린 내 상태와 그 시각(노트북의 시계), heardAt = 그것을 받은 때, clock = 그 시계의 지금 값
+// mine = 따라가기, others = 엔티티 번호 → { u 계정 번호(모르면 없음), t 마지막 소식, path }, gone = 사라진 번호 → 그 소식의 시각
+// at·from·off·offAt = 화면에 보인 내 자리, 그것을 안 길, 없애는 중인 차이. yaw·drawnAt = 보이는 화살표 방향과 그린 때
+const mo = { me: null, t: -Infinity, heardAt: 0, clock: serverClock(), mine: track(150, 100), others: new Map(), gone: new Map(),
+  at: null, from: null, off: null, offAt: 0, yaw: null, drawnAt: 0 };
+
+/** 움직임을 처음부터 (서버·월드를 바꿈, 접속이 끊김): 다음 자리는 이어 그리지 않고 바로 */
+function resetMotion() {
+  Object.assign(mo, { me: null, t: -Infinity, heardAt: 0, clock: serverClock(), at: null, from: null, off: null, yaw: null });
+  mo.mine.clear();
+  mo.others.clear();
+  mo.gone.clear();
+}
 
 /** 그 서버의 지난 지도를 버린다 (서버를 바꿈, 접속이 끊김) */
 function reset(sid) {
@@ -32,7 +56,8 @@ function reset(sid) {
   m.grid = null;
   m.view = null;
   m.failed = false;
-  m.glide.clear(); // 다음 위치는 이어 그리지 않고 바로
+  steer.region(null);
+  resetMotion();
 }
 
 const session = () => state.sessions.get(state.selected);
@@ -51,16 +76,73 @@ export function wpVisible(wp, world) {
   return !(wp.world && world && wp.world !== world);
 }
 
-/** 화면 기준 내 위치 { x, y, z } (실시간 위치가 있으면 그것, 없으면 지도 답) */
-function me(s) {
-  const p = s && s.pos;
-  if (p) return p;
-  return m.view ? { x: m.view.x, y: m.view.y, z: m.view.z } : null;
+/** 노트북이 알린 움직임: 내 상태, 자리가 바뀐 사람 [[번호, x, z]…], 안 보이게 된 번호 (motion 소식) 또는 [all] = 모든 사람 (지도 답) */
+export function moved(t, me, others = [], gone = [], all = null) {
+  const now = performance.now();
+  if (me) steer.me(me, t, now);
+  if (m.sid !== state.selected) return; // 서버를 막 바꿈 — 첫 지도 답에 다 들어 있다
+  // 다른 컴퓨터가 맡음(시계도 번호도 새것), 지도를 한참 안 봤음(옛 자리에서 미끄러져 오지 않게)
+  if (t < mo.t - NEW_CLOCK || now - mo.heardAt > STALE_MS) resetMotion();
+  mo.clock.seen(t, now);
+  mo.heardAt = now;
+  if (me) {
+    mo.mine.push(t, me);
+    if (t >= mo.t) { mo.me = me; mo.t = t; }
+  }
+  for (const [id, x, z] of others) other(id).push(t, { x, z });
+  for (const id of gone) { mo.others.delete(id); mo.gone.set(id, t); }
+  if (all) seePlayers(t, all);
+  askEarly();
+  wake();
 }
 
-/** 화면 가운데에 그리는 내 위치 — 위치 소식 사이를 이어 그린 자리. 그리기·누르기 모두 이것을 기준으로 해서 보이는 대로 눌린다 */
-function shownPos(s) {
-  return (m.sid === state.selected && m.glide.at(performance.now())) || me(s);
+function other(id) {
+  let o = mo.others.get(id);
+  if (!o) {
+    const path = track(300, 200);
+    o = { u: null, t: -Infinity, path, push(t, p) { o.t = Math.max(o.t, t); path.push(t, p); } };
+    mo.others.set(id, o);
+  }
+  return o;
+}
+
+/** 지도 답의 플레이어 전체 목록. 답을 만든 뒤에 사라졌다고 온 사람은 되살리지 않고, 그 뒤에 본 사람은 지우지 않는다 */
+function seePlayers(t, list) {
+  const here = new Set();
+  for (const p of list) {
+    here.add(p.id);
+    if (mo.gone.get(p.id) > t) continue;
+    const o = other(p.id);
+    o.u = p.u;
+    o.push(t, p);
+  }
+  for (const [id, o] of mo.others) if (!here.has(id) && o.t <= t) mo.others.delete(id);
+  for (const [id, at] of mo.gone) if (at <= t) mo.gone.delete(id);
+}
+
+/**
+ * 화면 가운데에 그리는 내 위치 { x, y, z } (모르면 null): 이 화면이 걷는 중이면 그 자리 → 노트북이 알린 자리를 이어 그린 것 → 마지막으로 들은 자리.
+ * 그리기·누르기·거리·위치 줄이 모두 이것을 기준으로 해서 보이는 대로 눌린다
+ */
+export function shownPos() {
+  if (m.sid !== state.selected) return null;
+  const now = performance.now();
+  const s = session();
+  let from = 'steer', p = steer.view(now);
+  if (!p && now - mo.heardAt < STALE_MS) { from = 'follow'; p = mo.mine.at(mo.clock.at(now)); }
+  if (!p) { from = 'heard'; p = (s && s.pos) || m.view; }
+  if (!p) return null;
+  if (mo.from !== from) {
+    // 아는 길이 바뀜: 보이던 자리에서 미끄러져 간다 (멀면 바로)
+    const off = mo.at && { x: mo.at.x - p.x, y: mo.at.y - p.y, z: mo.at.z - p.z };
+    mo.off = off && Math.hypot(off.x, off.y, off.z) <= SNAP ? off : null;
+    mo.offAt = now;
+    mo.from = from;
+  }
+  const left = mo.off ? 1 - (now - mo.offAt) / EASE_MS : 0;
+  if (left <= 0) mo.off = null;
+  mo.at = mo.off ? { x: p.x + mo.off.x * left, y: p.y + mo.off.y * left, z: p.z + mo.off.z * left } : { x: p.x, y: p.y, z: p.z };
+  return mo.at;
 }
 
 /** 반경 = 칸이 다 덮이게 (앱과 같은 계산) + 화면 밖 여유 10칸 (걸어도 가장자리가 비지 않게 — 서버는 162 까지만 준다) */
@@ -104,7 +186,7 @@ async function fetchMap() {
   m.busy = true;
   let res = null;
   try {
-    res = await api('POST', `servers/${sid}/map`, { r, k: m.key });
+    res = await api('POST', `servers/${sid}/map`, { r, k: m.key, nk: steer.regionKey() });
   } catch (_) {
     res = { error: 'failed' }; // 로그아웃·서버 삭제는 실시간 소식이 따로 처리한다
   } finally {
@@ -116,12 +198,33 @@ async function fetchMap() {
   } else if (!res.view) {
     reset(sid); // 접속 전·지형 받는 중 (안내는 #pos 가 한다)
   } else {
+    const v = res.view;
     m.failed = false;
-    if (res.view.grid) m.grid = decode(res.view.grid);
-    m.view = res.view;
-    m.key = res.view.key;
+    if (v.grid) m.grid = decode(v.grid);
+    if (m.view && m.view.world !== v.world) resetMotion();
+    m.view = v;
+    m.key = v.key;
+    if (v.near) steer.region(v.near);
+    moved(v.t, v.me, [], [], v.players);
   }
   renderMove(); // 위치 줄의 "주변 N명" 도 (가만히 있으면 위치 소식이 오지 않는다) — 지도도 그 안에서 그린다
+}
+
+/**
+ * 1초를 기다리지 않고 묻는 때: 지형 격자의 가운데에서 5칸 넘게 벗어남, 발 둘레 지형이 가진 것과 다름(8칸 걸음·문이 열림·블록이 바뀜),
+ * 누구인지 모르는 사람, 지도를 처음 보거나 다시 봄 — 0.4초에 한 번까지, 받기에 실패하는 동안은 1초 주기만
+ */
+function askEarly() {
+  const now = performance.now();
+  if (m.busy || m.failed || now - m.early < 400 || !wanted()) return;
+  const p = shownPos();
+  const need = (m.grid && p && gridDrift({ x: p.x, z: p.z, world: worldNow(session()) }, m.grid) > GRID_MARGIN / 2) ||
+    (mo.me && mo.me.nk && mo.me.nk !== steer.regionKey()) ||
+    [...mo.others.values()].some((o) => !o.u) ||
+    now - mo.heardAt > STALE_MS;
+  if (!need) return;
+  m.early = now;
+  fetchMap();
 }
 
 /** 칸 크기·칸 넓이가 바뀌면 0.2초 뒤 한 번 바로 묻는다 */
@@ -150,7 +253,7 @@ function pointOf(wp, p, w, h) {
 /** 웨이포인트의 화면 자리 (가장자리로 옮기기 전). inside = 가장자리 14px 안 */
 export function mapPointOf(wp) {
   const c = $('map');
-  const p = shownPos(session());
+  const p = shownPos();
   if (!c || !p) return null;
   return pointOf(wp, p, c.clientWidth, c.clientHeight);
 }
@@ -158,7 +261,7 @@ export function mapPointOf(wp) {
 /** 지도 위 화면 자리 → 블록 { x, y, z }. y = 그 칸 격자의 맨 위 블록 + 1 (빈칸·격자 밖이면 내 발 높이) */
 export function mapCellAt(clientX, clientY) {
   const c = $('map');
-  const p = shownPos(session());
+  const p = shownPos();
   if (!c || !p) return null;
   const r = c.getBoundingClientRect();
   const bx = Math.floor(p.x + (clientX - r.left - r.width / 2) / m.cell);
@@ -172,17 +275,55 @@ export function mapCellAt(clientX, clientY) {
   return { x: bx, y, z: bz };
 }
 
-/** 내 발 높이에서 위아래 5칸 안의 다른 플레이어 수 (지도 답 기준 — 아직 없으면 null) */
+/** 내 발 높이에서 위아래 5칸 안의 다른 플레이어 수 (지도 답이 아직 없으면 null) */
 export function nearbyCount() {
-  return m.view && m.sid === state.selected ? m.view.players.length : null;
+  return m.view && m.sid === state.selected ? mo.others.size : null;
 }
 
-function label(g, text, x, y, color, light) {
-  g.fillStyle = color;
-  g.shadowColor = light ? '#FFFFFF' : '#000000';
-  g.shadowBlur = 2;
-  g.fillText(text, x, y);
-  g.shadowBlur = 0;
+const big = { canvas: document.createElement('canvas'), grid: null, k: 0 };
+/**
+ * 지형을 한 칸 = k 화소로 키운 그림 (격자가 오거나 칸 크기·화면 배율이 바뀔 때 다시). 소수 자리에 옮겨 그리면
+ * 칸 경계만 1화소 안에서 부드러워져서, 천천히 걸어도 계단처럼 툭툭 옮겨지지 않는다
+ */
+function terrain(grid, k) {
+  if (big.grid !== grid || big.k !== k) {
+    const side = big.canvas.width = big.canvas.height = grid.size * k; // 크기를 넣으면 지워진다
+    const g = big.canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(grid.canvas, 0, 0, side, side);
+    big.grid = grid;
+    big.k = k;
+  }
+  return big.canvas;
+}
+
+const labels = new Map();
+
+/** 이름표: 번짐이 있는 글자는 그리기가 느려서, 글자·색·배율마다 한 번 만들어 둔 그림을 옮겨 그린다. (x, y) = 글자 밑줄의 가운데 */
+function label(g, text, x, y, color, light, dpr) {
+  const key = [text, color, light, dpr].join('\n');
+  let l = labels.get(key);
+  if (l) {
+    labels.delete(key); // 끝에 다시 넣어, 넘치면 오래 안 쓴 것부터 버린다
+  } else {
+    const c = document.createElement('canvas');
+    const q = c.getContext('2d');
+    q.font = LABEL_FONT;
+    l = { c, w: Math.ceil(q.measureText(text).width) + 8 };
+    c.width = Math.ceil(l.w * dpr);
+    c.height = Math.ceil(LABEL_H * dpr);
+    q.setTransform(dpr, 0, 0, dpr, 0, 0);
+    q.font = LABEL_FONT; // 캔버스 크기를 바꾸면 글꼴이 처음으로 돌아간다
+    q.textAlign = 'center';
+    q.fillStyle = color;
+    q.shadowColor = light ? '#FFFFFF' : '#000000';
+    q.shadowBlur = 2;
+    q.fillText(text, l.w / 2, LABEL_BASE);
+  }
+  labels.set(key, l);
+  if (labels.size > LABELS) labels.delete(labels.keys().next().value);
+  const px = (v) => Math.round(v * dpr) / dpr; // 화소에 맞춰야 글자가 흐려지지 않는다
+  g.drawImage(l.c, px(x - l.w / 2), px(y - LABEL_BASE), l.c.width / dpr, l.c.height / dpr);
 }
 
 export function renderMap() {
@@ -199,16 +340,7 @@ export function renderMap() {
   if (!w || !h) return;
   // 칸 넓이가 바뀌어 반경이 달라지면 기다리지 않고 묻는다
   if (online(s) && m.radius && radiusFor(w, h) !== m.radius) askSoon();
-  const at = online(s) ? me(s) : null;
-  if (at) {
-    const now = performance.now();
-    m.glide.to(at, now); // 새 위치면 지금 보이는 자리에서 0.3초 동안 이어 그린다 (같은 위치면 그대로)
-    // 지형 격자의 가운데에서 5칸 넘게 벗어나면(빠르게 밀려남·순간이동) 1초를 기다리지 않고 바로 묻는다 — 0.4초에 한 번까지, 받기에 실패하는 동안은 1초 주기만
-    if (m.grid && !m.busy && !m.failed && now - m.early >= 400 && gridDrift(at, m.grid) > GRID_MARGIN / 2) {
-      m.early = now;
-      fetchMap();
-    }
-  }
+  askEarly();
   // 화면 색은 여기서 읽어 둔다 — 이어 그리는 그림 주기마다 읽지 않게 (디자인·밝기가 바뀌면 화면이 renderMap 을 다시 부른다)
   const css = getComputedStyle(document.documentElement);
   m.look = {
@@ -220,7 +352,12 @@ export function renderMap() {
   draw();
 }
 
-/** 지도 그림 (renderMap 이 읽어 둔 색으로). 이어 그리는 동안은 그림 주기마다 다시 그리고 다 따라가면 멈춘다 */
+/** 다음 그림 주기에 그린다 (움직이기 시작함) */
+export function wake() {
+  if (!m.frame) m.frame = requestAnimationFrame(() => { m.frame = 0; draw(); });
+}
+
+/** 지도 그림 (renderMap 이 읽어 둔 색으로). 움직이는 것이 있는 동안은 그림 주기마다 다시 그리고 다 멈추면 쉰다 */
 function draw() {
   const c = $('map');
   const s = session();
@@ -228,6 +365,9 @@ function draw() {
   if (!c || !m.look || m.sid !== state.selected) return;
   const w = c.clientWidth, h = c.clientHeight;
   if (!w || !h) return;
+  const now = performance.now();
+  steer.tick(now);
+  const there = mo.clock.at(now); // 노트북 시계로 지금
   const dpr = window.devicePixelRatio || 1;
   const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
   if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
@@ -236,8 +376,9 @@ function draw() {
   const { light, accent } = m.look;
   g.fillStyle = light ? '#E9EEF4' : '#101720';
   g.fillRect(0, 0, w, h);
-  const p = online(s) ? shownPos(s) : null;
+  const p = online(s) ? shownPos() : null;
   if (!p || !m.view) return;
+  renderPos();
   const cell = m.cell, cx = w / 2, cy = h / 2;
   const world = worldNow(s);
   const sx = (x) => cx + (x - p.x) * cell;
@@ -246,8 +387,9 @@ function draw() {
   // 격자 (다른 월드의 것은 그리지 않는다 — 월드를 옮긴 직후)
   const grid = m.grid;
   if (grid && grid.world === world) {
-    g.imageSmoothingEnabled = false;
-    g.drawImage(grid.canvas, sx(grid.x0), sy(grid.z0), grid.size * cell, grid.size * cell);
+    g.imageSmoothingEnabled = true;
+    const k = Math.max(1, Math.min(Math.round(cell * dpr), Math.floor(TERRAIN_PX / grid.size)));
+    g.drawImage(terrain(grid, k), sx(grid.x0), sy(grid.z0), grid.size * cell, grid.size * cell);
   }
 
   // 손이 닿는 문 (문 버튼이 누를 칸) — 강조색 테두리
@@ -258,8 +400,6 @@ function draw() {
     g.strokeRect(sx(v.door.x), sy(v.door.z), cell, cell);
   }
 
-  g.font = 'bold 11px system-ui, sans-serif';
-  g.textAlign = 'center';
   // 웨이포인트 (보이는 월드만, 화면 밖이면 가장자리에 방향과 거리)
   const edge = 14;
   for (const wp of s.waypoints || []) {
@@ -283,13 +423,19 @@ function draw() {
     const dist = Math.floor(Math.hypot(wp.x + 0.5 - p.x, wp.z + 0.5 - p.z));
     const text = pt.inside ? wp.name : `${wp.name} ${dist}m`;
     const ly = y - r - 4 < edge ? y + r + 12 : y - r - 4;
-    label(g, text, Math.min(Math.max(x, 40), w - 40), ly, light ? '#1B2430' : '#FFFFFF', light);
+    label(g, text, Math.min(Math.max(x, 40), w - 40), ly, light ? '#1B2430' : '#FFFFFF', light, dpr);
   }
 
   // 다른 플레이어 (클라우드가 내 발 높이 위아래 5칸 안만 보낸다)
-  const names = new Map(((s.players && s.players.players) || []).map((q) => [q.u, q.n]));
-  for (const o of v.players) {
-    const ox = sx(o.x), oz = sy(o.z);
+  if (m.namesOf !== s.players) {
+    m.namesOf = s.players;
+    m.names = new Map(((s.players && s.players.players) || []).map((q) => [q.u, q.n]));
+  }
+  let moving = steer.open() || !!mo.off || mo.mine.busy(there);
+  for (const o of mo.others.values()) {
+    const q = o.path.at(there);
+    moving ||= o.path.busy(there);
+    const ox = sx(q.x), oz = sy(q.z);
     if (ox < -20 || oz < -20 || ox > w + 20 || oz > h + 20) continue;
     g.beginPath();
     g.arc(ox, oz, 5, 0, Math.PI * 2);
@@ -298,12 +444,17 @@ function draw() {
     g.strokeStyle = '#FFFFFF';
     g.lineWidth = 2;
     g.stroke();
-    const n = names.get(o.u);
-    if (n) label(g, n, ox, oz - 8, OTHER, light);
+    const n = m.names.get(o.u);
+    if (n) label(g, n, ox, oz - 8, OTHER, light, dpr);
   }
 
-  // 나 (바라보는 방향으로 향한 화살표)
-  const yaw = (v.yaw || 0) * Math.PI / 180;
+  // 나 (바라보는 방향으로 향한 화살표): 걷는 중이면 누른 방향, 아니면 노트북이 알린 방향으로 약 0.1초에 걸쳐 돈다
+  const want = steer.yaw() ?? (mo.me ? mo.me.yaw : v.yaw || 0);
+  const turned = mo.yaw === null ? want : turn(mo.yaw, want, Math.min(34, now - mo.drawnAt)); // 쉬다가 그리면 그동안의 시간은 빼고
+  moving ||= mo.yaw !== null && Math.abs(turned - mo.yaw) > 0.01;
+  mo.yaw = turned;
+  mo.drawnAt = now;
+  const yaw = turned * Math.PI / 180;
   const fx = -Math.sin(yaw), fz = Math.cos(yaw), a = 9;
   g.beginPath();
   g.moveTo(cx + fx * a * 1.4, cy + fz * a * 1.4);
@@ -322,11 +473,12 @@ function draw() {
   if (g.roundRect) g.roundRect(6, 6, 24, 22, 6); else g.rect(6, 6, 24, 22);
   g.fill();
   g.fillStyle = m.look.text;
+  g.font = LABEL_FONT;
   g.textAlign = 'left';
   g.fillText('N ↑', 9, 22);
 
-  // 아직 이어 그리는 중이면 다음 그림 주기에 다시 (화면이 뒤로 가면 브라우저가 쉬었다가 돌아오면 잇는다)
-  if (!m.frame && m.glide.busy(performance.now())) m.frame = requestAnimationFrame(() => { m.frame = 0; draw(); });
+  // 움직이는 것이 있으면 다음 그림 주기에 다시 (화면이 뒤로 가면 브라우저가 쉬었다가 돌아오면 잇는다)
+  if (moving) wake();
 }
 
 /** 지도를 누름 (앱 tapAt 과 같음): 가까운(22px 안) 웨이포인트면 고치기, 아니면 그 칸에 새로. 접속 중이 아니면 지금 위치 없이 새로 */
@@ -334,7 +486,7 @@ function tapAt(clientX, clientY) {
   const sid = state.selected;
   const s = session();
   if (!s) return;
-  if (!online(s) || !me(s)) { openWaypoint(sid, null, null); return; }
+  if (!online(s) || !shownPos()) { openWaypoint(sid, null, null); return; }
   const r = $('map').getBoundingClientRect();
   const tx = clientX - r.left, ty = clientY - r.top;
   const world = worldNow(s);

@@ -142,6 +142,8 @@ export function pilot(id) {
     live(on) { alive = on; },
     /** 지도 답의 발 둘레 지형 (near). 화면에는 절대 그리지 않는다 */
     region(near) { reg = near && walkRegion(near); },
+    /** 가진 지형의 열쇠 (없으면 null) */
+    regionKey: () => (reg ? reg.k : null),
     /** 노트북이 알린 내 상태 (motion·지도 답). [t] = 노트북의 시계 */
     me(me, t, now) {
       if (last && t < lastT && t > lastT - NEW_CLOCK) return; // 늦게 온 옛 소식

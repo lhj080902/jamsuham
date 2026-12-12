@@ -40,7 +40,7 @@ export function track(delay, hold) {
     push(t, p) {
       const prev = last();
       if (prev && t < prev.t - NEW_CLOCK) pts = [];
-      else if (prev && t <= prev.t) return;
+      else if (prev && (t <= prev.t || (p.x === prev.x && p.z === prev.z && p.y === prev.y))) return; // 옛 소식, 서 있는 동안 되풀이되는 자리
       const q = { t, x: p.x, z: p.z };
       if (p.y !== undefined) q.y = p.y;
       if (pts.length && Math.hypot(q.x - prev.x, q.z - prev.z) > SNAP) pts = [];
