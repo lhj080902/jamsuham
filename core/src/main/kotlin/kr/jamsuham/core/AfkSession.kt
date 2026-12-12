@@ -174,7 +174,7 @@ class AfkSession(
         if (cmd in returnCommands) {
             // 자동 명령어를 직접 친 것: 이것으로 옮겨져도 자동 명령어로 간 것과 같다
             val here = c.place
-            userActed(canMove = false) { b, at -> b.sent(at, here, first = true, last = false) }
+            userActed(canMove = false) { b, at -> b.sent(at, here, first = true, last = true, typed = true) }
         } else {
             userActed(canMove = cmd.startsWith("/"))
         }
@@ -434,7 +434,7 @@ class AfkSession(
             val walkedAt = connection?.walkedAt
             submit {
                 if (generation != gen) return@submit
-                walkedAt?.let { b.acted(it, canMove = true) }
+                walkedAt?.let { b.walked(it) }
                 b.moved(at, from, to, died)
                 watchPlace()
             }
@@ -496,7 +496,7 @@ class AfkSession(
         placeTask = null
         val conn = connection ?: return
         if (status.state != SessionState.ONLINE || userStopped) return
-        conn.walkedAt?.let { b.acted(it, canMove = true) }
+        conn.walkedAt?.let { b.walked(it) }
         when (b.poll(clock(), conn.place)) {
             AfkReturn.Todo.RETURN -> {
                 line(LogLine.Kind.SYSTEM, tr("잠수 자리에서 다른 곳으로 옮겨졌습니다. 자동 명령어로 돌아갑니다", "You were moved out of your AFK spot. Going back with the auto commands"))

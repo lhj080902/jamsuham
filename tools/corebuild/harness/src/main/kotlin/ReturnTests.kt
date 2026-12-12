@@ -18,6 +18,7 @@ private val LOBBY = Place("minecraft:lobby", 1, 0.5, 64.0, 0.5)
 private val AFK = Place("minecraft:afk", 2, 100.5, 64.0, 0.5)
 private val QUEUE = Place("minecraft:queue", 3, 0.5, 64.0, 0.5)
 private val FARM = Place("minecraft:farm", 4, 500.5, 70.0, 500.5)
+private val LIMBO = Place("minecraft:limbo", 5, 0.5, 64.0, 0.5)
 
 private fun Place.by(dx: Double) = copy(x = x + dx)
 
@@ -31,7 +32,10 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
     /** 할 일과 그 시각, 명령어를 보낸 시각 */
     val todo = ArrayList<Pair<Todo, Int>>()
     val sends = ArrayList<Int>()
+    /** 자동 명령어들 (3초 간격): 하나하나가 [server] 처럼 받은 곳 → 옮겨 줄 곳 */
+    var bundle: List<(Place) -> Place?> = listOf({ p -> server(p) })
     private var sendAt: Double? = null
+    private var turn = 0
     private var base = 5_000_000L
 
     private fun ms(sec: Double) = base + Math.round(sec * 1000)
@@ -39,7 +43,7 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
     /** 적어 둔 것을 지우고 지금부터 0초로 센다 ([AfkReturn] 이 보는 시계는 거꾸로 가지 않는다) */
     private fun restart() { todo.clear(); sends.clear(); base = ms(now); now = 0.0 }
 
-    fun join(place: Place): Trip { here = place; r.joined(); sendAt = now + 3; return this }
+    fun join(place: Place): Trip { here = place; r.joined(); turn = 0; sendAt = now + 3; return this }
 
     /** [sec] 초를 보낸다 */
     fun wait(sec: Double): Trip {
@@ -51,11 +55,11 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
             val next = listOfNotNull(wake, send).minOrNull() ?: break
             if (next > end) break
             now = maxOf(now, next)
-            if (send != null && send <= now) { sendAt = null; if (todo.isEmpty() || r.out) command() }
+            if (send != null && send <= now) { sendAt = null; if (turn > 0 || todo.isEmpty() || r.out) sendNext() }
             when (val t = r.poll(ms(now), here)) {
                 null -> {}
-                Todo.RETURN -> { todo += t to Math.round(now).toInt(); sendAt = now + 3 }
-                Todo.RETRY -> { todo += t to Math.round(now).toInt(); command() }
+                Todo.RETURN -> { todo += t to Math.round(now).toInt(); turn = 0; sendAt = now + 3 }
+                Todo.RETRY -> { todo += t to Math.round(now).toInt(); turn = 0; sendNext() }
                 else -> todo += t to Math.round(now).toInt()
             }
         }
@@ -67,12 +71,20 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
     fun wait(sec: Int) = wait(sec.toDouble())
 
     /** 자동 명령어 하나를 보내고, 서버가 옮겨 주면 옮겨진다 */
-    fun command(first: Boolean = true, last: Boolean = true): Trip {
+    fun command(first: Boolean = true, last: Boolean = true, typed: Boolean = false, how: (Place) -> Place? = server): Trip {
         val from = here
         sends += Math.round(now).toInt()
-        r.sent(ms(now), from, first, last)
-        if (from != null) server(from)?.let { go(it) }
+        r.sent(ms(now), from, first, last, typed)
+        if (from != null) how(from)?.let { go(it) }
         return this
+    }
+
+    /** 묶음의 다음 명령어 */
+    private fun sendNext() {
+        val i = turn
+        turn = if (i < bundle.lastIndex) i + 1 else 0
+        if (turn > 0) sendAt = now + 3
+        command(i == 0, turn == 0, how = bundle[i])
     }
 
     /** 서버가 월드나 서버를 바꿔 옮긴다 */
@@ -80,6 +92,12 @@ private class Trip(var here: Place?, var server: (Place) -> Place? = { null }) {
 
     /** 사용자가 한 일 ([ago] 초 전) */
     fun act(canMove: Boolean, ago: Double = 0.0): Trip { r.acted(ms(now - ago), canMove); return this }
+
+    /** 사용자가 자동 명령어를 직접 쳤다 */
+    fun typed(): Trip { act(canMove = false); return command(typed = true) }
+
+    /** 사용자가 걸었다 */
+    fun walk(): Trip { r.walked(ms(now)); return this }
 
     /** 끊겼다가 [place] 로 다시 들어감 */
     fun rejoin(place: Place): Trip { r.closed(here); restart(); return join(place) }
@@ -127,8 +145,11 @@ fun goBackTest(): Boolean {
     same("1초 안에 되돌아온 것은 없던 일", Trip(LOBBY).settled().go(LOBBY).wait(0.5).go(AFK).wait(60).kinds, emptyList())
     same("월드 이름·지문이 같아도 멀리 떨어지면 옮겨진 것 (베낀 서버)", Trip(LOBBY).settled().go(AFK.by(-50.0)).wait(60).kinds, back)
     val copy = AFK.by(-50.0)
-    val twins = Trip(copy) { AFK }.join(copy).wait(7200).apply { server = { null } }.go(copy).wait(3600)
-    same("베낀 서버에서도 명령어가 옮겨 준 것을 앎 (꺼져 있는 동안 계속 다시 보냄)", twins.r.out to (Todo.GAVE_UP in twins.kinds), true to false)
+    val days = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(6 * 3600)
+    same("명령어로 나온 로비에서는 여섯 시간이 지나도 다시 보냄", days.r.out to days.apply { server = { AFK } }.wait(600).here, true to AFK)
+    same("베낀 서버에서 두 번째로 옮겨져도 앎", Trip(copy) { AFK }.join(copy).wait(7200).go(copy).wait(600).go(copy).wait(60).kinds, List(2) { Todo.RETURN })
+    val twins = Trip(copy) { AFK }.join(copy).wait(7200).apply { server = { null } }.go(copy).wait(1800)
+    same("베낀 서버에서도 명령어가 옮겨 준 것을 앎 (꺼져 있는 동안 다시 보냄)", twins.r.out to (Todo.GAVE_UP in twins.kinds), true to false)
 
     // ---- 잠수 서버가 꺼져 있음
     val down = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(1500)
@@ -136,6 +157,7 @@ fun goBackTest(): Boolean {
     same("할 일은 돌아가기 한 번과 다시 보내기", down.kinds.toSet() to down.r.out, setOf(Todo.RETURN, Todo.RETRY) to true)
     val n = down.sends.size
     same("켜지면 다음 명령어로 들어가고 끝", down.apply { server = { AFK } }.wait(7200).let { (it.sends.size - n) to it.here }, 1 to AFK)
+    same("다음에 또 꺼지면 간격은 처음부터", down.apply { server = { null } }.go(LOBBY).wait(250).sends.drop(n + 1).zipWithNext { a, b -> b - a }, listOf(40, 70, 130))
     val chat = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(40).act(canMove = false).wait(60)
     same("그사이 사용자가 채팅하면 30초 뒤로 미룸", chat.sends, listOf(4, 70))
     val byServer = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(20).go(AFK).wait(7200)
@@ -145,14 +167,21 @@ fun goBackTest(): Boolean {
 
     // ---- 옮겨 준 적이 없는 명령어
     val useless = Trip(LOBBY).join(LOBBY).wait(3600).go(FARM).wait(7200)
-    same("옮겨 준 적 없는 명령어는 다시 보내기 세 번에서 멈춤", useless.kinds, listOf(Todo.RETURN, Todo.RETRY, Todo.RETRY, Todo.RETRY, Todo.GAVE_UP))
+    same("옮겨 준 적 없는 명령어는 다시 보내기 열두 번에서 멈춤 (약 50분)", useless.kinds, listOf(Todo.RETURN) + List(12) { Todo.RETRY } + Todo.GAVE_UP)
+    val update = Trip(AFK).join(AFK).wait(3600).go(LOBBY).wait(1800).apply { server = { AFK } }.wait(600)
+    same("잠수 자리에서 바로 시작했으면 옮겨 주는 것을 본 적이 없어도 30분 꺼진 것을 기다림", update.here to update.r.out, AFK to false)
+    val second = update.wait(3600).apply { server = { null } }.go(LOBBY).wait(6 * 3600)
+    same("한 번 돌아온 뒤에는 그 로비를 알아서 끝까지 다시 보냄", second.r.out, true)
+    val chatted = useless.act(canMove = false).go(LOBBY).wait(1800)
+    same("그만둔 뒤 사용자가 무엇이든 했으면 다시 처음부터", chatted.r.out, true)
     same("처음 시작했을 때는 한 번만 보냄", Trip(LOBBY).join(LOBBY).wait(3600).let { it.kinds to it.sends }, emptyList<Todo>() to listOf(3))
 
     // ---- 자꾸 내보내는 서버
     fun kicked(everyMin: Int, times: Int) = Trip(LOBBY).settled().apply { repeat(times) { go(LOBBY).wait(everyMin * 60) } }
     same("1시간 안에 네 번째면 멈춤", kicked(15, 4).let { it.kinds to it.here }, listOf(Todo.RETURN, Todo.RETURN, Todo.RETURN, Todo.KICKED_TOO_OFTEN) to LOBBY)
+    same("멈춘 뒤 다른 로비로 또 옮겨져도 다시 알리지 않음", kicked(15, 4).go(LOBBY.copy(seed = 9)).wait(60).go(LIMBO).wait(60).kinds.size, 4)
     same("21분마다면 계속 돌아감", kicked(21, 8).let { it.kinds to it.here }, List(8) { Todo.RETURN } to AFK)
-    val again = kicked(15, 4).act(canMove = false).apply { command(last = false) }.wait(60)
+    val again = kicked(15, 4).typed().wait(60)
     same("멈춘 뒤 사용자가 그 명령어로 돌아가면 다시 지킴", again.here to again.go(LOBBY).wait(60).let { it.kinds.last() to it.here }, AFK to (Todo.RETURN to AFK))
     same("그사이 사용자가 무엇이든 했으면 처음부터 셈", Trip(LOBBY).settled().apply { repeat(6) { go(LOBBY).wait(300).act(canMove = false).wait(300) } }.kinds, List(6) { Todo.RETURN })
 
@@ -165,13 +194,19 @@ fun goBackTest(): Boolean {
     same("옮겨진 뒤에 한 일은 상관없음", Trip(LOBBY).settled().go(LOBBY).wait(0.5).act(canMove = true).wait(60).kinds, back)
     val newer = Trip(LOBBY) { AFK }.join(LOBBY).wait(2).act(canMove = true).wait(60).apply { server = { null } }.rejoin(LOBBY).wait(20)
     same("직접 한 일보다 나중에 보낸 자동 명령어로 옮겨진 것은 명령어가 옮긴 것", newer.kinds, listOf(Todo.WAITING))
+    val walking = Trip(LOBBY).join(LOBBY).wait(5).walk().go(AFK).wait(600).rejoin(LOBBY).wait(20)
+    same("명령어를 보낸 뒤 걸었어도 바로 옮겨진 것은 명령어가 옮긴 것", walking.kinds, listOf(Todo.WAITING))
+    val clicked = Trip(LOBBY).settled().apply { server = { null } }.rejoin(LOBBY).wait(5).act(canMove = true).go(AFK).wait(60).apply { server = { AFK } }.go(LIMBO).wait(60)
+    same("그때 시킨 일로 다음에 옮겨진 것까지 직접 간 것으로 보지 않음", clicked.kinds to clicked.here, back to AFK)
     val left = Trip(LOBBY).join(LOBBY).wait(20).act(canMove = true).go(FARM).wait(60).go(LOBBY).wait(5)
     same("직접 간 뒤에는 앞서 보낸 자동 명령어로 보지 않음", left.kinds, back)
-    val typed = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(20).apply { server = { AFK } }.act(canMove = false).command(last = false).wait(7200)
+    val typed = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(20).apply { server = { AFK } }.typed().wait(7200)
     same("기다리는 동안 그 명령어를 직접 쳐서 돌아가도 끝", Triple(typed.sends.size, typed.here, typed.r.out), Triple(2, AFK, false))
-    val during = Trip(LOBBY).settled().go(LOBBY).wait(0.5).apply { server = { AFK } }.act(canMove = false).command(last = false).wait(7200)
+    val during = Trip(LOBBY).settled().go(LOBBY).wait(0.5).apply { server = { AFK } }.typed().wait(7200)
     same("옮겨지자마자 그 명령어를 직접 쳐도 로비가 자리가 되지 않음", during.here to during.go(LOBBY).wait(60).here, AFK to AFK)
-    val failed = Trip(LOBBY) { AFK }.join(LOBBY).wait(8).apply { server = { null } }.go(LOBBY).wait(0.5).act(canMove = false).command(last = false).wait(200)
+    val byHand = Trip(LOBBY).join(LOBBY).wait(60).apply { server = { AFK } }.typed().wait(60).go(LOBBY).wait(60)
+    same("직접 쳐서 들어간 지 1분 만에 로비로 튕겨도 앎", byHand.kinds to byHand.here, back to AFK)
+    val failed = Trip(LOBBY) { AFK }.join(LOBBY).wait(8).apply { server = { null } }.go(LOBBY).wait(0.5).typed().wait(200)
     same("들어가자마자 튕겨서 그 명령어를 직접 쳤는데 실패해도 계속 돌아감", failed.kinds.take(2) to failed.r.out, listOf(Todo.RETURN, Todo.RETRY) to true)
 
     // ---- 재접속
@@ -180,6 +215,8 @@ fun goBackTest(): Boolean {
     same("켜지면 들어가고 끝", wait.apply { server = { AFK } }.wait(7200).let { it.here to it.r.out }, AFK to false)
     val direct = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK.by(20.0)).wait(60)
     same("재접속하니 바로 잠수 자리: 할 일 없음", direct.kinds, emptyList())
+    val direct2 = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK).wait(60).apply { server = { AFK } }.go(LIMBO).wait(60)
+    same("그러고 1분 뒤 처음 보는 곳으로 옮겨져도 돌아감", direct2.kinds to direct2.here, back to AFK)
     same("그러고 1분 뒤 로비로 옮겨지면 돌아감", direct.apply { server = { AFK } }.go(LOBBY).wait(60).let { it.kinds to it.here }, back to AFK)
     same("명령어가 옮겨 준 적이 없으면 재접속해도 한 번만", Trip(LOBBY).join(LOBBY).wait(60).rejoin(FARM).wait(3600).kinds, emptyList())
     val cut = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(0.2).rejoin(LOBBY).wait(20)
@@ -190,7 +227,127 @@ fun goBackTest(): Boolean {
     same("확인할 때 위치를 모르면 1초 뒤 다시 봄", moving.kinds, listOf(Todo.WAITING))
     val blind = Trip(LOBBY).settled().apply { server = { null } }.rejoin(LOBBY).apply { here = null }.wait(4).apply { here = LOBBY }.wait(16)
     same("위치를 받기 전에 보낸 명령어를 텔레포트된 것으로 보지 않음", blind.kinds, listOf(Todo.WAITING))
+    val leaves = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK).wait(5).act(canMove = true).go(LOBBY).wait(600)
+    same("재접속하자마자 직접 로비로 나간 것은 그대로", leaves.kinds to leaves.here, emptyList<Todo>() to LOBBY)
     same("재접속하면 내보내진 횟수를 처음부터 셈", kicked(15, 3).rejoin(LOBBY).wait(60).go(LOBBY).wait(60).kinds, back)
+
+    // ---- 명령어가 여러 개: /로비 다음에 /잠수 이동 (잠수 자리에서 시작하면 나갔다가 돌아온다)
+    val viaLobby = listOf<(Place) -> Place?>({ if (it != LOBBY) LOBBY else null }, { if (it == LOBBY) AFK else null })
+    val round = Trip(AFK).apply { bundle = viaLobby }.join(AFK).wait(600)
+    same("잠수 자리에서 시작해 로비를 거쳐 돌아온 묶음: 할 일 없음", Triple(round.kinds, round.here, round.sends.size), Triple(emptyList<Todo>(), AFK, 2))
+    same("그 뒤 로비로 옮겨지면 돌아감 (로비를 거치는 묶음)", round.go(LOBBY).wait(60).let { it.kinds to it.here }, back to AFK)
+    val round2 = Trip(LOBBY).settled().apply { bundle = viaLobby }.rejoin(AFK).wait(600)
+    same("재접속해도 같음 (로비를 거치는 묶음)", round2.kinds to round2.here, emptyList<Todo>() to AFK)
+    same("재접속한 뒤에도 로비로 옮겨지면 돌아감 (로비를 거치는 묶음)", round2.go(LOBBY).wait(60).let { it.kinds to it.here }, back to AFK)
+    val half = Trip(LOBBY).settled().apply { bundle = listOf(viaLobby[0], { null }) }.go(LIMBO).wait(60)
+    same("앞의 명령어가 로비로만 데려가고 뒤의 것이 안 먹으면 아직 돌아간 것이 아님", half.here to half.r.out, LOBBY to true)
+    same("켜지면 들어감 (로비를 거치는 묶음)", half.apply { bundle = viaLobby }.wait(600).let { it.here to it.r.out }, AFK to false)
+    val stuck = Trip(AFK).apply { bundle = viaLobby }.join(AFK).wait(600).apply { bundle = listOf(viaLobby[0], { null }) }.rejoin(AFK).wait(600).apply { bundle = viaLobby }.rejoin(LOBBY).wait(600).go(LOBBY).wait(600)
+    same("재접속해서 로비로만 나가고 뒤의 것이 안 먹었어도 잠수 자리를 로비로 알지 않음", Triple(stuck.kinds, stuck.here, stuck.r.out), Triple(back, AFK, false))
+    val stuck2 = Trip(LOBBY).settled().apply { bundle = listOf(viaLobby[0], { null }) }.rejoin(AFK).wait(600).go(LOBBY.copy(seed = 9)).wait(600).apply { bundle = viaLobby }.wait(1200).go(LOBBY).wait(600)
+    same("그동안 다른 로비로 옮겨져도 같음", stuck2.here to stuck2.r.out, AFK to false)
+    val tail = Trip(LOBBY).settled().apply { bundle = listOf({ if (it == LOBBY) AFK else null }, { null }) }.rejoin(LOBBY).wait(8).go(LOBBY).wait(60)
+    same("잠수 자리에서 보낸 마지막 명령어 직후에 로비로 튕김", tail.kinds to tail.here, back to AFK)
+
+    val two = listOf<(Place) -> Place?>({ if (it != AFK) AFK else null }, { null })
+    val unlucky = Trip(LOBBY).apply { bundle = two }.join(LOBBY).wait(8).go(LOBBY).wait(600).rejoin(LOBBY).wait(600).go(LOBBY).wait(600)
+    same("처음 시작하자마자 튕겨 로비에 머물렀어도 재접속하면 잠수 자리를 바로 앎", Triple(unlucky.kinds, unlucky.here, unlucky.r.out), Triple(back, AFK, false))
+    val hasty = Trip(LOBBY).apply { bundle = two }.join(LOBBY).wait(8).act(canMove = true).go(FARM).wait(600).rejoin(LOBBY).wait(1200)
+    same("들어가자마자 직접 다른 곳으로 가도 잠수 자리를 로비로 알지 않음", Triple(hasty.kinds, hasty.here, hasty.r.out), Triple(emptyList<Todo>(), AFK, false))
+    val farmer = Trip(LOBBY).apply { bundle = two }.join(LOBBY).wait(600).act(canMove = true).go(FARM).wait(600).go(LOBBY).wait(600)
+    same("직접 간 곳에서 로비로 옮겨져도 잠수 자리를 로비로 알지 않음", Triple(farmer.kinds, farmer.here, farmer.r.out), Triple(back, AFK, false))
+    val swings = Trip(LOBBY).apply { bundle = two }.join(LOBBY).wait(600).apply { repeat(3) { go(LIMBO).wait(1.5).go(AFK).wait(60) } }.go(LIMBO).wait(60).rejoin(LOBBY).wait(600)
+    same("서버가 세 번 되돌려 주고 네 번째에 그만둬도 같음", Triple(swings.kinds, swings.here, swings.r.out), Triple(emptyList<Todo>(), AFK, false))
+
+    // ---- 잘못 안 것은 저절로 끝나고, 다음에 정말 내보내진 것을 앎
+    val long = Trip(LOBBY) { if (it == LOBBY) QUEUE else null }.join(LOBBY).wait(400).go(AFK)
+    same("처음부터 대기열이 5분을 넘음: 들어간 뒤 헛되이 보내는 것은 열 몇 번에서 끝", long.wait(7200).let { (it.sends.size <= 14) to it.r.out }, true to false)
+    same("그 뒤 로비로 옮겨지면 돌아감 (긴 대기열)", long.apply { server = { AFK } }.go(LOBBY).wait(60).here, AFK)
+    val soon = Trip(LOBBY) { if (it == LOBBY) QUEUE else null }.join(LOBBY).wait(400).go(AFK).wait(600).apply { server = { AFK } }.go(LOBBY).wait(60)
+    same("헛되이 보내는 동안 로비로 옮겨져도 돌아감", soon.here to soon.r.out, AFK to false)
+    val night = Trip(LOBBY).settled().apply { server = { if (it == LOBBY) QUEUE else null } }.go(LOBBY).wait(420).go(AFK).wait(3600)
+    same("돌아갈 때 대기열이 5분을 넘어도 잠수 자리에 닿은 것을 앎", Triple(night.kinds, night.sends.size, night.here), Triple(back, 1, AFK))
+    val other = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK.copy(seed = 22)).wait(7200)
+    same("재접속하니 새로 만든 잠수 월드: 열 몇 번에서 끝", (other.sends.size <= 14) to other.r.out, true to false)
+    val other2 = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK.copy(seed = 22)).wait(7200).rejoin(LIMBO).wait(1800)
+    same("재접속하면 헛되이 보낸 것도 처음부터 셈", other2.r.out, true)
+    same("그 뒤 로비로 옮겨지면 돌아감 (새로 만든 잠수 월드)", other.apply { server = { AFK } }.go(LOBBY).wait(60).here, AFK)
+    same("명령어가 다시 옮겨 주었으면 헛되이 보낸 것은 처음부터 셈", other.wait(600).apply { server = { null } }.go(LIMBO).wait(1800).r.out, true)
+    val maps = Trip(LOBBY).settled().apply { server = { null }; repeat(16) { go(FARM.copy(seed = 100L + it)).wait(25 * 60) } }
+    same("월드를 25분마다 바꾸는 서버: 처음 열 몇 번 뒤로는 바뀔 때 한 번만", (maps.sends.size <= 13 + 16) to maps.r.out, true to false)
+    same("그 뒤 로비로 옮겨지면 돌아감 (월드를 바꾸는 서버)", maps.apply { server = { AFK } }.go(LOBBY).wait(60).here, AFK)
+    val wait6 = Trip(LOBBY).join(LOBBY).wait(400).go(AFK).wait(7200).apply { server = { AFK } }.go(LOBBY).wait(60)
+    same("로비에서 6분 기다렸다 들어간 뒤에도 로비로 옮겨지면 돌아감", wait6.here, AFK)
+
+    // ---- 돌아가는 중에는 잠수 자리에 닿아야 끝
+    val lobby2 = LOBBY.copy(seed = 9)
+    val hop = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(600).go(lobby2).wait(60).apply { server = { AFK } }.wait(600)
+    same("잠수 서버가 꺼져 있는 동안 다른 로비로 옮겨져도 계속 돌아감", hop.here to hop.r.out, AFK to false)
+    same("옮겨진 로비에서는 접속했을 때처럼 처음부터", hop.kinds.count { it == Todo.RETURN }, 2)
+    val limbo = Trip(LOBBY).settled().apply { server = { null } }.go(LIMBO).wait(30).go(LOBBY).wait(60).apply { server = { AFK } }.wait(600)
+    same("대기 공간에 잠시 있다가 로비로 옮겨져도 계속 돌아감", limbo.here to limbo.r.out, AFK to false)
+    val hop2 = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(2).go(lobby2).wait(60)
+    same("첫 명령어를 보내기 전에 다른 로비로 옮겨지면 거기서 보내고, 그다음은 다시 보내기", hop2.kinds to hop2.sends, listOf(Todo.RETURN, Todo.RETRY) to listOf(4, 44))
+    val pair = Trip(LOBBY).apply { bundle = listOf({ if (it != AFK) AFK else null }, { null }) }.join(LOBBY).wait(7200).go(LIMBO).wait(2).go(LOBBY).wait(600).go(LOBBY).wait(600)
+    same("명령어가 둘이고 대기 공간을 스쳐 로비로 가도 잠수 자리를 로비로 알지 않음", pair.kinds to pair.here, listOf(Todo.RETURN, Todo.RETURN) to AFK)
+    val toQueue: (Place) -> Place? = { if (it == LOBBY) QUEUE else null }
+    val cutInQueue = Trip(LOBBY).settled().apply { server = toQueue }.go(LOBBY).wait(60).rejoin(LOBBY).wait(420).go(AFK).wait(3600)
+    same("대기열에서 끊겼다가 다시 줄을 서도 잠수 자리에 닿은 것을 앎", Triple(cutInQueue.kinds, cutInQueue.sends.size, cutInQueue.here), Triple(emptyList<Todo>(), 1, AFK))
+    val queueDied = Trip(LOBBY).settled().apply { server = toQueue }.go(LOBBY).wait(60).go(LOBBY).wait(420).go(AFK).wait(3600)
+    same("대기열 서버에서 튕겨 다시 줄을 서도 같음", queueDied.kinds to queueDied.sends.size, listOf(Todo.RETURN, Todo.RETURN) to 2)
+    val twice = Trip(LOBBY).settled().go(LOBBY).wait(120).go(lobby2).wait(60)
+    same("돌아온 지 2분 만에 다른 로비로 튕겨도 앎", twice.kinds to twice.here, listOf(Todo.RETURN, Todo.RETURN) to AFK)
+
+    // ---- 서버가 일부러 옮긴 것
+    val wild = Place("minecraft:wild", 7, 900.5, 64.0, 0.5)
+    val idle = Trip(LOBBY) { wild }.join(LOBBY).wait(1800).apply { repeat(5) { if (here == wild) go(AFK); wait(1800) } }
+    same("가만히 있는 사람을 서버가 자기 잠수 월드로 자꾸 모으면 네 번째부터 거기서 잠수", idle.kinds to idle.here, listOf(Todo.RETURN, Todo.RETURN, Todo.RETURN, Todo.KICKED_TOO_OFTEN) to AFK)
+    same("거기서 로비로 옮겨지면 돌아감", idle.go(LOBBY).wait(60).let { it.kinds.last() to it.here }, Todo.RETURN to wild)
+    same("그 잠수 월드로 또 옮겨지면 조용히 거기서", idle.go(AFK).wait(600).let { it.kinds.size to it.here }, 5 to AFK)
+    val visit = Trip(LOBBY).settled().act(canMove = true).go(LOBBY).wait(600).go(AFK).wait(600)
+    same("직접 로비에 가 있는데 서버가 잠수 자리로 데려가면 할 일 없음", visit.kinds to visit.here, emptyList<Todo>() to AFK)
+    val rare = Trip(LOBBY) { wild }.join(LOBBY).wait(1800).apply { repeat(6) { go(AFK).wait(150 * 60) } }
+    same("두 시간 반에 한 번이면 계속 돌아감", rare.kinds to rare.here, List(6) { Todo.RETURN } to wild)
+    val event = Trip(LOBBY).settled().act(canMove = true).wait(60).go(FARM).wait(600)
+    same("직접 신청한 것이 1분 뒤에 시작해도 직접 간 것", event.kinds to event.here, emptyList<Todo>() to FARM)
+    val joinedEvent = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK).wait(5).act(canMove = true).wait(60).go(FARM).wait(60)
+    same("재접속하자마자 신청한 것이 1분 뒤에 시작해도 직접 간 것", joinedEvent.kinds to joinedEvent.here, emptyList<Todo>() to FARM)
+    val before = Trip(LOBBY).settled().rejoin(LOBBY).wait(1).act(canMove = true).wait(60).go(LIMBO).wait(60)
+    same("자동 명령어가 옮겨 준 뒤에는 그 전에 시킨 일로 보지 않음", before.kinds to before.here, back to AFK)
+    same("6분 뒤면 아님", Trip(LOBBY).settled().act(canMove = true).wait(360).go(FARM).wait(60).kinds, back)
+    same("1분 전에 명령어를 쳤어도 로비로 옮겨지면 돌아감", Trip(LOBBY).settled().act(canMove = true).wait(60).go(LOBBY).wait(60).kinds, back)
+    same("걸은 것은 15초까지만", Trip(LOBBY).settled().walk().wait(60).go(FARM).wait(60).kinds, back)
+
+    // ---- 들어가자마자 튕기는 서버 (켜지는 중)
+    fun boots(upAfter: Int, stay: Double) = Trip(LOBBY).settled().apply {
+        val up = now + upAfter
+        var out: Double? = null
+        server = { p -> if (p == AFK) null else { if (now < up) out = now + stay; AFK } }
+        go(LOBBY)
+        repeat(1200) { wait(0.5); if (out.let { it != null && now >= it }) { out = null; if (here == AFK) go(LOBBY) } }
+    }
+    same("켜지는 30초 동안 들여보냈다가 2초 만에 내보내는 서버", boots(30, 2.0).let { it.here to (Todo.KICKED_TOO_OFTEN in it.kinds) }, AFK to false)
+    same("1분 동안 5초 만에 내보내는 서버", boots(60, 5.0).let { it.here to (Todo.KICKED_TOO_OFTEN in it.kinds) }, AFK to false)
+    val never = boots(100_000, 3.0)
+    same("늘 3초 만에 내보내면 천천히 세 번 해 보고 멈춤", Triple(never.kinds, never.sends, never.here), Triple(listOf(Todo.RETURN, Todo.RETURN, Todo.RETURN, Todo.KICKED_TOO_OFTEN), listOf(4, 40, 106), LOBBY))
+
+    // ---- 잠수 자리에서 보낸 명령어
+    val there = Trip(LOBBY).settled().apply { server = { null } }.typed().wait(120).apply { server = { AFK } }.go(LOBBY).wait(60)
+    same("잠수 자리에서 그 명령어를 쳐 본 지 2분 만에 로비로 옮겨져도 앎", there.kinds to there.here, back to AFK)
+    val early = Trip(LOBBY).settled().apply { server = { null } }.rejoin(AFK).wait(8).apply { server = { AFK } }.go(LOBBY).wait(60)
+    same("재접속하니 바로 잠수 자리인데 명령어를 보낸 지 5초 만에 로비로 옮겨짐", early.here, AFK)
+
+    // ---- 잠수 자리에서 보내면 나가는 명령어 (/잠수 로 들어가고 /잠수 로 나옴), 직접 친 명령어
+    val toggle: (Place) -> Place? = { if (it == AFK) LOBBY else AFK }
+    val flip = Trip(LOBBY).settled().apply { server = toggle }.rejoin(AFK).wait(600)
+    same("재접속하니 잠수 자리인데 명령어가 로비로 내보냄: 다시 보내 들어감", flip.kinds to flip.here, listOf(Todo.WAITING, Todo.RETRY) to AFK)
+    val flipOut = Trip(LOBBY).settled().apply { server = toggle }.typed().wait(600)
+    same("직접 쳐서 로비로 나간 것은 그대로", flipOut.kinds to flipOut.here, emptyList<Todo>() to LOBBY)
+    same("직접 쳐서 다시 들어간 뒤 로비로 옮겨지면 돌아감", flipOut.typed().wait(600).go(LOBBY).wait(600).let { it.kinds to it.here }, back to AFK)
+    val flipIn = Trip(AFK, toggle).join(AFK).wait(120).typed().wait(600).go(FARM).wait(600)
+    same("처음에 명령어로 나가게 되어 직접 쳐서 들어간 곳은 로비가 아님", Triple(flipIn.kinds, flipIn.here, flipIn.r.out), Triple(back, AFK, false))
+    val elsewhere = Trip(LOBBY).settled().apply { server = { lobby2 } }.typed().wait(600).apply { server = { AFK } }.go(LOBBY).wait(600)
+    same("직접 쳐서 간 곳에서 로비로 옮겨져도 잠수 자리를 로비로 알지 않음", Triple(elsewhere.kinds, elsewhere.here, elsewhere.r.out), Triple(back, AFK, false))
 
     // ---- 이름도 지문도 모르는 서버 (1.14 이하: ViaVersion 이 채운 값)
     val old = Place("minecraft:overworld", 0, 0.5, 64.0, 0.5)
@@ -198,14 +355,25 @@ fun goBackTest(): Boolean {
     val legacy = Trip(old) { oldAfk }.join(old).wait(7200).go(old).wait(60)
     same("좌표로 앎: 로비로 옮겨지면 돌아감", legacy.kinds to legacy.here, back to oldAfk)
     same("좌표로 앎: 재접속하고 안 옮겨지면 다시", legacy.apply { server = { null } }.rejoin(old).wait(20).kinds, listOf(Todo.WAITING))
+    val corner = oldAfk.by(20.0)
+    fun parked() = Trip(old) { oldAfk }.join(old).wait(600).apply { here = corner; server = { null } }
+    same("좌표로 앎: 걸어가 있던 자리에서 끊겼다가 그 자리로 들어가면 할 일 없음", parked().rejoin(corner).wait(60).kinds, emptyList())
+    same("좌표로 앎: 걸어가 있던 자리로 서버가 되돌려 주면 끝", parked().go(old).wait(20).go(corner).wait(600).r.out, false)
     // 잠수 월드로 바로 들어갔고, 명령어가 같은 월드 안에서 잠수 자리로 텔레포트해 준다 (RESPAWN 없음)
     val inside = Trip(old) { oldAfk }.join(old).wait(60).rejoin(oldAfk.by(30.0)).apply { server = { here = oldAfk; null } }.wait(600)
     same("같은 월드 안에서 텔레포트된 것도 옮겨진 것 (재접속)", inside.kinds, emptyList())
+
+    val hopping = Trip(old).apply { server = { here = oldAfk; null } }.join(old).wait(60)
+    val strayed = hopping.apply { here = oldAfk.by(20.0) }.act(canMove = true).wait(60).rejoin(old).wait(600)
+    same("같은 월드 안에서만 옮겨 주는 서버: 걸어 다니다 끊겼어도 잠수 자리를 앎", strayed.kinds to strayed.here, emptyList<Todo>() to oldAfk)
+    same("재접속했는데 안 옮겨 주면 다시 (같은 월드 안)", strayed.apply { server = { null } }.rejoin(old).wait(20).kinds, listOf(Todo.WAITING))
 
     // ---- 스폰 월드 안에 잠수 구역이 있는 서버: 농장에서 죽어 스폰으로
     val zone = LOBBY.by(60.0)
     val spawn = Trip(zone).join(zone).wait(60).act(canMove = true).go(FARM).wait(3600).apply { server = { here = zone; null } }.go(LOBBY, died = true).wait(600)
     same("명령어가 같은 월드 안에서 텔레포트해 주면 거기서 끝", spawn.kinds to spawn.here, back to zone)
+    val spawn2 = Trip(zone).join(zone).wait(60).act(canMove = true).go(FARM).wait(60).go(LOBBY, died = true).wait(1000).apply { server = { here = zone; null } }.wait(600).apply { server = { null } }
+    same("텔레포트해 준 뒤에는 헛되이 보낸 것을 처음부터 셈", spawn2.go(FARM).wait(1900).r.out, true)
     val strolled = Trip(LOBBY).settled().apply { server = { null } }.go(LOBBY).wait(8).apply { here = LOBBY.by(20.0) }.act(canMove = true).wait(600)
     same("사용자가 로비를 걸어 다닌 것은 텔레포트가 아님", strolled.kinds.take(2), listOf(Todo.RETURN, Todo.RETRY))
     return c.done()
