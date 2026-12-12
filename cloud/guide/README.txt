@@ -341,7 +341,8 @@ data 폴더에는 모든 사용자의 로그인 정보와 "돈을 낸 이용 기
                  zip 안에는 cloud.properties 와 data 폴더가 없으므로 설정과 데이터는 그대로 남습니다.
               3) 다시 켭니다.
            새 버전은 https://github.com/lhj080902/jamsuham/releases 의 cloud-숫자 릴리스에 있습니다
-           (build-숫자 는 앱입니다). 예전 v2 에서 올리면 처음 켤 때 자동으로 옮기고 data/backup-v2-… 를 남깁니다.
+           (build-숫자 는 앱입니다). 접속용 서버(docs/CLOUD.md 16번)를 쓰면 그 컴퓨터도 같은 버전으로 함께 바꿉니다
+           (3.7.0 에는 3.6.4 이하의 접속용 서버가 붙지 못합니다). 예전 v2 에서 올리면 처음 켤 때 자동으로 옮기고 data/backup-v2-… 를 남깁니다.
 
 백업·되살리기: bin/backup.sh, bin/restore.sh (9번, docs/CLOUD.md 17번).
 
