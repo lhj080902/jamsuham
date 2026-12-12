@@ -444,6 +444,7 @@ fun main(args: Array<String>) {
         "packweb" -> ok = packWebTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
+        "tape" -> ok = tapeTest()
         "knock" -> ok = knockTest(args[1])
         "sneak" -> ok = sneakTest(args[1])
         "sneakroof" -> ok = sneakRoofTest(args[1])

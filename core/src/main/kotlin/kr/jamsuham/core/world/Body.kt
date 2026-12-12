@@ -61,6 +61,28 @@ class Body(private val world: World) {
     }
 
     /**
+     * 웅크리기를 켜거나 끈다. 풀려는데 머리 위가 막혀 있으면 켜진 채로 둔다 ([loaded] = 발밑 청크가 있음 — 없으면 따지지 않는다).
+     * 돌려주는 값은 실제 상태
+     */
+    fun wantSneak(on: Boolean, loaded: Boolean): Boolean {
+        if (on != sneaking && (on || !loaded || canStand())) sneaking = on
+        return sneaking
+    }
+
+    /**
+     * 한 틱의 판단: 입력이나 남은 속도가 있고 발밑 청크가 있으면([loaded]) [tick] 하고 true.
+     * 아니면 멈추고 false — 걸을 수 없는 동안 받은 속도는 버린다(청크가 온 뒤에 뒤늦게 날아가지 않게).
+     */
+    fun advance(ax: Double, az: Double, jump: Boolean, loaded: Boolean): Boolean {
+        if (!loaded || (ax == 0.0 && az == 0.0 && !jump && !active)) {
+            stop()
+            return false
+        }
+        tick(ax, az, jump)
+        return true
+    }
+
+    /**
      * 한 틱(1/20초). [ax]·[az] = 가려는 방향의 동(+X)·남(+Z) 성분(길이는 상관없음, 0·0 이면 입력 없음), [jump] = 점프 입력.
      */
     fun tick(ax: Double, az: Double, jump: Boolean) {
