@@ -1077,8 +1077,10 @@ const PACK_PORT = process.argv[4];
       const rows = [...c.children];
       if (i == null) i = rows.findIndex((r) => r.getBoundingClientRect().bottom > top + 1);
       const r = rows[i];
-      return r ? { i, off: Math.round(r.getBoundingClientRect().top - top), imgs: c.querySelectorAll('img.glyph').length } : null;
+      return r ? { i, off: Math.round(r.getBoundingClientRect().top - top), imgs: c.querySelectorAll('img.glyph').length, below: Math.round(c.scrollHeight - c.scrollTop - c.clientHeight) } : null;
     }, i);
+    // 첫 화면이 그려진 뒤에 올린다 — 그 전에는 화면이 채팅 칸의 크기를 아직 몰라서 스크롤을 읽던 자리로 치지 않고 맨 아래로 되돌린다 (사람은 그 전에 스크롤할 수 없다)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     // 그림이 오기 전에 가운데쯤으로 (칸 맨 위 줄의 위가 칸 위보다 7px 위에 걸리게 — 딱 맞으면 잘못 되돌려도 통과할 수 있다)
     await page.evaluate(() => {
       const c = document.getElementById('chat');
@@ -1116,11 +1118,12 @@ const PACK_PORT = process.argv[4];
       sizedSpots.push(await spot(s0 && s0.i));
     }
     console.log('        글자 크기를 바꾼 뒤 읽던 줄', JSON.stringify(sizedSpots));
-    check('그림 글자: 글자 크기를 바꿔도 읽던 줄 제자리', !!s0 && sizedSpots.every((a) => a && Math.abs(a.off - s3.off) <= 1));
+    const middle = !!s0 && s0.below > 300; // 맨 아래에 있으면 아래 두 항목이 아무것도 보지 못한다
+    check('그림 글자: 글자 크기를 바꿔도 읽던 줄 제자리', middle && sizedSpots.every((a) => a && Math.abs(a.off - s3.off) <= 1));
     console.log('        읽던 줄 (번호·거리·그림 수)', JSON.stringify([s0, s1, s2, s3]), off, on, '그림 글자 줄', glyphRows);
     const same = (a) => !!a && !!s0 && Math.abs(a.off - s0.off) <= 3;
     check('그림 글자: 위로 올려 읽는 중 그림이 생기거나 사라져도 읽던 줄 제자리',
-      glyphRows >= 5 && !!s0 && s0.imgs === 0 && arrived && same(s1) && off === 200 && gone && same(s2) && on === 200 && back && same(s3));
+      glyphRows >= 5 && middle && s0.imgs === 0 && arrived && same(s1) && off === 200 && gone && same(s2) && on === 200 && back && same(s3));
 
     // 줄 메뉴 "그림 글자 정보" (3.5.0): 이 줄의 그림 글자가 팩에서 어떻게 읽혔는지 글로, [복사] 하면 같은 글
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
