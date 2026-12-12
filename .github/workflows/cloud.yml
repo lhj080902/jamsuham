@@ -34,12 +34,17 @@ jobs:
 
       - name: Tests (서버 없이 도는 시험 — 하나라도 실패하면 릴리스하지 않는다)
         run: |
-          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb; do
+          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near; do
             echo "::group::harness $mode"
             tools/corebuild/harness/build/install/harness/bin/harness "$mode" | tee "harness-$mode.log"
             echo "::endgroup::"
             grep -qE "^RESULT $mode ([0-9]+)/\1\$" "harness-$mode.log" || { echo "::error::harness $mode 실패"; exit 1; }
           done
+
+      - name: Tests (브라우저의 걷기 계산이 엔진과 한 틱도 다르지 않은지 — 다르면 릴리스하지 않는다)
+        run: |
+          tools/corebuild/harness/build/install/harness/bin/harness walktrace walk.json
+          node tools/test-server/cloud/walk-test.mjs walk.json
 
       - name: Package
         run: |

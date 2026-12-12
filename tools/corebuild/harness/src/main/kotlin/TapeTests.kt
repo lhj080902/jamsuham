@@ -1,3 +1,4 @@
+import kr.jamsuham.cloud.json
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.InputTape
@@ -323,4 +324,93 @@ fun tapeWalkTest(port: String): Boolean {
     s.stop(); Thread.sleep(500)
     c.check("끊으면 상태도 없음", conn.moveState == null && !conn.offerTape(name(), 0, listOf(f(1, 0)), false))
     return c.done()
+}
+
+/**
+ * 브라우저의 걷기 계산(web/walk.js)이 엔진과 같은지 볼 자취를 파일로 쓴다 (`harness walktrace <파일>` → `node tools/test-server/cloud/walk-test.mjs <파일>`).
+ * 장면마다 {name, near, start, f: [[틱 수, 동, 남, 비트]…], path: [[x, y, z, vx, vy, vz, ground, sneak]…]}.
+ * 장면은 모두 청크 하나 안에 있다: 밖은 안 받은 청크라 막히므로 처음에 받은 구역을 벗어나지 않는다.
+ */
+fun walkTrace(file: String): Boolean {
+    val s = shapeStates()
+    val out = com.google.gson.JsonArray()
+    fun scene(name: String, w: World, x: Double, y: Double, z: Double, v: Triple<Double, Double, Double>, inputs: List<List<Int>>, sneak: Boolean = false, air: Boolean = false) {
+        val b = Body(w).apply { this.x = x; this.y = y; this.z = z; knock(v.first, v.second, v.third); sneaking = sneak; onGround = !air }
+        fun now() = com.google.gson.JsonArray().apply {
+            for (n in listOf(b.x, b.y, b.z, b.vx, b.vy, b.vz)) add(n)
+            add(b.onGround); add(b.sneaking)
+        }
+        val keys = listOf("x", "y", "z", "vx", "vy", "vz", "ground", "sneak")
+        val start = com.google.gson.JsonObject().apply { now().forEachIndexed { i, e -> add(keys[i], e) } }
+        val near = kr.jamsuham.core.world.NearShapes.of(w, x, y, z)!!
+        val path = com.google.gson.JsonArray()
+        for ((n, e, south, bits) in inputs) repeat(n) {
+            val loaded = w.isLoaded(kotlin.math.floor(b.x).toInt(), kotlin.math.floor(b.z).toInt())
+            val t = TapeFrame(e, south, bits)
+            b.wantSneak(t.sneak, loaded)
+            b.advance(t.dx, t.dz, t.jump, loaded)
+            path.add(now())
+        }
+        out.add(com.google.gson.JsonObject().apply {
+            addProperty("name", name)
+            add("near", near.json())
+            add("start", start)
+            add("f", com.google.gson.Gson().toJsonTree(inputs))
+            add("path", path)
+        })
+    }
+    fun world(vararg blocks: Pair<Triple<Int, Int, Int>, String>) = flatWorld().apply { for ((p, n) in blocks) setBlock(p.first, p.second, p.third, if (n == "air") 0 else s.getValue(n)) }
+    val rest = Triple(0.0, 0.0, 0.0)
+    fun at(x: Int, y: Int, z: Int) = Triple(x, y, z)
+
+    scene("평지 대각선", world(), 3.5, 64.0, 3.5, rest, listOf(listOf(40, 71, 71, 0), listOf(14, 0, 0, 0)))
+    scene("조이스틱 방향 (37, -81)", world(), 6.5, 64.0, 13.5, rest, listOf(listOf(45, 37, -81, 0), listOf(14, 0, 0, 0)))
+    val wall = (2..13).flatMap { z -> listOf(at(9, 64, z) to "stone", at(9, 65, z) to "stone") }.toTypedArray()
+    scene("벽 타기", world(*wall), 7.5, 64.0, 3.5, rest, listOf(listOf(40, 100, 60, 0), listOf(20, 100, 0, 1), listOf(14, 0, 0, 0)))
+    scene("계단·반 블록 오르기", world(at(5, 64, 8) to "slab", at(6, 64, 8) to "stone", at(7, 64, 8) to "stone", at(7, 65, 8) to "stairs_north", at(8, 64, 8) to "stone", at(9, 64, 8) to "slab"),
+        3.5, 64.0, 8.5, rest, listOf(listOf(45, 100, 0, 0), listOf(20, -100, 10, 0), listOf(14, 0, 0, 0)))
+    scene("울타리", world(*(5..11).map { at(8, 64, it) to "fence" }.toTypedArray()), 6.5, 64.0, 8.5, rest, listOf(listOf(20, 100, 0, 0), listOf(30, 100, 20, 1), listOf(14, 0, 0, 0)))
+    val doorway = (2..13).filter { it != 8 }.flatMap { listOf(at(it, 64, 8) to "stone", at(it, 65, 8) to "stone") }.toTypedArray()
+    scene("열린 문", world(*doorway, at(8, 64, 8) to "door_open_lower", at(8, 65, 8) to "door_open_upper"), 8.5, 64.0, 5.5, rest,
+        listOf(listOf(25, 20, 100, 0), listOf(25, -20, 100, 0), listOf(14, 0, 0, 0)))
+    scene("닫힌 문 (문간에 선 채로 닫힘)", world(*doorway, at(8, 64, 8) to "door_closed_lower", at(8, 65, 8) to "door_closed_upper"), 8.5, 64.0, 8.4, rest,
+        listOf(listOf(15, 0, -100, 0), listOf(25, 0, 100, 0), listOf(25, 30, -100, 1), listOf(14, 0, 0, 0)))
+    val roof2 = (4..12).flatMap { x -> (6..10).map { z -> at(x, 66, z) to "stone" } }.toTypedArray()
+    scene("낮은 천장에서 점프", world(*roof2), 5.5, 64.0, 8.5, rest, listOf(listOf(40, 100, 0, 1), listOf(14, 0, 0, 0)))
+    val roof15 = (6..9).flatMap { x -> (6..10).map { z -> at(x, 65, z) to "slab_top" } }.toTypedArray()
+    scene("천장 아래에서 웅크리기 풀기", world(*roof15), 4.5, 64.0, 8.5, rest,
+        listOf(listOf(50, 100, 0, 2), listOf(12, 0, 0, 0), listOf(20, 100, 0, 0), listOf(40, 100, 0, 0), listOf(14, 0, 0, 0)))
+    val stage = (5..8).flatMap { x -> (5..8).map { z -> at(x, 64, z) to "stone" } }.toTypedArray()
+    scene("웅크리고 모서리", world(*stage), 6.5, 65.0, 6.5, rest, listOf(listOf(60, 100, 40, 2), listOf(15, 0, -100, 2), listOf(12, 100, 0, 3), listOf(20, 100, 0, 0), listOf(14, 0, 0, 0)))
+    scene("5칸 구멍에 떨어지기", world(*(59..63).map { at(9, it, 8) to "air" }.toTypedArray()), 6.5, 64.0, 8.5, rest, listOf(listOf(40, 100, 0, 0), listOf(30, 100, 50, 1), listOf(14, 0, 0, 0)))
+    scene("속도 (3.9, 0.4, -2) 로 시작", world(at(12, 64, 9) to "pane_ns", at(12, 65, 9) to "pane_ns"), 2.5, 64.0, 14.5, Triple(3.9, 0.4, -2.0), listOf(listOf(30, 0, 0, 0), listOf(20, -50, 100, 1)))
+    scene("청크 끝", world(), 13.5, 64.0, 8.5, rest, listOf(listOf(30, 100, 0, 0), listOf(25, 100, 30, 1), listOf(14, 0, 0, 0)))
+    scene("안 받은 청크에 걸쳐 섬", world(), 15.9, 64.0, 8.5, rest, listOf(listOf(10, 100, 0, 0), listOf(10, 0, 100, 0), listOf(30, -100, 0, 0)))
+    scene("공허로 떨어짐", world(), 8.5, -120.0, 8.5, rest, listOf(listOf(30, 100, 0, 0)), air = true)
+
+    val kinds = listOf("stone", "slab", "slab_top", "stairs_north", "fence", "lantern", "pane", "pane_ns", "ladder", "trapdoor_open", "trapdoor_closed", "door_open_lower", "door_closed_lower", "door_west_closed_lower", "piston_head_east", "sign")
+    for (seed in 1..20) {
+        val rnd = java.util.Random(seed * 7919L)
+        val cx = if (seed % 2 == 0) 0 else -3
+        val cz = if (seed % 2 == 0) 0 else 5
+        val w = World().apply { setDimensionMinY(-64) }
+        loadFlat(w, cx, cz)
+        fun put(y: Int, state: Int) = w.setBlock(cx * 16 + rnd.nextInt(16), y, cz * 16 + rnd.nextInt(16), state)
+        repeat(60) { put(64 + rnd.nextInt(3) * rnd.nextInt(2), s.getValue(kinds[rnd.nextInt(kinds.size)])) }
+        repeat(20) { put(61 + rnd.nextInt(3), 0) }
+        val inputs = ArrayList<List<Int>>()
+        var left = 200
+        while (left > 0) {
+            val n = minOf(left, 1 + rnd.nextInt(16))
+            left -= n
+            val idle = rnd.nextInt(6) == 0
+            inputs.add(listOf(n, if (idle) 0 else rnd.nextInt(201) - 100, if (idle) 0 else rnd.nextInt(201) - 100, rnd.nextInt(4) and rnd.nextInt(4)))
+        }
+        val kicked = rnd.nextInt(3) == 0
+        val v = if (kicked) Triple(rnd.nextDouble() * 3 - 1.5, rnd.nextDouble() * 0.7, rnd.nextDouble() * 3 - 1.5) else rest
+        scene("무작위 $seed", w, cx * 16 + 2 + rnd.nextDouble() * 12, 64.0 + rnd.nextInt(2), cz * 16 + 2 + rnd.nextDouble() * 12, v, inputs, sneak = rnd.nextBoolean(), air = rnd.nextBoolean())
+    }
+    java.io.File(file).writeText(out.toString())
+    println("자취 ${out.size()}개 → $file")
+    return true
 }
