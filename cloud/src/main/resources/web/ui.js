@@ -59,7 +59,8 @@ export function placeToast() {
 /** [e] 를 0.2초 뒤부터 보이게 — 답이 그 안에 오면 아무것도 깜빡이지 않는다 */
 function late(e) {
   e.classList.add('late');
-  setTimeout(() => e.classList.remove('late'), 200);
+  clearTimeout(e.lateTimer); // 바로 앞에 연 창의 타이머가 이 창을 일찍 보이게 하지 않게
+  e.lateTimer = setTimeout(() => e.classList.remove('late'), 200);
   return e;
 }
 /** 떠오르는 작은 거품 세 개 (픽셀 디자인은 네모) */

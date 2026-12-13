@@ -177,10 +177,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await pc.keyboard.press('Escape');
     await closed(pc);
     await slowMe(1000);
-    await pc.click('#btn-account');
-    await sleep(80);
-    const early = await pc.isVisible('#shade');
-    await sleep(420);
+    // 누른 때부터 창이 보일 때까지를 화면 안에서 잰다
+    const seenAt = await pc.evaluate(() => new Promise((done) => {
+      const from = performance.now(), shade = document.getElementById('shade');
+      document.getElementById('btn-account').click();
+      const look = () => {
+        const ms = performance.now() - from;
+        if (!shade.hidden && getComputedStyle(shade).visibility === 'visible') done(Math.round(ms)); else if (ms > 3000) done(-1); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    await sleep(250);
     const waiting = await pc.evaluate(() => ({ open: !document.getElementById('shade').hidden, bub: !!document.querySelector('.dialog .bub') && getComputedStyle(document.querySelector('.dialog .bub')).visibility === 'visible', title: (document.querySelector('.dialog h2') || {}).textContent }));
     await pc.screenshot({ path: S + '/shots/ui-loading.png' });
     const filled = await pc.waitForSelector('#lic-section', { timeout: 3000 }).then(() => true, () => false);
@@ -194,9 +201,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(1000);
     const cameBack = await pc.isVisible('#shade');
     await slowMe(0);
-    note('바로 온 답의 거품', quick, '· 0.08초', early, '· 0.5초', waiting, '· 닫은 뒤', cameBack);
+    note('바로 온 답의 거품', quick, '· 창이 보인 때(ms)', seenAt, '· 그때', waiting, '· 닫은 뒤', cameBack);
     check('답이 바로 오면 거품이 안 보임', quick === 0);
-    check('답이 늦으면 0.2초 뒤 제목과 거품이 든 창, 답이 오면 내용', !early && waiting.open && waiting.bub && waiting.title === '계정' && filled && gone);
+    check('답이 늦으면 0.2초 뒤 제목과 거품이 든 창, 답이 오면 내용', seenAt >= 190 && seenAt < 900 && waiting.open && waiting.bub && waiting.title === '계정' && filled && gone);
     check('답을 기다리는 동안 창을 닫으면 답이 와도 다시 안 뜸', closedWhile && !cameBack);
 
     // 그림으로 볼 것: 디자인 3종 × 밝게/어둡게의 창 하나씩
