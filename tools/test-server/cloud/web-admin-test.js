@@ -1,12 +1,13 @@
 // 이용권 화면·운영 화면 시험 (Playwright).
 // 먼저 띄울 것: 클라우드 서버 — 빈 데이터 폴더에 cloud.properties =
 //   port=18788 / premiumMode=allowlist / allowPrivateTargets=true / admins=50776f19-f0ac-31b6-a819-3ca65b299bb5  (= 시험 로그인 닉네임 WebAdmin 의 UUID)
-// 실행 환경 변수 JAVA_OPTS=-Djamsu.devLogin=true 로 `jamsu-cloud <cloud.properties>`. 시험 MC 서버는 필요 없다.
-// 브라우저: WebAdmin(주인, 창 둘), WebBuyer(이용권 없는 회원), 손님(로그인 안 함), WebPhone(폰 크기 회원), WebStaff(주인이 추가한 관리자), 폰 크기의 주인.
-// 실행: node web-admin-test.js <스크린샷 폴더>   → 끝줄 `RESULT web-admin n/n`
+// 실행 환경 변수 JAVA_OPTS=-Djamsu.devLogin=true 로 `jamsu-cloud <cloud.properties>`. 시험 MC 서버 하나: `node tools/test-server/server.js 1.21.4 <stay포트> stay`.
+// 브라우저: WebAdmin(주인, 창 둘), WebBuyer(이용권 없는 회원), 손님(로그인 안 함), WebPhone(폰 크기 회원), WebStaff(주인이 추가한 관리자), WebNone·WebStop(이용권 없음·정지), 폰 크기의 주인.
+// 실행: node web-admin-test.js <스크린샷 폴더> <stay포트>   → 끝줄 `RESULT web-admin n/n`
 const { chromium } = require('playwright');
 const fs = require('fs');
 const S = process.argv[2];
+const STAY = process.argv[3] || '25570';
 const BASE = 'http://127.0.0.1:18788/';
 (async () => {
   fs.mkdirSync(S + '/shots', { recursive: true });
@@ -39,6 +40,12 @@ const BASE = 'http://127.0.0.1:18788/';
       await page.click('.dialog .actions .primary');
     }
     await page.waitForSelector('#main:not([hidden])');
+  };
+  /** 회원 탭의 목록에서 그 회원의 창을 열고 기록까지 나올 때까지 */
+  const openMember = async (page, name) => {
+    await page.locator('#mem-list .mem-row', { hasText: name }).first().click({ timeout: 4000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('#dialog .actions') && !document.querySelector('#dialog .loading') && document.querySelector('#dialog .hist, #dialog .ledger'), null, { timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(200);
   };
   const admin = await open();
   const buyer = await open();
@@ -206,8 +213,33 @@ const BASE = 'http://127.0.0.1:18788/';
   await staff.waitForSelector('#license-pane:not([hidden])');
   await watchToasts(staff);
   const staffId = (await memberOf('WebStaff')).id;
-  await papi(admin, 'POST', 'admin/staff', { member: staffId });
-  check('관리자로 추가되면 열려 있던 화면에 [운영] 이 바로 생김', await until(staff, () => !document.getElementById('btn-admin').hidden, null, 1500));
+  // 한 사람이 계정을 둘 연결한 것은 여기서 못 만든다 (마이크로소프트 로그인이 필요) → 답을 바꿔 본다
+  await admin.route('**/api/admin/members?*q=webst*', async (route) => {
+    const r = await route.fetch(), j = await r.json();
+    for (const m of j.members) if (m.name === 'WebStaff') m.accounts.push({ uuid: 'x', name: 'Second_Acc' });
+    await route.fulfill({ response: r, json: j });
+  });
+  await admin.click('.admin-tab[data-tab=staff]');
+  const ownerLine = await until(admin, () => { const x = document.querySelector('#staff-list .staff-row'); return x && /^WebAdmin주인설정 파일에 적힌 계정 · 여기서는 뺄 수 없음$/.test(x.textContent) && !x.querySelector('button'); });
+  const emptyFind = await admin.evaluate(() => { const f = document.getElementById('staff-found'); return !!f && f.children.length === 0; });
+  const trust = await textOf(admin, '#admin-body .note-box');
+  check('관리자 탭: 주인은 뺄 수 없고, 찾기 전에는 결과가 없고, 믿는 사람만 추가하라는 글', ownerLine && emptyFind && trust.includes('믿는 사람만') && trust.includes('판매 설정(계좌번호)'));
+  await admin.fill('#staff-q', 'webst').catch(() => {});
+  const foundRow = await until(admin, () => /^WebStaff이용권 없음 · \d+월 \d+일 가입관리자로 추가$/.test((document.querySelector('#staff-found .staff-row') || { textContent: '' }).textContent.replace(/Second_Acc/, '')));
+  note('찾은 줄', await textOf(admin, '#staff-found'));
+  await admin.locator('#staff-found .staff-add').dblclick({ timeout: 2000 }).catch(() => {});
+  await admin.waitForTimeout(400);
+  const askStaff = await admin.evaluate(() => (document.getElementById('shade').hidden ? '' : document.getElementById('dialog').innerText));
+  note('묻는 창', askStaff.replace(/\s+/g, ' '));
+  check('관리자 추가는 한 번 더 묻고, 할 수 있게 되는 일과 계정 이름을 모두 보여 줌 (두 번 눌러도 묻는 창까지만)', foundRow && askStaff.includes('WebStaff') && askStaff.includes('입금 확인, 키 만들기') && askStaff.includes('Second_Acc') && !(await memberOf('WebStaff')).role);
+  await okInWindow(admin).click({ timeout: 2000 }).catch(() => {});
+  const appeared = await until(staff, () => !document.getElementById('btn-admin').hidden, null, 1500);
+  check('관리자로 추가되면 열려 있던 화면에 [운영] 이 바로 생김', appeared);
+  const listed = await until(admin, () => [...document.querySelectorAll('#staff-list .staff-row')].some((x) => /^WebStaff관리자\d+월 \d+일에 추가 · WebAdmin빼기$/.test(x.textContent)), null, 1500);
+  note('관리자 목록', await textOf(admin, '#staff-list'), '· 찾기 칸', await admin.evaluate(() => (document.getElementById('staff-q') || {}).value));
+  check('관리자 목록에 누가 언제 추가했는지와 [빼기]', listed && (await textOf(admin, '#staff-found')) === '');
+  await admin.unroute('**/api/admin/members?*q=webst*');
+  if (!appeared) await papi(admin, 'POST', 'admin/staff', { member: staffId });
   if (!(await staff.isVisible('#btn-admin'))) { await staff.reload(); await staff.waitForSelector('#btn-admin:not([hidden])'); await watchToasts(staff); }
   await staff.click('#btn-admin');
   await until(staff, noRows);
@@ -310,12 +342,26 @@ const BASE = 'http://127.0.0.1:18788/';
   await papi(admin, 'POST', `admin/members/${staffId}/unsuspend`, { ref: 'staff-unsuspend-1' });
   const resumed = await until(staff, () => !document.getElementById('btn-admin').hidden, null, 1500);
   if (resumed) await staff.click('#btn-admin');
-  await staff.waitForTimeout(300);
+  // 관리자가 주인의 창을 열면 보기만 한다
+  await staff.click('.admin-tab[data-tab=members]');
+  await openMember(staff, 'WebAdmin');
+  const ownerWin = await staff.evaluate(() => { const d = document.getElementById('dialog'); return { text: d.innerText, inputs: d.querySelectorAll('input, select').length, buttons: [...d.querySelectorAll('button')].map((x) => x.textContent).join() }; });
+  note('관리자가 연 주인의 창', ownerWin);
+  check('관리자가 주인의 창을 열면 바꾸는 칸이 없고 까닭만', ownerWin.text.includes('주인과 관리자의 이용권은 주인만 바꿀 수 있습니다') && ownerWin.inputs === 0 && ownerWin.buttons === '닫기');
+  await staff.keyboard.press('Escape');
+  // 회원 창을 열어 둔 채 빠지면: 창과 운영 화면이 닫히고 까닭, 그 뒤의 요청은 403
+  await openMember(staff, 'WebBuyer');
+  const working = await staff.evaluate(() => !document.getElementById('shade').hidden && !!document.querySelector('#dialog .ext'));
   await staff.evaluate(() => { window.toastsSeen = []; });
-  await papi(admin, 'DELETE', `admin/staff/${staffId}`);
-  const removed = await until(staff, () => document.getElementById('admin').hidden && document.getElementById('btn-admin').hidden, null, 1500);
-  note('관리자: 정지', halted, '· 풂', resumed, '· 뺌', removed, await toastsOf(staff));
-  check('관리자에서 빠지거나 정지되면 운영 화면이 닫히고 까닭을 알림', halted && resumed && removed && (await toastsOf(staff)).includes('관리자에서 빠져 운영 화면을 닫았습니다'));
+  await admin.click('.admin-tab[data-tab=staff]');
+  await admin.locator('#staff-list .staff-row', { hasText: 'WebStaff' }).locator('button').click({ timeout: 2000 }).catch(() => {});
+  await admin.locator('.dialog .actions button', { hasText: /^빼기$/ }).click({ timeout: 2000 }).catch(() => {});
+  const removed = await until(staff, () => document.getElementById('shade').hidden && document.getElementById('admin').hidden && document.getElementById('btn-admin').hidden, null, 1500);
+  const refused = (await papi(staff, 'GET', 'admin/summary')).status;
+  note('관리자: 정지', halted, '· 풂', resumed, '· 창이 열려 있음', working, '· 뺌', removed, await toastsOf(staff), refused);
+  check('회원 창을 열어 둔 채 관리자에서 빠지면 창과 운영 화면이 닫히고 까닭을 알림, 그 뒤 요청은 403', halted && resumed && working && removed && refused === 403 && (await toastsOf(staff)).includes('관리자에서 빠져 운영 화면을 닫았습니다'));
+  check('뺀 사람은 관리자 목록에서 사라짐', await until(admin, () => document.querySelectorAll('#staff-list .staff-row').length === 1, null, 1500));
+  if (!removed) await papi(admin, 'DELETE', `admin/staff/${staffId}`);
 
   // ---- 폰 360px 의 주인: 대기 입금이 있고(운영 (1)) 이용권 표시도 있을 때, 글자 "아주 크게"
   await papi(admin, 'POST', `admin/members/${(await memberOf('WebAdmin')).id}/extend`, { days: 42, ref: 'owner-extend-1' });
@@ -349,31 +395,194 @@ const BASE = 'http://127.0.0.1:18788/';
   await small.close();
   await papi(buyer, 'DELETE', 'license/deposit');
 
-  // ---- 운영자: 회원 찾기·기록·정지
+  // ---- 회원: 거르기·줄의 글
+  const none = await open();
+  await login(none, 'WebNone');
+  const stopped = await open();
+  await login(stopped, 'WebStop');
+  await stopped.context().close();
+  const seoul = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+  const endOf = (ms) => Date.parse(seoul(ms) + 'T23:59:59+09:00');
+  const change = async (name, what, body) => (await papi(admin, 'POST', `admin/members/${(await memberOf(name)).id}/${what}`, { ref: `${what}-${name}-${Date.now()}`, ...body })).status;
+  note('준비', await change('WebPhone', 'set', { until: endOf(Date.now()), sessions: 2 }), await change('WebStaff', 'set', { forever: true, until: null, sessions: 4 }), await change('WebStop', 'suspend', { reason: '환불 확인 중' }));
   await admin.click('.admin-tab[data-tab=members]');
-  await admin.fill('#mem-q', 'WebBuyer');
-  await admin.waitForFunction(() => document.querySelectorAll('#mem-list .mem-row').length === 1); // 찾기는 입력이 멈춘 뒤에 돈다
-  check('운영자: 회원 찾기 (이름·계정 수·상태)', (await admin.locator('#mem-list .mem-row').count()) === 1 && (await admin.textContent('#mem-list')).includes('WebBuyer'));
-  await admin.click('#mem-list .mem-row');
-  await admin.waitForSelector('.dialog .ledger-row');
-  const ledgerText = await admin.textContent('.dialog');
-  check('운영자: 회원 기록에 키·입금', ledgerText.includes('키') && ledgerText.includes('입금'));
+  await admin.waitForSelector('#mem-list .mem-row');
+  const listOf = (page) => page.evaluate(() => [...document.querySelectorAll('#mem-list .mem-row')].map((x) => { const q = (c) => (x.querySelector(c) || { textContent: '' }).textContent; return { name: (x.querySelector('.nm') || { firstChild: null }).firstChild?.textContent, left: q('.left'), cls: (x.querySelector('.left') || {}).className, more: q('.more'), role: q('.role') }; }));
+  const chip = async (page, f) => { await page.locator(`#mem-chips [data-filter="${f}"]`).click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(350); return listOf(page); };
+  const by = {};
+  for (const f of ['active', 'soon', 'suspended', 'none', '']) by[f] = await chip(admin, f);
+  const names = (f) => by[f].map((x) => x.name).sort().join();
+  note('거르기', Object.keys(by).map((f) => [f, names(f)]));
+  check('거르기마다 나오는 회원', names('active') === 'WebAdmin,WebBuyer,WebPhone,WebStaff' && names('soon') === 'WebPhone' && names('suspended') === 'WebStop' && names('none') === 'WebNone' && names('') === 'WebAdmin,WebBuyer,WebNone,WebPhone,WebStaff,WebStop');
+  const rows = Object.fromEntries(by[''].map((x) => [x.name, x]));
+  note('줄', rows);
+  const lefts = ['WebAdmin', 'WebPhone', 'WebStaff', 'WebStop', 'WebNone'].map((n) => (rows[n] || {}).left).join();
+  check('남은 날 글: 42일 남음·오늘 끝남·무기한·정지됨·이용권 없음', lefts === '42일 남음,오늘 끝남,무기한,정지됨,이용권 없음' && / soon/.test(rows.WebPhone.cls) && !/ soon/.test(rows.WebAdmin.cls));
+  check('줄의 끝: 끝나는 날·동시 수, 정지 사유, 가입한 날, 주인 표시', rows.WebPhone && rows.WebPhone.more === `${day(Date.now())} 까지 · 동시 2개` && rows.WebStaff.more === '동시 4개' && rows.WebStop.more === '환불 확인 중' && /^\d+월 \d+일 가입$/.test(rows.WebNone.more) && rows.WebAdmin.role === '주인' && rows.WebBuyer.role === '');
+  check('위의 숫자와 거르기가 같이 켜짐', await chip(admin, 'soon').then(() => admin.evaluate(() => [...document.querySelectorAll('#admin-sum .sel')].map((x) => x.dataset.go).join() === 'soon' && document.querySelector('#mem-chips .on').dataset.filter === 'soon')).catch(() => false));
+  await admin.screenshot({ path: S + '/shots/admin-members.png' });
+
+  // 찾기: 거르기와 함께
+  await chip(admin, '');
+  await admin.fill('#mem-q', 'webBUYER');
+  await until(admin, () => document.querySelectorAll('#mem-list .mem-row').length === 1); // 찾기는 입력이 멈춘 뒤에 돈다
+  check('운영자: 회원 찾기 (대소문자 상관없이)', (await listOf(admin)).map((x) => x.name).join() === 'WebBuyer');
+
+  // ---- 회원 창: 기간 늘리기 (미리 보기 = 실제, 두 번 눌러도 한 번)
+  const extends_ = [];
+  admin.on('request', (q) => { if (q.method() === 'POST' && /\/extend$/.test(q.url())) extends_.push(q.url()); });
+  await openMember(admin, 'WebBuyer');
+  const before3 = await memberOf('WebBuyer');
+  const win = await admin.evaluate(() => { const d = document.getElementById('dialog'); return { big: (d.querySelector('.big-left') || {}).textContent, sub: d.querySelector('.big-left') && d.querySelector('.big-left').nextElementSibling.textContent, hist: [...d.querySelectorAll('.hist > span')].map((x) => x.textContent) }; });
+  note('회원 창', win);
+  check('회원 창: 남은 날을 크게, 끝나는 때·동시 수·계정', win.big === `${before3.daysLeft}일 남음` && win.sub.startsWith(day(before3.until)) && / (오전|오후) \d+:\d\d 까지 · 동시 2개 · 계정 WebBuyer$/.test(win.sub));
   await admin.screenshot({ path: S + '/shots/admin-member.png' });
-  // 연장 버튼을 빠르게 두 번 눌러도 한 번만 (같은 요청 번호 + 누르는 동안 막기)
-  const extended = async () => (await admin.locator('.dialog .ledger-row', { hasText: '운영자 연장' }).count());
-  const before = await extended();
-  await admin.locator('.dialog button', { hasText: /일 연장$/ }).dblclick();
-  await admin.waitForFunction(() => document.getElementById('toast').textContent.length > 0);
-  await admin.waitForTimeout(500);
-  await admin.click('#mem-list .mem-row');
-  await admin.waitForSelector('.dialog .ledger-row');
-  check('연장을 빠르게 두 번 눌러도 한 번만', before === 0 && (await extended()) === 1);
-  await admin.locator('.dialog .actions button', { hasText: /^정지$/ }).click();
-  await admin.waitForSelector('.dialog .susp-reason');
-  await admin.fill('.dialog .susp-reason', '시험 정지');
-  await admin.locator('.dialog .actions button', { hasText: /^정지하기$/ }).click();
-  await buyer.waitForSelector('#license-pane:not([hidden])', { timeout: 10000 });
+  await admin.fill('#dialog .ext input', '12').catch(() => {});
+  const twelve = await admin.evaluate(() => [document.querySelector('#dialog .ext-line button')?.textContent, [...document.querySelectorAll('#dialog .ext .on')].length]);
+  await admin.fill('#dialog .ext input', '0').catch(() => {});
+  const wrongDays = await admin.evaluate(() => document.querySelector('#dialog .ext-line button')?.disabled);
+  await admin.locator('#dialog .ext .choice', { hasText: '30일' }).click({ timeout: 2000 }).catch(() => {});
+  const preview = await textOf(admin, '#dialog .ext-line');
+  await admin.locator('#dialog .ext-line button').dblclick({ timeout: 2000 }).catch(() => {});
+  await until(admin, () => document.getElementById('shade').hidden, null, 3000);
+  await admin.waitForTimeout(400);
+  const after3 = await memberOf('WebBuyer');
+  note('12일', twelve, '· 0일이면 못 누름', wrongDays, '· 미리 보기', preview, '· 실제', day(before3.until), '→', day(after3.until), '· 요청', extends_.length);
+  check('[30일] 미리 보기 = 실제로 늘어난 날, 두 번 눌러도 한 번만', preview === `${day(before3.until)} → ${day(after3.until)}30일 늘리기` && after3.until - before3.until === 30 * 86400000 && extends_.length === 1);
+  check('날수를 직접 적으면 단추 글이 따라가고, 틀린 날수는 못 누름', twelve[0] === '12일 늘리기' && twelve[1] === 0 && wrongDays === true);
+
+  // 기록: 사람이 읽는 글로, 처리한 사람 이름
+  await openMember(admin, 'WebBuyer');
+  const hist = await admin.evaluate(() => { const x = [...document.querySelectorAll('#dialog .hist > span')].map((e) => e.textContent.replaceAll('\u00a0', ' ')); const out = []; for (let i = 0; i < x.length; i += 3) out.push(x.slice(i, i + 3)); return out; });
+  note('기록', hist);
+  const said3 = (re, who) => hist.some((x) => re.test(x[1]) && x[2] === who);
+  check('기록이 읽는 글로, 처리한 사람 이름', /^오늘 \d\d:\d\d$/.test((hist[0] || [''])[0]) && (hist[0] || [])[1] === `직접 30일 늘림 → ${day(after3.until)}` && said3(/^키를 넣음, 30일 늘림 → \d{4}\. \d+\. \d+\. · 동시 2개$/, 'WebBuyer')
+    && said3(/^입금 D1 확인, 30일 늘림 → \d{4}\. \d+\. \d+\.$/, 'WebAdmin') && said3(/^이용 정지 \(잠깐\)$/, 'WebAdmin') && said3(/^정지를 풂$/, 'WebAdmin'));
+  // 끝나는 날을 직접 정하기 (접혀 있다가 펼친다, 지금 값이 채워져 있다)
+  const foldedFirst = await admin.evaluate(() => { const f = document.querySelector('#dialog .fold-link'); const d = document.querySelector('#dialog input[type=date]'); return !!f && !(d && d.getClientRects().length); });
+  await admin.locator('#dialog .fold-link').click({ timeout: 2000 }).catch(() => {});
+  const filled = await admin.evaluate(() => (document.querySelector('#dialog input[type=date]') || {}).value);
+  const target = after3.until + 5 * 86400000;
+  await admin.fill('#dialog input[type=date]', seoul(target)).catch(() => {});
+  await admin.locator('#dialog button', { hasText: /^이대로 정하기$/ }).click({ timeout: 2000 }).catch(() => {});
+  await until(admin, () => document.getElementById('shade').hidden, null, 3000);
+  const after4 = await memberOf('WebBuyer');
+  note('직접 정하기', foldedFirst, filled, seoul(after3.until), '→', new Date(after4.until).toISOString());
+  check('끝나는 날을 직접 정하기: 접혀 있고, 지금 날짜가 채워져 있고, 그날 밤까지', foldedFirst && filled === seoul(after3.until - 1) && Math.abs(after4.until - endOf(target)) < 1000);
+  await admin.fill('#mem-q', '');
+  await until(admin, () => document.querySelectorAll('#mem-list .mem-row').length > 1);
+  await openMember(admin, 'WebStaff');
+  const foreverWin = await admin.evaluate(() => { const d = document.getElementById('dialog'); return [(d.querySelector('.big-left') || {}).textContent, !!d.querySelector('.ext'), !!d.querySelector('.fold-link')]; });
+  note('무기한 회원의 창', foreverWin);
+  check('무기한이면 늘리는 칸이 없음 (직접 정하기는 있음)', foreverWin.join() === '무기한,false,true');
+  await admin.keyboard.press('Escape');
+
+  // ---- 지금 사용 중: 잠수를 켠 회원이 서버 이름·시간과 함께, 사이트를 열어 둔 회원도
+  const put = (id, name, address) => papi(buyer, 'PUT', 'servers/' + id, { name, address, walkOnJoin: false });
+  await put('u1', '바다마을 야생', '127.0.0.1:' + STAY);
+  await put('u2', '산호섬 RPG', '127.0.0.1:1');
+  note('시작', (await papi(buyer, 'POST', 'servers/u1/start', { force: true })).status, (await papi(buyer, 'POST', 'servers/u2/start', { force: true })).status);
+  const playing = async () => ((await memberOf('WebBuyer')).now || { servers: [] }).servers.map((x) => x.state).join();
+  for (let i = 0; i < 80 && await playing() !== 'ONLINE,WAITING_RECONNECT'; i++) await admin.waitForTimeout(250);
+  await admin.click('#admin-sum [data-go=using]');
+  await until(admin, () => /바다마을 야생 \d+분/.test((document.getElementById('mem-list') || { textContent: '' }).textContent), null, 4000);
+  const using = await listOf(admin);
+  const total = await textOf(admin, '#mem-total');
+  note('지금 사용 중', total, using);
+  check('지금 사용 중: 잠수를 켠 회원이 먼저, 서버 이름·시간과 함께', using[0] && using[0].name === 'WebBuyer' && /^바다마을 야생 \d+분, 산호섬 RPG 재접속 대기 · 사이트 열어 둠$/.test(using[0].more));
+  check('맨 위에 "N명 · 잠수 2개", 숫자와 같음', total === `${using.length}명 · 잠수 2개` && (await textOf(admin, '#admin-sum [data-go=using] b')) === String(using.length));
+  check('사이트만 열어 둔 회원도, 정지된 회원도 지금 쓰면 나옴', using.some((x) => x.name === 'WebNone' && x.more === '사이트 열어 둠') && using.some((x) => x.name === 'WebAdmin') && !using.some((x) => x.name === 'WebStop'));
+  await admin.screenshot({ path: S + '/shots/admin-using.png' });
+  // 회원 창의 "지금" — 다른 거르기에서 열어도
+  await chip(admin, 'active');
+  await openMember(admin, 'WebBuyer');
+  const nowBox = await admin.evaluate(() => { const h = [...document.querySelectorAll('#dialog .set-section')].find((x) => x.textContent === '지금'); const out = []; for (let e = h && h.nextElementSibling; e && !e.classList.contains('set-section'); e = e.nextElementSibling) out.push(e.innerText.replace(/\s+/g, ' ')); return out; });
+  note('지금', nowBox);
+  check('회원 창의 "지금": 서버 이름·주소·상태·계정, 열어 둔 화면 수', nowBox.length === 3 && new RegExp(`^바다마을 야생 127\\.0\\.0\\.1:${STAY} · 접속 중 \\d+분 · WebBuyer$`).test(nowBox[0]) && nowBox[1] === '산호섬 RPG 127.0.0.1:1 · 재접속 대기 · WebBuyer' && nowBox[2] === '사이트를 열어 둔 화면 1개');
+  // 새로 받는 때: 지금 사용 중을 보고 있고, 창이 없고, 화면이 보일 때만
+  const asks = [];
+  admin.on('request', (q) => { if (/admin\/members\?/.test(q.url())) asks.push(q.url()); });
+  const tick = async () => { asks.length = 0; await admin.evaluate(() => import('/members.js').then((m) => m.tickMembers(), () => {})); await admin.waitForTimeout(250); return asks.length; };
+  const ticks = { '창을 열어 둠': await tick() };
+  await admin.keyboard.press('Escape');
+  ticks['다른 거르기'] = await tick();
+  await chip(admin, 'using');
+  ticks['보는 중'] = await tick();
+  // 서버가 잠깐 답하지 않아도 보던 목록은 그대로, 알림은 없음 (10초마다 뜨지 않게)
+  const before = (await listOf(admin)).length;
+  await admin.route('**/api/admin/members?*', (r) => r.abort());
+  await admin.evaluate(() => { window.toastsSeen = []; });
+  const failed = [await tick(), (await listOf(admin)).length === before, await toastsOf(admin)];
+  await admin.unroute('**/api/admin/members?*');
+  note('새로 받기 실패', failed);
+  check('지금 사용 중: 저절로 새로 받다 실패하면 조용히, 보던 목록 그대로', failed[0] === 1 && before > 0 && failed[1] && failed[2].length === 0);
+  await admin.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
+  ticks['화면을 가림'] = await tick();
+  await admin.evaluate(() => { delete document.hidden; });
+  await admin.click('#admin-back');
+  ticks['운영 화면을 닫음'] = await tick();
+  note('새로 받기', ticks);
+  check('지금 사용 중은 보는 동안만 새로 받음 (창·다른 거르기·가린 화면·닫은 화면이면 쉼)', Object.values(ticks).join() === '0,0,1,0,0');
+  // 손대지 않아도: 새로 연 회원이 나타나고, 창을 닫으면 빠진다 (서버가 끊긴 연결을 알아채는 데 최대 30초쯤)
+  await admin.click('#btn-admin');
+  await chip(admin, 'using');
+  const guest2 = await open();
+  await login(guest2, 'WebStop', true);
+  const came = await until(admin, () => document.getElementById('mem-list').textContent.includes('WebStop'), null, 13000);
+  await guest2.context().close();
+  const left2 = await until(admin, () => !document.getElementById('mem-list').textContent.includes('WebStop'), null, 60000);
+  note('손대지 않고: 나타남', came, '· 빠짐', left2);
+  check('지금 사용 중: 사이트를 연 회원이 저절로 나타나고, 창을 닫으면 빠짐', came && left2);
+
+  // ---- 폰 360px: 이름이 아주 긴 서버 셋을 켠 회원의 줄과 창
+  const long = '가나다라마바사아자차카타파하'.repeat(5).slice(0, 60);
+  await papi(buyer, 'POST', 'servers/u2/stop');
+  await change('WebBuyer', 'set', { until: after4.until, sessions: 4 });
+  for (const [i, n] of [[3, long], [4, 'W'.repeat(60)], [5, long]]) { await put('u' + i, n, '127.0.0.1:' + i); note('긴 이름', (await papi(buyer, 'POST', `servers/u${i}/start`, { force: true })).status); }
+  const tiny = await open({ width: 360, height: 740 }, { hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await login(tiny, 'WebAdmin', true);
+  await tiny.waitForSelector('#btn-admin:not([hidden])');
+  const wide = [];
+  const overflow = () => { const out = []; for (const [n, e] of [['화면', document.documentElement], ['내용', document.getElementById('admin-body')], ['창', document.getElementById('dialog')]]) if (e.scrollWidth > e.clientWidth) out.push(`${n} ${e.scrollWidth}/${e.clientWidth}`); for (const e of document.querySelectorAll('#mem-list .mem-row, #mem-chips .chip, #dialog > *, #dialog button, #staff-list .staff-row')) { const b = e.getBoundingClientRect(); if (b.width && (b.right > innerWidth + 0.5 || b.left < -0.5)) out.push((e.className || e.tagName) + ' ' + Math.round(b.right)); } return out; };
+  for (const scale of ['normal', 'huge']) {
+    await papi(tiny, 'POST', 'settings', { textScale: scale });
+    await tiny.reload();
+    await tiny.waitForSelector('#btn-admin:not([hidden])');
+    await tiny.click('#btn-admin');
+    await tiny.click('.admin-tab[data-tab=members]');
+    const r = await chip(tiny, 'using');
+    wide.push([scale, r.length > 1 && r[0].name === 'WebBuyer', await tiny.evaluate(overflow)]);
+    await tiny.screenshot({ path: `${S}/shots/admin-360-using-${scale}.png` });
+    await openMember(tiny, 'WebBuyer');
+    await tiny.locator('#dialog .fold-link').click({ timeout: 2000 }).catch(() => {});
+    wide.push([scale + ' 창', await tiny.isVisible('#dialog .big-left'), await tiny.evaluate(overflow)]);
+    await tiny.screenshot({ path: `${S}/shots/admin-360-member-${scale}.png` });
+    await tiny.keyboard.press('Escape');
+    await tiny.click('.admin-tab[data-tab=staff]');
+    await tiny.waitForSelector('#staff-list .staff-row', { timeout: 2000 }).catch(() => {});
+    wide.push([scale + ' 관리자', await tiny.isVisible('#staff-list .staff-row'), await tiny.evaluate(overflow)]);
+  }
+  note('360px', wide);
+  check('360px: 이름이 아주 긴 서버 셋을 켠 회원의 줄·창과 관리자 탭이 안 넘침', wide.every(([, seen, out]) => seen && !out.length));
+  await papi(tiny, 'POST', 'settings', { textScale: 'normal' });
+  await tiny.close();
+
+  // ---- 정지: 창의 왼쪽 끝 단추 → 사유 → 잠수가 멈추고 구매자에게 사유
+  await chip(admin, '');
+  await openMember(admin, 'WebBuyer');
+  const apart = await admin.evaluate(() => { const b = [...document.querySelectorAll('#dialog .actions button')]; return b.length === 2 && b[0].textContent === '이용 정지' && b[0].getBoundingClientRect().right < b[1].getBoundingClientRect().left - 100; });
+  check('[이용 정지] 는 [닫기] 와 떨어진 왼쪽 끝', apart);
+  await admin.locator('.dialog .actions button', { hasText: /^이용 정지$/ }).click({ timeout: 2000 }).catch(() => {});
+  await admin.waitForSelector('.dialog .susp-reason', { timeout: 2000 }).catch(() => {});
+  await admin.fill('.dialog .susp-reason', '시험 정지').catch(() => {});
+  await admin.locator('.dialog .actions button', { hasText: /^정지하기$/ }).click({ timeout: 2000 }).catch(() => {});
+  await buyer.waitForSelector('#license-pane:not([hidden])', { timeout: 10000 }).catch(() => {});
   check('운영자: 정지 → 구매자는 이용권 화면 + 사유', await buyer.isVisible('#license-pane') && (await buyer.textContent('#license-pane')).includes('시험 정지') && (await buyer.textContent('#lic')).includes('정지됨'));
+  check('정지하면 켜 둔 잠수가 멈춰 지금 사용 중의 잠수 수에서 빠짐', (await papi(admin, 'GET', 'admin/summary')).json.usingSessions === 0);
+  await until(admin, () => document.getElementById('shade').hidden && document.getElementById('mem-list').textContent.includes('시험 정지'), null, 2000);
+  await openMember(admin, 'WebBuyer');
+  await admin.locator('.dialog .actions button', { hasText: /^정지 풀기$/ }).click({ timeout: 2000 }).catch(() => {});
+  check('[정지 풀기] → 다시 이용권으로', await until(admin, () => document.getElementById('shade').hidden, null, 2000) && !(await memberOf('WebBuyer')).suspended);
 
   // ---- 판매 설정 → 로그인 화면
   await guest.goto(BASE);

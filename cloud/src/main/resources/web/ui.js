@@ -169,18 +169,27 @@ const kstDay = new Intl.DateTimeFormat('ko-KR', KST);
 export const kst = (ms) => kstFull.format(new Date(ms));
 export const kstDate = (ms) => kstDay.format(new Date(ms));
 
-// 운영 화면의 날짜 (3.9.0): 2027. 3. 13. · 오늘 18:49 · 12. 13. 18:49 · 3분 전. 모두 한국 시각
-const DAY = { ko: ['ko-KR', 'numeric'], en: ['en-US', 'short'] };
-for (const k of Object.keys(DAY)) DAY[k] = new Intl.DateTimeFormat(DAY[k][0], { timeZone: 'Asia/Seoul', year: 'numeric', month: DAY[k][1], day: 'numeric' });
+// 운영 화면의 날짜 (3.9.0). 모두 한국 시각
+const seoul = (ko, en) => {
+  const f = [new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', ...ko }), new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', ...en })];
+  return (ms) => f[english ? 1 : 0].format(ms);
+};
+const YMD = { year: 'numeric', month: 'numeric', day: 'numeric' };
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
-export const day = (ms) => DAY[english ? 'en' : 'ko'].format(ms);
+/** 2027. 3. 13. */
+export const day = seoul(YMD, { ...YMD, month: 'short' });
+/** 2027. 3. 13. 오후 6:49 */
+export const dayTime = seoul({ dateStyle: 'medium', timeStyle: 'short' }, { dateStyle: 'medium', timeStyle: 'short' });
+const withYear = seoul({ ...YMD, month: 'long' }, { ...YMD, month: 'short' }), noYear = seoul({ month: 'long', day: 'numeric' }, { month: 'short', day: 'numeric' });
+const thisYear = (ms) => day(ms).match(/\d{4}/)[0] === day(Date.now()).match(/\d{4}/)[0];
+/** 12월 13일, 다른 해는 2025년 12월 13일 */
+export const longDay = (ms) => (thisYear(ms) ? noYear : withYear)(ms);
 /** 이용 기간이 끝나는 날 (밤 12시 정각에 끝나면 그 앞날 — 서버의 남은 날과 같은 셈) */
 export const endDay = (ms) => day(ms - 1);
 /** 때: 오늘이면 '오늘 18:49', 올해면 '12. 13. 18:49', 다른 해는 연도까지 */
 export function when(ms) {
-  const d = day(ms), today = day(Date.now());
-  const year = (x) => x.match(/\d{4}/)[0];
-  const text = d === today ? t('오늘', 'today') : year(d) === year(today) ? d.replace(/^\d{4}\. |, \d{4}$/, '') : d;
+  const d = day(ms);
+  const text = d === day(Date.now()) ? t('오늘', 'today') : thisYear(ms) ? d.replace(/^\d{4}\. |, \d{4}$/, '') : d;
   return text + ' ' + clock.format(ms);
 }
 /** 얼마 전: 방금 · 3분 전 · 2시간 전, 하루가 넘으면 때 */

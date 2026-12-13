@@ -11,6 +11,7 @@ import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat, keepReadin
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab, closeAdmin } from './admin.js';
+import { tickMembers } from './members.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
@@ -148,6 +149,7 @@ export function wire() {
     renderSessionHead();
   }, 5000);
   setInterval(() => { if (!$('main').hidden) refreshAdminCount(); }, 30000);
+  setInterval(() => { if (!$('main').hidden) tickMembers(); }, 10000);
 }
 
 export async function boot() {

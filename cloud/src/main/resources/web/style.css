@@ -236,7 +236,7 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
 .fold { border-bottom: 1px solid var(--divider); }
 .fold:last-child { border-bottom: 0; }
 .fold-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 2px; color: var(--text); font-size: calc(14px * var(--ts)); text-align: left; border-radius: calc(6px * var(--rs)); }
-button.fold-head:active:not(:disabled) { transform: none; } /* 칸 너비를 다 쓰는 줄은 작아지지 않는다 */
+button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { transform: none; } /* 칸 너비를 다 쓰는 줄은 작아지지 않는다 */
 .fold-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fold.open .fold-name { font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
 .fold-mark { color: var(--accent); font-size: calc(11px * var(--ts)); font-weight: 700; }
@@ -370,6 +370,7 @@ button.fold-head:active:not(:disabled) { transform: none; } /* 칸 너비를 다
 }
 .dialog .actions::before { content: ''; position: absolute; left: 18px; right: 18px; bottom: 100%; height: 12px; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
 .dialog .actions .apart { margin: 0 auto 0 -14px; } /* 지우기·정지처럼 위험한 단추는 왼쪽 끝으로 떼어 놓는다 */
+.dialog .actions .plain.apart { margin-left: 0; } /* 바탕이 있는 단추는 글자가 아니라 바탕이 줄에 맞는다 */
 .dialog .leave { display: block; margin: 0 -14px; }
 /* 줄 메뉴의 그림 글자 정보 (3.5.0): 줄바꿈 그대로, 긴 줄은 이 칸 안에서 가로로 스크롤 */
 .dialog pre.glyph-info { white-space: pre; overflow: auto; max-height: 60vh; margin: 8px 0 0; padding: 8px 10px; background: var(--input); border-radius: calc(8px * var(--rs)); font-size: calc(12px * var(--ts)); line-height: 1.5; }
@@ -499,7 +500,7 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .admin-head b { font-size: calc(17px * var(--ts)); }
 /* 숫자 다섯 개: 누르면 그 목록. 지금 보는 것에 .sel, 0 은 흐리게 */
 .sum { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 14px 10px; background: var(--card); border-radius: var(--radius); overflow: hidden; }
-.sum button { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 11px 6px; background-color: transparent; border-radius: 0; border-left: 1px solid var(--divider); color: var(--muted); font-size: calc(13px * var(--ts)); white-space: normal; word-break: keep-all; }
+.sum button { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 11px 6px; border-radius: 0; border-left: 1px solid var(--divider); font-size: calc(13px * var(--ts)); white-space: normal; word-break: keep-all; }
 .sum button:first-child { border-left: 0; }
 .sum button span { text-wrap: balance; }
 .sum button.sel { background-color: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -520,7 +521,44 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .dep2.gone { opacity: 0; transform: translateX(16px); }
 .who { display: flex; flex-wrap: wrap; gap: 0 12px; font-weight: 700; font-size: calc(17px * var(--ts)); overflow-wrap: anywhere; }
 .who .won { font-variant-numeric: tabular-nums; }
-.big-left { font-size: calc(22px * var(--ts)); font-weight: 700; margin: 2px 0 0; }
+.big-left { font-size: calc(22px * var(--ts)); font-weight: 700; margin: 2px 0 0; overflow-wrap: anywhere; }
+/* 남은 날: 색은 상태를 말한다 (줄과 회원 창) */
+.left.soon { color: var(--warn); }
+.left.none { color: var(--muted); }
+.left.stop { color: var(--err); }
+.left.inf { color: var(--ok); }
+.role { font-size: calc(11px * var(--ts)); font-weight: 700; padding: 1px 7px; margin-left: 6px; border-radius: calc(99px * var(--rs)); background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info); vertical-align: 1px; }
+.alts { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: calc(13px * var(--ts)); }
+/* 회원 탭: 거르기 단추와 한 사람에 한 줄 (이름 | 남은 날 | 끝나는 날·동시 수, 지금 사용 중은 무엇을 하는지) */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 6px; }
+.chip { padding: 6px 12px; font-size: calc(13px * var(--ts)); border-radius: calc(99px * var(--rs)); background-color: var(--input); color: var(--muted); }
+.chip.on { background-color: color-mix(in srgb, var(--accent) 26%, var(--card)); color: var(--text); font-weight: 700; box-shadow: inset 0 0 0 1px var(--accent); }
+#mem-total { margin: 8px 2px 2px; }
+.mem2 { display: grid; grid-template-columns: minmax(0, 1.5fr) 130px minmax(0, 1.2fr) 14px; gap: 2px 14px; align-items: center; width: 100%; padding: 11px 2px; border-radius: 0; border-bottom: 1px solid var(--divider); color: var(--text); text-align: left; font-size: calc(14px * var(--ts)); }
+.mem2:last-child { border-bottom: 0; }
+.mem2 .nm { font-weight: 700; font-size: calc(15px * var(--ts)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem2 .left { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mem2 .left.none { font-weight: 400; }
+.mem2 .more { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem2 .go { color: var(--muted); }
+/* 서버 이름은 길 수 있다: 세 줄까지 접어 보이고 나머지는 회원 창에 */
+.mem2.using { grid-template-columns: minmax(0, 1fr) 110px minmax(0, 2fr) 14px; }
+.mem2.using .more { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; }
+/* 회원 창 */
+.now-row { padding: 6px 0; overflow-wrap: anywhere; }
+.ext { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ext input { width: 76px; text-align: center; }
+.ext-line { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--input); font-variant-numeric: tabular-nums; font-size: calc(14px * var(--ts)); }
+.fold-link { padding: 8px 0; font-size: calc(13px * var(--ts)); }
+.set-part { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.set-part :is(select, input[type=date]) { width: auto; }
+.set-part .field { flex: none; width: 110px; min-width: 0; margin: 0; }
+.set-part label { margin-top: 0; }
+.set-part > button { margin-left: auto; }
+.hist { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 5px 12px; font-size: calc(13px * var(--ts)); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hist .m { color: var(--muted); }
+.note-box { margin-top: 16px; padding: 10px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--info) 12%, transparent); font-size: calc(13px * var(--ts)); white-space: pre-line; }
+.staff-row .nm { font-weight: 700; overflow-wrap: anywhere; }
 .list-head { margin: 20px 0 2px; flex-wrap: wrap; }
 .list-head label.check, .admin-body > div > label.check:first-child { margin: 0; }
 .key-form { display: grid; grid-template-columns: minmax(0, 1.6fr) 84px minmax(0, 1.4fr) max-content; gap: 10px; align-items: end; }
@@ -543,16 +581,18 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
   .k-memo { order: 1; }
   .k-count { order: 2; }
   #key-make { order: 3; }
+  /* 이름과 남은 날이 첫 줄, 나머지는 둘째 줄 */
+  .mem2, .mem2.using { grid-template-columns: minmax(0, 1fr) max-content; gap: 1px 10px; padding: 9px 2px; }
+  .mem2 .more { grid-column: 1 / -1; font-size: calc(13px * var(--ts)); }
+  .mem2 .go { display: none; }
+  /* 처리한 사람은 글 아래 줄에 */
+  .hist { grid-template-columns: max-content minmax(0, 1fr); }
+  .hist .by { grid-column: 2; margin-top: -4px; }
 }
 .admin-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--divider); flex-wrap: wrap; }
-.mem-row { cursor: pointer; }
 .mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; }
 .keys-made { background: var(--input); padding: 10px 12px; border-radius: var(--radius); user-select: all; font: calc(15px * var(--ts))/1.6 ui-monospace, Consolas, monospace; margin: 10px 0 6px; }
-.row.wrap { flex-wrap: wrap; }
 .field { margin: 4px 0; flex: 1; min-width: 120px; }
 .plan-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; padding: 8px 0; border-bottom: 1px solid var(--divider); }
 .biz-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 10px; }
-.ledger { max-height: 240px; overflow-y: auto; }
-.ledger-row { padding: 4px 0; border-bottom: 1px solid var(--divider); overflow-wrap: anywhere; }
 .admin-body textarea { margin-top: 2px; }
-.dialog .row input[type=number] { width: 90px; flex: none; }

@@ -1,9 +1,10 @@
 // 운영 화면: 위의 숫자 다섯 개 · 입금 확인 · 키 · 회원 · 판매 설정 · 관리자 (뒤의 둘은 주인만 — 서버도 막는다).
 // 서버에서 온 글자(회원 이름·입금자·메모·사유)는 모두 textContent 로만 넣는다.
-import { $, el, t, toast, kst, when, ago, endDay, dialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
+import { $, el, t, toast, when, ago, endDay, dialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { renderLicensePane, won } from './license.js';
+import { tabMembers, tabStaff } from './members.js';
 
 let tab = 'deposits';
 let filter = ''; // 회원 탭의 거르기 ('' = 전체, 나머지는 서버의 이름 그대로 — using·active·soon·suspended·none)
@@ -30,8 +31,10 @@ function showPending(n) {
   showNumber('deposits', n);
 }
 
-function showNumber(go, n) {
-  const b = document.querySelector(`#admin-sum [data-go=${go}]`);
+/** 위의 숫자 하나 ([go] = 그 단추의 이름. 숫자가 없는 거르기면 그대로) */
+export function showNumber(go, n) {
+  const b = document.querySelector(`#admin-sum [data-go="${go}"]`);
+  if (!b) return;
   b.querySelector('b').textContent = String(n);
   b.classList.toggle('zero', !n);
 }
@@ -57,7 +60,7 @@ export function wireAdmin() {
   for (const b of $('admin-sum').children) b.onclick = () => (b.dataset.go === 'deposits' ? showAdminTab('deposits') : showAdminTab('members', { filter: b.dataset.go }));
 }
 
-const TABS = { deposits: tabDeposits, keys: tabKeys, members: tabMembers, site: tabSite, staff: () => {} };
+const TABS = { deposits: tabDeposits, keys: tabKeys, members: tabMembers, site: tabSite, staff: tabStaff };
 
 /** [name] 탭을 연다 (없으면 지금 탭을 다시). [filter] = 회원 탭의 거르기 */
 export function showAdminTab(name = tab, { filter: f = filter } = {}) {
@@ -67,7 +70,13 @@ export function showAdminTab(name = tab, { filter: f = filter } = {}) {
   markTabs();
   const box = el('div'); // 탭마다 새 상자 — 답을 늦게 받은 탭이 그 사이 연 다른 탭에 붙지 않게
   $('admin-body').replaceChildren(box);
-  TABS[tab](box);
+  TABS[tab](box, filter);
+}
+
+/** 회원 탭에서 거르기를 바꿨다: 다시 열어도 그 거르기로, 위의 숫자 표시도 맞춘다 */
+export function pickFilter(f) {
+  filter = f;
+  markTabs();
 }
 
 function markTabs() {
@@ -106,15 +115,15 @@ export function onRole(r) {
   else markTabs();
 }
 
-// ------------------------------------------------------------ 공통
-const field = (label, input) => { const w = el('div', 'field'); w.append(el('label', null, label), input); return w; };
-const btn = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
-const num = (cls, value, min, max) => { const i = el('input', cls); i.type = 'number'; i.value = String(value); if (min != null) i.min = String(min); if (max != null) i.max = String(max); return i; };
-const text = (cls, value, max) => { const i = el('input', cls); i.value = value || ''; if (max) i.maxLength = max; i.autocomplete = 'off'; return i; };
+// ------------------------------------------------------------ 공통 (members.js 도 쓴다)
+export const field = (label, input) => { const w = el('div', 'field'); w.append(el('label', null, label), input); return w; };
+export const btn = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
+export const num = (cls, value, min, max) => { const i = el('input', cls); i.type = 'number'; i.value = String(value); if (min != null) i.min = String(min); if (max != null) i.max = String(max); return i; };
+export const text = (cls, value, max) => { const i = el('input', cls); i.value = value || ''; if (max) i.maxLength = max; i.autocomplete = 'off'; return i; };
 /** 요청마다 새 번호 (같은 번호를 다시 보내면 서버가 한 번만 반영한다) */
-const newRef = () => crypto.randomUUID();
+export const newRef = () => crypto.randomUUID();
 /** 눌려 있는 동안 같은 동작을 다시 받지 않고 버튼도 막는다 (두 번 눌러도 요청은 한 번) */
-const guard = (fn) => {
+export const guard = (fn) => {
   let busy = false;
   return async (ev) => {
     if (busy) return;
@@ -128,21 +137,23 @@ const guard = (fn) => {
 const check = (id, label) => { const l = el('label', 'check'), i = el('input'); i.type = 'checkbox'; i.id = id; l.append(i, el('span', null, label)); return [l, i]; };
 /**
  * 목록 하나 ([list] = 빈 상자): 처음에는 거품을 띄우고, [get] 의 답을 [draw] 로 그린다. 돌려주는 함수 = 새로 받기 (늦게 온 예전 답은 버린다).
- * 실패하면 까닭은 알림으로 나가고 보이던 것은 그대로
+ * 실패하면 까닭은 알림으로 나가고 보이던 것은 그대로. 저절로 새로 받을 때는 true 를 준다 — 실패해도 알리지 않는다 (체크 칸의 onchange 로도 불리므로 true 만 본다)
  */
-const loader = (list, get, draw) => {
+export const loader = (list, get, draw) => {
   let seq = 0;
   list.append(loading());
-  return async () => {
+  return async (quiet) => {
     const my = ++seq;
-    const r = await act(get);
+    const r = await (quiet === true ? get().catch(() => null) : act(get));
     if (my !== seq || !list.isConnected) return;
     if (r) draw(r);
     else for (const e of list.querySelectorAll('.loading')) e.remove();
   };
 };
-/** 기간 글자: 무기한 / 없음 / 한국 시각 */
-const untilText = (ms, forever) => (forever ? t('무기한', 'Unlimited') : ms == null ? t('없음', 'None') : kst(ms));
+/** 지금 기한 [c] = { until, forever } 로 아직 쓸 수 있는가 */
+export const running = (c) => !!c.forever || (c.until || 0) > Date.now();
+/** 지금 기한에 [days] 를 더하면 끝나는 때 (서버의 License.credit 과 같은 식) */
+export const addDays = (c, days) => Math.max(Date.now(), c.until || 0) + days * 86400000;
 
 // ------------------------------------------------------------ 입금 확인
 let deciding = 0; // 내가 처리하는 중인 입금 수 — 그동안 온 소식으로는 목록을 새로 받지 않는다 (끝나면 받는다. 줄이 사라지는 움직임이 끊기지 않게)
@@ -192,18 +203,13 @@ function depositRow(d) {
   return row;
 }
 
-/** 지금 기한 [c] = { until, forever } 로 아직 쓸 수 있는가 */
-const running = (c) => !!c.forever || (c.until || 0) > Date.now();
-/** 지금 기한에 [days] 를 더하면 끝나는 때 (서버의 License.credit 과 같은 식) */
-const addDays = (c, days) => Math.max(Date.now(), c.until || 0) + days * 86400000;
-
 /** 통장과 맞춰 보게 묻는 창: 이름과 금액을 크게, 확인하면 이용 기간이 언제까지가 되는지 */
 function confirmDialog(d) {
   const c = d.current;
   const name = d.memberName;
   const sessions = running(c) && c.sessions !== d.sessions ? t(`동시 ${c.sessions}개 → ${d.sessions}개`, `${c.sessions} → ${d.sessions} concurrent`) : t(`동시 ${d.sessions}개`, `${d.sessions} concurrent`);
   const lines = [t('통장에 들어온 이름·금액과 같은지 봐 주세요.', 'Check that the name and amount match your bank account.')];
-  if (c.forever) lines.push(t(`${name} 은(는) 무기한이라 확인해도 이용 기간은 그대로입니다.`, `${name} has unlimited access, so the period will not change.`), '', sessions);
+  if (c.forever) lines.push(t(`확인해도 ${name} 의 이용 기간은 무기한 그대로입니다.`, `${name} has unlimited access, so the period will not change.`), '', sessions);
   else {
     lines.push(t(`확인하면 ${name} 의 이용 기간이 ${d.days}일 늘어납니다.`, `Confirming adds ${d.days} days to ${name}'s access.`), '');
     const now = running(c) ? endDay(c.until) : t('이용권 없음', 'No licence');
@@ -338,142 +344,6 @@ function keyRow(k, plans) {
       async () => { if (await act(() => api('POST', `admin/keys/${encodeURIComponent(k.key)}/revoke`, {}))) reload(); }, true)));
   }
   return row;
-}
-
-// ------------------------------------------------------------ 회원
-function tabMembers(body) {
-  const q = text('', '', 40);
-  q.id = 'mem-q';
-  q.placeholder = t('이름·닉네임·UUID 로 찾기', 'Search by name, nickname or UUID');
-  const list = el('div');
-  list.id = 'mem-list';
-  body.append(q, list);
-  let timer = null;
-  let seq = 0;
-  const load = async () => {
-    const my = ++seq;
-    const r = await act(() => api('GET', `admin/members?filter=${filter}&q=${encodeURIComponent(q.value.trim())}`));
-    if (!r || my !== seq) return;
-    list.replaceChildren();
-    if (!r.members.length) list.append(el('p', 'muted pad', t('회원이 없습니다.', 'No members.')));
-    for (const m of r.members) list.append(memberRow(m, load));
-  };
-  q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
-  load();
-}
-
-const memberStatus = (m) => (m.suspended ? t('정지됨', 'Suspended') : m.active ? t('이용 중', 'Active') : t('이용 없음', 'Inactive'));
-
-function memberRow(m, reload) {
-  const row = el('div', 'admin-row mem-row');
-  row.tabIndex = 0;
-  const info = el('div', 'grow');
-  info.append(el('div', null, m.name));
-  const names = m.accounts.map((a) => a.name).join(', ');
-  info.append(el('div', 'muted small-text', t(`계정 ${m.accounts.length}개`, `${m.accounts.length} account(s)`) + (names ? ' · ' + names : '')));
-  info.append(el('div', 'small-text', `${untilText(m.until, m.forever)} · ${t(`동시 ${m.sessions}`, `${m.sessions} concurrent`)} · ${memberStatus(m)}`));
-  row.append(info);
-  row.onclick = () => memberDialog(m, reload);
-  row.onkeydown = (ev) => { if (ev.key === 'Enter') memberDialog(m, reload); };
-  return row;
-}
-
-const KIND = {
-  key: () => t('키', 'Key'), deposit: () => t('입금', 'Deposit'), admin_extend: () => t('운영자 연장', 'Admin extend'), admin_set: () => t('운영자 지정', 'Admin set'),
-  suspend: () => t('정지', 'Suspend'), unsuspend: () => t('정지 풀기', 'Unsuspend'),
-};
-const byText = (by) => (by === 'system' ? t('시스템', 'System') : (by || '').startsWith('member:') ? t('회원 본인', 'Member') : (by || '').startsWith('admin:') ? t('운영자 ', 'Admin ') + by.slice(6, 14) : by);
-
-function ledgerRow(e) {
-  const row = el('div', 'ledger-row small-text');
-  const parts = [kst(e.at), (KIND[e.kind] ? KIND[e.kind]() : e.kind) + (e.days ? ` ${e.days}${t('일', 'd')}` : '')];
-  parts.push(`${untilText(e.untilBefore, e.foreverBefore)} → ${untilText(e.untilAfter, e.foreverAfter)}`);
-  if (e.sessionsBefore !== e.sessionsAfter) parts.push(t(`동시 ${e.sessionsBefore} → ${e.sessionsAfter}`, `${e.sessionsBefore} → ${e.sessionsAfter} concurrent`));
-  if (e.suspendedBefore !== e.suspendedAfter) parts.push(e.suspendedAfter ? t('정지', 'suspended') : t('정지 풀림', 'unsuspended'));
-  parts.push(t('근거 ', 'ref ') + e.ref, byText(e.by));
-  if (e.note) parts.push(e.note);
-  row.textContent = parts.join(' · ');
-  return row;
-}
-
-function memberDialog(m, reload) {
-  dialog((box, close) => {
-    box.append(el('h2', null, m.name));
-    const kv = el('div', 'kv');
-    kv.append(el('span', null, t('계정', 'Accounts')), el('span', null, m.accounts.map((a) => a.name).join(', ') || t('계정 0개', '0 accounts')));
-    kv.append(el('span', null, t('기한', 'Until')), el('span', null, untilText(m.until, m.forever)));
-    kv.append(el('span', null, t('동시 잠수', 'Concurrent')), el('span', null, String(m.sessions)));
-    kv.append(el('span', null, t('상태', 'Status')), el('span', null, memberStatus(m) + (m.suspended && m.suspendReason ? ' · ' + m.suspendReason : '')));
-    box.append(kv);
-    // 요청 번호는 창을 열 때 한 번 만들어 성공할 때까지 다시 쓴다 (오류 뒤 다시 눌러도 같은 번호, 성공하면 창이 닫힌다)
-    const refs = { extend: newRef(), set: newRef(), unsuspend: newRef() };
-    const done = (r, msg) => { if (r && !r.duplicate) { toast(msg); close(); reload(); } else if (r) { toast(t('이미 처리한 요청입니다', 'Already processed')); } };
-
-    // 연장
-    const days = num('', 30, 1, 3650);
-    const extend = btn('', 'plain small', guard(async () => done(await act(() => api('POST', `admin/members/${m.id}/extend`, { days: Number(days.value), ref: refs.extend })), t('연장했습니다', 'Extended'))));
-    const sync = () => { extend.textContent = t(`${days.value}일 연장`, `Extend ${days.value} days`); };
-    days.oninput = () => { refs.extend = newRef(); sync(); }; // 내용이 바뀌면 다른 요청
-    sync();
-    const extRow = el('div', 'row');
-    extRow.append(days, extend);
-    box.append(el('label', null, t('연장', 'Extend')), extRow);
-
-    // 기간 지정
-    const mode = el('select');
-    for (const [v, ko, en] of [['date', '날짜까지', 'Until date'], ['forever', '무기한', 'Unlimited'], ['none', '이용권 없음', 'No licence']]) { const o = el('option', null, t(ko, en)); o.value = v; mode.append(o); }
-    const date = el('input');
-    date.type = 'date';
-    const sessions = num('', m.sessions || 2, 0, 10);
-    const syncMode = () => { date.hidden = mode.value !== 'date'; };
-    mode.onchange = syncMode;
-    syncMode();
-    const set = btn(t('기간 지정', 'Set'), 'plain small', guard(async () => {
-      const o = { sessions: Number(sessions.value), ref: refs.set };
-      if (mode.value === 'forever') { o.forever = true; o.until = null; }
-      else if (mode.value === 'none') o.until = null;
-      else {
-        if (!date.value) { toast(t('날짜를 골라 주세요', 'Pick a date')); return; }
-        o.until = Date.parse(date.value + 'T23:59:59+09:00'); // 그 날 한국 시간 끝까지
-      }
-      done(await act(() => api('POST', `admin/members/${m.id}/set`, o)), t('지정했습니다', 'Updated'));
-    }));
-    for (const c of [mode, date, sessions]) c.addEventListener('input', () => { refs.set = newRef(); });
-    const setRow = el('div', 'row wrap');
-    setRow.append(mode, date, field(t('동시', 'Concurrent'), sessions), set);
-    box.append(el('label', null, t('기간 지정 (한국 시간)', 'Set period (Korea time)')), setRow);
-
-    // 기록
-    box.append(el('label', null, t('기록 (최근 200)', 'History (latest 200)')));
-    const led = el('div', 'ledger');
-    box.append(led);
-    act(() => api('GET', `admin/members/${m.id}/ledger`)).then((r) => {
-      if (!r) return;
-      if (!r.entries.length) led.append(el('p', 'muted small-text', t('기록이 없습니다.', 'No entries.')));
-      for (const e of r.entries) led.append(ledgerRow(e)); // 서버가 최근 것부터 준다
-    });
-
-    actions(box,
-      m.suspended
-        ? [t('정지 풀기', 'Unsuspend'), 'plain', guard(async () => done(await act(() => api('POST', `admin/members/${m.id}/unsuspend`, { ref: refs.unsuspend })), t('정지를 풀었습니다', 'Unsuspended')))]
-        : [t('정지', 'Suspend'), 'danger', () => suspendDialog(m, reload, close)],
-      [t('닫기', 'Close'), 'primary', close]);
-  });
-}
-
-function suspendDialog(m, reload) {
-  dialog((box, close) => {
-    box.append(el('h2', null, t(`${m.name} 정지`, `Suspend ${m.name}`)));
-    box.append(el('p', null, t('정지하면 잠수가 멈추고 회원에게 이용권 화면과 사유가 보입니다.', 'Suspending stops AFK and shows the member the licence screen with the reason.')));
-    const reason = text('susp-reason', '', 200);
-    let ref = newRef(); // 이 창에서 성공할 때까지 같은 번호
-    reason.addEventListener('input', () => { ref = newRef(); });
-    box.append(field(t('사유 (회원에게 보입니다)', 'Reason (shown to the member)'), reason));
-    actions(box, [t('취소', 'Cancel'), 'ghost', () => memberDialog(m, reload)], [t('정지하기', 'Suspend'), 'danger', guard(async () => {
-      const r = await act(() => api('POST', `admin/members/${m.id}/suspend`, { reason: reason.value.trim(), ref }));
-      if (r) { toast(t('정지했습니다', 'Suspended')); close(); reload(); }
-    })]);
-  });
 }
 
 // ------------------------------------------------------------ 판매 설정
