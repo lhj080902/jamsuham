@@ -4,8 +4,8 @@
 // 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin)
-// 실행: node web-ui-test.js <스크린샷 폴더>
-const { chromium } = require('playwright');
+// 실행: node web-ui-test.js <스크린샷 폴더>   (아이폰 사파리의 엔진으로: ENGINE=webkit, 먼저 npx playwright install webkit)
+const engine = require('playwright')[process.env.ENGINE || 'chromium'];
 const S = process.argv[2];
 const BASE = 'http://127.0.0.1:18787/';
 const PHONE = { viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
@@ -14,7 +14,7 @@ const OUTSIDE = 'data:text/html,<title>outside</title>'; // 우리 사이트에 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   const results = [];
   const problems = [];
   const check = (name, pass) => { results.push([name, !!pass]); console.log((pass ? '  통과  ' : '  실패  ') + name); };
@@ -33,7 +33,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await papi(pg, 'POST', 'terms', { version: 2, age: 'adult' });
     for (const [id, title, port] of servers) await papi(pg, 'PUT', 'servers/' + id, { name: title, address: '127.0.0.1:' + port, walkOnJoin: false });
     pg.on('pageerror', (e) => problems.push(name + ' pageerror: ' + e.message));
-    pg.on('console', (m) => { if (m.type() === 'error' && !/status of 409/.test(m.text())) problems.push(name + ' console: ' + m.text()); }); // (409 = 시험에서 일부러 거절한 것)
+    // (409 = 시험에서 일부러 거절한 것, 스타일 거절 = 사파리 엔진에서 playwright 가 그림을 찍을 때 넣는 것)
+    pg.on('console', (m) => { if (m.type() === 'error' && !/status of 409|^Refused to apply a stylesheet/.test(m.text())) problems.push(name + ' console: ' + m.text()); });
     await pg.reload();
     await pg.waitForSelector('#main:not([hidden])');
     if (servers.length) await pg.waitForFunction((n) => document.querySelectorAll('.server').length === n, servers.length);
@@ -78,6 +79,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         more: d.scrollHeight - d.clientHeight, at: d.scrollTop, lastFree: before.bottom <= row.top + 1,
         first: b[0].textContent, firstLeft: Math.round(b[0].getBoundingClientRect().left - box.left), wide: d.scrollWidth <= d.clientWidth };
     });
+    await sleep(250); // (떠오르는 움직임이 끝난 뒤에 잰다)
     const top = await spot();
     await phone.evaluate(() => { document.getElementById('dialog').scrollTop = 200; });
     const mid = await spot();
@@ -93,18 +95,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await closed(phone);
 
     await phone.tap('#btn-account');
-    await phone.waitForSelector('#lic-section');
+    await phone.waitForFunction(() => document.querySelector('#lic-section') && !document.querySelector('#lic-section .loading'));
     const acct = () => phone.evaluate(() => {
       const d = document.getElementById('dialog'), row = d.querySelector('.actions');
       const leave = [...d.querySelectorAll('button')].find((b) => b.textContent === '회원 탈퇴');
       const r = leave && leave.getBoundingClientRect();
-      return { row: [...row.querySelectorAll('button')].map((b) => b.textContent), below: !!r && r.top >= row.getBoundingClientRect().top, apart: !!leave && !row.contains(leave),
+      return { at: d.scrollTop, row: [...row.querySelectorAll('button')].map((b) => b.textContent), below: !!r && r.top >= row.getBoundingClientRect().top, apart: !!leave && !row.contains(leave),
         hit: !!r && document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2) === leave, last: !!leave && leave.nextElementSibling === row };
     });
     const acctTop = await acct();
     await phone.evaluate(() => { const d = document.getElementById('dialog'); d.scrollTop = d.scrollHeight; });
     const acctEnd = await acct();
     note('계정 창', acctTop, '· 끝', acctEnd);
+    check('앞 창을 끝까지 내리고 닫아도 다음 창은 맨 위에서 열림 (사파리는 앞 창을 내린 자리를 되살린다)', acctTop.at === 0 && acctEnd.at > 0);
     check('계정 창: 아래 줄은 [로그아웃][닫기], [회원 탈퇴] 는 내용의 맨 끝 (열었을 때는 안 보임)', acctTop.row.join() === '로그아웃,닫기' && acctTop.apart && acctTop.below && !acctTop.hit && acctEnd.last && acctEnd.hit);
     await phone.keyboard.press('Escape');
     await closed(phone);
@@ -278,7 +281,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await p2.tap('.server >> nth=0');
     await p2.tap('#btn-edit');
     await sleep(350);
-    await p2.evaluate(() => { history.back(); history.back(); });
+    const gap = engine.name() === 'webkit' ? 20 : 2; // 거의 같은 순간의 두 번을 사파리는 하나로 친다 (한 겹만 닫힌다)
+    await p2.evaluate((ms) => { history.back(); setTimeout(() => history.back(), ms); }, gap);
     await sleep(700);
     const twice = await where(p2);
     await p2.tap('.server >> nth=0');
@@ -289,7 +293,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const between = await where(p2);
     await p2.tap('#btn-edit');
     await sleep(350);
-    await p2.evaluate(() => { document.querySelector('.dialog .actions .ghost').click(); setTimeout(() => history.back(), 2); });
+    await p2.evaluate((ms) => { document.querySelector('.dialog .actions .ghost').click(); setTimeout(() => history.back(), ms); }, gap);
     await sleep(700);
     const after = await where(p2);
     note('빠르게 두 번', twice, '· 창이 바뀌는 사이', between, '· 닫자마자', after);
@@ -649,7 +653,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // ------------------------------------------------------------ 폰의 위 탭: 글자를 아주 크게 해도, 영어로도 안 잘림
     {
-      const cutTabs = [];
+      const cutTabs = [], dots = [];
       for (const [locale, w] of [['ko-KR', 360], ['en-US', 360], ['en-US', 320]]) {
         const pg = await open('UiRows', { viewport: { width: w, height: 740 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale });
         await papi(pg, 'POST', 'settings', { textScale: 'huge' });
@@ -660,11 +664,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           await pg.tap(`#session nav.tabs [data-tab="${name}"]`);
           cutTabs.push(...await pg.evaluate(() => [...document.querySelectorAll('#session nav.tabs .tab')].filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)));
         }
+        // 패치노트 줄 앞의 점: 글자 크기의 1.2배쯤 자리가 있어야 온전히 보인다 (목록이 스크롤되는 칸이라 왼쪽으로 나가면 잘린다)
+        await pg.tap('#btn-notes');
+        dots.push(await pg.evaluate(() => { const c = getComputedStyle(document.querySelector('.notes ul')); return Math.round((parseFloat(c.paddingLeft) / parseFloat(c.fontSize)) * 100) / 100; }));
+        await pg.screenshot({ path: `${S}/shots/ui-notes-huge-${locale}-${w}.png` });
+        await pg.keyboard.press('Escape');
         await papi(pg, 'POST', 'settings', { textScale: 'normal' });
         await pg.context().close();
       }
-      note('잘린 탭', cutTabs);
+      note('잘린 탭', cutTabs, '· 점 자리(글자 크기의 배)', dots);
       check('폰(360·320px), 글자 "아주 크게": 위 탭 글이 안 잘리고 화면 안', cutTabs.length === 0);
+      check('폰, 글자 "아주 크게": 패치노트 줄 앞의 점이 안 잘림', dots.length === 3 && dots.every((x) => x >= 1.2));
     }
 
     // 그림으로 볼 것: 디자인 3종 × 밝게/어둡게의 창 하나씩

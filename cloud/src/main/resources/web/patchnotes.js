@@ -2,6 +2,25 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.9.0', d: '2026-12-14',
+    add: [
+      ['사이트를 다시 열면 보던 서버가 바로 열립니다 (폰은 새로고침했을 때)', 'Opening the site again takes you straight to the server you were on (on phones, after a refresh)'],
+      ['채팅을 위로 올려 읽다가 ▼ 단추로 맨 아래로 돌아옵니다. 그동안 온 새 채팅 수도 보입니다', 'While you read older chat, a ▼ button takes you back down and shows how many new lines came in'],
+    ],
+    better: [
+      ['폰에서 뒤로 가기를 누르면 사이트를 나가지 않고 열린 창과 보던 화면부터 닫습니다', 'Back on a phone closes the open window or screen first instead of leaving the site'],
+      ['인벤토리와 접속자가 한 줄씩 보이고, 누르면 단추가 펼쳐집니다', 'Inventory items and players take one line each, and pressing one shows its buttons'],
+      ['서버 목록에 지금 상태가 먼저 보입니다', "The server list shows each server's status first"],
+      ['시작과 끊기를 누르면 바로 화면에 나타납니다', 'Start and Stop show up the moment you press them'],
+      ['긴 창에서도 아래쪽 단추가 늘 보입니다', 'The buttons of a long window always stay in view'],
+      ['창과 탭이 부드럽게 나타납니다. ⚙ 설정의 화면 움직임에서 끌 수 있습니다', 'Windows and tabs ease in. You can turn this off under Motion in ⚙ Settings'],
+    ],
+    fix: [
+      ['알림 글이 채팅 입력칸과 단추를 가리던 것', 'Notices covering the chat box and buttons'],
+      ['아이폰에서 창이 맨 위가 아니라 중간부터 열리던 것', 'On iPhone, windows sometimes opening partway down instead of at the top'],
+    ],
+  },
+  {
     v: '3.8.0', d: '2026-12-13',
     add: [
       ["서버가 로비로 옮겨도 잠수 자리로 돌아갑니다. 서버 설정의 '접속 후 자동 실행'에 적은 / 명령어를 다시 보내고, 잠수 서버가 꺼져 있으면 켜질 때까지 다시 해 봅니다", "If the server moves you to the lobby, you go back to your AFK spot. The / commands in 'Run after joining' are sent again, and it keeps trying while the AFK server is down"],

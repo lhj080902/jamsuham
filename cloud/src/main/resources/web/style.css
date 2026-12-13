@@ -402,7 +402,7 @@ button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { tran
 .notes h3:first-child { margin-top: 6px; }
 .notes h3 span { color: var(--muted); font-weight: 400; font-size: calc(12px * var(--ts)); }
 .notes-group { margin: 8px 0 2px; font-weight: 700; font-size: calc(13px * var(--ts)); color: var(--accent); }
-.notes ul { margin: 0; padding-left: 18px; font-size: calc(14px * var(--ts)); line-height: 1.5; }
+.notes ul { margin: 0; padding-left: calc(18px * var(--ts)); font-size: calc(14px * var(--ts)); line-height: 1.5; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
 .item { text-align: left; padding: 10px; font-size: calc(13px * var(--ts)); }
 .item .lore { color: var(--muted); font-size: calc(12px * var(--ts)); margin-top: 4px; white-space: pre-wrap; }

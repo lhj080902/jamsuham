@@ -94,8 +94,10 @@ export function dialog(build) {
   locked = false;
   const close = () => { locked = false; $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; changed(); };
   build(d, close);
+  const fresh = $('shade').hidden;
   $('shade').classList.remove('late');
   $('shade').hidden = false;
+  if (fresh) d.scrollTop = 0; // 사파리는 닫은 창을 내려 둔 자리를 되살린다. 떠 있는 채 바뀌는 창(저절로 바뀌는 서버 메뉴)은 보던 자리 그대로
   openedAt = performance.now();
   changed();
   return close;
