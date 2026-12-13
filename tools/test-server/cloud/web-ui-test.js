@@ -1,6 +1,6 @@
 // 웹 3.9.0 의 편의·움직임 시험 (Playwright). 폰 360×640·컴퓨터 1280×800 을 따로 열어 본다:
 // 창 아래에 붙은 단추, 알림 자리, 화면 움직임과 끄기, 답이 늦을 때의 거품, 뒤로 가기와 보던 서버,
-// 채팅의 ▼ 맨 아래로, 서버 목록 줄, 시작·끊기.
+// 채팅의 ▼ 맨 아래로, 서버 목록 줄, 시작·끊기, 누르면 펼쳐지는 줄(인벤토리·접속자), 3단의 탭.
 // 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin)
@@ -504,6 +504,168 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('서버 목록: 190px 로 좁혀도 "재접속 대기 (24초)" 가 안 잘리고, 긴 상태는 두 줄까지', !!narrow.short && narrow.short.text === '재접속 대기 (24초)' && !narrow.short.cut && !!narrow.long && narrow.long.lines === 2);
     await papi(p3, 'POST', 'servers/d1/stop', {});
     await p3.context().close();
+
+    // ------------------------------------------------------------ 누르면 펼쳐지는 줄 (인벤토리·접속자) — 꺼진 서버에 자료를 넣어 본다
+    const p4 = await open('UiRows', { viewport: { width: 1440, height: 860 }, deviceScaleFactor: 1 }, [['r1', '첫째 서버', 25570], ['r2', '둘째 서버', 25570]]);
+    await sleep(300);
+    const fill = () => p4.evaluate(async () => {
+      const { state } = await import('/state.js');
+      const { renderPlayers } = await import('/session.js');
+      const { renderInventory } = await import('/inventory.js');
+      const names = ['UiRows', 'Sea_Otter_2026', 'Blue_Whale', 'Pearl_Kang_Long1', 'Tide_Runner', 'Moon_Jelly', 'Coral_Min', 'Haneul_Fish_0001'];
+      const item = (slot, name, count, lore) => ({ slot, id: 'minecraft:stone', name: [{ t: name }], count, lore: lore ? [[{ t: lore }]] : [] });
+      for (const id of ['r1', 'r2']) {
+        const s = state.sessions.get(id);
+        s.players = { header: [{ t: '바다마을 야생' }], footer: [], players: names.map((n, i) => ({ n, u: null, p: 18 + i * 17, s: '', d: null })) };
+        s.inventory = { selected: 0, slots: [...Array(9).keys()].map((i) => item(36 + i, '핫바 아이템 ' + (i + 1), i + 1, '설명 한 줄')).concat([...Array(12).keys()].map((i) => item(9 + i, '가방 아이템 ' + (i + 1), 64))) };
+        s.locked = [37];
+      }
+      window.T = { state, draw: () => { renderPlayers(); renderInventory(); } };
+      T.draw();
+    });
+    await fill();
+    const seen = (sel, boxSel) => p4.evaluate(([sel, boxSel]) => { const b = document.querySelector(boxSel).getBoundingClientRect(); return [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }).length; }, [sel, boxSel]);
+    const opened = (box) => p4.evaluate((box) => [...document.querySelectorAll(box + ' .fold.open')].map((e) => e.querySelector('.fold-name').textContent + ' ▸ ' + [...e.querySelectorAll('.fold-body button')].map((b) => b.textContent).join(',')), box);
+    const head = (box, name) => p4.locator(box + ' .fold-head', { hasText: name });
+    const cut = await p4.evaluate(() => [...document.querySelectorAll('#p-players .fold-name')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+    const people = await p4.locator('#p-players .fold').count();
+    const none = await opened('#p-players');
+    await head('#p-players', 'Blue_Whale').click().catch(() => {});
+    const o1 = await opened('#p-players');
+    const meRow = await p4.evaluate(() => { const r = document.querySelector('#p-players .fold'); return r && { name: r.querySelector('.fold-name').textContent, button: !!r.querySelector('button') }; });
+    await p4.locator('#p-players .fold.open button', { hasText: '차단' }).click().catch(() => {});
+    await p4.locator('.dialog .actions button', { hasText: '차단' }).click().catch(() => {});
+    await p4.waitForFunction(() => /차단함/.test((document.querySelector('#p-players .fold.open .fold-head') || {}).textContent || ''), null, { timeout: 3000 }).catch(() => {});
+    const o2 = [await opened('#p-players'), await p4.evaluate(() => (document.querySelector('#p-players .fold.open .fold-head') || {}).textContent || '')];
+    await p4.locator('#p-players .fold.open button', { hasText: '해제' }).click().catch(() => {});
+    await p4.waitForFunction(() => !/차단함/.test(document.getElementById('p-players').textContent), null, { timeout: 3000 }).catch(() => {});
+    const o3 = await opened('#p-players');
+    await p4.screenshot({ path: S + '/shots/ui-players.png' });
+    note('접속자', people + '명', '· 잘린 이름', cut, '· 누르기 전', none, '· 누르면', o1, '· 차단', o2, '· 해제', o3, '· 내 줄', meRow);
+    check('접속자: 8명의 이름이 안 잘리고, 줄을 누르면 [차단][신고] 가 펼쳐짐 (내 줄은 못 누름)', people === 8 && cut.length === 0 && none.length === 0 && o1.join() === 'Blue_Whale ▸ 차단,신고' && !!meRow && meRow.name === 'UiRows' && !meRow.button);
+    check('접속자: 차단하면 줄에 "차단함", 펼친 채로 [해제] 로 바뀜', o2[0].join() === 'Blue_Whale ▸ 해제,신고' && /차단함/.test(o2[1]) && o3.join() === 'Blue_Whale ▸ 차단,신고');
+
+    await head('#p-players', 'Blue_Whale').click().catch(() => {}); // 접어 둔다
+    // 탭 목록을 꾸미는 플러그인은 이름이 같은 줄을 여럿 보내기도 한다
+    const twins = await p4.evaluate(() => {
+      const s = T.state.sessions.get('r1'), keep = s.players;
+      s.players = { header: [], footer: [], players: [1, 2, 3].map((i) => ({ n: 'slot', u: '00000000-0000-0000-0000-00000000000' + i, p: 1, s: '', d: null })) };
+      T.draw();
+      const hs = document.querySelectorAll('#p-players button.fold-head');
+      if (hs[1]) hs[1].click();
+      s.players.players[0].p = 5;
+      T.draw();
+      const open = [...document.querySelectorAll('#p-players .fold')].map((e) => e.classList.contains('open'));
+      s.players = keep;
+      T.draw();
+      return open.join();
+    });
+    check('접속자: 이름이 같은 줄이 여럿이어도 누른 줄 하나만 펼친 채로', twins === 'false,true,false');
+    await p4.click('[data-side="inv"]');
+    await sleep(250); // (칸이 나타나는 움직임이 끝나게)
+    const rows9 = await seen('#p-inv .fold', '#p-inv');
+    await head('#p-inv', '핫바 아이템 3').click().catch(() => {});
+    const i1 = await opened('#p-inv');
+    const grown = await p4.evaluate(() => document.getAnimations().map((a) => a.animationName).filter(Boolean).length);
+    await head('#p-inv', '핫바 아이템 5').click().catch(() => {});
+    const i2 = await opened('#p-inv');
+    await head('#p-inv', '핫바 아이템 5').click().catch(() => {});
+    const i3 = await opened('#p-inv');
+    await head('#p-inv', '핫바 아이템 2').focus().catch(() => {});
+    await p4.keyboard.press('Enter');
+    const i4 = [await opened('#p-inv'), await p4.evaluate(() => (document.querySelector('#p-inv .fold.open') || {}).textContent || '')];
+    await head('#p-inv', '가방 아이템 1').first().click().catch(() => {});
+    const i5 = await p4.evaluate(() => (document.querySelector('#p-inv .fold.open .fold-body') || {}).textContent || '');
+    await head('#p-inv', '핫바 아이템 3').click().catch(() => {});
+    await sleep(250);
+    // 소식이 와서 다시 그릴 때: 개수만 바뀌면 펼친 채(움직임 없음), 다른 아이템이 되면 접힘
+    const redraw = (fn) => p4.evaluate((fn) => { const s = T.state.sessions.get('r1'), it = s.inventory.slots.find((i) => i.slot === 38); if (it) { if (fn === 'count') it.count = 2; if (fn === 'other') { it.id = 'minecraft:dirt'; it.name = [{ t: '흙' }]; } if (fn === 'back') { it.id = 'minecraft:stone'; it.name = [{ t: '핫바 아이템 3' }]; } } T.draw(); return document.getAnimations().length; }, fn);
+    const moved = await redraw('count');
+    const i6 = [await opened('#p-inv'), await p4.evaluate(() => (document.querySelector('#p-inv .fold.open .inv-count') || {}).textContent)];
+    await redraw('other');
+    const i7 = await opened('#p-inv');
+    await redraw('back');
+    const i8 = await opened('#p-inv');
+    await head('#p-inv', '핫바 아이템 3').click().catch(() => {});
+    await p4.click('.server >> nth=1');
+    const i9 = await opened('#p-inv');
+    await p4.click('.server >> nth=0');
+    const i10 = await opened('#p-inv');
+    const hintText = await p4.evaluate(() => (document.querySelector('#p-inv > .hint') || {}).textContent);
+    await head('#p-inv', '핫바 아이템 3').click().catch(() => {});
+    await sleep(200);
+    await p4.screenshot({ path: S + '/shots/ui-inventory.png' });
+    note('인벤토리', rows9 + '줄 보임', '· 누르면', i1, '움직임 ' + grown, '· 다른 줄', i2, '· 다시 누르면', i3, '· Enter', i4, '· 가방', i5, '· 개수 바뀜', i6, '움직임 ' + moved, '· 다른 아이템', i7, i8, '· 서버 바꿈', i9, i10, hintText);
+    check('인벤토리: 1440×860 에서 아홉 줄 넘게 보임', rows9 >= 9);
+    check('인벤토리: 줄을 누르면 사용·버리기·전부 버리기·잠금이 펼쳐지고(0.12초), 다른 줄을 누르면 앞 줄은 접힘, 다시 누르면 접힘', i1.join() === '핫바 아이템 3 ▸ 사용 (우클릭),1개 버리기,전부 버리기,잠금' && grown === 1 && i2.length === 1 && /^핫바 아이템 5 /.test(i2[0]) && i3.length === 0);
+    check('인벤토리: 키보드(Enter)로도 펼쳐지고, 잠근 아이템은 버리기 대신 안내', i4[0].join() === '핫바 아이템 2 ▸ 사용 (우클릭),잠금 해제' && /잠김/.test(i4[1]) && /잠긴 아이템은 버릴 수 없습니다/.test(i4[1]));
+    check('인벤토리: 위 안내는 짧게, 핫바와 바뀐다는 말은 가방 아이템을 펼쳤을 때', hintText === '아이템을 누르면 사용·버리기·잠금이 나옵니다.' && /지금 든 핫바 칸과 바뀝니다/.test(i5) && !/핫바 칸과 바뀝니다/.test(i4[1]));
+    check('인벤토리: 개수가 바뀌어 다시 그려도 펼친 채(움직임 없음), 그 칸의 아이템이 바뀌거나 서버를 바꾸면 접힘', i6[0].length === 1 && i6[1] === '×2' && moved === 0 && i7.length === 0 && i8.length === 0 && i9.length === 0 && i10.length === 0);
+
+    // ------------------------------------------------------------ 3단 (901~1199px): 지도 아래는 탭 하나
+    const low = () => p4.evaluate(() => ({ tabs: [...document.querySelectorAll('.side-tabs [data-side]')].filter((b) => b.getClientRects().length).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('|'),
+      panels: ['p-move', 'p-status', 'p-players', 'p-inv'].filter((id) => document.getElementById(id).getClientRects().length).join('|') }));
+    const l4 = await low();
+    await p4.setViewportSize({ width: 1180, height: 720 });
+    await sleep(300);
+    const l3 = await low(); // 4칸에서 보던 인벤토리가 남는다
+    await p4.setViewportSize({ width: 800, height: 900 });
+    await sleep(300);
+    const l1 = await low();
+    await p4.setViewportSize({ width: 1180, height: 720 });
+    await sleep(300);
+    await p4.click('[data-side="status"]').catch(() => {});
+    const l3s = await low();
+    await p4.setViewportSize({ width: 1440, height: 860 });
+    await sleep(300);
+    const l4b = await low();
+    await p4.setViewportSize({ width: 1180, height: 720 });
+    await sleep(300);
+    const l3b = await low();
+    await p4.click('[data-side="players"]').catch(() => {});
+    await sleep(250);
+    const four = await seen('#p-players .fold', '#p-players');
+    await p4.screenshot({ path: S + '/shots/ui-three.png' });
+    const keysHint = async () => p4.evaluate(() => document.querySelector('.keys-only').getClientRects().length > 0);
+    const hint720 = await keysHint();
+    await p4.setViewportSize({ width: 1180, height: 860 });
+    await sleep(200);
+    const hint860 = await keysHint();
+    await p4.context().close();
+    const p5 = await open('UiRows', { viewport: { width: 1180, height: 720 }, deviceScaleFactor: 1 });
+    await sleep(300);
+    const firstLow = await p5.evaluate(() => [...document.querySelectorAll('.side-tabs [data-side]')].filter((b) => b.classList.contains('on')).map((b) => b.textContent).join() + ' ' + (document.getElementById('p-status').getClientRects().length > 0));
+    await p5.context().close();
+    const pad3 = await open('UiRows', { viewport: { width: 1138, height: 712 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    await sleep(500);
+    const mapSize = await pad3.evaluate(() => { const r = document.getElementById('map').getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); });
+    await pad3.screenshot({ path: S + '/shots/ui-three-pad.png' });
+    await pad3.context().close();
+    note('4칸', l4, '· 3단', l3, '· 한 칸', l1, '· 3단 상태', l3s, '· 4칸', l4b, '· 3단', l3b, '· 접속자', four + '명', '· 키 안내', hint720, hint860, '· 처음', firstLow, '· 태블릿 지도', mapSize);
+    check('3단: 지도 아래가 [상태][접속자][인벤토리] 탭 하나로, 처음은 상태', /^상태\*?\|접속자 8\*?\|인벤토리\*?$/.test(l3.tabs) && firstLow === '상태 true' && l3s.panels === 'p-move|p-status');
+    check('3단 ↔ 4칸 ↔ 한 칸: 보이던 것이 그대로', l4.tabs === '접속자 8|인벤토리*' && l4.panels === 'p-move|p-status|p-inv' && l3.panels === 'p-move|p-inv' && l1.panels === 'p-inv' && l4b.panels === 'p-move|p-status|p-inv' && l3b.panels === 'p-move|p-status');
+    check('3단(1180×720): 접속자 네 명 넘게 보이고, 낮은 창(800px 이하)에서는 키 안내 줄을 뺌', four >= 4 && !hint720 && hint860);
+    check('3단 터치(1138×712): 지도 크기는 3.8.0 그대로 316×290', mapSize === '316x290');
+
+    // ------------------------------------------------------------ 폰의 위 탭: 글자를 아주 크게 해도, 영어로도 안 잘림
+    {
+      const cutTabs = [];
+      for (const [locale, w] of [['ko-KR', 360], ['en-US', 360], ['en-US', 320]]) {
+        const pg = await open('UiRows', { viewport: { width: w, height: 740 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale });
+        await papi(pg, 'POST', 'settings', { textScale: 'huge' });
+        await pg.tap('.server');
+        await pg.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--ts').trim() === '1.3', null, { timeout: 3000 }).catch(() => {});
+        await pg.evaluate(() => { document.getElementById('tab-players').textContent = document.documentElement.lang === 'en' ? 'Players 128' : '접속자 128'; });
+        for (const name of ['players', 'inv']) {
+          await pg.tap(`#session nav.tabs [data-tab="${name}"]`);
+          cutTabs.push(...await pg.evaluate(() => [...document.querySelectorAll('#session nav.tabs .tab')].filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)));
+        }
+        await papi(pg, 'POST', 'settings', { textScale: 'normal' });
+        await pg.context().close();
+      }
+      note('잘린 탭', cutTabs);
+      check('폰(360·320px), 글자 "아주 크게": 위 탭 글이 안 잘리고 화면 안', cutTabs.length === 0);
+    }
 
     // 그림으로 볼 것: 디자인 3종 × 밝게/어둡게의 창 하나씩
     await pc.click('.server');

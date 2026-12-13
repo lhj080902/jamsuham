@@ -7,6 +7,7 @@ import { showLogin } from './login.js';
 import { appendSpans } from './chat.js';
 import { glyphStamp } from './glyphs.js';
 import { isLight } from './settings.js';
+import { folds } from './fold.js';
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
@@ -34,29 +35,32 @@ async function drop(sid, it, shown, all) {
   toast(t(`'${shown}' ${n}개 버림`, `Dropped ${n} '${shown}'`));
 }
 
-function row(sid, it, label, heldMark, locked, online) {
-  const r = el('div', 'inv-row');
-  const head = el('div', 'inv-line');
-  head.append(el('span', 'inv-label' + (heldMark ? ' held' : ''), label));
-  const name = el('span', 'inv-name');
+const rows = folds();
+
+/** 아이템 한 줄 (누르면 펼쳐짐). [part] = 묶음 이름 — 손에 든 것은 핫바에도 있다 */
+function row(sid, part, it, label, heldMark, locked, online) {
+  const name = el('span', 'fold-name');
   appendSpans(name, it.name);
   if (!plain(it.name)) name.textContent = it.id; // 글자가 그림 글자로 바뀌었어도 이름이 있으면 그대로
-  head.append(name);
-  if (locked) head.append(el('span', 'inv-locked', t('잠김', 'Locked')));
-  if (it.count > 1) head.append(el('span', 'inv-count', '×' + it.count));
-  r.append(head);
-  const body = el('div', 'inv-body');
+  const head = [el('span', 'inv-label' + (heldMark ? ' held' : ''), label), name];
+  if (locked) head.push(el('span', 'fold-mark', t('잠김', 'Locked')));
+  if (it.count > 1) head.push(el('span', 'inv-count', '×' + it.count));
+  return rows.row([sid, part, it.slot, it.id].join('|'), 'inv-row', head, () => details(sid, it, locked, online));
+}
+
+function details(sid, it, locked, online) {
+  const body = [];
   for (const l of (it.lore || []).slice(0, 12)) {
     if (!plain(l).trim()) continue;
     const d = el('div', 'lore');
     appendSpans(d, l);
-    body.append(d);
+    body.push(d);
   }
-  body.append(el('div', 'inv-id', it.id));
+  body.push(el('div', 'inv-id', it.id));
   const shown = plain(it.name) || it.id;
-  const btns = el('div', 'inv-btns');
+  const btns = el('div', 'fold-btns');
   const button = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.disabled = !online; b.onclick = fn; btns.append(b); };
-  // 사용 = 손에 들고 우클릭 한 번 (가방 아이템은 지금 든 핫바 칸과 바뀐다). 갑옷 칸은 못 씀
+  // 사용 = 손에 들고 우클릭 한 번. 갑옷 칸은 못 씀
   if (it.slot >= 9 && it.slot <= 45) {
     button(t('사용 (우클릭)', 'Use (right-click)'), 'primary small', async () => {
       if (await send(sid, 'use', { slot: it.slot, item: it.id })) toast(t(`'${shown}' 사용`, `Used '${shown}'`));
@@ -71,10 +75,10 @@ function row(sid, it, label, heldMark, locked, online) {
     }
   }
   button(locked ? t('잠금 해제', 'Unlock') : t('잠금', 'Lock'), 'small', () => send(sid, 'lock', { slot: it.slot, item: it.id, on: !locked }));
-  body.append(btns);
-  if (locked) body.append(el('div', 'hint', t('잠긴 아이템은 버릴 수 없습니다', "Locked items can't be dropped")));
-  r.append(body);
-  return r;
+  body.push(btns);
+  if (locked) body.push(el('div', 'hint', t('잠긴 아이템은 버릴 수 없습니다', "Locked items can't be dropped")));
+  if (it.slot >= 9 && it.slot <= 35) body.push(el('div', 'hint', t('사용하면 지금 든 핫바 칸과 바뀝니다', 'Using it swaps it with the selected hotbar slot')));
+  return body;
 }
 
 let drawn = null; // 마지막으로 그린 내용의 열쇠
@@ -89,6 +93,7 @@ export function renderInventory() {
   const key = s ? JSON.stringify([sid, isEnglish(), light, s.status.state === 'ONLINE', s.inventory || null, s.locked || [], glyphStamp()]) : null;
   if (key !== null && key === drawn && box.childElementCount) return;
   drawn = key;
+  rows.fresh();
   box.replaceChildren();
   if (!s) return;
   const online = s.status.state === 'ONLINE';
@@ -96,8 +101,7 @@ export function renderInventory() {
   const bySlot = new Map(inv.slots.map((i) => [i.slot, i]));
   const used = inv.slots.filter((i) => i.slot >= 5 && i.slot <= 45).length;
   box.append(el('div', 'inv-title', t(`인벤토리 · ${used}칸 사용 중`, `Inventory · ${used} slots used`)));
-  box.append(el('p', 'hint', t('사용 = 손에 들고 우클릭 한 번 (가방 아이템은 지금 든 핫바 칸과 바뀝니다). 잠금 = 그 아이템을 버리지 못하게.',
-    'Use = hold it and right-click once (backpack items swap with the selected hotbar slot). Lock = keeps that item from being dropped.')));
+  box.append(el('p', 'hint', t('아이템을 누르면 사용·버리기·잠금이 나옵니다.', 'Press an item to use, drop or lock it.')));
   if (!used) { box.append(el('p', 'muted', t('비어 있거나 아직 서버에서 받지 못했습니다', 'Empty, or not received from the server yet'))); return; }
   const locked = new Set(s.locked || []);
   const sel = inv.selected || 0;
@@ -107,9 +111,9 @@ export function renderInventory() {
     if (!items.length && !inHand) return;
     box.append(el('h3', 'inv-head', title));
     if (!items.length) { box.append(el('p', 'muted', t('빈손', 'Empty hand'))); return; }
-    for (const it of items) box.append(row(sid, it, label(it.slot), !inHand && it.slot === held, locked.has(it.slot), online));
+    for (const it of items) box.append(row(sid, title, it, label(it.slot), !inHand && it.slot === held, locked.has(it.slot), online));
   };
-  section(t('손에 든 것', 'In hand'), [held], () => t(`${sel + 1}번`, `#${sel + 1}`), true);
+  section(t('손에 든 것', 'In hand'), [held], () => String(sel + 1), true);
   section(t('핫바', 'Hotbar'), range(36, 44), (n) => String(n - 35));
   const ARMOR = { 5: ['머리', 'Head'], 6: ['몸통', 'Chest'], 7: ['다리', 'Legs'], 8: ['발', 'Feet'], 45: ['왼손', 'Offhand'] };
   section(t('갑옷 · 왼손', 'Armor · Offhand'), [5, 6, 7, 8, 45], (n) => t(ARMOR[n][0], ARMOR[n][1]));

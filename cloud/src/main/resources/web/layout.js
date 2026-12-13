@@ -1,14 +1,15 @@
 // 큰 화면(3단)과 좁은 화면(한 칸 + 위 탭)의 경계, 그리고 넓은 화면에서 칸 사이 막대를 끌어 크기 바꾸기.
 // 경계는 style.css 의 @media (max-width: 900px) 와 같은 조건이어야 한다 (3.6.2 전에는 760px — 세로로 든 태블릿도 한 칸으로)
 const NARROW = '(max-width: 900px)';
-// 창이 이만큼 넓으면 4칸 (3.6.2): 접속자·인벤토리 상자를 상태 아래에서 채팅과 오른쪽 칸 사이로 옮긴다 (CSS 는 .sess-body > .side-box 로 맞춤)
+// 창이 이만큼 넓으면 4칸 (3.6.2): 접속자·인벤토리 상자를 지도 아래에서 채팅과 오른쪽 칸 사이로 옮긴다 (CSS 는 .sess-body > .side-box 로 맞춤)
 const FOUR = '(min-width: 1200px)';
+const TOUCH = '(hover: none), (pointer: coarse)'; // style.css 의 가로 태블릿 규칙과 같은 조건
 const KEY = 'jamsu_layout';
 // 기본 크기와 한도 (설계 6.6 — 시안 docs/superpowers/specs/2026-12-05-web-layout-a.html 의 값)
 const DEF = { side: 190, right: 340, map: 420, mid: 260 }; // 지도 칸 420 (3.4.0 — 지도가 조이스틱 위에 들어가서), mid = 4칸의 접속자·인벤토리 칸
 const SIDE_MIN = 130, SIDE_MAX = 300; // 서버 목록
 const RIGHT_MIN = 200, RIGHT_FOLD = 170, CHAT_MIN = 340; // 오른쪽 칸 (170px 밑으로 밀면 접힘, 채팅은 340px 남김)
-const MAP_MIN = 170, LOW_MIN = 190; // 지도 칸 (그 아래 상태·접속자 칸은 190px 남김)
+const MAP_MIN = 170, LOW_MIN = 190, LOW_MIN3 = 250; // 지도 칸 (그 아래 칸은 190px 남김 — 3단의 컴퓨터는 250px, 접속자 네 줄이 보이게)
 const MID_MIN = 200, MID_FOLD = 170; // 4칸의 접속자·인벤토리 칸 (170px 밑으로 밀면 접힘)
 const REOPEN = 32; // 접은 칸 대신 서는 ◀ 단추 자리 (style.css 의 .reopen 너비 26 + 왼쪽 여백 6)
 const HANDLE = 10; // style.css 의 .handle.v 너비·.handle.h 높이
@@ -17,7 +18,7 @@ const HANDLE = 10; // style.css 의 .handle.v 너비·.handle.h 높이
 export const isWide = () => !window.matchMedia(NARROW).matches;
 
 /** 4칸인가 (창이 1200px 이상) */
-const isFour = () => isWide() && window.matchMedia(FOUR).matches;
+export const isFour = () => isWide() && window.matchMedia(FOUR).matches;
 
 const byId = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
@@ -51,20 +52,26 @@ const rightMax = () => room() - (isFour() ? eff.mid || REOPEN : 0);
 /** 4칸의 접속자·인벤토리 칸이 가질 수 있는 가장 큰 너비 — 오른쪽 칸의 지금 너비(접었으면 ◀ 단추)를 빼고 */
 const midMax = () => room() - (eff.right || REOPEN);
 
-/** 지도 칸이 가질 수 있는 가장 큰 높이 — 그 아래 칸이 190px 남게 (오른쪽 칸이 안 보이면 한도 없음) */
+/** 지도 칸이 가질 수 있는 가장 큰 높이 — 그 아래 칸이 남게 (오른쪽 칸이 안 보이면 한도 없음) */
 function mapMax() {
   const h = byId('rightcol').getBoundingClientRect().height;
-  return h > 0 ? h - LOW_MIN - HANDLE : Infinity;
+  const low = isFour() || window.matchMedia(TOUCH).matches ? LOW_MIN : LOW_MIN3; // 가로 태블릿의 지도는 줄이지 않는다
+  return h > 0 ? h - low - HANDLE : Infinity;
 }
 
 /** 고른 크기를 지금 창에 맞춰 보여 준다 (창이 좁아지면 채팅이 먼저 준다 — 4칸이면 그다음 접속자·인벤토리 칸, 그다음 오른쪽 칸) */
 function apply() {
   const main = byId('main'), rc = byId('rightcol'), reopen = byId('reopen');
   const box = document.querySelector('.side-box'), low = byId('right-low'), hMid = byId('h-mid'), reopenMid = byId('reopen-mid');
-  const four = isFour();
-  // 접속자·인벤토리 상자: 4칸이면 채팅과 오른쪽 칸 사이(◀ 단추 앞), 아니면 상태 아래 (좁은 화면의 위 탭도 이 자리에서 풀린다)
+  const status = byId('p-status');
+  const four = isFour(), three = isWide() && !four;
+  // 접속자·인벤토리 상자: 4칸이면 채팅과 오른쪽 칸 사이(◀ 단추 앞), 아니면 지도 아래 (좁은 화면의 위 탭도 이 자리에서 풀린다)
   if (four && box.nextElementSibling !== reopenMid) reopenMid.before(box);
   else if (!four && box.parentElement !== low) low.append(box);
+  // 상태 칸: 3단이면 그 상자의 탭 줄 아래로 들어가 세 탭 가운데 하나 (3.9.0), 아니면 지도 바로 아래
+  if (three && status.parentElement !== box) box.querySelector('.side-tabs').after(status);
+  else if (!three && status.parentElement !== low) low.prepend(status);
+  byId('side-status').hidden = !three;
   hMid.hidden = !four;
   if (!isWide()) {
     // 좁은 화면은 CSS 그대로 — 크기를 남기지 않고, 접어 둔 칸도 푼다 (그 안의 패널이 위 탭으로 보여야 하므로)
@@ -128,7 +135,7 @@ function wireHandle(handle, axis, current, set, reset) {
 /** 화면이 경계를 넘나들 때마다 [onModeChange] 를 부르고, 넓은 화면의 막대(4칸이면 넷)·◀ 다시 열기를 붙인다 */
 export function wireLayout(onModeChange) {
   window.matchMedia(NARROW).addEventListener('change', () => { apply(); onModeChange(); });
-  window.matchMedia(FOUR).addEventListener('change', () => apply()); // 3단 ↔ 4칸: 보이는 패널은 그대로, 상자만 옮긴다
+  window.matchMedia(FOUR).addEventListener('change', () => { apply(); onModeChange(); });
   wireHandle(byId('h-side'), 'x', () => eff.side,
     (s, d) => { st.side = Math.round(clamp(s + d, SIDE_MIN, SIDE_MAX)); },
     () => { st.side = DEF.side; });

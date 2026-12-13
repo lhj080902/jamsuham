@@ -285,11 +285,13 @@ const PACK_PORT = process.argv[4];
   await page.click('[data-side=inv]');
   await page.waitForSelector('#p-inv .inv-row', { timeout: 8000 }).catch(() => {});
   const invRows = await page.locator('#p-inv .inv-row').count();
+  // 줄을 누르면 단추가 펼쳐진다 (3.9.0). 잠그고 풀어 다시 그려도 펼친 채로 남는다
+  await page.locator('#p-inv .inv-row .fold-head', { hasText: '다이아몬드 검' }).first().click().catch(() => {});
   const swordRow = () => page.locator('#p-inv .inv-row', { hasText: 'minecraft:diamond_sword' }).first();
   const swordIs = (locked) => page.waitForFunction((locked) => {
     const r = [...document.querySelectorAll('#p-inv .inv-row')].find((e) => e.textContent.includes('minecraft:diamond_sword'));
     const drop = r && [...r.querySelectorAll('button')].some((b) => b.textContent.includes('버리기'));
-    return !!r && !!r.querySelector('.inv-locked') === locked && drop === !locked;
+    return !!r && !!r.querySelector('.fold-mark') === locked && drop === !locked;
   }, locked, { timeout: 6000 }).then(() => true, () => false);
   await swordRow().getByRole('button', { name: '잠금', exact: true }).click().catch(() => {});
   const lockedShown = await swordIs(true);
@@ -446,8 +448,8 @@ const PACK_PORT = process.argv[4];
     await page.waitForTimeout(150);
     const m2 = (await box('#p-move')).h;
     console.log('        → 지도 칸', m1, m2);
-    // 기본 420 (3.4.0 — 지도가 들어가서), 창이 작으면 아래 칸이 190px 남게 줄어든다
-    check('지도 칸 170px 부터, 두 번 누르면 420 (창이 작으면 한도까지)', near(m1, 170) && near(m2, Math.min(420, rc.h - 200)));
+    // 기본 420 (3.4.0 — 지도가 들어가서), 창이 작으면 아래 칸이 250px 남게 줄어든다 (3.9.0 — 3단의 컴퓨터. 4칸·태블릿은 190px)
+    check('지도 칸 170px 부터, 두 번 누르면 420 (창이 작으면 한도까지)', near(m1, 170) && near(m2, Math.min(420, rc.h - 260)));
   }
   {
     const h = await box('#h-right');
@@ -468,7 +470,7 @@ const PACK_PORT = process.argv[4];
     await reselect();
     const sd = (await box('#list-pane')).w, rw = (await box('#rightcol')).w, mp = (await box('#p-move')).h, rh = (await box('#rightcol')).h;
     console.log('        → 엉터리 저장 값 뒤', sd, rw, mp, '/', rh);
-    check('엉터리 저장 값은 기본값·한도로', near(sd, 190) && near(rw, 340) && mp <= rh - 200 + 1 && mp >= 170 &&
+    check('엉터리 저장 값은 기본값·한도로', near(sd, 190) && near(rw, 340) && mp <= rh - 260 + 1 && mp >= 170 &&
       problems.filter((p) => p.startsWith('pageerror')).length === errorsBefore);
   }
   await page.setViewportSize({ width: 1024, height: 600 });
@@ -1391,7 +1393,8 @@ const PACK_PORT = process.argv[4];
   await page.waitForTimeout(1200);
   const filtered = !(await chatHas('<Notch> 또또'));
   await page.click('[data-side=players]');
-  const notchBtns = await page.locator('#p-players .player', { hasText: 'Notch' }).locator('button').allInnerTexts();
+  await page.locator('#p-players .fold-head', { hasText: 'Notch' }).click().catch(() => {});
+  const notchBtns = await page.locator('#p-players .player', { hasText: 'Notch' }).locator('.fold-body button').allInnerTexts();
   console.log('        차단 뒤 Notch 줄의 버튼', JSON.stringify(notchBtns));
   check('쓴 사람 차단: 그 사람 줄이 모두 사라지고 새 줄은 서버가 거름, 접속자 줄에 해제', askBlock && allGone && filtered && notchBtns.includes('해제'));
 
@@ -1417,8 +1420,12 @@ const PACK_PORT = process.argv[4];
   await page.waitForTimeout(1200);
   check('쓴 사람을 못 찾으면 닉네임을 적어 차단', nameBox && ghostGone && !(await chatHas('<Ghost> 하이2')));
 
-  // 접속자 줄마다 [차단]·[신고] (내 줄은 빼고 — 이 장면의 목록에는 내 이름이 없다)
-  const rowBtns = await page.$$eval('#p-players .player', (rs) => rs.map((r) => [...r.querySelectorAll('button')].map((b) => b.textContent)));
+  // 접속자 줄을 누르면 [차단]·[신고] (내 줄은 빼고 — 이 장면의 목록에는 내 이름이 없다). 한 번에 한 줄만 펼쳐진다
+  const rowBtns = await page.evaluate(() => [...document.querySelectorAll('#p-players .player')].map((_, i) => {
+    const r = document.querySelectorAll('#p-players .player')[i];
+    if (!r.classList.contains('open')) r.querySelector('button.fold-head').click();
+    return [...document.querySelectorAll('#p-players .player.open .fold-body button')].map((b) => b.textContent);
+  }));
   console.log('        접속자 줄의 버튼', JSON.stringify(rowBtns));
   check('접속자 줄마다 차단·신고', rowBtns.length === 2 && rowBtns.every((b) => b.includes('차단') && b.includes('신고')));
 
@@ -1908,14 +1915,16 @@ const PACK_PORT = process.argv[4];
   await leave(owner);
   check('패치노트 팝업: 계정을 연결하고 돌아온 창을 덮지 않고, 다음에 열 때 뜸', linkedTitle === '계정' && !!linkedThen && linkedThen.versions.length === 3);
 
-  // 끊기 → 삭제
+  // 끊기 → 삭제 (인벤토리 한 줄을 펼쳐 둔 채로)
+  await page.click('[data-side=inv]');
+  await page.locator('#p-inv .fold-head').first().click().catch(() => {});
+  const invOn = await page.$$eval('#p-inv .fold-body button', (bs) => bs.some((b) => !b.disabled));
   await page.click('#btn-toggle');
   await page.click('.dialog .actions .primary');
   await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
   check('끊기', true);
-  await page.click('[data-side=inv]');
   // 끊기면 버튼은 바로 흐려지고, 곧 엔진이 비운 인벤토리(AfkSession.handleClosed)가 와서 빈 안내만 남는다
-  const invOff = await page.$$eval('#p-inv button', (bs) => bs.every((b) => b.disabled));
+  const invOff = invOn && await page.$$eval('#p-inv .fold-body button', (bs) => bs.every((b) => b.disabled));
   const invEmptied = await page.waitForFunction(() => document.getElementById('p-inv').innerText.includes('비어 있거나'), null, { timeout: 5000 }).then(() => true, () => false);
   check('끊은 뒤 인벤토리 버튼은 흐리게, 곧 빈 안내', invOff && invEmptied);
   await page.click('[data-side=players]');

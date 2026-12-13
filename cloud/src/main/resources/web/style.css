@@ -170,12 +170,11 @@ body.legal { height: auto; }
 #rightcol { width: var(--right, 340px); flex: none; min-width: 0; display: flex; flex-direction: column; }
 #rightcol > #p-move { height: var(--map, 420px); flex: none; }
 #right-low { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-#right-low > #p-status { flex: none; max-height: 50%; }
 .side-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.side-tabs .tab { padding: 8px 2px; }
 /* 4칸 (창 1200px 이상 — layout.js 가 .side-box 를 채팅과 오른쪽 칸 사이로 옮긴다): 접속자·인벤토리 칸 너비, 상태는 지도 아래를 다 쓴다 */
 .sess-body > .side-box { width: var(--mid, 260px); flex: none; min-width: 0; }
-#right-low > #p-status:only-child { flex: 1; max-height: none; }
 #session > .tabs { display: none; }
 /* 칸 사이 막대: 마우스를 올리거나 끄는 동안 강조색 (끌기·두 번 누르기는 layout.js) */
 .handle { flex: none; position: relative; touch-action: none; user-select: none; }
@@ -233,12 +232,20 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
 
 /* 접속자 */
 .tabtext { text-align: center; white-space: pre-wrap; padding: 6px; font-size: calc(13px * var(--ts)); }
-.player { display: flex; align-items: center; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--divider); }
-.player:last-child { border-bottom: 0; }
+/* 누르면 그 자리에서 펼쳐지는 줄 (3.9.0, fold.js — 접속자·인벤토리) */
+.fold { border-bottom: 1px solid var(--divider); }
+.fold:last-child { border-bottom: 0; }
+.fold-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 2px; color: var(--text); font-size: calc(14px * var(--ts)); text-align: left; border-radius: calc(6px * var(--rs)); }
+button.fold-head:active:not(:disabled) { transform: none; } /* 칸 너비를 다 쓰는 줄은 작아지지 않는다 */
+.fold-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold.open .fold-name { font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.fold-mark { color: var(--accent); font-size: calc(11px * var(--ts)); font-weight: 700; }
+.chev { flex: none; width: 10px; color: var(--muted); font-size: 10px; text-align: center; }
+.fold-body { padding: 0 2px 10px 34px; }
+.fold-body.in { animation: fade .12s ease-out; }
+.fold-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .face { width: 24px; height: 24px; border-radius: calc(4px * var(--rs)); background-color: var(--input); background-repeat: no-repeat; background-size: 800% 800%; background-position: 14.2857% 14.2857%; image-rendering: pixelated; flex: none; text-align: center; line-height: 24px; font-size: calc(12px * var(--ts)); color: var(--muted); }
 .ping { color: var(--muted); font-size: calc(12px * var(--ts)); font-variant-numeric: tabular-nums; }
-.player .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.player button { flex: none; padding: 4px 8px; }
 
 /* 채팅 줄 메뉴·신고 (3.3.0) */
 .line-menu { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
@@ -296,6 +303,8 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
   .act-row { flex-direction: row; }
   .act-row button { flex: 1; }
 }
+/* 낮은 3단 창(컴퓨터)은 키 안내 줄을 뺀다 (3.9.0) — 웅크리기·문 단추에 (Shift)·(F) 가 적혀 있다 */
+@media (min-width: 901px) and (max-width: 1199px) and (max-height: 800px) { .keys-only { display: none; } }
 /* 터치 기기의 여러 칸 화면(가로로 든 태블릿, 3.6.3): 오른쪽 칸이 낮아 지도 아래 조이스틱 줄이 지도를 밀어내던 것(1138×712 에서 지도 113px, 1024×600 에서 1px)
    → 지도가 이동 칸을 거의 다 쓰고, 조이스틱(왼쪽 아래)·점프·웅크리기·문(오른쪽 아래)을 지도 위에 겹친다(같은 격자 칸). 가운데(내 화살표)와 위쪽은 비워 두고,
    둘 사이의 지도는 누를 수 있게(pointer-events). 웨이포인트 단추는 아래 오른쪽에서 위 줄(−·+ 왼쪽)로. 폰·세로 태블릿(한 칸)은 앱처럼 지도 아래 조이스틱 줄 그대로 */
@@ -328,17 +337,11 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
 /* 인벤토리 */
 .inv-title { font-weight: 700; color: var(--accent); margin: 4px 0; }
 .inv-head { font-size: calc(13px * var(--ts)); color: var(--muted); margin: 14px 0 2px; }
-.inv-row { border: 1px solid var(--divider); border-radius: var(--radius); padding: 8px 10px; margin-top: 6px; font-size: calc(14px * var(--ts)); }
-.inv-line { display: flex; align-items: center; gap: 8px; }
-.inv-label { width: 44px; flex: none; color: var(--muted); font-size: calc(12px * var(--ts)); }
-.inv-label.held { color: var(--accent); font-weight: 700; }
-.inv-name { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
-.inv-locked { color: var(--accent); font-size: calc(11px * var(--ts)); font-weight: 700; }
+.inv-label { min-width: 26px; flex: none; color: var(--muted); font-size: calc(12px * var(--ts)); text-align: center; }
+.inv-label.held { color: var(--on-accent); background: var(--accent); border-radius: calc(6px * var(--rs)); font-weight: 700; }
 .inv-count { color: var(--muted); font-size: calc(13px * var(--ts)); }
-.inv-body { padding-left: 52px; }
-.inv-body .lore { color: var(--muted); font-size: calc(12px * var(--ts)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fold-body .lore { color: var(--muted); font-size: calc(12px * var(--ts)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .inv-id { color: var(--muted); font-size: calc(11px * var(--ts)); }
-.inv-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
 /* 상태 */
 .stat { margin: 10px 0 14px; }
@@ -437,8 +440,8 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 /* 폰·세로로 든 태블릿(900px 이하 — 3.6.2 전에는 760px, 세로 태블릿의 3단은 오른쪽 칸이 200~260px 라 단추 글자가 잘렸다): 한 칸씩 */
 @media (max-width: 900px) {
   .tabs { gap: 4px; padding: 0 10px 8px; }
-  .tab { padding: 8px 2px; font-size: calc(13px * var(--ts)); }
-  .inv-body { padding-left: 0; }
+  /* 너비는 다섯이 같게, 글이 안 들어가는 탭만 넓어진다 (3.9.0 — 글자 "아주 크게"·영어). 폰 폭에 다 들어가게 글자는 폭의 4.4% 까지 */
+  .tab { padding: 8px 2px; font-size: min(calc(13px * var(--ts)), 4.4vw); min-width: max-content; }
   #list-pane { width: 100%; }
   #session-pane { display: none; }
   /* 한 칸씩: 3단의 상자를 풀어 패널을 그대로 위아래로 (보이는 패널은 위 탭 하나) */
@@ -447,7 +450,6 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
   .sess-body .panel { margin: 0 14px 14px; }
   #rightcol, #right-low, .side-box { display: contents; }
   #rightcol > #p-move { height: auto; flex: 1; }
-  #right-low > #p-status { flex: 1; max-height: none; }
   .handle, .side-tabs, .reopen { display: none !important; }
   body.viewing #list-pane { display: none; }
   body.viewing #session-pane { display: flex; }

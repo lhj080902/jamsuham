@@ -14,7 +14,8 @@ export const state = {
   fresh: false, // 로그인하고 첫 서버 목록을 기다리는 중 (받으면 session.js 가 보던 서버를 연다)
   version: null, // 이 화면을 받은 서버 버전 (GET info)
   tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)
-  sideTab: 'players', // 넓은 화면의 오른쪽 칸 아래 탭 (players·inv)
+  sideTab: 'players', // 4칸의 접속자·인벤토리 칸 탭 (players·inv)
+  lowTab: 'status', // 3단의 지도 아래 탭 (status·players·inv)
   dev: false,
   loginMode: null, // 서버 info 의 loginMode ('redirect' = 돌아오는 방식: 로그인 버튼과 계정 창의 [계정 추가] / 'device' = 기기 코드 / 'none')
 };

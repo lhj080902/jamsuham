@@ -10,12 +10,13 @@ import { renderMap } from './map.js';
 import { refreshWaypointList } from './waypoint.js';
 import { renderInventory } from './inventory.js';
 import { onLicense, renderLicenseBadge } from './license.js';
-import { isWide } from './layout.js';
+import { isWide, isFour } from './layout.js';
 import { checkVersion } from './version.js';
 import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
 import { adopt, isLight, current } from './settings.js';
 import { syncBack, startBack, wasViewing } from './nav.js';
+import { folds } from './fold.js';
 
 let source = null;
 
@@ -271,11 +272,11 @@ export function renderTabs() {
   $('tab-players').textContent = $('side-players').textContent = t('접속자 ', 'Players ') + n;
 }
 
-/** 이 패널이 지금 보이는가 — 좁은 화면은 위 탭 하나, 넓은 화면은 채팅·지도 자리·상태가 늘 보이고 접속자·인벤토리는 아래 탭 하나 */
+/** 이 패널이 지금 보이는가 — 좁은 화면은 위 탭 하나. 넓은 화면은 채팅·지도가 늘 보이고, 3단은 지도 아래 탭 하나, 4칸은 상태가 늘 보이고 접속자·인벤토리 가운데 하나 */
 export function shown(name) {
   if (!isWide()) return state.tab === name;
-  if (name === 'players' || name === 'inv') return state.sideTab === name;
-  return true;
+  if (name === 'chat' || name === 'move') return true;
+  return isFour() ? name === 'status' || state.sideTab === name : state.lowTab === name;
 }
 
 /** 세션의 위 탭 버튼 — 운영자 화면의 탭(.admin-tab)도 data-tab 을 쓰므로 범위를 좁힌다 */
@@ -284,9 +285,10 @@ export const SESSION_TABS = '#session nav.tabs [data-tab]';
 export function showTab(name, clicked) {
   const chatWasShown = !$('p-chat').hidden; // 화면 모양이 바뀐 뒤에 불려도 실제로 보이던 것을 보려고 DOM 에서
   state.tab = name;
-  if (name === 'players' || name === 'inv') state.sideTab = name;
+  if (name === 'players' || name === 'inv') state.sideTab = state.lowTab = name;
+  if (name === 'status') state.lowTab = name;
   for (const b of document.querySelectorAll(SESSION_TABS)) b.classList.toggle('on', b.dataset.tab === name);
-  for (const b of document.querySelectorAll('[data-side]')) b.classList.toggle('on', b.dataset.side === state.sideTab);
+  for (const b of document.querySelectorAll('[data-side]')) b.classList.toggle('on', shown(b.dataset.side));
   for (const p of ['chat', 'players', 'inv', 'status', 'move']) $('p-' + p).hidden = !shown(p);
   // 탭을 바꿔도 이동·웅크리기는 멈추지 않는다 (키는 어느 탭에서든 먹는다 — 손을 뗄 때 멈춤)
   if (shown('move')) renderMove();
@@ -299,17 +301,19 @@ export function showTab(name, clicked) {
 }
 
 let playersDrawn = null; // 마지막으로 그린 접속자 칸의 열쇠
+const people = folds();
 
 export function renderPlayers() {
   const s = state.sessions.get(state.selected);
   const box = $('p-players');
-  // 바뀐 것이 없으면 다시 그리지 않는다 — 줄마다 [차단]·[신고] 가 있어서 소식마다 새로 그리면 누르려던 버튼이 사라진다 (인벤토리와 같음).
+  // 바뀐 것이 없으면 다시 그리지 않는다 — 펼친 줄에 [차단]·[신고] 가 있어서 소식마다 새로 그리면 누르려던 버튼이 사라진다 (인벤토리와 같음).
   // 밝게/어둡게도 넣는다: 칭호 색은 배경에 맞춰 고른다
   const light = isLight();
   const me = s ? String((accountOf(s.account) || {}).name || '').toLowerCase() : '';
   const key = s ? JSON.stringify([state.selected, isEnglish(), light, isActive(s), s.players, state.blocks, me, glyphStamp()]) : null;
   if (key !== null && key === playersDrawn && box.childElementCount) return;
   playersDrawn = key;
+  people.fresh();
   box.replaceChildren();
   if (!s) return;
   const pl = s.players;
@@ -317,26 +321,28 @@ export function renderPlayers() {
   if (!pl.players.length) box.append(el('p', 'muted', isActive(s) ? t('접속자 목록을 아직 받지 못했습니다', 'No player list yet') : t('접속 중이 아닙니다', 'Not connected')));
   // 엔진이 이미 정렬해 보낸다(순서 값 큰 것 → 관전자는 뒤 → 이름) — 받은 순서 그대로
   for (const p of pl.players) {
-    const row = el('div', 'player');
     const face = el('span', 'face');
     const skin = (p.s || '').replace(/^http:/, 'https:');
     if (/^https:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(skin)) face.style.backgroundImage = `url("${skin}")`;
     else face.textContent = (p.n || '?').slice(0, 1).toUpperCase();
-    const name = el('span', 'grow');
+    const name = el('span', 'fold-name');
     if (p.d && p.d.some((x) => x.t && x.t.trim())) appendSpans(name, p.d); else name.textContent = p.n;
-    row.append(face, name, el('span', 'ping', p.p + 'ms'));
-    // 내 줄을 뺀 줄마다 [차단]·[신고] (이미 차단했으면 [해제])
-    if (p.n.toLowerCase() !== me) {
-      const blocked = isBlocked(p.n);
-      const b = el('button', 'ghost small', blocked ? t('해제', 'Unblock') : t('차단', 'Block'));
+    const blocked = isBlocked(p.n);
+    const head = [face, name, ...(blocked ? [el('span', 'fold-mark', t('차단함', 'Blocked'))] : []), el('span', 'ping', p.p + 'ms')];
+    // 누르면 [차단]·[신고] (이미 차단했으면 [해제]). 내 줄은 누를 것이 없다
+    const buttons = () => {
+      const b = el('button', 'small', blocked ? t('해제', 'Unblock') : t('차단', 'Block'));
       b.type = 'button';
       b.onclick = () => (blocked ? unblock(p.n) : confirmBlock(p.n, p.u || null));
-      const r = el('button', 'ghost small', t('신고', 'Report'));
+      const r = el('button', 'small', t('신고', 'Report'));
       r.type = 'button';
       r.onclick = () => openReport({ sid: state.selected, name: p.n, uuid: p.u || null, line: null });
+      const row = el('div', 'fold-btns');
       row.append(b, r);
-    }
-    box.append(row);
+      return [row];
+    };
+    // 열쇠는 UUID — 탭 목록을 꾸미는 플러그인은 이름이 같은 줄을 여럿 보낸다
+    box.append(people.row(state.selected + '|' + (p.u || p.n), 'player', head, p.n.toLowerCase() === me ? null : buttons));
   }
   if (pl.footer && pl.footer.length) { const f = el('div', 'tabtext'); appendSpans(f, pl.footer); box.append(f); }
 }
