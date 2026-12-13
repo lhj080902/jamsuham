@@ -438,6 +438,7 @@ fun main(args: Array<String>) {
         "lockkey" -> ok = lockKeyTest()
         "pingpong" -> ok = pingPongTest()
         "playupdate" -> ok = playUpdateTest()
+        "patchnotes" -> ok = patchNotesTest()
         "errorreport" -> ok = errorReportTest()
         "hardening" -> ok = hardeningTest()
         "packlimits" -> ok = packLimitsTest()

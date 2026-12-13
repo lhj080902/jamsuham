@@ -89,11 +89,24 @@ sleep 3
 tap "Disconnect"
 sleep 3
 adb shell am force-stop $PKG
+# 패치노트(v2.8.0)가 없던 버전에서 올라온 것처럼: 본 버전을 적어 둔 것을 지운다 (debug 빌드라 run-as 가 된다)
+adb shell "run-as $PKG sed -i '/notes_seen/d' shared_prefs/jamsuham_settings.xml"
 adb install -r "$APK"
 adb shell am start -W -n $PKG/.MainActivity > /dev/null
 sleep 6
+# 업데이트하고 처음 열면 바뀐 것을 한 번만 띄운다. 뒤로 가기로 닫아도, 앱을 껐다 켜도 다시 안 뜬다
+shot "00-notes-popup"
+present "Updated to v"
+present "Earlier notes"
+adb shell input keyevent KEYCODE_BACK; sleep 2
 shot "00-after-update"
+absent "Updated to v"
 absent "Agree and start"
+present "Demo server"
+adb shell am force-stop $PKG
+adb shell am start -W -n $PKG/.MainActivity > /dev/null
+sleep 6
+absent "Updated to v"
 present "Demo server"
 # 에뮬레이터에는 Play 스토어가 없다 → 앱 안 업데이트(PlayUpdate)는 조용히 넘어가야 하고 배너가 보이면 안 된다
 absent "A new version is available"
@@ -124,6 +137,13 @@ sleep 2
 
 # ---------------------------------------------------------------- 2. 체험 서버
 shot "02-empty"
+# 새로 설치한 사람에게는 패치노트가 저절로 뜨지 않는다. 설정 옆의 📜 로는 볼 수 있다
+absent "Updated to v"
+tap "📜"; sleep 2
+shot "02b-notes"
+present "Patch notes"
+absent "Earlier notes"
+tap "Close"; sleep 1
 tap "Try without signing in"
 sleep 5 # 서버 목록의 서버 정보(이름·접속자 수) 받기
 shot "03-list"

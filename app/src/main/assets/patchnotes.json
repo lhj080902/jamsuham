@@ -1,0 +1,63 @@
+[
+  {
+    "v": "2.8.0", "d": "",
+    "add": [
+      ["서버가 로비로 옮겨도 잠수 자리로 돌아갑니다. 서버 설정의 '접속 후 자동 실행'에 적은 / 명령어를 다시 보내고, 잠수 서버가 꺼져 있으면 켜질 때까지 다시 해 봅니다", "If the server moves you to the lobby, you go back to your AFK spot. The / commands in 'Run after joining' are sent again, and it keeps trying while the AFK server is down"],
+      ["패치노트: 설정 옆의 📜 단추에서 바뀐 것을 볼 수 있습니다. 업데이트하면 한 번만 창으로 알려 드립니다", "Patch notes: the 📜 button next to Settings shows what changed. After an update, they open once by themselves"]
+    ],
+    "fix": [
+      ["1.20.1 이하 서버에서 다른 서버로 옮겨질 때 멈추고 끊기던 것", "Freezing and disconnecting when moved to another server on 1.20.1 or older"]
+    ]
+  },
+  {
+    "v": "2.7.0", "d": "2026-12-04",
+    "add": [
+      ["채팅 검색: 채팅 위의 🔍 단추로 화면에 남은 채팅에서 글자를 찾습니다", "Chat search: the 🔍 button above the chat finds text in the chat on screen"]
+    ],
+    "better": [
+      ["화면에 남는 채팅이 서버마다 500줄에서 1만 줄로 늘었습니다", "Each server now keeps 10,000 chat lines on screen instead of 500"],
+      ["위로 올려 읽는 동안 새 채팅이 와도 글이 밀려 올라가지 않습니다", "New chat no longer pushes the text away while you read older lines"]
+    ]
+  },
+  {
+    "v": "2.6.0", "d": "2026-12-04",
+    "add": [
+      ["지도에서 문 열고 닫기: 손이 닿는 문이 있으면 문 단추가 켜집니다 (철문은 서버가 허락할 때만)", "Open and close doors from the map: the door button lights up when a door is within reach (iron doors only where the server allows it)"]
+    ]
+  },
+  {
+    "v": "2.5.1", "d": "2026-12-03",
+    "better": [
+      ["지도에는 나와 높이가 비슷한(위아래 5칸) 플레이어만 보입니다", "The map only shows players near your height (5 blocks up or down)"]
+    ]
+  },
+  {
+    "v": "2.5.0", "d": "2026-12-03",
+    "add": [
+      ["오류 보내기: 앱이 갑자기 꺼졌을 때 그 내용을 보고 메일로 보낼 수 있습니다", "Error reports: if the app closes unexpectedly, you can read the details and send them by email"]
+    ],
+    "better": [
+      ["/login 같은 비밀번호 명령어는 화면과 채팅 기록에서 가려집니다", "Password commands such as /login are hidden on screen and in chat logs"]
+    ]
+  },
+  {
+    "v": "2.4.0", "d": "2026-11-29",
+    "add": [
+      ["지도의 웅크리기 단추", "A sneak button on the map"]
+    ],
+    "better": [
+      ["맞거나 폭발에 휘말리면 실제 게임처럼 밀려납니다", "Hits and explosions push you back like in the real game"]
+    ],
+    "fix": [
+      ["열린 문을 지나가지 못하던 것", "Not being able to walk through open doors"]
+    ]
+  },
+  {
+    "v": "2.3.0", "d": "2026-11-28",
+    "add": [
+      ["로그인 없이 둘러보는 체험 서버", "A demo server you can try without signing in"],
+      ["부적절한 사용자 차단과 신고", "Blocking and reporting inappropriate players"],
+      ["아이템 버리기 잠금", "Drop lock for items"]
+    ]
+  }
+]

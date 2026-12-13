@@ -65,11 +65,14 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         setupWindow(root, ui.p)
         arrange()
         setContentView(root)
-        // 알림 권한은 이용 약관에 동의한 뒤에 묻는다 (첫 실행 때 권한 창이 약관 창을 덮지 않게)
-        if (Terms.accepted(this)) askNotificationPermission()
+        // 알림 권한과 패치노트는 이용 약관에 동의한 뒤에 (첫 실행 때 권한 창이 약관 창을 덮지 않게)
+        if (Terms.accepted(this)) onTermsAccepted()
     }
 
-    override fun onTermsAccepted() = askNotificationPermission()
+    override fun onTermsAccepted() {
+        askNotificationPermission()
+        if (!Screenshots.on) Notes.showNew(this, ui)
+    }
 
     /** 잠수 중 상단 고정 알림(끊기/앱 열기 버튼)을 띄우려면 알림 권한이 필요하다 */
     private fun askNotificationPermission() {
@@ -191,10 +194,12 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
 
     private fun buildListPane() {
         listPane = ui.vertical()
-        // 머리글: 배너 그림(잠수크래프트) / 아래 줄에 [⚙ 설정][+ 서버]
+        // 머리글: 배너 그림(잠수크래프트) / 아래 줄에 [📜][⚙ 설정][+ 서버]
         bannerImage()?.let { listPane.addView(it, ui.lp(Ui.MATCH, Ui.WRAP)) }
-        // 배너 아래: [⚙ 설정][+ 서버] 반반
+        // 배너 아래: 패치노트 📜, 나머지를 [⚙ 설정][+ 서버] 반반
         val header = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, ui.dp(10), 0, 0) }
+        val notes = ui.button("📜", "plain") { Notes.show(this, ui) }.apply { contentDescription = tr("패치노트", "Patch notes") }
+        header.addView(notes, ui.lp(ui.dp(44), ui.dp(44)).apply { rightMargin = ui.dp(8) })
         // 계정 관리·디자인·언어 등은 설정 화면에
         header.addView(ui.fit(ui.button(tr("⚙ 설정", "⚙ Settings"), "plain") { startActivity(Intent(this, SettingsActivity::class.java)) }), ui.lp(0, ui.dp(44), 1f))
         header.addView(ui.fit(ui.button(tr("+ 서버", "+ Server"), "primary") { openEditor(null) }), ui.lp(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(8) })
