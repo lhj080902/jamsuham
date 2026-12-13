@@ -361,6 +361,8 @@ fun goBackTest(): Boolean {
     fun parked() = Trip(old) { oldAfk }.join(old).wait(600).apply { here = corner; server = { null } }
     same("좌표로 앎: 걸어가 있던 자리에서 끊겼다가 그 자리로 들어가면 할 일 없음", parked().rejoin(corner).wait(60).kinds, emptyList())
     same("좌표로 앎: 걸어가 있던 자리로 서버가 되돌려 주면 끝", parked().go(old).wait(20).go(corner).wait(600).r.out, false)
+    val backThenWalked = Trip(old) { oldAfk }.join(old).wait(600).go(old).wait(60).apply { here = corner; server = { null } }
+    same("좌표로 앎: 내보내졌다 돌아온 뒤에 걸어간 자리도 잠수 자리", backThenWalked.rejoin(corner).wait(60).kinds, emptyList())
     // 잠수 월드로 바로 들어갔고, 명령어가 같은 월드 안에서 잠수 자리로 텔레포트해 준다 (RESPAWN 없음)
     val inside = Trip(old) { oldAfk }.join(old).wait(60).rejoin(oldAfk.by(30.0)).apply { server = { here = oldAfk; null } }.wait(600)
     same("같은 월드 안에서 텔레포트된 것도 옮겨진 것 (재접속)", inside.kinds, emptyList())

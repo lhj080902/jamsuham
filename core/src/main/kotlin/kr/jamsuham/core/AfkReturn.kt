@@ -4,7 +4,7 @@ package kr.jamsuham.core
 data class Place(val world: String, val seed: Long, val x: Double, val y: Double, val z: Double)
 
 /**
- * 접속은 그대로인데 서버가 잠수 자리에서 로비로 옮긴 것을 알아내고, 언제 자동 명령어를 다시 보낼지 정한다 (3.7.2).
+ * 접속은 그대로인데 서버가 잠수 자리에서 로비로 옮긴 것을 알아내고, 언제 자동 명령어를 다시 보낼지 정한다 (3.8.0).
  * 설계 `docs/superpowers/specs/2026-12-13-return-to-afk-place-design.md`.
  *
  * 일어난 일을 시각과 함께 받아 할 일([poll])을 돌려줄 뿐, 보내는 것은 [AfkSession] 이 한다. 기억은 이 잠수 동안만.
