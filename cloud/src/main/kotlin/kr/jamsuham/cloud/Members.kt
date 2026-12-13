@@ -108,10 +108,12 @@ class Members(
                 val old = oldOwner
                 if (old != null && store.account(profile.uuid)?.memberId != old) {
                     sessions.accountGone(old, profile.uuid, "다른 회원이 이 계정을 연결해서 이 계정의 잠수를 멈췄습니다")
+                    sessions.roleChanged(old)
                 }
             }
         }
         if (result is LinkResult.Linked) {
+            sessions.roleChanged(member.id) // 주인의 계정을 연결했으면 이 회원이 주인이다
             Log.i("계정 연결: ${profile.name} (${profile.uuid}) → 회원 ${member.id}" + (result.movedFrom?.let { " (회원 $it 에게서 옮김)" } ?: ""))
         }
         return result
@@ -133,6 +135,7 @@ class Members(
             sessions.presence.forgetAccount(uuid)
             acc
         }
+        sessions.roleChanged(member.id)
         Log.i("계정 연결 해제: ${acc.name} (${acc.uuid}) ← 회원 ${member.id}")
         return UnlinkResult.Done
     }

@@ -255,6 +255,8 @@ class SessionManager(
     /** 리소스팩 그림 글자 (3.5.0). 없으면 그림 글자를 받지 않는다. 켜고 끄는 것은 CloudApp 이 한다 */
     private val packs: Packs? = null,
 ) {
+    /** 누가 운영 화면을 쓰는가 (주인·관리자) */
+    val roles = Roles(config, store)
     private val hubs = ConcurrentHashMap<String, MemberHub>()
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "cloud-ticker").apply { isDaemon = true } }
     @Volatile private var shuttingDown = false
@@ -497,9 +499,18 @@ class SessionManager(
     fun memberJson(m: MemberRec): JsonObject = jsonOf(
         "id" to m.id, "name" to m.name, "createdAt" to m.createdAt,
         "termsRequired" to (m.termsVersion < TERMS_VERSION), "ageGroup" to m.ageGroup,
-        "admin" to config.isAdmin(store.accountsOf(m.id).map { it.uuid }),
         "settings" to WebSettings.clean(m.settings),
-    )
+    ).also { o -> roleJson(m).entrySet().forEach { (k, v) -> o.add(k, v) } }
+
+    /** 운영 화면을 쓸 수 있는가([Role]): admin = 관리자이거나 주인, owner = 주인 */
+    private fun roleJson(m: MemberRec): JsonObject = roles.of(m).let { jsonOf("admin" to (it != Role.NONE), "owner" to (it == Role.OWNER)) }
+
+    /** 권한이 바뀌었을 수 있다 (관리자 추가·빼기, 정지·풀기, 계정 연결·해제): 그 회원의 열려 있는 화면들에 지금 값을 알린다 */
+    fun roleChanged(memberId: String) {
+        val h = hubs[memberId] ?: return
+        // 값을 잠금 안에서 읽는다 — 잇따라 바뀌어도 마지막에 나간 소식이 지금 값이게
+        synchronized(h) { publish(h, "role", roleJson(store.member(memberId) ?: return)) }
+    }
 
     /**
      * 화면 설정을 바꾼다 (3.6.0): [changes] 의 키만 덮어 합치고(회원 잠금 안에서 — 두 기기가 동시에 다른 키를 바꿔도 둘 다 남음),

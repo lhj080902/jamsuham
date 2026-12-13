@@ -45,6 +45,9 @@ data class MemberRec(
     val ledgerSeq: Long = 0,
     /** 화면 설정 (3.6.0, [WebSettings]) — 회원이 바꾼 키만. 내보낼 때는 [WebSettings.clean] 을 거친다 */
     val settings: JsonObject? = null,
+    /** 주인이 화면에서 관리자로 추가한 때와 추가한 사람("admin:<uuid>") — null 이면 관리자가 아니다 (3.9.0, 권한은 [Roles] 가 정한다) */
+    val staffSince: Long? = null,
+    val staffBy: String? = null,
 ) {
     companion object {
         const val FOREVER = Long.MAX_VALUE

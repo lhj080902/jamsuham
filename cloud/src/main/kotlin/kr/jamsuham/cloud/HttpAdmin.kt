@@ -10,7 +10,8 @@ import kr.jamsuham.core.cloud.long
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 
-// 운영자 경로 (/api/admin/…). 약관에 동의한 회원 가운데 admins= 에 계정이 있는 사람만, 아니면 403 forbidden.
+// 운영자 경로 (/api/admin/…). 약관에 동의한 회원 가운데 주인(admins= 에 계정이 있는 회원)과 관리자(주인이 추가한 회원)만, 아니면 403 forbidden.
+// 관리자는 입금·키·회원만 다룬다: 판매 설정 바꾸기와 관리자 목록은 주인만(403 owner_only), 주인·관리자의 이용권에는 손대지 못한다(403 staff_target).
 // 기간을 바꾸는 요청(연장·지정·정지·풀기)은 화면이 만든 요청 번호(ref)를 붙인다: 같은 ref 를 다시 보내면 한 번만 반영되고 duplicate 로 답한다.
 
 private val gson = Gson()
@@ -18,13 +19,27 @@ private val REF = Regex("[A-Za-z0-9_-]{8,64}")
 
 private fun bad(message: String): Nothing = throw ApiError(400, "bad_request", message)
 
-/** 운영자만: 약관 동의까지 확인한 뒤 계정 가운데 admins= 에 있는 것. (요청한 사람, 기록에 적을 "admin:<uuid>") */
-private fun HttpApi.admin(ex: HttpExchange): Pair<Who, String> {
+/** 요청한 운영자. [by] = 기록에 적을 "admin:<uuid>" (주인이면 admins= 에 있는 계정, 관리자면 로그인한 계정) */
+private class Operator(val who: Who, val role: Role, val by: String)
+
+/** 주인과 관리자만: 약관 동의까지 확인한다 */
+private fun HttpApi.admin(ex: HttpExchange): Operator {
     val w = whoAgreed(ex)
-    if (!isAdmin(w.member)) throw ApiError(403, "forbidden", "운영자만 쓸 수 있습니다")
-    val uuids = store.accountsOf(w.member.id).map { it.uuid }.filter { config.isAdmin(listOf(it)) }
-    val uuid = w.account?.uuid?.takeIf { it in uuids } ?: uuids.first()
-    return w to "admin:$uuid"
+    val role = roles.of(w.member)
+    val all = store.accountsOf(w.member.id).map { it.uuid }
+    val uuids = all.filter { config.isAdmin(listOf(it)) }.ifEmpty { all }
+    val uuid = w.account?.uuid?.takeIf { it in uuids } ?: uuids.firstOrNull()
+    if (role == Role.NONE || uuid == null) throw ApiError(403, "forbidden", "운영자만 쓸 수 있습니다")
+    return Operator(w, role, "admin:$uuid")
+}
+
+private fun Operator.ownerOnly() {
+    if (role != Role.OWNER) throw ApiError(403, "owner_only", "주인만 할 수 있습니다")
+}
+
+/** 관리자는 주인·관리자(자기 포함, 정지된 관리자도)의 이용권에 손대지 못한다. [m] = null 은 탈퇴한 회원 */
+private fun HttpApi.touch(op: Operator, m: MemberRec?) {
+    if (op.role != Role.OWNER && m != null && roles.marked(m) != Role.NONE) throw ApiError(403, "staff_target", "주인과 관리자의 이용권은 주인만 바꿀 수 있습니다")
 }
 
 /** 요청 번호: 모양이 맞아야 하고 기록의 근거는 admin:<번호> */
@@ -50,8 +65,19 @@ private fun noteOf(o: JsonObject, max: Int = 200): String? {
 
 private fun HttpApi.memberOrNotFound(id: String): MemberRec = store.member(id) ?: throw ApiError(404, "not_found", "회원을 찾을 수 없습니다")
 
+private fun HttpApi.accountList(m: MemberRec) = JsonArray().also { arr -> store.accountsOf(m.id).forEach { arr.add(jsonOf("uuid" to it.uuid, "name" to it.name)) } }
+
+/** 관리자 탭의 한 줄: 주인이거나 관리자인 회원. 주인에게는 추가한 때·사람이 없다 (설정 파일에 적힌 계정) */
+private fun HttpApi.staffRow(m: MemberRec): JsonObject {
+    val staff = roles.marked(m) == Role.STAFF
+    return jsonOf(
+        "id" to m.id, "name" to m.name, "accounts" to accountList(m), "role" to roles.marked(m).name.lowercase(), "suspended" to m.suspended,
+        "since" to m.staffSince.takeIf { staff }, "byName" to nameOfBy(store, m.staffBy).takeIf { staff },
+    )
+}
+
 private fun HttpApi.memberRow(m: MemberRec): JsonObject {
-    val accounts = JsonArray().also { arr -> store.accountsOf(m.id).forEach { arr.add(jsonOf("uuid" to it.uuid, "name" to it.name)) } }
+    val accounts = accountList(m)
     val forever = m.licenseUntil == MemberRec.FOREVER
     return jsonOf(
         "id" to m.id, "name" to m.name, "accounts" to accounts, "createdAt" to m.createdAt, "lastLoginAt" to m.lastLoginAt,
@@ -110,8 +136,9 @@ private fun parseSite(o: JsonObject): SiteRec {
 }
 
 internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: String) {
-    val (w, by) = admin(ex)
-    val who = w.member.name
+    val op = admin(ex)
+    val by = op.by
+    val who = op.who.member.name
     val a = seg.getOrNull(0)
     val b = seg.getOrNull(1)
     val c = seg.getOrNull(2)
@@ -174,6 +201,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
 
         a == "members" && b != null && c == "extend" && d == null && method == "POST" -> {
             val m = memberOrNotFound(b)
+            touch(op, m)
             val o = body(ex)
             val ref = refOf(o)
             val days = intIn(o, "days", 1..3650, "일수") ?: bad("일수가 없습니다")
@@ -184,6 +212,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
 
         a == "members" && b != null && c == "set" && d == null && method == "POST" -> {
             val m = memberOrNotFound(b)
+            touch(op, m)
             val o = body(ex)
             val ref = refOf(o)
             val forever = o.get("forever").let { it is JsonPrimitive && it.isBoolean && it.asBoolean }
@@ -200,18 +229,21 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
 
         a == "members" && b != null && c == "suspend" && d == null && method == "POST" -> {
             val m = memberOrNotFound(b)
+            touch(op, m)
             val o = body(ex)
             val ref = refOf(o)
             val reason = (o.str("reason") ?: "").replace(Regex("\\p{Cntrl}"), " ").trim()
             if (reason.length > 200) bad("사유는 200자까지입니다")
             reply(ex, license.setSuspended(m.id, true, reason, by, ref), m.id, "[운영] $who: ${m.name} 정지") {
                 sessions.stopAll(m.id, "이용이 정지돼 클라우드 잠수를 멈췄습니다")
+                sessions.roleChanged(m.id) // 관리자는 정지된 동안 일을 멈춘다
             }
         }
 
         a == "members" && b != null && c == "unsuspend" && d == null && method == "POST" -> {
             val m = memberOrNotFound(b)
-            reply(ex, license.setSuspended(m.id, false, null, by, refOf(body(ex))), m.id, "[운영] $who: ${m.name} 정지 풀기")
+            touch(op, m)
+            reply(ex, license.setSuspended(m.id, false, null, by, refOf(body(ex))), m.id, "[운영] $who: ${m.name} 정지 풀기") { sessions.roleChanged(m.id) }
         }
 
         a == "deposits" && b == null && method == "GET" -> {
@@ -225,7 +257,8 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
         }
 
         a == "deposits" && b != null && c == "confirm" && d == null && method == "POST" -> {
-            deposits.find(b) ?: throw ApiError(404, "not_found", "입금 요청을 찾을 수 없습니다")
+            val dep0 = deposits.find(b) ?: throw ApiError(404, "not_found", "입금 요청을 찾을 수 없습니다")
+            touch(op, store.member(dep0.member))
             when (val r = deposits.confirm(b, by)) {
                 is Confirm.Done -> {
                     val dep = r.deposit
@@ -241,6 +274,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
 
         a == "deposits" && b != null && c == "reject" && d == null && method == "POST" -> {
             val dep0 = deposits.find(b) ?: throw ApiError(404, "not_found", "입금 요청을 찾을 수 없습니다")
+            touch(op, store.member(dep0.member))
             val reason = (body(ex).str("reason") ?: "").replace(Regex("\\p{Cntrl}"), " ").trim()
             if (reason.isEmpty() || reason.length > 100) bad("거절 사유를 1~100자로 적어 주세요")
             when (val r = deposits.reject(b, by, reason)) {
@@ -266,10 +300,42 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
         }
 
         a == "site" && b == null && method == "PUT" -> {
+            op.ownerOnly() // 계좌번호가 있다 — 남이 바꾸면 입금이 다른 계좌로 간다
             val s = parseSite(body(ex))
             Site.validate(s)?.let { bad(it) }
             site.save(s)
             Log.i("[운영] $who: 판매 설정 저장")
+            ok(ex)
+        }
+
+        // 관리자 (3.9.0, 주인만): 주인은 admins= 설정이라 여기서 넣거나 빼지 못한다. 이용권 장부(ledger)에는 적지 않는다 — 기간을 맞추는 파일이다
+        a == "staff" && b == null && method == "GET" -> {
+            op.ownerOnly()
+            val marked = store.allMembers().filter { roles.marked(it) != Role.NONE }
+            val sorted = marked.sortedWith(compareBy({ roles.marked(it) != Role.OWNER }, { it.staffSince ?: it.createdAt }))
+            ok(ex, "staff" to JsonArray().also { arr -> sorted.forEach { arr.add(staffRow(it)) } })
+        }
+
+        a == "staff" && b == null && method == "POST" -> {
+            op.ownerOnly()
+            val m = memberOrNotFound(body(ex).str("member").orEmpty())
+            when (roles.grant(m.id, by, System.currentTimeMillis())) {
+                Grant.DONE -> Unit
+                Grant.NO_MEMBER -> throw ApiError(404, "not_found", "회원을 찾을 수 없습니다")
+                Grant.ALREADY -> throw ApiError(409, "already_staff", "이미 주인이거나 관리자입니다")
+                Grant.SUSPENDED -> throw ApiError(409, "suspended", "정지된 회원은 관리자로 추가할 수 없습니다")
+                Grant.NO_ACCOUNT -> throw ApiError(409, "no_account", "연결된 마인크래프트 계정이 없는 회원입니다")
+            }
+            Log.i("[운영] $who: 관리자 추가 — ${m.name}")
+            sessions.roleChanged(m.id)
+            ok(ex)
+        }
+
+        a == "staff" && b != null && c == null && method == "DELETE" -> {
+            op.ownerOnly()
+            val m = roles.remove(b) ?: throw ApiError(404, "not_found", "관리자가 아닙니다")
+            Log.i("[운영] $who: 관리자 뺌 — ${m.name}")
+            sessions.roleChanged(m.id)
             ok(ex)
         }
 

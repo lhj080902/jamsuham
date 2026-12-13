@@ -29,8 +29,6 @@ internal fun depositJson(d: DepositRec, admin: Boolean = false, memberName: Stri
 /** 기간이 바뀐 회원의 열려 있는 화면들에 지금의 이용 가능 여부를 알린다 */
 internal fun HttpApi.licenseChanged(memberId: String) = sessions.licenseChanged(memberId)
 
-internal fun HttpApi.isAdmin(m: MemberRec): Boolean = config.isAdmin(store.accountsOf(m.id).map { it.uuid })
-
 private const val WRONG_KEY = "키를 너무 많이 틀렸습니다. 10분 뒤 다시 시도해 주세요"
 
 internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: String?, method: String) {

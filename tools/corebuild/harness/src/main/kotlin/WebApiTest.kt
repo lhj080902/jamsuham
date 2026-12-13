@@ -1480,6 +1480,158 @@ fun webApiTest(): Boolean {
         c.check("설정: 다시 켜도 그대로", beforeRestart?.get("lang")?.asString == "en" && settingsOf(sp.me()) == beforeRestart)
         c.check("설정: 디스크의 틀린 값은 읽을 때 뺌",
             WebSettings.clean(js("""{"theme":"neon","chatSize":99,"x":1,"lang":"en","timestamps":true}""")) == js("""{"lang":"en","timestamps":true}"""))
+
+        // ---- 주인·관리자 (3.9.0): 주인 = admins= 에 적힌 계정이 연결된 회원, 관리자 = 주인이 화면에서 추가한 회원
+        run {
+            val (st, stBase) = launch("staff", premiumMode = "allowlist", extra = { "admins=$adminUuid\n" })
+            var stIp = 0
+            var stRef = 0
+            fun ref() = "staff-ref-${++stRef}"
+            fun person(name: String): WebBrowser = WebBrowser(stBase).also { it.ip = "10.7.0.${++stIp}"; devLogin(it, name); agree(it) }
+            fun idOf(br: WebBrowser) = memberOf(br.call("GET", "me").json) ?: ""
+            /** (admin, owner) — me 의 값 */
+            fun rights(br: WebBrowser) = br.call("GET", "me").json?.getAsJsonObject("member").let { (it?.get("admin")?.asBoolean == true) to (it?.get("owner")?.asBoolean == true) }
+            /** "200" 또는 "403 forbidden" */
+            fun code(r: WebBrowser.Res) = if (r.status == 200) "200" else "${r.status} ${errorOf(r)}"
+            fun add(br: WebBrowser, id: String) = br.call("POST", "admin/staff", obj("member" to id))
+            val owner = person("ApiAdmin")
+            val staff = person("ApiStaff")
+            val paused = person("ApiPaused") // 정지된 관리자
+            val plain = person("ApiPlain")
+            val target = person("ApiTarget") // 손댈 보통 회원
+            val (ownerId, staffId, pausedId) = listOf(owner, staff, paused).map { idOf(it) }
+            val targetId = idOf(target)
+            val seenStaff = NodeSeen()
+            val staffPhone = CloudClient(stBase).also { it.loginDev("ApiStaff", "시험폰") }
+            val streamStaff = CloudStream(staffPhone, { null }, seenStaff).also { it.start() }
+            waitFor(5000) { seenStaff.events.any { it.first == "hello" } }
+            /** 지금까지 온 role 소식을 (admin, owner) 로 */
+            fun roleEvents() = seenStaff.events.filter { it.first == "role" }.map { (it.second.get("admin")?.asBoolean == true) to (it.second.get("owner")?.asBoolean == true) }
+            val before0 = rights(staff)
+            val added = add(owner, staffId)
+            add(owner, pausedId)
+            c.check("관리자: 추가하면 me 의 admin 만 true, 주인은 둘 다 true", code(added) == "200" && before0 == (false to false) && rights(staff) == (true to false) && rights(owner) == (true to true))
+            val sawAdd = waitFor(3000) { roleEvents().lastOrNull() == (true to false) }
+            val helloRights = NodeSeen().let { s2 ->
+                val st2 = CloudStream(staffPhone, { null }, s2).also { it.start() }
+                waitFor(5000) { s2.events.any { it.first == "hello" } }
+                st2.stop()
+                s2.events.firstOrNull { it.first == "hello" }?.second?.getAsJsonObject("member")
+            }
+            c.check("관리자: 열려 있는 화면에 role 소식, 새로 붙은 화면은 첫 소식에", sawAdd && helloRights?.get("admin")?.asBoolean == true && helloRights.get("owner")?.asBoolean == false)
+            owner.call("POST", "admin/members/$pausedId/suspend", obj("reason" to "시험", "ref" to ref()))
+
+            // 할 수 있는 일 표: (이름, 방법, 경로, 본문) → 주인·관리자·보통 회원·정지된 관리자가 받는 답
+            val no = "403 forbidden"
+            class Row(val name: String, val method: String, val path: () -> String, val body: () -> JsonObject?, val owner: String, val staff: String)
+            fun row(name: String, method: String, path: String, owner: String = "200", staff: String = "200", body: () -> JsonObject? = { if (method == "GET") null else JsonObject() }) =
+                Row(name, method, { path }, body, owner, staff)
+            val goodSite = { obj("plans" to JsonArray().also { a2 -> a2.add(obj("id" to "m30", "name" to "월 이용권", "days" to 30, "price" to 9900, "sessions" to 2)) }, "bank" to "국민", "notice" to "", "business" to JsonObject()) }
+            /** 새 입금 요청을 하나 만들어 그 번호를 (있던 것은 거둔다) */
+            fun deposit(br: WebBrowser): String { br.call("DELETE", "license/deposit"); return br.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to "시험")).json?.getAsJsonObject("deposit")?.get("id")?.asString ?: "?" }
+            /** [who] 의 이용권에 손대는 일 여섯 가지 */
+            fun touching(label: String, who: WebBrowser, id: String, staff: String) = listOf(
+                row("$label 늘리기", "POST", "admin/members/$id/extend", staff = staff) { obj("days" to 1, "ref" to ref()) },
+                row("$label 정하기", "POST", "admin/members/$id/set", staff = staff) { obj("forever" to true, "sessions" to 2, "ref" to ref()) },
+                row("$label 정지", "POST", "admin/members/$id/suspend", staff = staff) { obj("reason" to "", "ref" to ref()) },
+                row("$label 풀기", "POST", "admin/members/$id/unsuspend", staff = staff) { obj("ref" to ref()) },
+                Row("$label 입금 확인", "POST", { "admin/deposits/${deposit(who)}/confirm" }, { JsonObject() }, "200", staff),
+                Row("$label 입금 거절", "POST", { "admin/deposits/${deposit(who)}/reject" }, { obj("reason" to "시험") }, "200", staff),
+            )
+            val ownerOnly = "403 owner_only"
+            val kept = "403 staff_target"
+            val table = listOf(
+                row("요약", "GET", "admin/summary"), row("키 목록", "GET", "admin/keys"), row("회원 목록", "GET", "admin/members"), row("입금 목록", "GET", "admin/deposits"),
+                row("기록", "GET", "admin/members/$targetId/ledger"), row("판매 설정 보기", "GET", "admin/site"),
+                row("키 만들기", "POST", "admin/keys") { obj("days" to 1) },
+                Row("키 취소", "POST", { "admin/keys/${st.keys.create(1, null, 1, false, 1, null, "system", 0)[0].key}/revoke" }, { JsonObject() }, "200", "200"),
+                row("판매 설정 바꾸기", "PUT", "admin/site", staff = ownerOnly) { goodSite() },
+                row("관리자 목록", "GET", "admin/staff", staff = ownerOnly),
+                row("관리자 추가", "POST", "admin/staff", owner = "409 already_staff", staff = ownerOnly) { obj("member" to staffId) },
+                row("관리자 빼기", "DELETE", "admin/staff/$targetId", owner = "404 not_found", staff = ownerOnly),
+            ) + touching("보통 회원", target, targetId, "200") + touching("주인", owner, ownerId, kept) + touching("자기", staff, staffId, kept)
+            val wrong = ArrayList<String>()
+            for (r in table) {
+                // 주인을 맨 나중에 — 주인이 관리자를 정지하면 그 관리자의 답이 달라진다
+                for ((who, br, want) in listOf(Triple("관리자", staff, r.staff), Triple("보통", plain, no), Triple("정지된 관리자", paused, no), Triple("주인", owner, r.owner))) {
+                    val got = code(br.call(r.method, r.path(), r.body()))
+                    if (got != want) wrong += "${r.name} · $who: $got (바라던 것 $want)"
+                }
+                // 표가 남긴 것을 되돌린다 (자기·주인을 정지하는 줄이 다음 줄의 권한을 바꾸지 않게)
+                for (id in listOf(ownerId, staffId, targetId)) st.license.setSuspended(id, false, null, "system", "admin:${ref()}")
+            }
+            println("        → 표 ${table.size}줄 × 4, 다른 것 ${wrong.size}: ${wrong.take(6)}")
+            c.check("관리자: 할 수 있는 일 표 (주인·관리자·보통·정지된 관리자)", table.size == 30 && wrong.isEmpty())
+            val heldPaused = listOf("extend" to obj("days" to 1, "ref" to ref()), "unsuspend" to obj("ref" to ref())).map { (what, b) -> code(staff.call("POST", "admin/members/$pausedId/$what", b)) }
+            c.check("관리자: 정지된 관리자도 다른 관리자가 못 풂 (주인만)", heldPaused.all { it == kept } && code(owner.call("POST", "admin/members/$pausedId/unsuspend", obj("ref" to ref()))) == "200" && rights(paused) == (true to false))
+
+            // 목록: 주인 먼저, 그다음 추가한 차례
+            val listed = owner.call("GET", "admin/staff").json?.getAsJsonArray("staff")?.map { it.asJsonObject }.orEmpty()
+            println("        → ${listed.map { "${it.get("name")} ${it.get("role")} ${it.get("byName")}" }}")
+            c.check(
+                "관리자 목록: 주인 → 추가한 차례, 누가 언제",
+                listed.map { it.get("name").asString } == listOf("ApiAdmin", "ApiStaff", "ApiPaused") && listed.map { it.get("role").asString } == listOf("owner", "staff", "staff") &&
+                    listed[0].get("since").let { it == null || it.isJsonNull } && listed[1].get("byName")?.asString == "ApiAdmin" &&
+                    abs((listed[1].get("since")?.asLong ?: 0) - System.currentTimeMillis()) < 120_000 && listed[1].getAsJsonArray("accounts").size() == 1 && !listed[2].get("suspended").asBoolean,
+            )
+            // 추가할 수 없는 회원
+            owner.call("POST", "admin/members/$targetId/suspend", obj("reason" to "", "ref" to ref()))
+            val refusals = listOf(staffId, ownerId, targetId, "nobody").map { code(add(owner, it)) } + code(owner.call("POST", "admin/staff", JsonObject()))
+            owner.call("POST", "admin/members/$targetId/unsuspend", obj("ref" to ref()))
+            println("        → $refusals")
+            c.check("관리자: 추가할 수 없는 회원 (이미·주인·정지·없는 회원·안 적음)", refusals == listOf("409 already_staff", "409 already_staff", "409 suspended", "404 not_found", "404 not_found"))
+
+            // 정지·풀기도 열려 있는 화면에 바로, 정지된 동안은 403
+            val n0 = roleEvents().size
+            owner.call("POST", "admin/members/$staffId/suspend", obj("reason" to "", "ref" to ref()))
+            val pausedNow = waitFor(3000) { roleEvents().size > n0 && roleEvents().lastOrNull() == (false to false) } && code(staff.call("GET", "admin/summary")) == no
+            owner.call("POST", "admin/members/$staffId/unsuspend", obj("ref" to ref()))
+            c.check("관리자: 정지되면 바로 멈추고 풀면 다시 (role 소식)", pausedNow && waitFor(3000) { roleEvents().lastOrNull() == (true to false) } && code(staff.call("GET", "admin/summary")) == "200")
+            // 이용권은 따로다: 관리자라고 잠수가 되지 않는다
+            val free = person("ApiFree")
+            val freeId = idOf(free)
+            add(owner, freeId)
+            free.call("PUT", "servers/f1", Wire.entry(CloudEntry(id = "f1", name = "공짜", address = "mc.example.org")))
+            c.check("관리자: 이용권이 없으면 잠수는 안 됨", rights(free) == (true to false) && code(free.call("POST", "servers/f1/start")) == "402 no_license")
+            // 탈퇴하면 없어진다 — 다시 가입한 사람은 새 회원
+            free.call("DELETE", "account")
+            val freeAgain = person("ApiFree")
+            c.check("관리자: 탈퇴했다가 다시 가입하면 아님, 목록에서도 빠짐", rights(freeAgain) == (false to false) && owner.call("GET", "admin/staff").json?.getAsJsonArray("staff")?.size() == 3)
+            // 파일에 남는다
+            val onDisk = kr.jamsuham.cloud.DataStore(st.config.dataDir).member(staffId)
+            c.check("관리자: 서버를 다시 켜도 그대로 (회원 파일)", onDisk?.staffSince != null && onDisk.staffBy == "admin:$adminUuid")
+
+            // 빼기: 다음 요청부터 바로
+            val n1 = roleEvents().size
+            val removed = owner.call("DELETE", "admin/staff/$staffId")
+            val right403 = code(staff.call("GET", "admin/summary"))
+            c.check("관리자: 빼면 바로 다음 요청부터 403, 열린 화면에 소식", code(removed) == "200" && right403 == no && rights(staff) == (false to false) &&
+                waitFor(3000) { roleEvents().size > n1 && roleEvents().lastOrNull() == (false to false) } && code(owner.call("DELETE", "admin/staff/$staffId")) == "404 not_found")
+
+            // 계정이 옮겨 가면 권한도: 관리자의 하나뿐인 계정을 다른 회원이 가져가면 멈추고, 주인의 계정을 가져가면 그 회원이 주인이다
+            add(owner, staffId)
+            waitFor(3000) { roleEvents().lastOrNull() == (true to false) }
+            val mover = person("ApiMover")
+            val moverId = idOf(mover)
+            val seenMover = NodeSeen()
+            val streamMover = CloudStream(CloudClient(stBase).also { it.loginDev("ApiMover", "폰") }, { null }, seenMover).also { it.start() }
+            waitFor(5000) { seenMover.events.any { it.first == "hello" } }
+            mover.call("POST", "login/dev", obj("name" to "ApiStaff", "mode" to "link"))
+            val staffEmpty = waitFor(3000) { roleEvents().lastOrNull() == (false to false) } && code(staff.call("GET", "admin/summary")) == no && rights(mover) == (false to false)
+            mover.call("POST", "login/dev", obj("name" to "ApiAdmin", "mode" to "link"))
+            val becameOwner = waitFor(3000) { seenMover.events.any { it.first == "role" && it.second.get("owner")?.asBoolean == true } } && rights(mover) == (true to true) && rights(owner) == (false to false)
+            val notStaffTarget = code(add(mover, staffId)) // 계정이 하나도 없는 회원
+            mover.call("DELETE", "accounts/$adminUuid")
+            val lost = waitFor(3000) { seenMover.events.lastOrNull { it.first == "role" }?.second?.get("admin")?.asBoolean == false } && rights(mover) == (false to false)
+            println("        → 빈 관리자 $staffEmpty · 새 주인 $becameOwner · $notStaffTarget · 해제 뒤 $lost (${moverId.take(6)})")
+            c.check("관리자·주인: 계정이 옮겨 가거나 해제되면 권한도 바로 따라감 (양쪽에 role 소식)", staffEmpty && becameOwner && notStaffTarget == "409 already_staff" && lost)
+            val nobody = person("ApiEmpty").let { br -> val id = idOf(br); mover.call("POST", "login/dev", obj("name" to "ApiEmpty", "mode" to "link")); id }
+            mover.call("POST", "login/dev", obj("name" to "ApiAdmin", "mode" to "link")) // 해제한 주인 계정을 다시 연결
+            c.check("관리자: 연결된 계정이 없는 회원은 추가 못 함", code(add(mover, nobody)) == "409 no_account")
+            c.check("요청 기록의 경로: 관리자 빼기의 회원 번호는 가림", routeForLog("/api/admin/staff/$staffId") == "/api/admin/staff/{…}")
+            streamStaff.stop()
+            streamMover.stop()
+        }
     } finally {
         for (app in apps) app.stop()
         fakeMs?.stop(0)

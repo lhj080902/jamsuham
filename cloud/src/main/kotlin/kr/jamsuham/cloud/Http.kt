@@ -39,6 +39,7 @@ class HttpApi(app: CloudApp) {
     internal val store = app.store
     internal val auth = app.auth
     internal val sessions = app.sessions
+    internal val roles = app.sessions.roles
     internal val members = app.members
     internal val redirect = app.redirect
     internal val site = app.site
@@ -957,7 +958,7 @@ private val ROUTE_WORDS = setOf(
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
     "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
-    "remove", "settings", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
+    "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */
