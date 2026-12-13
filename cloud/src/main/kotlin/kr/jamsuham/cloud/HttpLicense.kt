@@ -29,6 +29,19 @@ internal fun depositJson(d: DepositRec, admin: Boolean = false, memberName: Stri
 /** 기간이 바뀐 회원의 열려 있는 화면들에 지금의 이용 가능 여부를 알린다 */
 internal fun HttpApi.licenseChanged(memberId: String) = sessions.licenseChanged(memberId)
 
+private val depositNews = Any()
+
+/** 입금 요청이 생겼거나 처리됐다: 운영 화면을 쓰는 사람들의 열린 화면에 대기 중인 수와 그 요청을 알린다 */
+internal fun HttpApi.depositChanged(d: DepositRec) = synchronized(depositNews) { // 하나씩 — 마지막에 나간 수가 지금 값이게
+    sessions.notifyStaff(
+        "deposit",
+        jsonOf(
+            "pending" to deposits.list("pending", Int.MAX_VALUE).size,
+            "deposit" to jsonOf("id" to d.id, "status" to d.status, "depositor" to d.depositor, "amount" to d.amount),
+        ),
+    )
+}
+
 private const val WRONG_KEY = "키를 너무 많이 틀렸습니다. 10분 뒤 다시 시도해 주세요"
 
 internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: String?, method: String) {
@@ -82,15 +95,20 @@ internal fun HttpApi.licenseRoute(ex: HttpExchange, ip: String, b: String?, c: S
             val d = deposits.request(m.id, depositor, plan, System.currentTimeMillis())
                 ?: throw ApiError(409, "deposit_pending", "확인을 기다리는 입금 요청이 이미 있습니다")
             Log.i("[입금] ${d.id} 요청 — ${m.name} ${plan.name} (${plan.price}원)")
+            depositChanged(d)
             ok(ex, "deposit" to depositJson(d))
         }
 
         b == "deposit" && c == null && method == "DELETE" -> {
-            when (deposits.cancel(m.id)) {
-                is Decline.Done -> ok(ex)
+            when (val r = deposits.cancel(m.id)) {
+                is Decline.Done -> {
+                    depositChanged(r.deposit)
+                    ok(ex)
+                }
                 // 확인하다 기록 파일에 쓴 뒤 오류가 났던 입금: 기간은 이미 늘었다 (확인됨으로 맞춤)
                 is Decline.AlreadyCredited -> {
                     licenseChanged(m.id)
+                    depositChanged(r.deposit)
                     throw ApiError(409, "already_credited", "이 입금은 이미 확인돼 기간이 반영됐습니다. 취소할 수 없습니다")
                 }
                 Decline.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 요청은 지금 취소할 수 없습니다. 운영자에게 문의해 주세요")

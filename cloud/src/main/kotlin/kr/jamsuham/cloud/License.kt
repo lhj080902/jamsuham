@@ -23,6 +23,12 @@ sealed class Redeem {
     object Revoked : Redeem()
 }
 
+/** [until] 까지 남은 날: 한국 날짜의 차이 (0 = 오늘 끝남). 밤 12시 정각에 끝나는 것은 그 앞날이 마지막 날이다 */
+fun daysLeft(until: Long, now: Long): Int {
+    fun day(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(ChatLogs.SEOUL).toLocalDate().toEpochDay()
+    return (day(until - 1) - day(now)).toInt()
+}
+
 /**
  * 이용 기간: 누가 잠수할 수 있는지([allowance])와 기간 바꾸기(키·입금 확인·운영자 연장·기간 지정·정지).
  * 기간을 바꾸는 일은 모두 이 객체의 잠금 하나 안에서 한다: 같은 근거인지 보고 → 기록 파일에 한 줄 쓰고 디스크까지 내린 뒤 → 회원 파일을 고친다.

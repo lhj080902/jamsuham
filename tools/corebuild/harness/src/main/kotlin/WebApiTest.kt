@@ -17,6 +17,7 @@ import kr.jamsuham.cloud.SiteRec
 import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.TERMS_VERSION
 import kr.jamsuham.cloud.WebSettings
+import kr.jamsuham.cloud.daysLeft
 import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
@@ -1631,6 +1632,157 @@ fun webApiTest(): Boolean {
             c.check("요청 기록의 경로: 관리자 빼기의 회원 번호는 가림", routeForLog("/api/admin/staff/$staffId") == "/api/admin/staff/{…}")
             streamStaff.stop()
             streamMover.stop()
+        }
+
+        // ---- 운영 화면의 자료 (3.9.0): 남은 날·거르기·지금 사용 중·처리한 사람·입금 소식
+        run {
+            fun kst(text: String) = java.time.LocalDateTime.parse(text).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant().toEpochMilli()
+            val noon = kst("2026-12-13T12:00:00")
+            val left = listOf("2026-12-13T23:59:59", "2026-12-14T00:00:00", "2026-12-14T00:00:01", "2027-01-12T11:00:00", "2026-12-13T12:00:01").map { daysLeft(kst(it), noon) }
+            val lateNight = daysLeft(kst("2026-12-14T09:00:00"), kst("2026-12-13T23:59:00")) to daysLeft(kst("2026-12-14T09:00:00"), kst("2026-12-14T00:01:00"))
+            println("        → 남은 날 $left · 자정 앞뒤 $lateNight")
+            c.check("남은 날: 한국 날짜로 센다 (오늘 밤 12시까지 = 0, 자정을 넘기면 하루 줄어듦)", left == listOf(0, 0, 1, 30, 0) && lateNight == (1 to 0))
+
+            val (ops, opsBase) = launch("ops", premiumMode = "allowlist", extra = { "admins=$adminUuid\n" }, prepare = { it.mkdirs(); File(it, "premium.txt").writeText("OpFree\n") })
+            var opIp = 0
+            var opRef = 0
+            fun ref() = "ops-ref-${++opRef}"
+            fun person(name: String): WebBrowser = WebBrowser(opsBase).also { it.ip = "10.6.0.${++opIp}"; devLogin(it, name); agree(it) }
+            fun idOf(br: WebBrowser) = memberOf(br.call("GET", "me").json) ?: ""
+            val owner = person("ApiAdmin")
+            val ownerId = idOf(owner)
+            val names = listOf("OpForever", "OpFree", "OpSoon3", "OpSoon1", "OpLong", "OpPaused", "OpNone")
+            val people = names.associateWith { person(it) }
+            val ids = people.mapValues { idOf(it.value) }
+            val now = System.currentTimeMillis()
+            fun give(name: String, until: Long?) = ops.license.setLicense(ids.getValue(name), until, 2, "admin:$adminUuid", "admin:${ref()}")
+            give("OpForever", MemberRec.FOREVER)
+            give("OpSoon3", now + 3 * D)
+            give("OpSoon1", now + D)
+            give("OpLong", now + 40 * D)
+            give("OpPaused", now + 5 * D)
+            ops.license.setSuspended(ids.getValue("OpPaused"), true, "시험", "admin:$adminUuid", "admin:${ref()}")
+
+            fun list(query: String) = owner.call("GET", "admin/members$query")
+            fun rowsOf(r: WebBrowser.Res) = r.json?.getAsJsonArray("members")?.map { it.asJsonObject }.orEmpty()
+            fun namesOf(filter: String) = rowsOf(list("?filter=$filter")).map { it.get("name").asString }
+            val byFilter = listOf("active", "soon", "suspended", "none").associateWith { namesOf(it) }
+            println("        → $byFilter")
+            c.check(
+                "회원 거르기: 이용권 있음·곧 끝남(끝나는 순)·정지·이용권 없음",
+                byFilter["active"]?.toSet() == setOf("OpForever", "OpFree", "OpSoon3", "OpSoon1", "OpLong") && byFilter["soon"] == listOf("OpSoon1", "OpSoon3") &&
+                    byFilter["suspended"] == listOf("OpPaused") && byFilter["none"]?.toSet() == setOf("ApiAdmin", "OpNone"),
+            )
+            val all = rowsOf(list("")).associateBy { it.get("name").asString }
+            fun intOf(name: String, key: String) = all[name]?.get(key)?.takeIf { !it.isJsonNull }?.asInt
+            c.check(
+                "회원 줄: 남은 날·이용권 종류·권한",
+                intOf("OpSoon3", "daysLeft") == 3 && intOf("OpLong", "daysLeft") == 40 && intOf("OpForever", "daysLeft") == null && intOf("OpFree", "daysLeft") == null &&
+                    intOf("OpPaused", "daysLeft") == null && intOf("OpNone", "daysLeft") == null &&
+                    listOf("OpForever", "OpFree", "OpPaused", "OpNone").map { all[it]?.get("source")?.asString } == listOf("license", "free", "suspended", "none") &&
+                    all["ApiAdmin"]?.get("role")?.asString == "owner" && all["OpLong"]?.has("role") == false,
+            )
+            val filterAndWord = rowsOf(list("?filter=soon&q=soon3")).map { it.get("name").asString }
+            c.check("거르기와 찾기를 같이, 모르는 거르기는 400, 안 적으면 예전처럼 모두", filterAndWord == listOf("OpSoon3") && list("?filter=vip").status == 400 && all.size == 8 && list("").json?.get("total")?.asInt == 8)
+
+            // 지금 사용 중: 사이트만(OpForever) · 잠수만(OpLong) · 둘 다(OpSoon3). 보는 주인은 실시간 연결이 없어 빠진다
+            fun phone(name: String): Pair<CloudStream, NodeSeen> {
+                val seenP = NodeSeen()
+                val s1 = CloudStream(CloudClient(opsBase).also { it.loginDev(name, "폰") }, { null }, seenP).also { it.start() }
+                waitFor(5000) { seenP.events.any { it.first == "hello" } }
+                return s1 to seenP
+            }
+            c.check("지금 사용 중: 아무도 없으면 0명", list("?filter=using").json.let { it?.get("total")?.asInt == 0 && it.get("sessions").asInt == 0 })
+            val (siteOnly, _) = phone("OpForever")
+            val (both, _) = phone("OpSoon3")
+            fun play(name: String, id: String, title: String, address: String) {
+                val br = people.getValue(name)
+                br.call("PUT", "servers/$id", Wire.entry(CloudEntry(id = id, name = title, address = address)))
+                val r = br.call("POST", "servers/$id/start")
+                if (r.status != 200) println("        → 시작 ${r.status} ${errorOf(r)}")
+            }
+            // 아무도 듣지 않는 포트: 접속하는 중 ↔ 다시 시도하려고 기다림을 오간다 = 켜 둔 잠수
+            play("OpLong", "o1", "바다마을", "127.0.0.1:1")
+            play("OpLong", "o2", "", "127.0.0.1:2")
+            play("OpSoon3", "o3", "산호섬", "127.0.0.1:3")
+            val usingRes = list("?filter=using").json
+            val using = usingRes?.getAsJsonArray("members")?.map { it.asJsonObject }.orEmpty()
+            val nowLong = using.firstOrNull { it.get("name").asString == "OpLong" }?.getAsJsonObject("now")
+            val nowSite = using.firstOrNull { it.get("name").asString == "OpForever" }?.getAsJsonObject("now")
+            val nowBoth = using.firstOrNull { it.get("name").asString == "OpSoon3" }?.getAsJsonObject("now")
+            println("        → ${using.map { it.get("name").asString }} 모두 ${usingRes?.get("total")}명·잠수 ${usingRes?.get("sessions")}개 · $nowLong")
+            c.check(
+                "지금 사용 중: 사이트만·잠수만·둘 다 (잠수를 켜 둔 사람 먼저)",
+                using.size == 3 && using.last().get("name").asString == "OpForever" && usingRes?.get("total")?.asInt == 3 && usingRes.get("sessions").asInt == 3 &&
+                    nowLong?.get("screens")?.asInt == 0 && nowLong.getAsJsonArray("servers").size() == 2 && nowSite?.get("screens")?.asInt == 1 && nowSite.getAsJsonArray("servers").size() == 0 &&
+                    nowBoth?.get("screens")?.asInt == 1 && nowBoth.getAsJsonArray("servers").size() == 1,
+            )
+            val first = nowLong?.getAsJsonArray("servers")?.map { it.asJsonObject }?.firstOrNull { it.get("address").asString == "127.0.0.1:1" }
+            c.check(
+                "지금 사용 중의 잠수: 이름·주소·계정·상태만 (상태 글·채팅·좌표 없음)",
+                first?.get("name")?.asString == "바다마을" && first.get("account")?.asString == "OpLong" && first.get("state")?.asString in setOf("PREPARING", "CONNECTING", "WAITING_RECONNECT") &&
+                    first.keySet().all { it in setOf("name", "address", "account", "state", "since") },
+            )
+            c.check("다른 거르기·찾기의 줄에도 지금 쓰는 것, 안 쓰는 사람은 없음", rowsOf(list("?q=OpLong"))[0].getAsJsonObject("now")?.getAsJsonArray("servers")?.size() == 2 && !rowsOf(list("?q=OpNone"))[0].has("now"))
+            val sum = owner.call("GET", "admin/summary").json
+            val totals = listOf("usingMembers" to "using", "activeMembers" to "active", "soonMembers" to "soon", "suspendedMembers" to "suspended")
+                .map { (key, f) -> sum?.get(key)?.asInt to list("?filter=$f").json?.get("total")?.asInt }
+            println("        → 요약 ${totals} 잠수 ${sum?.get("usingSessions")}")
+            c.check("요약의 수 = 그 거르기에 나오는 사람 수", totals.all { it.first != null && it.first == it.second } && sum?.get("usingSessions")?.asInt == 3 && sum.get("members").asInt == 8)
+            people.getValue("OpLong").let { it.call("POST", "servers/o1/stop"); it.call("POST", "servers/o2/stop") }
+            siteOnly.stop()
+            // 닫힌 창은 서버가 다음에 보낼 때 안다 (조용하면 15초마다) — 소식을 만들어 빨리 알게
+            val gone = waitFor(40_000) {
+                people.getValue("OpForever").call("POST", "settings", obj("chatSize" to 12 + opRef % 5)); opRef++
+                namesOf("using") == listOf("OpSoon3")
+            }
+            c.check("지금 사용 중: 끊거나 창을 닫으면 빠짐", gone)
+            people.getValue("OpSoon3").call("POST", "servers/o3/stop")
+            both.stop()
+
+            // 처리한 사람: 관리자가 만든 키·확인한 입금·기록
+            owner.call("POST", "admin/staff", obj("member" to ids.getValue("OpLong")))
+            val helper = people.getValue("OpLong")
+            val helperKey = helper.call("POST", "admin/keys", obj("days" to 5)).json?.getAsJsonArray("keys")?.get(0)?.asJsonObject?.get("key")?.asString ?: ""
+            val ownerKeys = owner.call("POST", "admin/keys", obj("days" to 7, "count" to 2)).json?.getAsJsonArray("keys")?.map { it.asJsonObject.get("key").asString }.orEmpty()
+            owner.call("POST", "admin/keys/${ownerKeys[1]}/revoke", JsonObject())
+            people.getValue("OpNone").call("POST", "license/redeem", obj("key" to ownerKeys[0]))
+            fun keyRows(br: WebBrowser, q: String) = br.call("GET", "admin/keys$q").json?.getAsJsonArray("keys")?.map { it.asJsonObject }.orEmpty()
+            val unused = keyRows(owner, "?unused=1")
+            c.check("키: 안 쓴 것만(쓴 키·취소한 키 빠짐), 안 적으면 모두", unused.map { it.get("key").asString } == listOf(helperKey) && keyRows(owner, "").size == 3)
+            c.check("키: 만든 사람 이름과 내가 만들었는지", unused[0].get("createdByName")?.asString == "OpLong" && unused[0].get("mine")?.asBoolean == false && keyRows(helper, "?unused=1")[0].get("mine")?.asBoolean == true)
+
+            val (ownerPhone, ownerSeen) = phone("ApiAdmin")
+            val (helperPhone, helperSeen) = phone("OpLong")
+            val (plainPhone, plainSeen) = phone("OpNone")
+            ops.store.updateMember(ids.getValue("OpPaused")) { it.copy(staffSince = now, staffBy = "admin:$adminUuid") } // 정지된 관리자
+            val (pausedPhone, pausedSeen) = phone("OpPaused")
+            fun deps(s: NodeSeen) = s.events.filter { it.first == "deposit" }.map { (_, d) -> d.getAsJsonObject("deposit").let { "${it.get("id").asString} ${it.get("status").asString}" } + " ${d.get("pending").asInt}" }
+            val none = people.getValue("OpNone")
+            fun ask(who: String) = none.call("POST", "license/deposit", obj("plan" to "m30", "depositor" to who))
+            ask("첫째")
+            val waiting = owner.call("GET", "admin/deposits").json?.getAsJsonArray("deposits")?.get(0)?.asJsonObject
+            val current = waiting?.getAsJsonObject("current")
+            c.check("입금 줄: 그 회원의 지금 기간", current?.get("until")?.asLong == ops.store.member(ids.getValue("OpNone"))?.licenseUntil && current?.get("sessions")?.asInt == 2 && current.get("forever").asBoolean == false && current.get("suspended").asBoolean == false && !current.has("role"))
+            none.call("DELETE", "license/deposit")
+            ask("둘째")
+            helper.call("POST", "admin/deposits/D2/confirm", JsonObject())
+            ask("셋째")
+            owner.call("POST", "admin/deposits/D3/reject", obj("reason" to "시험"))
+            val wantDeps = listOf("D1 pending 1", "D1 cancelled 0", "D2 pending 1", "D2 confirmed 0", "D3 pending 1", "D3 rejected 0")
+            val sawDeps = waitFor(3000) { deps(ownerSeen).size >= 6 && deps(helperSeen).size >= 6 }
+            Thread.sleep(300)
+            println("        → ${deps(ownerSeen)} · 보통 ${deps(plainSeen).size} · 정지된 관리자 ${deps(pausedSeen).size}")
+            c.check("입금 소식: 요청·취소·확인·거절마다 주인과 관리자에게", sawDeps && deps(ownerSeen) == wantDeps && deps(helperSeen) == wantDeps)
+            c.check("입금 소식: 보통 회원·정지된 관리자에게는 안 감, 새 요청에는 입금자와 금액", deps(plainSeen).isEmpty() && deps(pausedSeen).isEmpty() &&
+                ownerSeen.events.first { it.first == "deposit" }.second.getAsJsonObject("deposit").let { it.get("depositor").asString == "첫째" && it.has("amount") })
+            val done = owner.call("GET", "admin/deposits?status=all").json?.getAsJsonArray("deposits")?.map { it.asJsonObject }.orEmpty().associateBy { it.get("id").asString }
+            c.check("처리한 입금: 처리한 사람 이름, 지금 기간은 대기 중일 때만", done["D2"]?.get("decidedByName")?.asString == "OpLong" && done["D3"]?.get("decidedByName")?.asString == "ApiAdmin" && done.values.none { it.has("current") })
+            val entries = owner.call("GET", "admin/members/${ids.getValue("OpNone")}/ledger").json?.getAsJsonArray("entries")?.map { it.asJsonObject }.orEmpty()
+            println("        → 기록 ${entries.map { "${it.get("kind").asString} ${it.get("byName")}" }}")
+            c.check("기록: 처리한 사람 이름 (관리자의 입금 확인, 회원이 넣은 키)", entries.any { it.get("kind").asString == "deposit" && it.get("byName")?.asString == "OpLong" } && entries.any { it.get("kind").asString == "key" && it.get("byName")?.asString == "OpNone" })
+            c.check("예전 화면이 쓰던 칸은 그대로 (요약·회원·키·입금)", sum?.has("pendingDeposits") == true && all["OpLong"]?.let { r -> listOf("accounts", "until", "forever", "sessions", "suspended", "active").all { r.has(it) } } == true && done["D2"]?.has("decidedBy") == true && ownerId.isNotEmpty())
+            listOf(ownerPhone, helperPhone, plainPhone, pausedPhone).forEach { it.stop() }
         }
     } finally {
         for (app in apps) app.stop()

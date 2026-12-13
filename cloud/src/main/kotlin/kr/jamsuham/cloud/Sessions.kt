@@ -404,6 +404,30 @@ class SessionManager(
         synchronized(h) { publish(h, type, data) }
     }
 
+    /** 운영 화면을 쓰는 회원(주인·관리자)들의 열려 있는 화면에 알림 하나를 보낸다 */
+    fun notifyStaff(type: String, data: JsonObject) {
+        for ((id, h) in hubs) {
+            if (h.subs.isEmpty()) continue
+            val m = store.member(id) ?: continue
+            if (roles.of(m) != Role.NONE) notify(id, type, data)
+        }
+    }
+
+    /** 이 회원이 지금 쓰고 있는 것 (운영 화면의 "지금 사용 중"): 켜 둔 잠수와 열어 둔 화면 수, 둘 다 없으면 null. 상태 글·채팅·좌표는 넣지 않는다 */
+    fun nowOf(memberId: String): JsonObject? {
+        val h = hubs[memberId] ?: return null
+        synchronized(h) {
+            val servers = JsonArray()
+            for (b in h.boxes.values) {
+                if (!b.status.state.isActive()) continue
+                servers.add(jsonOf("name" to b.entry.name, "address" to b.entry.address, "account" to b.account?.let { store.account(it)?.name },
+                    "state" to b.status.state.name, "since" to b.status.onlineSinceMs))
+            }
+            if (servers.size() == 0 && h.subs.isEmpty()) return null
+            return jsonOf("servers" to servers, "screens" to h.subs.size)
+        }
+    }
+
     /** 요청이 이용 기간을 바꿨다 (키·입금 확인·운영자): 그 회원의 열려 있는 화면들에 지금 값을 알린다. 정리가 같은 바뀜을 또 알리지 않게 맞춘다 */
     fun licenseChanged(memberId: String) {
         synchronized(seenLock) {

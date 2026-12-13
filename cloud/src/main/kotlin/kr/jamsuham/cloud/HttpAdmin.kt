@@ -76,19 +76,46 @@ private fun HttpApi.staffRow(m: MemberRec): JsonObject {
     )
 }
 
-private fun HttpApi.memberRow(m: MemberRec): JsonObject {
+/** 이 날수 안에 끝나는 이용권이 "곧 끝남" */
+private const val SOON_DAYS = 7
+private val FILTERS = setOf("using", "active", "soon", "suspended", "none")
+
+/** 회원 한 사람을 [at] 때의 값으로 본 것: 이용 가능 여부, 남은 날(null = 무기한이거나 쓸 수 없음), 지금 쓰고 있는 것(null = 안 씀) */
+private class MemberView(val m: MemberRec, val a: Allowance, val now: JsonObject?, at: Long) {
+    val daysLeft: Int? = a.until?.takeIf { a.active && !a.forever }?.let { daysLeft(it, at) }
+    /** 켜 둔 잠수 수 */
+    val playing: Int = now?.getAsJsonArray("servers")?.size() ?: 0
+
+    fun fits(filter: String): Boolean = when (filter) {
+        "using" -> now != null
+        "active" -> a.active
+        "soon" -> a.source == "license" && daysLeft != null && daysLeft <= SOON_DAYS
+        "suspended" -> m.suspended
+        "none" -> !a.active && !m.suspended
+        else -> true
+    }
+}
+
+private fun HttpApi.viewOf(m: MemberRec, at: Long) = MemberView(m, license.allowance(m, at), sessions.nowOf(m.id), at)
+
+/** 화면에 적을 권한 이름 (staff | owner), 보통 회원이면 null */
+private fun HttpApi.roleName(m: MemberRec): String? = roles.marked(m).takeIf { it != Role.NONE }?.name?.lowercase()
+
+private fun HttpApi.memberRow(v: MemberView): JsonObject {
+    val m = v.m
     val accounts = accountList(m)
     val forever = m.licenseUntil == MemberRec.FOREVER
     return jsonOf(
+        "role" to roleName(m), "source" to v.a.source, "daysLeft" to v.daysLeft, "now" to v.now,
         "id" to m.id, "name" to m.name, "accounts" to accounts, "createdAt" to m.createdAt, "lastLoginAt" to m.lastLoginAt,
         "until" to (m.licenseUntil?.takeIf { !forever }?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE), "forever" to forever,
         "sessions" to m.sessions, "suspended" to m.suspended, "suspendReason" to (m.suspendReason?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE),
-        "lapsedAt" to (m.lapsedAt?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE), "active" to license.allowance(m).active,
+        "lapsedAt" to (m.lapsedAt?.let { JsonPrimitive(it) } ?: JsonNull.INSTANCE), "active" to v.a.active,
     )
 }
 
 /** 기록 한 줄. 웹에서는 무기한(Long.MAX_VALUE 는 자바스크립트가 못 다룸)을 until=null + forever 로 */
-private fun ledgerRow(e: LedgerEntry): JsonObject {
+private fun HttpApi.ledgerRow(e: LedgerEntry): JsonObject {
     val o = gson.toJsonTree(e).asJsonObject
     for ((key, flag) in listOf("untilBefore" to "foreverBefore", "untilAfter" to "foreverAfter")) {
         val v = o.get(key)
@@ -96,14 +123,30 @@ private fun ledgerRow(e: LedgerEntry): JsonObject {
         if (forever) o.add(key, JsonNull.INSTANCE)
         o.addProperty(flag, forever)
     }
+    nameOfBy(store, e.by)?.let { o.addProperty("byName", it) }
     return o
 }
 
-private fun HttpApi.keyRow(k: KeyRec): JsonObject = jsonOf(
+/** [op] 가 만든 키인지(mine)도 적는다 — 관리자가 여럿이면 누가 만든 키인지 보이게 */
+private fun HttpApi.keyRow(k: KeyRec, op: Operator): JsonObject = jsonOf(
+    "createdByName" to nameOfBy(store, k.createdBy), "mine" to (store.account(k.createdBy.removePrefix("admin:"))?.memberId == op.who.member.id),
     "key" to k.key, "plan" to k.plan, "days" to k.days, "forever" to k.forever, "sessions" to k.sessions, "createdAt" to k.createdAt,
     "createdBy" to k.createdBy, "memo" to k.memo, "usedBy" to k.usedBy, "usedAt" to k.usedAt,
     "usedByName" to k.usedBy?.let { store.member(it)?.name }, "revokedAt" to k.revokedAt,
 )
+
+/** 운영 화면의 입금 한 줄: 처리한 사람 이름과, 기다리는 중이면 그 회원의 지금 이용 기간(확인하면 언제까지가 되는지 보이게) */
+private fun HttpApi.depositRow(d: DepositRec): JsonObject {
+    val m = store.member(d.member)
+    val current = m?.takeIf { d.status == "pending" }?.let {
+        val forever = it.licenseUntil == MemberRec.FOREVER
+        jsonOf("until" to it.licenseUntil?.takeIf { !forever }, "forever" to forever, "sessions" to it.sessions, "suspended" to it.suspended, "role" to roleName(it))
+    }
+    return depositJson(d, true, m?.name).also { o ->
+        nameOfBy(store, d.decidedBy)?.let { o.addProperty("decidedByName", it) }
+        if (current != null) o.add("current", current)
+    }
+}
 
 /** 기간을 바꾼 결과를 답한다: 바뀌었으면 [log] 를 남기고 그 회원 화면에 알림, 같은 요청이면 duplicate */
 private fun HttpApi.reply(ex: HttpExchange, c: Credit, memberId: String, log: String, beforeNotify: () -> Unit = {}) {
@@ -145,15 +188,19 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
     val d = seg.getOrNull(3)
     when {
         a == "summary" && b == null && method == "GET" -> {
-            val all = store.allMembers()
+            val now = System.currentTimeMillis()
+            val all = store.allMembers().map { viewOf(it, now) }
             ok(
-                ex, "members" to all.size, "activeMembers" to all.count { license.allowance(it).active },
+                ex, "members" to all.size, "activeMembers" to all.count { it.fits("active") }, "soonMembers" to all.count { it.fits("soon") },
+                "suspendedMembers" to all.count { it.fits("suspended") }, "usingMembers" to all.count { it.fits("using") }, "usingSessions" to all.sumOf { it.playing },
                 "pendingDeposits" to deposits.list("pending", Int.MAX_VALUE).size,
             )
         }
 
         a == "keys" && b == null && method == "GET" -> {
-            val rows = JsonArray().also { arr -> license.keys.list().asReversed().take(500).forEach { arr.add(keyRow(it)) } }
+            val unused = queryOf(ex)["unused"] == "1"
+            val keys = license.keys.list().asReversed().filter { !unused || it.usedAt == null && it.revokedAt == null }
+            val rows = JsonArray().also { arr -> keys.take(500).forEach { arr.add(keyRow(it, op)) } }
             ok(ex, "keys" to rows)
         }
 
@@ -172,7 +219,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                 license.keys.create(count, null, days, forever, sessions, memo, by, System.currentTimeMillis())
             }
             Log.i("[운영] $who: 키 ${made.size}개 만듦")
-            ok(ex, "keys" to JsonArray().also { arr -> made.forEach { arr.add(keyRow(it)) } })
+            ok(ex, "keys" to JsonArray().also { arr -> made.forEach { arr.add(keyRow(it, op)) } })
         }
 
         a == "keys" && b != null && c == "revoke" && d == null && method == "POST" -> {
@@ -184,14 +231,27 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
         }
 
         a == "members" && b == null && method == "GET" -> {
-            val q = queryOf(ex)["q"]?.trim()?.lowercase().orEmpty()
+            val query = queryOf(ex)
+            val q = query["q"]?.trim()?.lowercase().orEmpty()
             val qUuid = Config.canonUuid(q)
-            val rows = JsonArray()
-            store.allMembers().sortedByDescending { it.lastLoginAt }.asSequence().filter { m ->
+            val filter = query["filter"].orEmpty()
+            if (filter.isNotEmpty() && filter !in FILTERS) bad("모르는 거르기입니다")
+            val now = System.currentTimeMillis()
+            val found = store.allMembers().filter { m ->
                 q.isEmpty() || m.id.lowercase().contains(q) || m.name.lowercase().contains(q) ||
                     store.accountsOf(m.id).any { it.name.lowercase().contains(q) || (qUuid.isNotEmpty() && Config.canonUuid(it.uuid).contains(qUuid)) }
-            }.take(200).forEach { rows.add(memberRow(it)) }
-            ok(ex, "members" to rows)
+            }.map { viewOf(it, now) }.filter { it.fits(filter) }
+            // 최근에 로그인한 사람부터. 지금 사용 중은 잠수를 켜 둔 사람 먼저, 곧 끝남은 끝나는 때 순
+            val recent = compareByDescending<MemberView> { it.m.lastLoginAt }
+            val sorted = found.sortedWith(
+                when (filter) {
+                    "using" -> compareByDescending<MemberView> { it.playing > 0 }.then(recent)
+                    "soon" -> compareBy<MemberView> { it.a.until }.then(recent)
+                    else -> recent
+                },
+            )
+            val rows = JsonArray().also { arr -> sorted.take(200).forEach { arr.add(memberRow(it)) } }
+            ok(ex, "members" to rows, "total" to found.size, "sessions" to found.sumOf { it.playing })
         }
 
         a == "members" && b != null && c == "ledger" && d == null && method == "GET" -> {
@@ -252,7 +312,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                 "pending", "confirmed", "rejected", "cancelled" -> s
                 else -> bad("status 는 pending 이나 all 이어야 합니다")
             }
-            val rows = JsonArray().also { arr -> deposits.list(status, 200).forEach { arr.add(depositJson(it, true, store.member(it.member)?.name)) } }
+            val rows = JsonArray().also { arr -> deposits.list(status, 200).forEach { arr.add(depositRow(it)) } }
             ok(ex, "deposits" to rows)
         }
 
@@ -264,7 +324,8 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                     val dep = r.deposit
                     Log.i("[입금] ${dep.id} 확인 — ${store.member(dep.member)?.name ?: dep.member} ${dep.days}일 ($who)")
                     licenseChanged(dep.member)
-                    ok(ex, "deposit" to depositJson(dep, true, store.member(dep.member)?.name))
+                    depositChanged(dep)
+                    ok(ex, "deposit" to depositRow(dep))
                 }
                 Confirm.NotPending -> throw ApiError(409, "not_pending", "이미 처리한 입금입니다")
                 Confirm.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요")
@@ -281,11 +342,13 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                 is Decline.Done -> {
                     val dep = r.deposit
                     Log.i("[입금] ${dep.id} 거절 — ${store.member(dep0.member)?.name ?: dep0.member} ($who)")
-                    ok(ex, "deposit" to depositJson(dep, true, store.member(dep.member)?.name))
+                    depositChanged(dep)
+                    ok(ex, "deposit" to depositRow(dep))
                 }
                 // 확인하다 기록 파일에 쓴 뒤 오류가 났던 입금: 기간은 이미 늘었다 (확인됨으로 맞춤)
                 is Decline.AlreadyCredited -> {
                     licenseChanged(r.deposit.member)
+                    depositChanged(r.deposit)
                     throw ApiError(409, "already_credited", "이 입금은 기간이 이미 반영돼 있어 거절할 수 없습니다. 확인된 것으로 맞췄습니다")
                 }
                 Decline.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요")
