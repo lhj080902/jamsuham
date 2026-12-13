@@ -1,13 +1,15 @@
 // 웹 3.9.0 의 편의·움직임 시험 (Playwright). 폰 360×640·컴퓨터 1280×800 을 따로 열어 본다:
-// 창 아래에 붙은 단추, 알림 자리, 화면 움직임과 끄기, 답이 늦을 때의 거품.
+// 창 아래에 붙은 단추, 알림 자리, 화면 움직임과 끄기, 답이 늦을 때의 거품, 뒤로 가기와 보던 서버.
 // 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
-// 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true)
+// 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true,
+// admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin)
 // 실행: node web-ui-test.js <스크린샷 폴더>
 const { chromium } = require('playwright');
 const S = process.argv[2];
 const BASE = 'http://127.0.0.1:18787/';
 const PHONE = { viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
 const DESKTOP = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 };
+const OUTSIDE = 'data:text/html,<title>outside</title>'; // 우리 사이트에 들어오기 전에 보던 쪽
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -23,6 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function open(name, device, servers = []) {
     const ctx = await browser.newContext({ locale: 'ko-KR', colorScheme: 'dark', ...device });
     const pg = await ctx.newPage();
+    await pg.goto(OUTSIDE);
     await pg.goto(BASE);
     await pg.waitForSelector('#login:not([hidden])');
     await papi(pg, 'POST', 'login/dev', { name });
@@ -45,6 +48,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const apart = (a, b) => !!a && !!b && (a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t);
   /** 지금 돌고 있는 움직임의 이름들 */
   const moving = (pg) => pg.evaluate(() => document.getAnimations().map((a) => a.animationName || a.transitionProperty));
+  /** 지금 보이는 겹과 방문 기록의 깊이: '서버+창 2', '목록 0', 사이트를 나갔으면 '밖' (컴퓨터는 서버가 겹이 아니므로 고른 서버를 앞에 적는다: 'u1 창 1') */
+  const where = async (pg) => {
+    if (!pg.url().startsWith(BASE)) return '밖';
+    return pg.evaluate(async () => {
+      const { state } = await import('/state.js');
+      const on = innerWidth > 900 ? [] : document.body.classList.contains('viewing') && !document.getElementById('session').hidden ? ['서버'] : [];
+      if (!document.getElementById('admin').hidden) on.push('운영');
+      if (!document.getElementById('shade').hidden) on.push('창');
+      return (innerWidth > 900 ? state.selected + ' ' : '') + (on.join('+') || (innerWidth > 900 ? '-' : '목록')) + ' ' + ((history.state && history.state.back) || []).length;
+    });
+  };
+  const back = async (pg, n = 1) => { const out = []; for (let i = 0; i < n; i++) { await pg.evaluate(() => { history.back(); }).catch(() => {}); await sleep(350); out.push(await where(pg)); } return out.join(' → '); };
   const toast = async (pg, text) => { await pg.evaluate((text) => import('/ui.js').then((m) => m.toast(text)), text); await sleep(200); }; // (떠오르는 움직임이 끝난 뒤의 자리를 잰다)
 
   try {
@@ -118,6 +133,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // ------------------------------------------------------------ 움직임
     const pc = await open('UiDesk', DESKTOP, [['u1', '첫째 서버', 25570]]);
     const openSettings = (pg) => pg.evaluate(() => { document.getElementById('btn-settings').click(); return document.getAnimations().map((a) => a.animationName || a.transitionProperty); });
+    await sleep(300); // (처음 열 때 칸들이 나타나는 것이 끝나게)
     const first = await openSettings(pc);
     await sleep(400);
     const later = await moving(pc);
@@ -152,9 +168,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     if (viewing) await phone.tap('#btn-back');
     const go = await slide(() => { document.querySelector('.server').click(); return document.getAnimations().map((a) => a.animationName).filter(Boolean).concat(document.documentElement.scrollWidth <= innerWidth ? [] : ['넓어짐']); });
     await sleep(300);
-    const back = await slide(() => { document.getElementById('btn-back').click(); return document.getAnimations().map((a) => a.animationName).filter(Boolean); });
-    note('폰: 열 때', atLoad, '· 서버로', go, '· 목록으로', back);
-    check('움직임: 폰의 목록 ↔ 서버 화면은 누를 때만 옆으로 밀려 들어옴 (열 때는 안 움직임)', atLoad.length === 0 && go.includes('slide-in') && !go.includes('넓어짐') && back.includes('slide-back'));
+    const slidBack = await slide(() => { document.getElementById('btn-back').click(); return document.getAnimations().map((a) => a.animationName).filter(Boolean); });
+    note('폰: 열 때', atLoad, '· 서버로', go, '· 목록으로', slidBack);
+    check('움직임: 폰의 목록 ↔ 서버 화면은 누를 때만 옆으로 밀려 들어옴 (열 때는 안 움직임)', atLoad.length === 0 && go.includes('slide-in') && !go.includes('넓어짐') && slidBack.includes('slide-back'));
 
     // ------------------------------------------------------------ 단추의 반응
     await pc.hover('#btn-add');
@@ -205,6 +221,139 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('답이 바로 오면 거품이 안 보임', quick === 0);
     check('답이 늦으면 0.2초 뒤 제목과 거품이 든 창, 답이 오면 내용', seenAt >= 190 && seenAt < 900 && waiting.open && waiting.bub && waiting.title === '계정' && filled && gone);
     check('답을 기다리는 동안 창을 닫으면 답이 와도 다시 안 뜸', closedWhile && !cameBack);
+
+    // ------------------------------------------------------------ 뒤로 가기 (폰: 서버 < 운영 < 창)
+    const p2 = await open('WebAdmin', { ...PHONE, viewport: { width: 360, height: 740 } }, [['b1', '첫째', 25570], ['b2', '둘째', 25570]]);
+    const steps = [await where(p2)];
+    const step = async (fn) => { await fn(); await sleep(350); steps.push(await where(p2)); };
+    await step(() => p2.tap('.server >> nth=1'));
+    await step(() => p2.tap('#btn-edit'));
+    const b1 = await back(p2, 3);
+    note('폰', steps.join(' → '), '· 뒤로', b1);
+    check('뒤로(폰): 서버 → 설정 창에서 뒤로 = 창만 닫힘 → 목록 → 사이트 밖', steps.join(' → ') === '목록 0 → 서버 1 → 서버+창 2' && b1 === '서버 1 → 목록 0 → 밖');
+    const again = async () => { await p2.goto(BASE); await p2.waitForSelector('.server'); await sleep(300); };
+    await again();
+    await p2.tap('.server >> nth=0');
+    await sleep(300);
+    await p2.tap('#btn-back');
+    await sleep(300);
+    const b2 = await back(p2);
+    await again();
+    await p2.tap('.server >> nth=0');
+    for (let i = 0; i < 5; i++) { await p2.tap('#btn-edit'); await p2.waitForSelector('.dialog textarea'); await p2.tap('.dialog .actions .ghost'); await closed(p2); await sleep(120); }
+    const b3 = await back(p2, 2);
+    note('← 로 닫은 뒤', b2, '· 창을 다섯 번 여닫은 뒤', b3);
+    check('뒤로(폰): 화면의 ← 로 돌아온 뒤에는 한 번에 사이트 밖, 창을 다섯 번 여닫아도 한 번에 한 겹', b2 === '밖' && b3 === '목록 0 → 밖');
+    await again();
+    await p2.tap('.server >> nth=0');
+    await p2.tap('#btn-admin');
+    await p2.waitForSelector('.admin-tab[data-tab="members"]');
+    await p2.tap('.admin-tab[data-tab="members"]');
+    await p2.tap('.mem-row');
+    await sleep(350);
+    const deep = await where(p2);
+    const b4 = await back(p2, 3);
+    await p2.evaluate(() => { history.forward(); });
+    await sleep(500);
+    const fwd = await where(p2);
+    note('운영 화면 위의 창', deep, '· 뒤로', b4, '· 앞으로', fwd);
+    check('뒤로(폰): 운영 화면 위의 창 → 운영 → 서버 → 목록, 앞으로 가기는 아무 일도 안 함', deep === '서버+운영+창 3' && b4 === '서버+운영 2 → 서버 1 → 목록 0' && fwd === '목록 0');
+    const reload = async (pg) => { await pg.reload(); await pg.waitForSelector('.server', { state: 'attached' }); await sleep(600); return where(pg); };
+    const r0 = await reload(p2);
+    await p2.tap('.server >> nth=1');
+    await sleep(300);
+    const r1 = await reload(p2);
+    const name1 = await p2.textContent('#s-name');
+    const r1b = await back(p2);
+    await p2.tap('.server >> nth=1');
+    await p2.tap('#btn-edit');
+    await sleep(300);
+    const r2 = await reload(p2);
+    const r2b = await back(p2, 2);
+    note('새로고침: 목록', r0, '· 서버', r1, name1, r1b, '· 창', r2, r2b);
+    check('새로고침(폰): 목록은 목록, 서버를 보던 중이면 그 서버(뒤로 = 목록), 열려 있던 창은 안 열리고 뒤로가 헛돌지 않음', r0 === '목록 0' && r1 === '서버 1' && name1 === '둘째' && r1b === '목록 0' && r2 === '서버 1' && r2b === '목록 0 → 밖');
+    // 아주 빠르게 두 번 · 창이 다른 창으로 바뀌는 사이에
+    await again();
+    await p2.tap('.server >> nth=0');
+    await p2.tap('#btn-edit');
+    await sleep(350);
+    await p2.evaluate(() => { history.back(); history.back(); });
+    await sleep(700);
+    const twice = await where(p2);
+    await p2.tap('.server >> nth=0');
+    await p2.tap('#btn-edit');
+    await sleep(350);
+    await p2.evaluate(() => { document.querySelector('.dialog .actions .ghost').click(); document.getElementById('btn-settings').click(); history.back(); });
+    await sleep(700);
+    const between = await where(p2);
+    await p2.tap('#btn-edit');
+    await sleep(350);
+    await p2.evaluate(() => { document.querySelector('.dialog .actions .ghost').click(); setTimeout(() => history.back(), 2); });
+    await sleep(700);
+    const after = await where(p2);
+    note('빠르게 두 번', twice, '· 창이 바뀌는 사이', between, '· 닫자마자', after);
+    check('뒤로(폰): 아주 빠르게 두 번 = 두 겹(사이트 안), 창을 바꾸는 사이에 눌러도 한 겹만', twice === '목록 0' && between === '서버 1' && after === '목록 0');
+    // 태블릿을 가로로 돌리면(여러 칸) 서버는 겹이 아니고, 다시 세우면 겹
+    await p2.tap('.server >> nth=1');
+    await p2.setViewportSize({ width: 1112, height: 800 });
+    await sleep(400);
+    const turned = await where(p2);
+    await p2.setViewportSize({ width: 360, height: 740 });
+    await sleep(400);
+    const upright = await where(p2);
+    note('가로로', turned, '· 세로로', upright);
+    check('뒤로: 가로로 돌려 여러 칸이 되면 서버는 겹이 아님, 다시 세우면 겹', turned === 'b2 - 0' && upright === '서버 1');
+    // 보던 서버가 다른 기기에서 지워짐
+    await papi(p2, 'DELETE', 'servers/b2');
+    await sleep(500);
+    const removed = await where(p2);
+    const removedBack = await back(p2);
+    note('보던 서버가 지워짐', removed, removedBack);
+    check('보던 서버가 지워지면(폰) 목록으로, 뒤로 = 사이트 밖', removed === '목록 0' && removedBack === '밖');
+    await p2.context().close();
+
+    // ------------------------------------------------------------ 뒤로 가기·보던 서버 (컴퓨터: 창과 운영 화면만 겹)
+    const c2 = await open('UiLast', DESKTOP, [['c1', '첫째', 25570], ['c2', '둘째', 25570], ['c3', '셋째', 25570]]);
+    await sleep(400);
+    const firstOpen = await where(c2);
+    await c2.click('.server >> nth=2');
+    await c2.click('#btn-edit');
+    await sleep(300);
+    const w1 = await where(c2);
+    await c2.click('.dialog .danger'); // [삭제] → 그 자리에 확인 창
+    await sleep(300);
+    const w2 = await where(c2);
+    const w3 = await back(c2);
+    const w4 = await reload(c2);
+    const w5 = await back(c2);
+    note('컴퓨터: 처음', firstOpen, '· 창', w1, '· 바뀐 창', w2, '· 뒤로', w3, '· 새로고침', w4, '· 뒤로', w5);
+    check('뒤로(컴퓨터): 창만 닫히고 서버는 그대로, 다른 창으로 바뀐 확인 창도 한 겹, 창이 없으면 사이트 밖', w1 === 'c3 창 1' && w2 === 'c3 창 1' && w3 === 'c3 - 0' && w5 === '밖');
+    check('보던 서버(컴퓨터): 처음이면 첫 서버, 새로고침하면 보던 서버', firstOpen === 'c1 - 0' && w4 === 'c3 - 0');
+    await c2.goto(BASE);
+    await c2.waitForSelector('.server');
+    await papi(c2, 'POST', 'servers/c2/start', {});
+    await c2.waitForFunction(() => document.querySelectorAll('.dot.online').length > 0, null, { timeout: 15000 }).catch(() => {});
+    const fresh = await open('UiLast', DESKTOP);
+    await sleep(600);
+    const busyFirst = await where(fresh);
+    await fresh.evaluate(() => localStorage.setItem('jamsu_last_server', 'gone'));
+    const lost = await reload(fresh);
+    // 같은 브라우저에서 다른 회원이 로그인
+    await fresh.click('.server >> nth=2');
+    await fresh.click('#btn-account');
+    await fresh.waitForSelector('#lic-section');
+    await fresh.locator('.dialog .actions button', { hasText: '로그아웃' }).click();
+    await fresh.waitForSelector('#login:not([hidden])');
+    await fresh.fill('#dev-name', 'UiDesk');
+    await fresh.click('#btn-dev');
+    await fresh.waitForSelector('#main:not([hidden])');
+    await sleep(700);
+    const other = await where(fresh);
+    note('잠수 중인 서버', busyFirst, '· 적어 둔 서버가 없음', lost, '· 다른 회원', other);
+    check('보던 서버: 적어 둔 것이 없거나 지워졌으면 잠수 중인 첫 서버, 다른 회원으로 로그인하면 그 회원의 서버', busyFirst === 'c2 - 0' && lost === 'c2 - 0' && other === 'u1 - 0');
+    await papi(c2, 'POST', 'servers/c2/stop', {});
+    await fresh.context().close();
+    await c2.context().close();
 
     // 그림으로 볼 것: 디자인 3종 × 밝게/어둡게의 창 하나씩
     await pc.click('.server');

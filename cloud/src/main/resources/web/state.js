@@ -11,6 +11,7 @@ export const state = {
   presence: [],
   blocks: [], // 차단한 사용자 [{ name, uuid }] — 회원 단위 (hello · 실시간 blocks 소식 · 차단/해제의 답)
   selected: null,
+  fresh: false, // 로그인하고 첫 서버 목록을 기다리는 중 (받으면 session.js 가 보던 서버를 연다)
   version: null, // 이 화면을 받은 서버 버전 (GET info)
   tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)
   sideTab: 'players', // 넓은 화면의 오른쪽 칸 아래 탭 (players·inv)

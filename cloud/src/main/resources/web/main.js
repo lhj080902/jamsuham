@@ -1,6 +1,6 @@
 // 잠수크래프트 클라우드 웹 화면 — 시작점.
 // 이 파일 끝의 boot() 가 유일한 최상위 실행이다 (다른 모듈은 선언만 한다).
-import { $, t, toast, placeToast, applyLang, isEnglish, closeDialog } from './ui.js';
+import { $, t, toast, placeToast, applyLang, isEnglish, closeDialog, dialogHooks } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
@@ -10,12 +10,13 @@ import { wireMap } from './map.js';
 import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat, keepReading, redrawChat } from './chat.js';
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
-import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
+import { wireAdmin, refreshAdminCount, showAdminTab, closeAdmin } from './admin.js';
 import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
 import { notesDialog, showNewNotes } from './notes.js';
+import { wireBack, syncBack } from './nav.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -48,6 +49,7 @@ export async function enter(result) {
   state.license = me.license;
   state.admin = !!me.member.admin;
   state.adminOpen = false;
+  state.fresh = true;
   adopt(me.member.settings); // 회원의 화면 설정 (다른 기기에서 바꾼 것 — 이 브라우저의 마지막 값보다 이긴다)
   $('login').hidden = true;
   $('main').hidden = false;
@@ -97,7 +99,9 @@ export function wire() {
   for (const b of document.querySelectorAll(SESSION_TABS)) b.onclick = () => showTab(b.dataset.tab, true);
   for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
   // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
-  wireLayout(() => { if (state.selected) showTab(state.tab); });
+  wireLayout(() => { if (state.selected) showTab(state.tab); syncBack(); });
+  wireBack({ window: closeDialog, admin: closeAdmin, server: () => pick(null) });
+  dialogHooks.changed = syncBack;
   window.addEventListener('resize', placeToast);
   $('dialog').addEventListener('animationend', placeToast); // 떠오르는 동안에는 창의 단추 줄이 아직 제자리가 아니다
   document.addEventListener('touchstart', () => {}, { passive: true }); // 아이폰은 터치 듣기가 하나라도 있어야 누르는 동안의 모양(:active)을 보여 준다

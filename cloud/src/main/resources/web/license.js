@@ -3,6 +3,7 @@
 import { $, el, t, toast, loading, kst, kstDate } from './ui.js';
 import { state, isActive } from './state.js';
 import { api, act } from './api.js';
+import { syncBack } from './nav.js';
 
 export const won = (n) => t(`${n.toLocaleString('ko-KR')}원`, `KRW ${n.toLocaleString('en-US')}`);
 
@@ -44,6 +45,7 @@ export function renderLicensePane() {
   document.querySelector('#main .layout').hidden = need || state.adminOpen;
   if (need) fill(pane, true);
   renderLicenseBadge();
+  syncBack();
 }
 
 // 이용권 칸이 들어 있는 상자들 (이용 기간이 바뀌면 열려 있는 것을 다시 그린다. 이용권 화면은 renderLicensePane 이 따로 그린다)

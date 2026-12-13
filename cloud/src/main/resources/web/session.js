@@ -15,6 +15,7 @@ import { checkVersion } from './version.js';
 import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
 import { adopt, isLight, current } from './settings.js';
+import { syncBack, startBack, wasViewing } from './nav.js';
 
 let source = null;
 
@@ -121,7 +122,8 @@ export function onHello(d) {
   const seen = new Set();
   for (const snap of d.sessions) { upsertSession(snap); seen.add(snap.entry.id); }
   for (const id of [...state.sessions.keys()]) if (!seen.has(id)) state.sessions.delete(id);
-  if (state.selected && !state.sessions.has(state.selected)) state.selected = null;
+  if (state.fresh) { state.fresh = false; openFirst(); startBack(); } // 로그인하고(새로고침하고) 처음 받은 목록
+  else if (state.selected && !state.sessions.has(state.selected)) select(null);
   renderAccount();
   renderList();
   renderSession();
@@ -198,9 +200,27 @@ export function pick(id) {
 export function select(id) {
   leaveServer();
   state.selected = id;
+  if (id) { try { localStorage.setItem(LAST_SERVER, id); } catch (_) { /* 기억 못 해도 화면은 그대로 */ } }
   document.body.classList.toggle('viewing', !!id);
   renderList();
   renderSession();
+  syncBack();
+}
+
+const LAST_SERVER = 'jamsu_last_server'; // 이 브라우저에서 마지막으로 본 서버 (3.9.0)
+
+/**
+ * 사이트를 열었을 때 보일 서버: 여러 칸 화면은 보던 서버 → 잠수 중인 첫 서버 → 첫 서버.
+ * 한 칸 화면은 서버를 보다가 새로고침했을 때만 그 서버이고, 새로 열면 목록부터
+ */
+function openFirst() {
+  let last = null;
+  try { last = localStorage.getItem(LAST_SERVER); } catch (_) { /* 저장소를 못 쓰는 브라우저 */ }
+  if (!state.sessions.has(last)) last = null;
+  const ids = [...state.sessions.keys()];
+  state.tab = 'chat';
+  if (isWide()) select(last || ids.find((id) => isActive(state.sessions.get(id))) || ids[0] || null);
+  else select(wasViewing ? last : null);
 }
 
 /** 서버 화면 전체를 그린다. 채팅은 다른 서버를 골랐을 때만 다시 그린다(chat.js drawChat) — force = 테마가 바뀌어 색을 다시 칠할 때 */

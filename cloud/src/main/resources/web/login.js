@@ -1,8 +1,9 @@
 // 로그인 화면.
-import { $, el, t, copyText } from './ui.js';
+import { $, el, t, copyText, closeDialog } from './ui.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { stopStream } from './session.js';
+import { startBack } from './nav.js';
 import { enter } from './main.js';
 
 let pollTimer = null;
@@ -11,8 +12,10 @@ export function showLogin(errorText) {
   stopStream();
   clearInterval(pollTimer);
   state.account = null;
+  closeDialog();
   $('main').hidden = true;
   $('login').hidden = false;
+  startBack();
   $('login-start').hidden = false;
   $('login-code').hidden = true;
   $('login-error').hidden = !errorText;
