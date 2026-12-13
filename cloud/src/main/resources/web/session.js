@@ -1,5 +1,5 @@
 // 실시간 연결과 서버 목록·서버 화면.
-import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish } from './ui.js';
+import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish, bubbles } from './ui.js';
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
@@ -56,12 +56,12 @@ export function startStream() {
   on('hello', onHello);
   on('license', (d) => onLicense(d));
   on('line', (d) => addLine(d));
-  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; renderList(); if (d.sid === state.selected) { renderSessionHead(); renderMove(); if (shown('inv')) renderInventory(); if (shown('players')) renderPlayers(); } if (shown('status')) renderStatus(); } });
+  on('status', (d) => { const s = state.sessions.get(d.sid); if (s) { s.status = d.status; settle(d.sid); renderList(); if (d.sid === state.selected) { renderSessionHead(); renderMove(); if (shown('inv')) renderInventory(); if (shown('players')) renderPlayers(); } if (shown('status')) renderStatus(); } });
   on('players', (d) => { const s = state.sessions.get(d.sid); if (s) { s.players = d.players; if (d.sid === state.selected) { renderTabs(); if (shown('players')) renderPlayers(); } } });
   on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && shown('status')) renderStatus(); } });
-  on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; if (d.sid === state.selected) renderMenuNotice(); } });
-  on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
+  on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; renderList(); if (d.sid === state.selected) renderMenuNotice(); } });
+  on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; renderList(); if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && shown('move')) renderMove(); } });
   on('motion', onMotion);
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
@@ -160,15 +160,14 @@ function statusText(s) {
 const dotClass = (s) => (s.status.state === 'ONLINE' ? 'online' : isActive(s) ? 'busy' : 'stopped');
 
 /**
- * 이 서버가 지금 어느 매체에서 돌고 있는지. 같은 서버 주소라도 계정이 다르면 다른 잠수다 —
+ * 이 서버를 클라우드 말고 어느 매체가 잡고 있는지 (클라우드는 점과 상태가 말해 준다). 같은 서버 주소라도 계정이 다르면 다른 잠수다 —
  * 이 줄의 것(sid)이거나, 주소가 같고 계정이 같은 것 (어느 한쪽이라도 계정을 모르면 예전처럼 주소만 본다)
  */
 function holders(s) {
   const key = addressKey(s.entry.address);
-  return state.presence.filter((p) => p.sid === s.entry.id || (p.key === key && (!p.account || !s.account || p.account === s.account)));
+  return state.presence.filter((p) => p.holder !== 'cloud' && (p.sid === s.entry.id || (p.key === key && (!p.account || !s.account || p.account === s.account))));
 }
 function holderText(p) {
-  if (p.holder === 'cloud') return t('☁ 클라우드에서 실행 중', '☁ Running in the cloud');
   if (p.holder === 'app') return t(`📱 ${p.label}에서 실행 중`, `📱 Running on ${p.label}`);
   return t('🖥 다른 클라이언트(PC 게임 등)에서 접속해 끊겼습니다', '🖥 Disconnected: joined from another client (e.g. PC)');
 }
@@ -182,9 +181,13 @@ export function renderList() {
     const row = el('div', 'server' + (id === state.selected ? ' on' : ''));
     row.append(el('span', 'dot ' + dotClass(s)));
     const body = el('div', 'grow');
-    body.append(el('div', 'name', s.entry.name || s.entry.address), el('div', 'sub', s.entry.address + ' · ' + statusText(s)));
+    body.append(el('div', 'name', s.entry.name || s.entry.address), el('div', s.status.state === 'ONLINE' ? 'st on' : 'st', statusText(s)), el('div', 'addr', s.entry.address));
     if (!accountOf(s.account)) body.append(el('div', 'acct-need', t('계정 연결 필요', 'Account needed')));
     for (const p of holders(s)) body.append(el('div', 'where ' + p.holder, holderText(p)));
+    const tags = el('div', 'tags');
+    if (s.menu) tags.append(el('span', 'tag menu', t('메뉴 열림', 'Menu open')));
+    if (s.death) tags.append(el('span', 'tag death', t('사망', 'Died')));
+    if (tags.childElementCount) body.append(tags);
     row.append(body);
     row.onclick = () => pick(id);
     box.append(row);
@@ -251,10 +254,13 @@ export function renderSessionHead() {
   $('s-acct').className = 'small-text ' + (acc ? 'muted' : 'warn');
   $('s-dot').className = 'dot ' + dotClass(s);
   const b = $('btn-toggle');
-  const active = isActive(s);
-  b.textContent = active ? t('끊기', 'Disconnect') : t('시작', 'Start');
-  b.className = (active ? 'plain' : 'primary') + ' small';
-  const others = holders(s).filter((p) => p.holder !== 'cloud');
+  const w = busy.get(state.selected);
+  const on = w ? !w.want : isActive(s);
+  const label = w ? (on ? t('끊는 중', 'Stopping') : t('시작하는 중', 'Starting')) : on ? t('끊기', 'Disconnect') : t('시작', 'Start');
+  if (b.textContent !== label) b.replaceChildren(...(w ? [bubbles()] : []), label);
+  b.className = (on ? 'plain' : 'primary') + ' small';
+  b.disabled = !!w;
+  const others = holders(s);
   $('s-presence').hidden = others.length === 0;
   $('s-presence').textContent = others.map(holderText).join(' · ');
 }
@@ -508,13 +514,40 @@ export function addRule(sid, menu, item) {
 }
 
 // ------------------------------------------------------------ 동작
+/**
+ * 시작·끊기를 시켜 둔 서버 (3.9.0): sid → { want = 잠수 중이기를 바라는가, answered, timer }. 그동안 단추가 "시작하는 중"·"끊는 중" 으로 잠긴다.
+ * 답이 왔고 상태도 바라던 쪽이면 풀고, 상태 소식이 늦어도 답이 온 지 2초 뒤에는 푼다. 거절되면 바로 푼다
+ */
+const busy = new Map();
+
+async function order(sid, want, path, body) {
+  const b = { want, answered: false, timer: 0 };
+  busy.set(sid, b);
+  renderSessionHead();
+  try { await api('POST', `servers/${sid}/${path}`, body); } catch (e) { release(sid); throw e; }
+  b.answered = true;
+  b.timer = setTimeout(() => release(sid), 2000);
+  settle(sid);
+}
+
+function settle(sid) {
+  const b = busy.get(sid);
+  if (b && b.answered && isActive(state.sessions.get(sid)) === b.want) release(sid);
+}
+
+function release(sid) {
+  clearTimeout((busy.get(sid) || {}).timer);
+  busy.delete(sid);
+  renderSessionHead();
+}
+
 export async function toggle() {
   const sid = state.selected;
   const s = state.sessions.get(sid);
-  if (!s) return;
+  if (!s || busy.has(sid)) return;
   if (isActive(s)) {
     confirmBox(t('연결 끊기', 'Disconnect'), t(`${s.entry.name || s.entry.address} 잠수를 끊을까요?`, `Stop AFK on ${s.entry.name || s.entry.address}?`), t('끊기', 'Disconnect'),
-      () => act(() => api('POST', `servers/${sid}/stop`, {})));
+      () => act(() => order(sid, false, 'stop', {})));
     return;
   }
   await start(sid, false);
@@ -522,7 +555,7 @@ export async function toggle() {
 
 export async function start(sid, force) {
   try {
-    await api('POST', `servers/${sid}/start`, { force });
+    await order(sid, true, 'start', { force });
   } catch (e) {
     if (e.status === 401) { showLogin(); return; }
     if (e.code === 'in_use') {

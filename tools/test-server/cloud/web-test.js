@@ -97,8 +97,9 @@ const PACK_PORT = process.argv[4];
     (await vis('.side-tabs')) && !(await vis('nav.tabs')));
   await page.waitForFunction(() => [...document.querySelectorAll('#chat .line')].some((e) => e.textContent.includes('반가워요')));
   check('채팅 수신', true);
-  check('목록에 "클라우드에서 실행 중"', (await page.locator('.server .where.cloud').count()) === 1);
-  // 같은 주소라도 다른 계정으로 저장한 서버 줄에는 이 실행이 안 보인다 (계정 WebTester2 를 연결하고 그 계정으로 같은 주소를 하나 더 넣어 본 뒤 지움)
+  check('목록에 접속 중(초록)', (await page.locator('.server .st.on').count()) === 1);
+  // 같은 주소라도 다른 계정으로 저장한 서버 줄에는 이 계정의 표시가 안 보인다 (계정 WebTester2 를 연결하고 그 계정으로 같은 주소를 하나 더 넣어 본 뒤 지움.
+  // 표시는 서버가 보내는 presence 를 화면 안에서 "PC 게임이 들어와 끊김" 으로 바꿔 넣어 본다 — 클라우드에서 실행 중인 것은 3.9.0 부터 따로 적지 않는다)
   const uuid2 = await page.evaluate(async () => {
     const call = async (method, path, body) => (await fetch('/api/' + path, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
     const r = await call('POST', 'login/dev', { name: 'WebTester2', mode: 'link' });
@@ -107,9 +108,21 @@ const PACK_PORT = process.argv[4];
   });
   await page.waitForFunction(() => document.querySelectorAll('.server').length === 2);
   await page.waitForTimeout(300);
-  console.log('        → "클라우드에서 실행 중" 표시', await page.locator('.server .where.cloud').count() + '줄');
-  check('같은 주소·다른 계정의 서버 줄에는 "실행 중" 이 안 보임', (await page.locator('.server .where.cloud').count()) === 1 &&
-    (await page.locator('.server', { hasText: '같은 주소 다른 계정' }).locator('.where').count()) === 0);
+  const marks = await page.evaluate(async () => {
+    const { state } = await import('/state.js');
+    const { renderList } = await import('/session.js');
+    const count = () => [...document.querySelectorAll('.server')].map((r) => r.querySelectorAll('.where').length).join();
+    const cloud = count();
+    const old = state.presence;
+    state.presence = old.map((p) => ({ ...p, holder: 'other', sid: undefined }));
+    renderList();
+    const other = count();
+    state.presence = old;
+    renderList();
+    return { cloud, other, n: old.length };
+  });
+  console.log('        → 다른 곳에서 접속 표시(줄마다)', JSON.stringify(marks));
+  check('같은 주소·다른 계정의 서버 줄에는 이 계정의 "다른 곳에서 접속" 표시가 안 보임, 클라우드 잠수는 따로 안 적음', marks.n === 1 && marks.cloud === '0,0' && marks.other === '1,0');
   await page.evaluate(async (uuid) => {
     await fetch('/api/servers/sameaddr2', { method: 'DELETE', headers: { 'X-Jamsu': '1' } });
     await fetch('/api/accounts/' + uuid, { method: 'DELETE', headers: { 'X-Jamsu': '1' } });

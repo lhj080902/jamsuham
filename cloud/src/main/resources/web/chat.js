@@ -1,5 +1,5 @@
 // 채팅 줄 그리기와 보내기. 찾기는 브라우저의 Ctrl+F 에 맡긴다 (3.3.0 사용자 결정 — 따로 검색 칸을 두지 않음).
-import { $, el, t, hhmm, confirmBox, copyText, plain } from './ui.js';
+import { $, el, t, hhmm, confirmBox, copyText, plain, placeToast } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { playerCompletion, applyCompletion, MAX_CHIPS } from './complete.js';
@@ -17,6 +17,7 @@ let queue = [];
 let frame = 0;
 /** 읽던 자리: 맨 아래였는가, 아니면 칸 맨 위에 걸친 줄과 그 줄이 칸 위에서 떨어진 거리(px) */
 const reading = { bottom: true, node: null, offset: 0 };
+let missed = 0; // 위를 읽는 동안 온 줄 수 (▼ 단추에)
 /** 읽던 자리를 맞춘 칸 크기 — 크기가 바뀌고 아직 맞추기 전에 생긴 스크롤(브라우저가 끝을 당긴 것)은 읽던 자리로 치지 않는다 */
 const fitted = { w: -1, h: -1 };
 /** 칸에 그린 줄(.line) → 그 줄의 자료 (줄 메뉴·지우기가 쓴다) */
@@ -71,6 +72,7 @@ function flush() {
   for (const d of items) frag.append(lineNode(d));
   box.append(frag);
   for (let i = 0; i < drop; i++) box.firstElementChild.remove();
+  if (!bottom) { missed += items.length; renderDown(); }
   if (!live) return; // 보이거나 크기를 맞출 때 restore 가 읽던 자리로 되돌린다
   if (bottom) toBottom(box);
   else if (anchor) box.scrollTop = anchor.offsetTop - offset;
@@ -83,11 +85,23 @@ function remember() {
   if (!measurable(box)) return;
   reading.bottom = atBottom(box);
   reading.node = null;
+  renderDown();
   if (reading.bottom) return;
   const i = topIndex(box);
   if (i < 0) return;
   reading.node = box.children[i];
   reading.offset = reading.node.offsetTop - box.scrollTop;
+}
+
+/** ▼ 맨 아래로 (3.9.0): 위를 읽는 동안만 보이고, 그동안 온 줄이 있으면 그 수도. 스크롤할 때마다 부르므로 바뀔 때만 손댄다 */
+function renderDown() {
+  if (reading.bottom) missed = 0;
+  const b = $('chat-down');
+  const text = missed ? t('▼ 새 채팅 ', '▼ New chat ') + (missed > 999 ? '999+' : missed) : t('▼ 맨 아래로', '▼ To the bottom');
+  if (b.textContent !== text) b.textContent = text;
+  if (b.hidden === reading.bottom) return;
+  b.hidden = reading.bottom;
+  placeToast();
 }
 
 /** 칸 크기가 바뀌면(창 크기·화면 모양·숨었다 보임) 적어 둔 읽던 자리로 — 맨 아래였으면 맨 아래 */
@@ -156,6 +170,7 @@ export function wireChat() {
   glyphHooks.ink = (rgb) => (dark() ? null : parseInt(readable(rgb).slice(1), 16));
   wireLineMenu(box);
   $('btn-chatlog').onclick = () => openChatLog(state.selected);
+  $('chat-down').onclick = chatToBottom;
 }
 
 /**
@@ -163,7 +178,7 @@ export function wireChat() {
  * 언어·화면 설정을 바꿔도 읽던 자리를 잃지 않게 (밝게/어둡게가 바뀌어 색을 다시 고를 때는 redrawChat)
  */
 export function drawChat(sid) {
-  if (sid === shownSid) return;
+  if (sid === shownSid) { renderDown(); return; } // (언어가 바뀌었을 수 있다)
   shownSid = sid;
   queue = [];
   const box = $('chat');
@@ -210,10 +225,11 @@ export function redrawChat() {
   remember(); // 자리가 그대로면 scroll 소식이 오지 않는다 — 떨어져 나간 옛 줄을 읽던 줄로 들고 있지 않게
 }
 
-/** 맨 아래로 (서버를 골랐을 때, 보이던 채팅 탭을 다시 눌렀을 때) */
+/** 맨 아래로 (서버를 골랐을 때, ▼ 단추, 보이던 채팅 탭을 다시 눌렀을 때) */
 export function chatToBottom() {
   reading.bottom = true;
   reading.node = null;
+  renderDown();
   toBottom($('chat'));
 }
 

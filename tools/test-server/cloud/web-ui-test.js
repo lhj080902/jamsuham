@@ -1,5 +1,6 @@
 // 웹 3.9.0 의 편의·움직임 시험 (Playwright). 폰 360×640·컴퓨터 1280×800 을 따로 열어 본다:
-// 창 아래에 붙은 단추, 알림 자리, 화면 움직임과 끄기, 답이 늦을 때의 거품, 뒤로 가기와 보던 서버.
+// 창 아래에 붙은 단추, 알림 자리, 화면 움직임과 끄기, 답이 늦을 때의 거품, 뒤로 가기와 보던 서버,
+// 채팅의 ▼ 맨 아래로, 서버 목록 줄, 시작·끊기.
 // 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin)
@@ -32,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await papi(pg, 'POST', 'terms', { version: 2, age: 'adult' });
     for (const [id, title, port] of servers) await papi(pg, 'PUT', 'servers/' + id, { name: title, address: '127.0.0.1:' + port, walkOnJoin: false });
     pg.on('pageerror', (e) => problems.push(name + ' pageerror: ' + e.message));
-    pg.on('console', (m) => { if (m.type() === 'error') problems.push(name + ' console: ' + m.text()); });
+    pg.on('console', (m) => { if (m.type() === 'error' && !/status of 409/.test(m.text())) problems.push(name + ' console: ' + m.text()); }); // (409 = 시험에서 일부러 거절한 것)
     await pg.reload();
     await pg.waitForSelector('#main:not([hidden])');
     if (servers.length) await pg.waitForFunction((n) => document.querySelectorAll('.server').length === n, servers.length);
@@ -354,6 +355,155 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await papi(c2, 'POST', 'servers/c2/stop', {});
     await fresh.context().close();
     await c2.context().close();
+
+    // ------------------------------------------------------------ 시작·끊기 (답이 늦어도 누르는 순간 바뀌고 잠김)
+    const p3 = await open('UiChat', DESKTOP, [['d1', '첫째 서버', 25570], ['d2', '둘째 서버', 25570]]);
+    await sleep(300);
+    const btn = () => p3.evaluate(() => { const b = document.getElementById('btn-toggle'); return b.textContent + (b.disabled ? ' 잠김' : '') + (b.querySelector('.bub') ? ' 거품' : ''); });
+    let asked = 0;
+    p3.on('request', (r) => { if (/servers\/d\d\/(start|stop)$/.test(r.url())) asked++; });
+    const answer = async (ms, deny) => {
+      await p3.unroute(/servers\/d\d\/(start|stop)$/).catch(() => {});
+      if (ms || deny) await p3.route(/servers\/d\d\/(start|stop)$/, async (r) => { await sleep(ms); if (deny) await r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'limit', message: deny }) }); else await r.continue().catch(() => {}); });
+    };
+    const idleBtn = await btn();
+    await answer(300, '지금은 자리가 없습니다');
+    await p3.click('#btn-toggle');
+    const denying = await btn();
+    await p3.waitForSelector('.dialog h2', { timeout: 3000 }).catch(() => {});
+    const denied = [await btn(), await p3.locator('.dialog p').first().textContent().catch(() => null)];
+    await p3.keyboard.press('Escape');
+    await closed(p3);
+    await answer(1000);
+    asked = 0;
+    const at100 = await p3.evaluate(async () => {
+      const b = document.getElementById('btn-toggle');
+      b.click(); b.click();
+      await new Promise((r) => setTimeout(r, 100));
+      b.click();
+      return b.textContent + (b.disabled ? ' 잠김' : '') + (b.querySelector('.bub') ? ' 거품' : '');
+    });
+    await p3.click('.server >> nth=1');
+    const otherServer = await btn();
+    await p3.click('.server >> nth=0');
+    const stillBusy = await btn();
+    await p3.waitForFunction(() => document.getElementById('btn-toggle').textContent === '끊기', null, { timeout: 15000 }).catch(() => {});
+    const startAsked = asked;
+    await p3.waitForFunction(() => document.querySelector('.server .dot.online'), null, { timeout: 15000 }).catch(() => {});
+    asked = 0;
+    await p3.click('#btn-toggle');
+    const asking = await btn(); // 묻는 창이 떠 있는 동안은 그대로
+    await p3.locator('.dialog .actions button', { hasText: '끊기' }).click();
+    const stopping = await btn();
+    await p3.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 15000 }).catch(() => {});
+    const stopped = [await btn(), asked];
+    await answer(0);
+    note('처음', idleBtn, '· 거절되는 동안', denying, '→', denied, '· 시작 0.1초 뒤', at100, '· 다른 서버', otherServer, '· 돌아오면', stillBusy, '· 시작 요청', startAsked, '· 묻는 동안', asking, '· 끊는 동안', stopping, '→', stopped);
+    check('시작: 답이 1초 걸려도 바로 "시작하는 중" 으로 잠기고, 세 번 눌러도 요청은 하나', idleBtn === '시작' && at100 === '시작하는 중 잠김 거품' && startAsked === 1);
+    check('시작: 기다리는 동안 다른 서버로 가면 그 서버의 단추는 안 잠김, 돌아오면 그대로', otherServer === '시작' && stillBusy === '시작하는 중 잠김 거품');
+    check('시작: 거절되면 바로 [시작] 으로 돌아오고 까닭을 보여 줌', denying === '시작하는 중 잠김 거품' && denied[0] === '시작' && denied[1] === '지금은 자리가 없습니다');
+    check('끊기: 묻는 창에서 [끊기] 를 누른 때부터 "끊는 중" 으로 잠기고, 끊기면 [시작]', asking === '끊기' && stopping === '끊는 중 잠김 거품' && stopped[0] === '시작' && stopped[1] === 1);
+
+    // ------------------------------------------------------------ 맨 아래로 (▼)
+    const talk = (text) => papi(p3, 'POST', 'servers/d1/chat', { text });
+    const lineShown = (text) => p3.waitForFunction((text) => [...document.querySelectorAll('#chat .line')].some((l) => l.textContent.endsWith(text)), text, { timeout: 10000 }).then(() => true, () => false);
+    const down = () => p3.evaluate(() => { const b = document.getElementById('chat-down'), c = document.getElementById('chat'); return { text: b && b.getClientRects().length ? b.textContent : null, atEnd: c.scrollHeight - c.scrollTop - c.clientHeight < 2 }; });
+    const scrollUp = (px) => p3.evaluate((px) => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight - c.clientHeight - px; }, px);
+    await p3.click('#btn-toggle');
+    await p3.waitForFunction(() => document.querySelector('.server .dot.online'), null, { timeout: 15000 }).catch(() => {});
+    await sleep(3500); // (장면이 처음에 보내는 채팅·메뉴가 끝나게)
+    await talk('flood 100');
+    await lineShown('물고기 100');
+    const d0 = await down();
+    await scrollUp(50);
+    await sleep(150);
+    const near = await down();
+    await scrollUp(400);
+    await sleep(150);
+    const d1 = await down();
+    await p3.evaluate(() => { window.__top = document.getElementById('chat').scrollTop; });
+    await talk('flood 12');
+    await sleep(1200);
+    const d2 = await down();
+    const kept = await p3.evaluate(() => document.getElementById('chat').scrollTop === window.__top);
+    // 입력칸·추천을 가리지 않는다
+    await p3.fill('#input', '/');
+    await p3.evaluate(() => { const s = document.getElementById('suggest'); s.hidden = false; s.replaceChildren(...['home', 'spawn'].map((x) => { const b = document.createElement('button'); b.textContent = x; return b; })); });
+    await sleep(100);
+    const [dr, sr, ir] = await rects(p3, '#chat-down', '#suggest', '#send');
+    await p3.screenshot({ path: S + '/shots/ui-down.png' });
+    await p3.fill('#input', '');
+    await p3.evaluate(() => { document.getElementById('suggest').hidden = true; });
+    await toast(p3, '추가했습니다');
+    const [tr, dr2] = await rects(p3, '#toast', '#chat-down');
+    await p3.click('#chat-down').catch(() => {});
+    await sleep(150);
+    const d3 = await down();
+    await scrollUp(400);
+    await sleep(150);
+    await talk('flood 3');
+    await sleep(900);
+    const d4 = await down();
+    await p3.click('.server >> nth=1');
+    await p3.click('.server >> nth=0');
+    await sleep(150);
+    const d5 = await down();
+    await scrollUp(400);
+    await sleep(150);
+    const d6 = await down();
+    await p3.evaluate(() => import('/chat.js').then((m) => m.chatToBottom()));
+    note('▼ 맨 아래', d0, '· 50px 위', near, '· 400px 위', d1, '· 12줄 뒤', d2, kept ? '자리 그대로' : '밀림', '· 누른 뒤', d3, '· 3줄', d4, '· 서버를 다녀오면', d5, '· 다시 올리면', d6);
+    check('▼: 맨 아래(60px 안)에서는 없고, 위로 올리면 "▼ 맨 아래로"', d0.text === null && d0.atEnd && near.text === null && d1.text === '▼ 맨 아래로');
+    const twelve = d2.text === '▼ 새 채팅 12' || d2.text === '▼ 새 채팅 13'; // (내가 친 "나: flood 12" 줄까지 13)
+    check('▼: 읽는 동안 온 줄 수가 붙고 읽던 자리는 그대로, 누르면 맨 아래로 가고 사라짐', twelve && kept && d3.text === null && d3.atEnd);
+    check('▼: 다른 서버를 다녀오면 맨 아래부터, 수는 처음부터', /^▼ 새 채팅 [34]$/.test(d4.text || '') && d5.text === null && d5.atEnd && d6.text === '▼ 맨 아래로');
+    check('▼: 명령어 추천·입력칸을 가리지 않고, 알림은 ▼ 위', apart(dr, sr) && apart(dr, ir) && !!dr && dr.b <= sr.t && apart(tr, dr2) && Math.abs(dr2.t - tr.b - 8) <= 1);
+
+    // ------------------------------------------------------------ 서버 목록 줄
+    const row = (i) => p3.evaluate((i) => { const r = document.querySelectorAll('.server')[i]; return [...r.querySelector('.grow').children].map((e) => e.className + ':' + (e.classList.contains('tags') ? [...e.children].map((x) => x.textContent).join('/') : e.textContent)); }, i);
+    await talk('menuclose'); // (장면이 들어가자마자 메뉴를 하나 띄운다)
+    await p3.waitForSelector('#s-menu', { state: 'hidden', timeout: 5000 }).catch(() => {});
+    const before = await row(0);
+    await talk('menu');
+    await p3.waitForSelector('#s-menu:not([hidden])', { timeout: 5000 }).catch(() => {});
+    await talk('die');
+    await p3.waitForSelector('#s-death:not([hidden])', { timeout: 5000 }).catch(() => {});
+    const tagged = await row(0);
+    await p3.click('.server >> nth=1');
+    const tagged2 = await row(0);
+    const off2 = await row(1);
+    await p3.click('.server >> nth=0');
+    await p3.click('#btn-death').catch(() => {});
+    await p3.waitForSelector('#s-death', { state: 'hidden', timeout: 3000 }).catch(() => {});
+    const cleared = await row(0);
+    await talk('menuclose');
+    await p3.waitForSelector('#s-menu', { state: 'hidden', timeout: 5000 }).catch(() => {});
+    const plainRow = await row(0);
+    // 좁은 목록(190px)에서 재접속 대기가 안 잘리고, 아주 긴 상태도 두 줄까지
+    const narrow = await p3.evaluate(async () => {
+      const { state } = await import('/state.js');
+      const { renderList } = await import('/session.js');
+      const old = state.sessions.get('d2').status;
+      document.getElementById('main').style.setProperty('--side', '190px');
+      const out = {};
+      for (const [k, message] of [['short', '재접속 대기'], ['long', '모장 로그인 서버가 대답하지 않아 조금 기다렸다가 다시 접속합니다 — 잠시만 기다려 주세요']]) {
+        state.sessions.get('d2').status = { state: 'WAITING_RECONNECT', message, nextAttemptAtMs: Date.now() + 24400 };
+        renderList();
+        const st = document.querySelectorAll('.server .st')[1];
+        const line = st ? parseFloat(getComputedStyle(st).lineHeight) || parseFloat(getComputedStyle(st).fontSize) * 1.5 : 0;
+        out[k] = st && { text: st.textContent, cut: st.scrollHeight > st.clientHeight + 1 || st.scrollWidth > st.clientWidth, lines: Math.round(st.clientHeight / line) };
+      }
+      state.sessions.get('d2').status = old;
+      document.getElementById('main').style.removeProperty('--side');
+      renderList();
+      return out;
+    });
+    note('줄', before, '· 메뉴·사망', tagged, '· ✕', cleared, '· 메뉴 닫힘', plainRow, '· 꺼진 서버', off2, '· 190px', narrow);
+    check('서버 목록: 이름 → 상태(접속 중은 초록) → 주소, "클라우드에서 실행 중" 줄은 없음', before.length === 3 && before[0] === 'name:첫째 서버' && /^st on:접속 중 · /.test(before[1]) && before[2] === 'addr:127.0.0.1:25570' && off2.join('|') === 'name:둘째 서버|st:꺼짐|addr:127.0.0.1:25570');
+    check('서버 목록: 메뉴가 열리면 "메뉴 열림", 죽으면 "사망" (다른 서버를 보고 있어도), ✕·메뉴 닫힘이면 사라짐', tagged[3] === 'tags:메뉴 열림/사망' && tagged2[3] === tagged[3] && cleared[3] === 'tags:메뉴 열림' && plainRow.length === 3);
+    check('서버 목록: 190px 로 좁혀도 "재접속 대기 (24초)" 가 안 잘리고, 긴 상태는 두 줄까지', !!narrow.short && narrow.short.text === '재접속 대기 (24초)' && !narrow.short.cut && !!narrow.long && narrow.long.lines === 2);
+    await papi(p3, 'POST', 'servers/d1/stop', {});
+    await p3.context().close();
 
     // 그림으로 볼 것: 디자인 3종 × 밝게/어둡게의 창 하나씩
     await pc.click('.server');
