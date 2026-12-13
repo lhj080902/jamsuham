@@ -1,6 +1,6 @@
 // 이용권: 머리 줄 표시, 이용권 화면(이용 기간이 없을 때), 계정 창의 이용권 칸, 키 넣기·입금 요청.
 // 서버에서 온 글자(사유·입금자 이름·공지·계좌)는 모두 textContent 로만 넣는다.
-import { $, el, t, toast, kst, kstDate } from './ui.js';
+import { $, el, t, toast, loading, kst, kstDate } from './ui.js';
 import { state, isActive } from './state.js';
 import { api, act } from './api.js';
 
@@ -97,6 +97,7 @@ function statusText(a) {
 async function fill(container, full) {
   const seq = (seqOf.get(container) || 0) + 1;
   seqOf.set(container, seq);
+  if (!container.childElementCount) container.append(loading());
   let info;
   try {
     info = await api('GET', 'license');

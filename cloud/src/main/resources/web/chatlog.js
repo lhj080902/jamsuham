@@ -1,6 +1,6 @@
 // 채팅 기록 창 (3.3.0): 서버마다 켜서 쓴다(기본 꺼짐 — 개인정보처리방침의 약속). 켜 두면 서버가 그 서버의 채팅을 날짜(한국 시간)별 파일로 30일 동안 둔다.
 // 날짜를 누르면 그날 기록을 보고(앞 2MB 까지), .txt 로 내려받고, 모두 지울 수 있다.
-import { el, t, dialog, actions, confirmBox, bytes } from './ui.js';
+import { el, t, dialog, closeDialog, loadingDialog, loading, actions, confirmBox, bytes } from './ui.js';
 import { state } from './state.js';
 import { api, apiText, act } from './api.js';
 
@@ -15,9 +15,11 @@ const safeName = (s) => String(s || '').replace(/[\/:*?"<>|\u0000-\u001f]/g, '_'
 export async function openChatLog(sid) {
   const s = state.sessions.get(sid);
   if (!s) return;
-  const info = await act(() => api('GET', `servers/${sid}/chatlogs`));
-  if (!info) return;
   const name = s.entry.name || s.entry.address;
+  const still = loadingDialog(t('채팅 기록 · ', 'Chat log · ') + name);
+  const info = await act(() => api('GET', `servers/${sid}/chatlogs`));
+  if (!still()) return;
+  if (!info) { closeDialog(); return; }
   dialog((d, close) => {
     const box = el('div', 'chatlog');
     box.append(el('h2', null, t('채팅 기록 · ', 'Chat log · ') + name));
@@ -56,7 +58,10 @@ export async function openChatLog(sid) {
       row.dataset.date = day.date;
       row.append(el('span', 'grow', day.date + (day.date === today ? t(' (오늘)', ' (today)') : '')), el('span', 'muted', bytes(day.bytes)));
       row.onclick = async () => {
+        const wait = loading(); // 하루치가 크면 오래 걸린다
+        days.after(wait);
         const got = await act(() => apiText(`servers/${sid}/chatlogs/${day.date}`));
+        wait.remove();
         if (got === undefined) return;
         for (const x of days.children) x.classList.toggle('on', x === row);
         shown = { date: day.date, text: got };

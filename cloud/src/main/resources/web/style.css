@@ -68,6 +68,12 @@ button, .button {
 }
 .item, .big { white-space: normal; }
 button:disabled { opacity: .5; cursor: default; }
+/* 반응 (3.9.0): 마우스를 올리면 바탕에 글자색을 조금 섞고(밝게·어둡게·강조색 모두 같은 규칙), 누르면 살짝 작아진다 */
+button, .button { transition: transform .08s; }
+button:active:not(:disabled), .button:active { transform: scale(.97); }
+@media (hover: hover) {
+  button:hover:not(:disabled), .button:hover, .server:hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 9%, transparent) 0 0); }
+}
 button:focus-visible, .button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .primary { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .plain { background: var(--input); }
@@ -341,10 +347,18 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
 
 /* 대화상자 */
 .shade { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 10; }
-.dialog { width: 100%; max-width: 520px; max-height: 100%; overflow-y: auto; background: var(--card); border-radius: var(--radius-lg); padding: 18px; }
+.dialog { width: 100%; max-width: 520px; max-height: 100%; overflow-y: auto; scroll-padding-bottom: 80px; background: var(--card); border-radius: var(--radius-lg); padding: 18px; }
 .dialog h2 { margin: 0 0 8px; font-size: calc(18px * var(--ts)); }
 .dialog p { margin: 8px 0; white-space: pre-wrap; }
-.dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+/* 단추 줄은 늘 창 아래에 보인다 (3.9.0 — 긴 창에서 [저장] 을 찾아 내리지 않게). 창의 안쪽 여백(18px)까지 덮고, 픽셀 디자인의 테두리는 덮은 만큼 다시 그린다 */
+.dialog .actions {
+  display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
+  position: sticky; bottom: -18px; z-index: 1; margin: 12px -18px -18px; padding: 8px 18px 18px; background: var(--card);
+  box-shadow: inset 2px 0 var(--stroke), inset -2px 0 var(--stroke), inset 0 -2px var(--stroke);
+}
+.dialog .actions::before { content: ''; position: absolute; left: 18px; right: 18px; bottom: 100%; height: 12px; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
+.dialog .actions .apart { margin: 0 auto 0 -14px; } /* 지우기·정지처럼 위험한 단추는 왼쪽 끝으로 떼어 놓는다 */
+.dialog .leave { display: block; margin: 0 -14px; }
 /* 줄 메뉴의 그림 글자 정보 (3.5.0): 줄바꿈 그대로, 긴 줄은 이 칸 안에서 가로로 스크롤 */
 .dialog pre.glyph-info { white-space: pre; overflow: auto; max-height: 60vh; margin: 8px 0 0; padding: 8px 10px; background: var(--input); border-radius: calc(8px * var(--rs)); font-size: calc(12px * var(--ts)); line-height: 1.5; }
 /* 설정 창 (3.6.0): 디자인 견본은 data-look 으로 그 디자인의 색표를 쓴다 (픽셀 견본은 창 밖 디자인과 상관없이 테두리) */
@@ -387,7 +401,29 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
 .acct-add { margin-top: 8px; }
 /* 바닥글 줄의 오른쪽 끝에 서버 버전 */
 .foot-ver { margin-left: auto; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: calc(99px * var(--rs)); z-index: 20; max-width: 90%; font-size: calc(14px * var(--ts)); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: calc(99px * var(--rs)); z-index: 20; width: max-content; max-width: 90%; word-break: keep-all; overflow-wrap: anywhere; font-size: calc(14px * var(--ts)); }
+
+/* 불러오는 중 (3.9.0): 떠오르는 거품 세 개. late = 0.2초 동안은 안 보임 (ui.js) */
+.bub { display: inline-flex; gap: 3px; align-items: flex-end; height: 11px; margin-right: 7px; }
+.bub i { width: 5px; height: 5px; border-radius: calc(50% * var(--rs)); background: currentColor; animation: bubble .9s ease-in-out infinite; }
+.bub i:nth-child(2) { animation-delay: .15s; }
+.bub i:nth-child(3) { animation-delay: .3s; }
+.late { visibility: hidden; }
+.late, .late * { animation: none !important; }
+
+/* 움직임 (3.9.0): 사람이 연 것이 나타날 때만 짧게 — 닫을 때·채팅·소식으로 다시 그리는 목록은 안 움직인다 */
+.shade, .panel { animation: fade .12s ease-out; }
+.dialog { animation: rise .15s ease-out; }
+.toast { animation: toast .15s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 6px); } }
+@keyframes slide-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes slide-back { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes bubble { 50% { opacity: .45; transform: translateY(-5px); } }
+/* 끄기: ⚙ 설정의 "화면 움직임", 기기의 동작 줄이기 */
+html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 
 /* 폰·세로로 든 태블릿(900px 이하 — 3.6.2 전에는 760px, 세로 태블릿의 3단은 오른쪽 칸이 200~260px 라 단추 글자가 잘렸다): 한 칸씩 */
 @media (max-width: 900px) {
@@ -406,6 +442,10 @@ img.glyph.pale { --o: 1px; filter: drop-shadow(var(--o) 0 0 #4A5566) drop-shadow
   .handle, .side-tabs, .reopen { display: none !important; }
   body.viewing #list-pane { display: none; }
   body.viewing #session-pane { display: flex; }
+  /* 목록 ↔ 서버 (3.9.0): 사람이 누른 뒤부터만 (session.js 의 pick) 옆에서 들어온다. 움직이는 동안 화면이 옆으로 넓어지지 않게 자른다 */
+  .layout { overflow: hidden; }
+  body.slide.viewing #session-pane { animation: slide-in .16s ease-out; }
+  body.slide:not(.viewing) #list-pane { animation: slide-back .16s ease-out; }
   .back { display: inline-block; }
   #empty { display: none; }
   /* 머리 줄: [기록][설정][끊기] 가 서버 이름을 밀어내지 않게 간격·여백을 줄인다 (320px 폰에서도 이름이 예전만큼 보이게) */

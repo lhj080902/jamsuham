@@ -16,7 +16,7 @@ object WebSettings {
         "lang" to setOf("system", "ko", "en"),
         "textScale" to setOf("small", "normal", "large", "huge"),
     )
-    private val FLAGS = setOf("timestamps", "newPackGlyphs")
+    private val FLAGS = setOf("timestamps", "newPackGlyphs", "motion")
     private val VERSION = Regex("""\d{1,4}(\.\d{1,4}){2}""")
     const val CHAT_MIN = 10
     const val CHAT_MAX = 24

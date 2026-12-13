@@ -20,6 +20,7 @@
     root.style.setProperty('--ts', String(SCALE.hasOwnProperty(s.textScale) ? SCALE[s.textScale] : 1));
     root.style.setProperty('--chat-size', chat + 'px');
     root.classList.toggle('no-time', s.timestamps === false);
+    root.classList.toggle('no-motion', s.motion === false);
     return dark;
   };
 

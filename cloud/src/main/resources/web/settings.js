@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { refitGlyphs } from './glyphs.js';
 import { compareVersions } from './patchnotes.js';
 
-export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true });
+export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true, motion: true });
 const KEY = 'jamsu_settings';
 const CHOICES = { theme: ['classic', 'pixel', 'clean'], night: ['system', 'light', 'dark'], lang: ['system', 'ko', 'en'], textScale: ['small', 'normal', 'large', 'huge'] };
 
@@ -18,7 +18,7 @@ function clean(o) {
   if (!o || typeof o !== 'object') return out;
   for (const [k, v] of Object.entries(o)) {
     if (CHOICES[k]) { if (CHOICES[k].includes(v)) out[k] = v; }
-    else if (k === 'timestamps' || k === 'newPackGlyphs') { if (typeof v === 'boolean') out[k] = v; }
+    else if (k === 'timestamps' || k === 'newPackGlyphs' || k === 'motion') { if (typeof v === 'boolean') out[k] = v; }
     else if (k === 'chatSize') { if (Number.isInteger(v) && v >= 10 && v <= 24) out[k] = v; }
     else if (k === 'seenNotes') { if (typeof v === 'string' && /^\d{1,4}(\.\d{1,4}){2}$/.test(v)) out[k] = v; } // 마지막으로 본 패치노트 (notes.js)
   }
@@ -187,6 +187,8 @@ export function settingsDialog() {
       d.append(el('p', 'hint', t('서버가 보내는 채팅과 메뉴 글자는 서버가 정한 언어 그대로 나옵니다.', "Chat and menu text sent by the server stays in the server's language.")));
       label(t('글자 크기', 'Text size'));
       choices('textScale', [['small', '작게', 'Small'], ['normal', '보통', 'Normal'], ['large', '크게', 'Large'], ['huge', '아주 크게', 'Extra large']]);
+      check('motion', '화면 움직임 (창·탭·알림이 부드럽게 나타남)', 'Motion (windows, tabs and notices ease in)');
+      d.append(el('p', 'hint', t('기기에서 동작 줄이기를 켜 두면 늘 꺼집니다.', 'Always off when your device is set to reduce motion.')));
       section(t('채팅', 'Chat'));
       label(t('채팅 글자 크기', 'Chat text size'));
       const size = el('div', 'chat-size');

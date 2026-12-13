@@ -1629,7 +1629,7 @@ const PACK_PORT = process.argv[4];
   const nChoices = await page.locator('.dialog .choice').count();
   const nChecks = await page.locator('.dialog input[type=checkbox]').count();
   console.log('        → 설정 창: ' + JSON.stringify({ setTitle, nCards, nChoices, nChecks }));
-  check('설정 창: 디자인 3개·밝기 3·언어 3·글자 크기 4·채팅·새 서버 기본값', setTitle === '설정' && nCards === 3 && nChoices === 10 && nChecks === 2);
+  check('설정 창: 디자인 3개·밝기 3·언어 3·글자 크기 4·화면 움직임·채팅·새 서버 기본값', setTitle === '설정' && nCards === 3 && nChoices === 10 && nChecks === 3);
   // 픽셀 견본 → 바로 바뀌고 서버에 저장, 견본 이름 앞에 ✓
   await page.locator('.dialog .theme-card').nth(1).click(quick).catch(() => {});
   const pxNow = await page.waitForFunction(() => (document.documentElement.dataset.look || '').startsWith('pixel-'), null, { timeout: 4000 }).then(() => true, () => false);

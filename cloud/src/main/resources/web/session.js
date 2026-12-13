@@ -1,5 +1,5 @@
 // 실시간 연결과 서버 목록·서버 화면.
-import { $, el, t, toast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish } from './ui.js';
+import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish } from './ui.js';
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
@@ -184,9 +184,15 @@ export function renderList() {
     if (!accountOf(s.account)) body.append(el('div', 'acct-need', t('계정 연결 필요', 'Account needed')));
     for (const p of holders(s)) body.append(el('div', 'where ' + p.holder, holderText(p)));
     row.append(body);
-    row.onclick = () => select(id);
+    row.onclick = () => pick(id);
     box.append(row);
   }
+}
+
+/** 사람이 목록에서 서버를 고르거나(null = 목록으로) 돌아갈 때. 폰의 옆으로 밀리는 움직임은 이때부터만 (사이트를 열 때는 안 움직이게) */
+export function pick(id) {
+  document.body.classList.add('slide');
+  select(id);
 }
 
 export function select(id) {
@@ -263,6 +269,7 @@ export function showTab(name, clicked) {
   if (shown('status')) renderStatus();
   // 보이던 채팅의 탭을 다시 누르면 맨 아래로. 숨었다 다시 보이거나 화면 모양이 바뀔 때는 읽던 자리 그대로 (chat.js 가 칸 크기가 바뀔 때 되돌린다)
   if (clicked && name === 'chat' && chatWasShown) chatToBottom();
+  placeToast();
 }
 
 let playersDrawn = null; // 마지막으로 그린 접속자 칸의 열쇠
@@ -561,7 +568,7 @@ export function editServer(sid) {
       }));
       if (r) { close(); if (!sid) setTimeout(() => select(id), 150); }
     }]];
-    if (s) buttons.unshift([t('삭제', 'Delete'), 'danger', () => {
+    if (s) buttons.unshift([t('삭제', 'Delete'), 'danger apart', () => {
       confirmBox(t('서버 삭제', 'Delete server'), t(`${e.name || e.address} 을(를) 지울까요? 잠수 중이면 끊깁니다.`, `Delete ${e.name || e.address}? AFK will stop if running.`), t('삭제', 'Delete'),
         () => act(() => api('DELETE', 'servers/' + sid)), true);
     }]);

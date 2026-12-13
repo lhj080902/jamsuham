@@ -37,22 +37,76 @@ export function toast(text) {
   const e = $('toast');
   e.textContent = text;
   e.hidden = false;
+  placeToast();
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { e.hidden = true; }, 3200);
 }
 
+/**
+ * 알림 자리 (3.9.0): 지금 쓰는 단추를 가리지 않게 그 위 8px 에 — 창이 떠 있으면 창의 단추 줄, 아니면 [맨 아래로]·채팅 입력칸·지도의 조이스틱 줄 가운데
+ * 처음 보이는 것. 없으면 화면 아래 24px. 창·탭이 바뀔 때마다 부른다
+ */
+export function placeToast() {
+  const e = $('toast');
+  if (e.hidden) return;
+  const over = ($('shade').hidden ? ['#chat-down', '#send', '#p-move .pad-row'] : ['#dialog .actions'])
+    .map((s) => document.querySelector(s)).find((x) => x && x.getClientRects().length);
+  // 100% = 화면 높이 (고정된 칸의 %)
+  e.style.bottom = over ? `calc(100% - ${Math.round(over.getBoundingClientRect().top) - 8}px)` : '';
+}
+
+// ------------------------------------------------------------ 불러오는 중
+/** [e] 를 0.2초 뒤부터 보이게 — 답이 그 안에 오면 아무것도 깜빡이지 않는다 */
+function late(e) {
+  e.classList.add('late');
+  setTimeout(() => e.classList.remove('late'), 200);
+  return e;
+}
+/** 떠오르는 작은 거품 세 개 (픽셀 디자인은 네모) */
+export function bubbles() {
+  const b = el('span', 'bub');
+  b.append(el('i'), el('i'), el('i'));
+  return b;
+}
+/** 목록·창 안에서 답을 기다리는 동안의 한 줄 */
+export function loading() {
+  const p = el('p', 'muted loading');
+  p.append(bubbles(), t('불러오는 중', 'Loading'));
+  return late(p);
+}
+
 // ------------------------------------------------------------ 대화상자
+/** main.js 가 채운다: 창이 열리거나 닫힐 때마다 */
+export const dialogHooks = { changed: () => {} };
+const changed = () => { placeToast(); dialogHooks.changed(); };
 let locked = false; // 닫을 수 없는 창 (약관 동의)
+/** 닫을 수 있는 창이 떠 있는가 */
+export const windowOpen = () => !$('shade').hidden && !locked;
 /** 지금 열려 있는(또는 곧 만들) 창을 닫을 수 없게 한다 — 바깥을 눌러도 Esc 로도 안 닫힘. 다음 dialog() 때 풀림 */
 export const lockDialog = () => { locked = true; };
 export function dialog(build) {
   const d = $('dialog');
   d.replaceChildren();
   locked = false;
-  const close = () => { locked = false; $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; };
+  const close = () => { locked = false; $('shade').hidden = true; d.replaceChildren(); dialog.onClose = null; changed(); };
   build(d, close);
+  $('shade').classList.remove('late');
   $('shade').hidden = false;
+  changed();
   return close;
+}
+/**
+ * 답을 받아야 내용을 아는 창: 제목과 거품을 먼저 띄운다 (0.2초 안에 답이 오면 보이지 않고 지나간다).
+ * 돌려주는 함수 = 아직 이 창인가 — 그동안 닫았거나 다른 창을 열었으면 false (내용을 띄우지 않는다)
+ */
+export function loadingDialog(title) {
+  const h = el('h2', null, title);
+  dialog((d, close) => {
+    d.append(h, loading());
+    actions(d, [t('닫기', 'Close'), 'primary', close]);
+  });
+  late($('shade'));
+  return () => h.isConnected;
 }
 export function closeDialog() {
   if (locked) return;
@@ -61,6 +115,7 @@ export function closeDialog() {
   $('dialog').replaceChildren();
   dialog.onClose = null;
   if (f) f();
+  changed();
 }
 export function actions(d, ...buttons) {
   const row = el('div', 'actions');

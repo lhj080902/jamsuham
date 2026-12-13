@@ -1,6 +1,6 @@
 // 잠수크래프트 클라우드 웹 화면 — 시작점.
 // 이 파일 끝의 boot() 가 유일한 최상위 실행이다 (다른 모듈은 선언만 한다).
-import { $, t, toast, applyLang, isEnglish, closeDialog } from './ui.js';
+import { $, t, toast, placeToast, applyLang, isEnglish, closeDialog } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
@@ -11,7 +11,7 @@ import { sendChat, suggest, scheduleSuggest, cancelSuggest, wireChat, keepReadin
 import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab } from './admin.js';
-import { startStream, renderAccount, renderList, renderSession, renderSessionHead, select, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
+import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
@@ -85,7 +85,7 @@ export function wire() {
     if (state.sessions.size >= state.limits.servers) { toast(t(`서버는 ${state.limits.servers}개까지 저장할 수 있습니다`, `You can save up to ${state.limits.servers} servers`)); return; }
     editServer(null);
   };
-  $('btn-back').onclick = () => select(null);
+  $('btn-back').onclick = () => pick(null);
   $('btn-edit').onclick = () => editServer(state.selected);
   $('btn-toggle').onclick = toggle;
   $('btn-menu').onclick = openMenu;
@@ -98,6 +98,9 @@ export function wire() {
   for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
   // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
   wireLayout(() => { if (state.selected) showTab(state.tab); });
+  window.addEventListener('resize', placeToast);
+  $('dialog').addEventListener('animationend', placeToast); // 떠오르는 동안에는 창의 단추 줄이 아직 제자리가 아니다
+  document.addEventListener('touchstart', () => {}, { passive: true }); // 아이폰은 터치 듣기가 하나라도 있어야 누르는 동안의 모양(:active)을 보여 준다
   $('shade').onclick = (ev) => { if (ev.target === $('shade')) closeDialog(); };
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('shade').hidden) closeDialog(); });
 

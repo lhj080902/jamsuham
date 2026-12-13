@@ -58,7 +58,7 @@ async function run(browser, label, device, results, wide = false) {
   await papi('POST', 'settings', { textScale: 'normal' });
   if (!setFit || !setClosed) await page.screenshot({ path: `${S}/shots/touch-${label}-settings.png` });
   check('설정 창: 아주 크게여도 화면 안·옆으로 안 넘침, 창 안 스크롤로 [닫기]', !!setFit && setClosed);
-  check('설정 창: 글이 꺾여도 체크 칸 크기 그대로, 다시 열면 맨 위부터', boxes.length === 2 && boxes[0] === boxes[1] && boxes[0] >= 18 && reopenTop);
+  check('설정 창: 글이 꺾여도 체크 칸 크기 그대로, 다시 열면 맨 위부터', boxes.length === 3 && new Set(boxes).size === 1 && boxes[0] >= 18 && reopenTop);
 
   // 패치노트 (3.8.0, 사용자 "컴퓨터랑, 모바일, 테블릿 전부"): 📜 → 창이 화면 안, 글만 스크롤해서 닫기 단추는 늘 보임 (옆으로 눕힌 화면에서도)
   const notesBox = () => page.evaluate(() => {

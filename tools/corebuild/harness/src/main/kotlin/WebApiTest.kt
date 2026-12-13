@@ -1451,6 +1451,9 @@ fun webApiTest(): Boolean {
         post(sp, """{"seenNotes":"3.8.0"}""")
         c.check("설정: 본 패치노트 버전을 저장하고 다른 기기에도 알림", settingsOf(sp2.me())?.get("seenNotes")?.asString == "3.8.0" &&
             waitFor(3000) { seenS.events.any { it.first == "settings" && it.second.getAsJsonObject("settings")?.get("seenNotes")?.asString == "3.8.0" } })
+        // 화면 움직임 끄기 (3.9.0)
+        post(sp, """{"motion":false}""")
+        c.check("설정: 화면 움직임", settingsOf(sp.me())?.get("motion")?.asBoolean == false && fail { sp.request("POST", "settings", js("""{"motion":"no"}""")) }?.status == 400)
         // 두 기기가 동시에 서로 다른 키를 바꿈 → 둘 다 남는다 (회원 잠금 안에서 합침)
         val both = listOf(sp to """{"lang":"en"}""", sp2 to """{"night":"dark"}""").map { (cl, body) -> Thread { fail { cl.request("POST", "settings", js(body)) } } }
         both.forEach { it.start() }
