@@ -60,6 +60,58 @@ async function run(browser, label, device, results, wide = false) {
   check('설정 창: 아주 크게여도 화면 안·옆으로 안 넘침, 창 안 스크롤로 [닫기]', !!setFit && setClosed);
   check('설정 창: 글이 꺾여도 체크 칸 크기 그대로, 다시 열면 맨 위부터', boxes.length === 2 && boxes[0] === boxes[1] && boxes[0] >= 18 && reopenTop);
 
+  // 패치노트 (3.8.0, 사용자 "컴퓨터랑, 모바일, 테블릿 전부"): 📜 → 창이 화면 안, 글만 스크롤해서 닫기 단추는 늘 보임 (옆으로 눕힌 화면에서도)
+  const notesBox = () => page.evaluate(() => {
+    const d = document.getElementById('dialog'), list = d.querySelector('.notes');
+    if (document.getElementById('shade').hidden || !list) return null;
+    const r = d.getBoundingClientRect(), b = d.querySelector('.actions button:last-child').getBoundingClientRect();
+    return { n: list.querySelectorAll('h3').length, listH: list.clientHeight, scrolls: list.scrollHeight > list.clientHeight + 1,
+      fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && b.bottom <= r.bottom + 1 && d.scrollHeight <= d.clientHeight + 1 && d.scrollWidth <= d.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1 };
+  });
+  const waitNotes = (ms) => page.waitForSelector('#dialog .notes', { timeout: ms }).then(notesBox, () => null);
+  const noteCount = await page.evaluate(() => import('/patchnotes.js').then((m) => m.NOTES.length));
+  await page.tap('#btn-notes', { timeout: 2500 }).catch(() => {});
+  const notes1 = await waitNotes(2500);
+  await page.screenshot({ path: `${S}/shots/touch-${label}-notes.png` });
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.height, height: size.width });
+  await page.waitForTimeout(300);
+  const notes2 = await notesBox();
+  await page.screenshot({ path: `${S}/shots/touch-${label}-notes-turned.png` });
+  await page.setViewportSize(size);
+  await page.waitForTimeout(300);
+  // 손가락으로 끌면 글이 내려간다. 멈췄다 뗀다 — 튕기듯 떼면 관성 스크롤이 남고(시험용 브라우저에서는 끝나지 않음) 그때의 첫 누르기는 스크롤을 멈추는 데 쓰여 click 이 오지 않는다
+  const scrolled = notes1 && await (async () => {
+    const r = await page.locator('#dialog .notes').boundingBox();
+    const x = r.x + r.width / 2, y = r.y + r.height - 20;
+    await touch('touchStart', [[x, y]]);
+    for (let i = 1; i <= 8; i++) { await touch('touchMove', [[x, y - i * 15]]); await page.waitForTimeout(16); }
+    await page.waitForTimeout(200);
+    await touch('touchMove', [[x, y - 120]]);
+    await page.waitForTimeout(30);
+    await touch('touchEnd', []);
+    await page.waitForTimeout(100);
+    return page.evaluate(() => document.querySelector('#dialog .notes').scrollTop);
+  })();
+  if (notes1) await page.locator('#dialog .actions button', { hasText: '닫기' }).tap({ timeout: 2500 }).catch(() => {});
+  const notesClosed = !!notes1 && !(await page.isVisible('#shade'));
+  console.log('        패치노트', JSON.stringify(notes1), '· 돌린 화면', JSON.stringify(notes2), '· 끌어서', scrolled);
+  check('패치노트: 📜 → 모든 버전, 창과 닫기 단추가 화면 안 (돌려도), 글은 손가락으로 스크롤', !!notes1 && notes1.n === noteCount && notes1.fits && !!notes2 && notes2.fits && notes2.listH >= 100 && scrolled > 50 && notesClosed);
+  // 팝업: 예전 버전까지만 본 회원이 처음 여는 것처럼 (이 브라우저에 적어 둔 것도 지움) → 한 번 뜨고, 닫으면 다시 안 뜸
+  await papi('POST', 'settings', { seenNotes: '3.7.0' });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => localStorage.removeItem('jamsu_settings'));
+  await page.reload();
+  const pop = await waitNotes(5000);
+  await page.screenshot({ path: `${S}/shots/touch-${label}-notes-popup.png` });
+  if (pop) await page.locator('#dialog .actions button', { hasText: '닫기' }).tap({ timeout: 2500 }).catch(() => {});
+  const popClosed = !!pop && !(await page.isVisible('#shade'));
+  await page.reload();
+  await page.waitForSelector('#main:not([hidden])');
+  const popAgain = await waitNotes(1200);
+  console.log('        패치노트 팝업', JSON.stringify(pop), '· 다시 열면', JSON.stringify(popAgain));
+  check('패치노트 팝업: 새 버전이 되고 처음 열면 화면 안에 한 번, 닫으면 다시 열어도 안 뜸', !!pop && pop.n >= 1 && pop.n < noteCount && pop.fits && popClosed && !popAgain);
+
   // 서버 두 개 추가 (채팅용, 걷기용)
   const add = async (name, port, noWalk) => {
     await page.tap('#btn-add');
@@ -92,7 +144,7 @@ async function run(browser, label, device, results, wide = false) {
   await page.tap('#send button');
   await page.waitForTimeout(900);
   check('채팅 보내기', (await page.inputValue('#input')) === '');
-  // 확대 (3.7.1 — 사용자 "채팅칠때마다 폰이 이게 확대가 되어버려서"): 아이폰은 글자가 16px 보다 작은 입력칸을 누르면 화면을 저절로 키운다(크롬은 안 그래서
+  // 확대 (3.8.0 — 사용자 "채팅칠때마다 폰이 이게 확대가 되어버려서"): 아이폰은 글자가 16px 보다 작은 입력칸을 누르면 화면을 저절로 키운다(크롬은 안 그래서
   // 글자 크기로 본다) → 글자를 작게 해도 입력칸은 16px 이상. 두 손가락으로 벌려도 커지지 않는다
   await papi('POST', 'settings', { textScale: 'small' });
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ts') === '0.9', null, { timeout: 5000 }).catch(() => {});
@@ -163,6 +215,7 @@ async function run(browser, label, device, results, wide = false) {
     return {
       h: Math.round(document.querySelector('.top').getBoundingClientRect().height),
       lines: Math.round(b.getBoundingClientRect().height / lh),
+      titleCut: b.scrollWidth > b.clientWidth + 1,
       inside: btns.every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5; }),
       fits: document.documentElement.scrollWidth <= innerWidth + 1,
       lic: vis(lic) ? lic.innerText.trim() : '',
@@ -181,7 +234,7 @@ async function run(browser, label, device, results, wide = false) {
   await setLicense({ active: true, source: 'open', until: null, forever: true, sessions: 0 });
   const small = await page.evaluate(() => innerWidth <= 560);
   console.log('        위 줄', JSON.stringify(top0), '· 이용권 표시', JSON.stringify(top1));
-  check('위 줄: 제목 한 줄, 낮게, 버튼이 화면 안', top0.lines === 1 && top0.h <= 56 && top0.inside && top0.fits);
+  check('위 줄: 제목 한 줄(안 잘림), 낮게, 버튼이 화면 안', top0.lines === 1 && !top0.titleCut && top0.h <= 56 && top0.inside && top0.fits);
   check('위 줄: 이용권 표시가 있어도 한 줄·버튼이 화면 안' + (small ? ', 폰은 짧게(~월.일)' : ''),
     top1.lines === 1 && top1.h <= 56 && top1.inside && top1.fits && !!top1.lic && !top1.licCut && (!small || /^~\d{2}\.\d{2}$/.test(top1.lic)));
   // 한 칸 화면(폰·세로 태블릿)에서 서버를 보는 동안은 바닥글을 숨긴다 (서버 목록·로그인 화면에는 그대로)

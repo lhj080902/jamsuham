@@ -6,6 +6,7 @@
 import { el, t, toast, dialog, actions, isEnglish, setEnglish } from './ui.js';
 import { api } from './api.js';
 import { refitGlyphs } from './glyphs.js';
+import { compareVersions } from './patchnotes.js';
 
 export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true });
 const KEY = 'jamsu_settings';
@@ -19,6 +20,7 @@ function clean(o) {
     if (CHOICES[k]) { if (CHOICES[k].includes(v)) out[k] = v; }
     else if (k === 'timestamps' || k === 'newPackGlyphs') { if (typeof v === 'boolean') out[k] = v; }
     else if (k === 'chatSize') { if (Number.isInteger(v) && v >= 10 && v <= 24) out[k] = v; }
+    else if (k === 'seenNotes') { if (typeof v === 'string' && /^\d{1,4}(\.\d{1,4}){2}$/.test(v)) out[k] = v; } // 마지막으로 본 패치노트 (notes.js)
   }
   return out;
 }
@@ -91,6 +93,8 @@ let queue = Promise.resolve();
 export function adopt(server) {
   const s = clean(server);
   for (const k of Object.keys(s)) if (sending[k]) delete s[k];
+  // 본 패치노트는 되돌리지 않는다: 저장을 못 하고 창이 꺼졌어도 이 브라우저에서는 팝업이 다시 뜨지 않게
+  if (s.seenNotes && local.seenNotes && compareVersions(s.seenNotes, local.seenNotes) < 0) delete s.seenNotes;
   local = { ...local, ...s };
   save();
   apply();

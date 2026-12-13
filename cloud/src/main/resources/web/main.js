@@ -15,6 +15,7 @@ import { startStream, renderAccount, renderList, renderSession, renderSessionHea
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
+import { notesDialog, showNewNotes } from './notes.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -57,6 +58,7 @@ export async function enter(result) {
   // 로그인한 채로 돌아온 결과 (계정 추가)
   if (result && result.error) toast(loginResultText(result.error, me.limits));
   else if (result && result.linked) showLinked(result.linked, result.moved);
+  else showNewNotes(me.member.createdAt); // 새 버전이 되고 처음 열었으면 바뀐 것을 한 번
 }
 
 export function wire() {
@@ -75,6 +77,7 @@ export function wire() {
   lookHooks.redraw = (recolor) => { if (recolor) redrawChat(); renderSession(); };
   $('btn-lang').onclick = () => change({ lang: isEnglish() ? 'ko' : 'en' });
   $('btn-account').onclick = accountDialog;
+  $('btn-notes').onclick = notesDialog;
   $('btn-settings').onclick = settingsDialog;
   $('lic').onclick = () => accountDialog('license');
   wireAdmin();

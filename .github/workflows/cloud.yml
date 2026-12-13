@@ -46,6 +46,9 @@ jobs:
           tools/corebuild/harness/build/install/harness/bin/harness walktrace walk.json
           node tools/test-server/cloud/walk-test.mjs walk.json
 
+      - name: Tests (웹 패치노트 — 지금 버전의 글이 없으면 릴리스하지 않는다)
+        run: node tools/test-server/cloud/notes-test.mjs
+
       - name: Package
         run: |
           cp cloud/build/distributions/jamsu-cloud.zip .

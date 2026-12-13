@@ -1,0 +1,86 @@
+// 패치노트의 글 (3.8.0) — 최신이 위. 버전(cloud/version.properties)을 올리면 여기에도 적는다: 맨 위가 지금 버전이 아니면 cloud.yml 이 릴리스하지 않는다 (notes-test.mjs).
+// 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
+export const NOTES = [
+  {
+    v: '3.8.0', d: '2026-12-13',
+    add: [
+      ["서버가 로비로 옮겨도 잠수 자리로 돌아갑니다. 서버 설정의 '접속 후 자동 실행'에 적은 / 명령어를 다시 보내고, 잠수 서버가 꺼져 있으면 켜질 때까지 다시 해 봅니다", "If the server moves you to the lobby, you go back to your AFK spot. The / commands in 'Run after joining' are sent again, and it keeps trying while the AFK server is down"],
+      ['패치노트: 위쪽 📜 단추에서 바뀐 것을 볼 수 있습니다. 새 버전이 되면 한 번만 창으로 알려 드립니다', 'Patch notes: the 📜 button at the top shows what changed. After an update, they open once by themselves'],
+    ],
+    fix: [
+      ['폰에서 채팅을 칠 때 화면이 커지던 것', 'The page zooming in while you type chat on a phone'],
+      ['밝은 화면에서 흰 이름과 칭호가 안 보이던 것', 'White names and titles being invisible on light screens'],
+      ['1.20.1 이하 서버에서 다른 서버로 옮겨질 때 멈추고 끊기던 것', 'Freezing and disconnecting when moved to another server on 1.20.1 or older'],
+    ],
+  },
+  {
+    v: '3.7.0', d: '2026-12-12',
+    better: [
+      ['누르는 즉시 걷고, 지도가 부드럽게 따라옵니다', 'You walk the moment you press, and the map follows smoothly'],
+      ['다른 플레이어가 지도에서 부드럽게 움직입니다', 'Other players move smoothly on the map'],
+    ],
+    fix: [
+      ['지도의 화살표가 보고 있는 방향과 다르던 것', 'The map arrow not matching the way you face'],
+      ['채팅 글자 대부분에 밑줄이 그어지던 것 (이제 인터넷 주소에만)', 'Most chat text being underlined (now only web links are)'],
+      ['서버 전용 글꼴의 얇은 획이 잘 안 보이던 것', "Thin strokes of the server's own fonts being hard to see"],
+    ],
+  },
+  {
+    v: '3.6.4', d: '2026-12-09',
+    fix: [['다른 회원들이 잠수 중인 서버에 자리가 없다며 못 들어가던 것', 'Being told there was no room on a server where other members were AFK']],
+  },
+  {
+    v: '3.6.3', d: '2026-12-09',
+    better: [
+      ['가로로 든 태블릿에서 지도가 훨씬 크게 보입니다', 'A much bigger map on tablets held sideways'],
+      ['서버 이름 줄이 낮아져 채팅이 더 많이 보입니다', 'A slimmer server header leaves more room for chat'],
+    ],
+  },
+  {
+    v: '3.6.2', d: '2026-12-09',
+    better: [
+      ['넓은 화면에서는 접속자·인벤토리가 따로 한 칸이 되고, 칸 사이를 끌어 크기를 바꿀 수 있습니다', 'On wide screens, players and inventory get their own column, and you can drag between columns to resize them'],
+      ['폰과 태블릿의 위쪽 줄이 낮아져 화면을 더 넓게 씁니다', 'A slimmer top bar on phones and tablets'],
+    ],
+  },
+  {
+    v: '3.6.0', d: '2026-12-09',
+    add: [
+      ['지도: 둘레의 땅과 다른 플레이어가 보이고, 웨이포인트를 찍어 둘 수 있습니다', 'Map: see the ground and players around you, and save waypoints'],
+      ['서버 리소스팩의 칭호와 아이콘이 채팅에 그림으로 보입니다', "Titles and icons from the server's resource pack show up in chat"],
+      ['채팅 기록 저장, 사용자 차단과 신고, 누를 수 있는 채팅', 'Saved chat logs, blocking and reporting players, clickable chat'],
+      ['설정: 디자인 세 가지, 밝게·어둡게, 한국어·영어, 글자 크기', 'Settings: three designs, light and dark, Korean and English, text size'],
+    ],
+    better: [['컴퓨터에서는 서버 목록·채팅·지도가 한 화면에 나옵니다', 'On a computer, the server list, chat and map share one screen']],
+  },
+  {
+    v: '3.1.0', d: '2026-12-08',
+    add: [
+      ['웅크리기, 문 열고 닫기, 아이템 사용과 버리기, 버리기 잠금', 'Sneaking, opening and closing doors, using and dropping items, drop lock'],
+      ['키보드 조작: WASD 이동, Space 점프, Shift 웅크리기, F 문', 'Keyboard controls: WASD to move, Space to jump, Shift to sneak, F for doors'],
+    ],
+  },
+  {
+    v: '3.0.1', d: '2026-12-08',
+    add: [['채팅 자동완성: 치는 동안 /명령어와 접속자 이름을 추천합니다 (Tab 으로 완성)', 'Chat autocomplete: suggests /commands and player names as you type (Tab to complete)']],
+  },
+  {
+    v: '3.0.0', d: '2026-12-08',
+    add: [['잠수크래프트 웹을 열었습니다. 브라우저를 꺼도 잠수가 이어지고, 어디서나 채팅을 보고 보낼 수 있습니다', 'Jamsucraft on the web is open. AFK continues with the browser closed, and you can read and send chat from anywhere']],
+  },
+];
+
+/** 버전 견주기: a 가 새것이면 양수, 같으면 0 */
+export function compareVersions(a, b) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
+
+/**
+ * 새 버전이 되고 처음 열었을 때 팝업에 띄울 글: 마지막으로 본 [seen] 뒤에 나온 것.
+ * 본 적이 없으면 맨 위 하나만 — 그 버전이 나온 날(한국 시각) 뒤에 가입한 사람([joinedAt])은 바뀐 것이 없으므로 아무것도
+ */
+export function unseen(notes, seen, joinedAt) {
+  if (seen) return notes.filter((n) => compareVersions(n.v, seen) > 0);
+  return notes.slice(0, 1).filter((n) => !(joinedAt >= Date.parse(n.d + 'T00:00:00+09:00')));
+}

@@ -1446,6 +1446,10 @@ fun webApiTest(): Boolean {
         c.check("설정: 바꾼 키만 덮어 합침", r1?.getAsJsonObject("settings") == js("""{"theme":"pixel"}""") && r2?.getAsJsonObject("settings") == want2 && settingsOf(sp.me()) == want2)
         c.check("설정: 같은 회원의 다른 기기에 settings 소식",
             waitFor(3000) { seenS.events.any { it.first == "settings" && it.second.getAsJsonObject("settings")?.get("chatSize")?.asInt == 20 } })
+        // 패치노트 (3.8.0): 마지막으로 본 버전도 회원마다 → 한 기기에서 본 팝업이 다른 기기에서 또 뜨지 않게
+        post(sp, """{"seenNotes":"3.8.0"}""")
+        c.check("설정: 본 패치노트 버전을 저장하고 다른 기기에도 알림", settingsOf(sp2.me())?.get("seenNotes")?.asString == "3.8.0" &&
+            waitFor(3000) { seenS.events.any { it.first == "settings" && it.second.getAsJsonObject("settings")?.get("seenNotes")?.asString == "3.8.0" } })
         // 두 기기가 동시에 서로 다른 키를 바꿈 → 둘 다 남는다 (회원 잠금 안에서 합침)
         val both = listOf(sp to """{"lang":"en"}""", sp2 to """{"night":"dark"}""").map { (cl, body) -> Thread { fail { cl.request("POST", "settings", js(body)) } } }
         both.forEach { it.start() }
@@ -1454,7 +1458,8 @@ fun webApiTest(): Boolean {
         println("        → 동시에 바꾼 뒤 $afterBoth")
         c.check("설정: 동시에 바꾼 서로 다른 키가 모두 남음", afterBoth?.get("lang")?.asString == "en" && afterBoth.get("night")?.asString == "dark" && afterBoth.get("theme")?.asString == "pixel")
         val bads = listOf("""{"color":"red"}""", """{"theme":"neon"}""", """{"chatSize":9}""", """{"chatSize":25}""", """{"chatSize":14.5}""",
-            """{"chatSize":"14"}""", """{"timestamps":"yes"}""", """{"theme":"clean","x":1}""")
+            """{"chatSize":"14"}""", """{"timestamps":"yes"}""", """{"theme":"clean","x":1}""",
+            """{"seenNotes":380}""", """{"seenNotes":"3.8"}""", """{"seenNotes":"3.8.0 "}""", """{"seenNotes":"1234567.0.0"}""")
         val badErrs = bads.map { b -> fail { sp.request("POST", "settings", js(b)) } }
         println("        → 틀린 값: ${badErrs.map { "${it?.status} ${it?.code} ${it?.message}" }}")
         c.check("설정: 틀리면 400, 저장 안 됨", badErrs.all { it?.status == 400 && it.code == "bad_request" } && badErrs[0]?.message?.contains("color") == true &&

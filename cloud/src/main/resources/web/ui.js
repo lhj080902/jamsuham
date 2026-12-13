@@ -26,6 +26,8 @@ export function applyLang() {
   }
   for (const a of document.querySelectorAll('a[data-legal]')) a.href = legalHref(a.dataset.legal);
   $('btn-lang').textContent = english ? '한국어' : 'EN';
+  $('btn-notes').title = t('패치노트', 'Patch notes');
+  $('btn-notes').setAttribute('aria-label', t('패치노트', 'Patch notes'));
   $('btn-settings').title = t('설정', 'Settings');
   $('btn-settings').setAttribute('aria-label', t('설정', 'Settings'));
   $('input').placeholder = t('채팅 또는 /명령어', 'Chat or /command');

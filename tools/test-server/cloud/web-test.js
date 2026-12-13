@@ -19,6 +19,7 @@ const PACK_PORT = process.argv[4];
     .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) })), [method, p, body]);
   const SETTINGS_DEFAULTS = { theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true };
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(m.type() + ': ' + m.text()); });
+  page.on('response', (r) => { if (r.status() === 429) console.log('        (429) ' + r.request().method() + ' ' + r.url()); }); // 요청 횟수 제한에 걸린 것이 무엇인지
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
   await page.goto('http://127.0.0.1:18787/');
   await page.waitForSelector('#login:not([hidden])');
@@ -48,6 +49,10 @@ const PACK_PORT = process.argv[4];
   const verMain = await verIn('#main .foot .foot-ver');
   check('본 화면 바닥글 오른쪽 끝에 서버 버전', !!verMain && verMain.text === 'v' + info.version && verMain.end);
   check('약관 동의 창 → 동의하면 본 화면', stillOpen && disabledFirst && (await page.isVisible('#btn-add')) && (await page.isVisible('#main .foot')));
+  // 패치노트 (3.8.0): 방금 가입한 사람에게는 바뀐 것이 없으므로 팝업이 없다 (다음 버전부터 뜨게 지금 버전을 본 것으로 적어 둔다)
+  await page.waitForTimeout(700);
+  const newcomer = await papi(page, 'GET', 'me').then((r) => r.json && r.json.member.settings.seenNotes);
+  check('패치노트: 방금 가입한 사람에게는 팝업이 안 뜸', !(await page.isVisible('#shade')) && newcomer === info.version);
 
   // 서버 추가
   await page.click('#btn-add');
@@ -988,7 +993,7 @@ const PACK_PORT = process.argv[4];
     console.log('        금색 그림의 가운데 화소', JSON.stringify(gold));
     check('그림 글자: 금색으로 물듦', !!gold && gold.join() === '255,133,0,255');
 
-    // 밝은 화면 (3.7.1 — 사용자 "라이트모드에서 이게 이름이 흰색인경우에 아에 안보여서"): 흰 글자 그림은 보통 흰 글자와 같은 진한 색으로,
+    // 밝은 화면 (3.8.0 — 사용자 "라이트모드에서 이게 이름이 흰색인경우에 아에 안보여서"): 흰 글자 그림은 보통 흰 글자와 같은 진한 색으로,
     // 색 그림에 흰 글자가 섞인 것은 테두리를 두르고, 색 배지는 그대로. 어둡게에서는 셋 다 예전 그대로.
     // icons.png 를 흰 글자(U+E001)와 금색 + 흰 글자(鱗)로 바꿔 내준다
     const paleIcons = Buffer.from(await page.evaluate(() => {
@@ -1754,6 +1759,141 @@ const PACK_PORT = process.argv[4];
   check('맨 아래에서 글자를 키워도 맨 아래 그대로, 새 줄을 따라감', sized22 && atEnd1 && followedNew);
   await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
   await lookIs(page, 'classic-light');
+
+  // ---- 패치노트 (3.8.0): ⚙ 옆의 📜 = 지금까지의 모든 버전. 새 버전이 되고 처음 열면 그동안 바뀐 것만 한 번 팝업으로
+  const notesNow = (pg) => pg.evaluate(() => {
+    const d = document.getElementById('dialog'), list = d.querySelector('.notes');
+    if (document.getElementById('shade').hidden || !list) return null;
+    const r = d.getBoundingClientRect(), b = d.querySelector('.actions button:last-child').getBoundingClientRect();
+    return { title: d.querySelector('h2').textContent, sub: (d.querySelector('.notes-sub') || {}).textContent || null, versions: [...list.querySelectorAll('h3')].map((e) => e.textContent.split(' ')[0]),
+      lines: list.querySelectorAll('li').length, text: list.innerText, buttons: [...d.querySelectorAll('.actions button')].map((e) => e.textContent), scrolls: list.scrollHeight > list.clientHeight + 1,
+      // 창도 닫기 단추도 화면 안에 — 글이 길면 창이 아니라 글 칸만 스크롤
+      fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && b.bottom <= r.bottom + 1 && d.scrollHeight <= d.clientHeight + 1 && d.scrollWidth <= d.clientWidth + 1 };
+  });
+  const allNotes = await page.evaluate(() => import('/patchnotes.js').then((m) => m.NOTES));
+  const vAll = allNotes.map((n) => 'v' + n.v);
+  const waitNotes = (pg, ms = 4000) => pg.waitForSelector('#dialog .notes', { timeout: ms }).then(() => notesNow(pg), () => null);
+  const beside = await page.evaluate(() => { const b = document.getElementById('btn-notes'), s = document.getElementById('btn-settings'); if (!b) return null;
+    const x = b.getBoundingClientRect(), y = s.getBoundingClientRect(); return { text: b.textContent, title: b.title, gap: Math.round(y.left - x.right), level: Math.abs(x.top - y.top) <= 4 }; });
+  await page.click('#btn-notes', quick).catch(() => {});
+  const full = await waitNotes(page, 2500);
+  await page.screenshot({ path: S + '/shots/30-notes.png' });
+  console.log('        → 📜 ' + JSON.stringify(beside) + ' · ' + JSON.stringify(full && { ...full, text: undefined }));
+  check('패치노트: ⚙ 바로 옆의 📜 → 모든 버전, 최신이 위, 닫기 단추가 화면 안', !!beside && beside.text === '📜' && beside.title === '패치노트' && beside.gap >= 0 && beside.gap <= 16 && beside.level &&
+    !!full && full.title === '패치노트' && full.sub === null && full.versions.join() === vAll.join() && full.versions[0] === 'v' + info.version && full.lines === allNotes.flatMap((n) => [...(n.add || []), ...(n.better || []), ...(n.fix || [])]).length &&
+    full.buttons.join() === '닫기' && full.scrolls && full.fits);
+  if (full) await page.keyboard.press('Escape');
+  await papi(page, 'POST', 'settings', { lang: 'en' });
+  await page.waitForFunction(() => document.getElementById('btn-account').textContent === 'Account', null, { timeout: 5000 }).catch(() => {});
+  await page.click('#btn-notes', quick).catch(() => {});
+  const fullEn = await waitNotes(page, 2500);
+  if (fullEn) await page.keyboard.press('Escape');
+  await papi(page, 'POST', 'settings', SETTINGS_DEFAULTS);
+  await page.waitForFunction(() => document.getElementById('btn-account').textContent === '계정', null, { timeout: 5000 }).catch(() => {});
+  check('패치노트: 영어 화면에서는 영어로', !!fullEn && fullEn.title === 'Patch notes' && fullEn.buttons.join() === 'Close' && !/[가-힣]/.test(fullEn.text));
+
+  // 팝업. 다른 기기 = 새 브라우저(저장된 것이 없음)에서 같은 회원으로 로그인. 회원은 따로 만든다 — 화면 설정 저장은 회원마다 분당 60번까지인데 위의 설정 시험이 거의 다 쓴다
+  const URL0 = 'http://127.0.0.1:18787/';
+  const device = async (before) => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ko-KR' });
+    const pg = await c.newPage();
+    pg.on('pageerror', (e) => problems.push('pageerror(기기): ' + e.message));
+    if (before) await before(pg);
+    await pg.goto(URL0);
+    await pg.waitForSelector('#btn-dev');
+    await pg.fill('#dev-name', 'NoteTester');
+    await pg.click('#btn-dev');
+    await pg.waitForSelector('#main:not([hidden]), .dialog input[type=radio]');
+    if (await pg.isVisible('.dialog input[type=radio]')) { // 처음 한 번: 약관 동의
+      await pg.locator('.dialog label', { hasText: '만 19세 이상' }).click();
+      await pg.click('.dialog .actions .primary');
+      await pg.waitForSelector('#main:not([hidden])');
+    }
+    return { c, pg };
+  };
+  const owner = await device();
+  // 다 쓴 기기는 로그아웃시키고 닫는다: 로그인은 회원마다 최근 기기 10개만 남아서(DataStore.issueToken), 그냥 닫으면 owner 가 밀려나 로그아웃된다
+  const leave = async (d) => { await papi(d.pg, 'POST', 'logout').catch(() => {}); await d.c.close(); };
+  const reopen = async (pg) => { await pg.goto('about:blank'); await pg.goto(URL0); await pg.waitForSelector('#main:not([hidden])'); return waitNotes(pg, 1200); };
+  const seenOnServer = (v) => papi(owner.pg, 'POST', 'settings', { seenNotes: v });
+  const OLD = allNotes[3].v; // 위의 세 버전이 이 회원에게 새것
+  const ways = [
+    ['닫기 단추', (pg) => pg.click('#dialog .actions .primary', quick)],
+    ['Esc', (pg) => pg.keyboard.press('Escape')],
+    ['창 바깥 누르기', (pg) => pg.mouse.click(8, 400)],
+    ['아무것도 안 하고 창을 끔', () => {}],
+  ];
+  for (const [name, closeIt] of ways) {
+    await seenOnServer(OLD);
+    const a = await device();
+    const pop = await waitNotes(a.pg);
+    if (name === '닫기 단추') {
+      await a.pg.screenshot({ path: S + '/shots/31-notes-popup.png' });
+      console.log('        → 팝업 ' + JSON.stringify(pop && { ...pop, text: undefined }));
+      check('패치노트 팝업: 새 버전이 되고 처음 열면 그동안 바뀐 것만, 업데이트됐다는 말과 함께', !!pop && pop.title === '패치노트' && pop.sub === `v${info.version} 으로 업데이트됐습니다` &&
+        pop.versions.join() === vAll.slice(0, 3).join() && pop.buttons.join() === '지난 패치노트,닫기' && pop.fits);
+    }
+    if (pop) await Promise.resolve(closeIt(a.pg)).catch(() => {});
+    await a.pg.waitForTimeout(200);
+    const closed = name.startsWith('아무것도') || !(await a.pg.isVisible('#shade'));
+    const again = await reopen(a.pg);
+    await leave(a);
+    const b = await device(); // 다른 기기
+    const other = await waitNotes(b.pg, 1200);
+    await leave(b);
+    console.log('        → ' + name + ': ' + JSON.stringify({ shown: !!pop, closed, again: !!again, other: !!other }));
+    check(`패치노트 팝업: ${name} → 다시 열어도, 다른 기기에서 열어도 안 뜸`, !!pop && closed && !again && !other);
+  }
+  // [지난 패치노트] → 모든 버전
+  await seenOnServer(OLD);
+  const past = await device();
+  const pastPop = await waitNotes(past.pg);
+  if (pastPop) await past.pg.click('#dialog .actions button:has-text("지난 패치노트")', quick).catch(() => {});
+  await past.pg.waitForTimeout(200);
+  const pastAll = await notesNow(past.pg);
+  check('패치노트 팝업: [지난 패치노트] → 모든 버전', !!pastAll && pastAll.sub === null && pastAll.versions.join() === vAll.join() && pastAll.buttons.join() === '닫기');
+  await leave(past);
+  // 본 것을 서버에 저장하지 못했어도 이 브라우저에서는 다시 뜨지 않는다
+  await seenOnServer(OLD);
+  const offline = await device((pg) => pg.route('**/api/settings', (r) => r.abort()));
+  const offPop = await waitNotes(offline.pg);
+  await offline.pg.keyboard.press('Escape');
+  const offAgain = await reopen(offline.pg);
+  await leave(offline);
+  check('패치노트 팝업: 서버에 저장하지 못했어도 이 브라우저에서는 다시 안 뜸', !!offPop && !offAgain);
+  // 본 적이 없는 사람 (이 기능이 생기기 전에 가입): 맨 위 버전 하나만. 그 버전이 나온 뒤에 가입했으면 없음
+  const joined = async (createdAt) => {
+    const d = await device((pg) => pg.route('**/api/me', async (r) => {
+      const res = await r.fetch();
+      const j = await res.json().catch(() => null);
+      if (!j || !j.member) return r.fulfill({ response: res });
+      j.member.createdAt = createdAt;
+      delete j.member.settings.seenNotes;
+      return r.fulfill({ response: res, json: j });
+    }));
+    const p = await waitNotes(d.pg, 2000);
+    await leave(d);
+    return p;
+  };
+  const before380 = await joined(Date.parse('2026-12-01T00:00:00+09:00'));
+  const after380 = await joined(Date.parse(allNotes[0].d + 'T00:00:00+09:00') + 1000);
+  check('패치노트 팝업: 본 적이 없으면 맨 위 버전 하나만, 그 버전이 나온 뒤에 가입했으면 없음', !!before380 && before380.versions.join() === vAll[0] && after380 === null);
+  // 계정을 연결하고 돌아온 길이면 그 창(계정)이 먼저 — 팝업은 다음에 열 때
+  await seenOnServer(OLD);
+  const back = await device();
+  await waitNotes(back.pg);
+  await seenOnServer(OLD);
+  await back.pg.waitForTimeout(400);
+  await back.pg.evaluate(() => localStorage.removeItem('jamsu_settings'));
+  await back.pg.goto('about:blank');
+  await back.pg.goto(URL0 + '#linked=NoteTester');
+  await back.pg.waitForSelector('#dialog h2', { timeout: 5000 }).catch(() => {});
+  await back.pg.waitForTimeout(500);
+  const linkedTitle = await back.pg.textContent('#dialog h2', quick).catch(() => null);
+  const linkedThen = await reopen(back.pg);
+  await leave(back);
+  await leave(owner);
+  check('패치노트 팝업: 계정을 연결하고 돌아온 창을 덮지 않고, 다음에 열 때 뜸', linkedTitle === '계정' && !!linkedThen && linkedThen.versions.length === 3);
 
   // 끊기 → 삭제
   await page.click('#btn-toggle');
