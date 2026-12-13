@@ -2,8 +2,9 @@
 export const state = {
   account: null,
   license: null, // 이용 가능 여부 { active, source, until, forever, sessions, reason } (me.license · 실시간 license 소식)
-  admin: false, // 운영자인가 (me.member.admin)
-  adminOpen: false, // 운영자 화면이 열려 있는가
+  admin: false, // 운영 화면을 쓸 수 있는가 (me.member.admin — 주인이거나 관리자)
+  owner: false, // 주인인가 (me.member.owner — 판매 설정과 관리자 탭)
+  adminOpen: false, // 운영 화면이 열려 있는가
   site: null, // 서버의 판매 설정 { plans, business, notice } (GET site, 로그인 없이)
   accounts: [], // 회원의 마인크래프트 계정들 { uuid, name, dev, needsLogin }
   limits: { sessions: 1, servers: 20 },

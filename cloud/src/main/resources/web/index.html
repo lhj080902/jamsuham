@@ -82,17 +82,25 @@
   <!-- 이용 기간이 없을 때(운영자 제외)의 이용권 화면 -->
   <section id="license-pane" class="lic-wrap" hidden></section>
 
-  <!-- 운영자 화면 -->
+  <!-- 운영 화면 (주인·관리자). 판매 설정·관리자 탭은 주인에게만 (admin.js) -->
   <section id="admin" class="admin" hidden>
     <div class="admin-head">
       <button id="admin-back" class="ghost small" type="button">←</button>
-      <b data-t="운영자|Admin"></b>
+      <b data-t="운영|Admin"></b>
+    </div>
+    <div id="admin-sum" class="sum">
+      <button type="button" data-go="deposits" class="hot"><span data-t="입금 대기|Deposits"></span><b></b></button>
+      <button type="button" data-go="using"><span data-t="지금 사용 중|In use now"></span><b></b></button>
+      <button type="button" data-go="active"><span data-t="이용권 있음|Licensed"></span><b></b></button>
+      <button type="button" data-go="soon" class="soon"><span data-t="곧 끝남|Ending soon"></span><b></b></button>
+      <button type="button" data-go="suspended"><span data-t="정지|Suspended"></span><b></b></button>
     </div>
     <nav class="admin-tabs">
       <button class="admin-tab on" data-tab="deposits" data-t="입금 확인|Deposits"></button>
       <button class="admin-tab" data-tab="keys" data-t="키|Keys"></button>
       <button class="admin-tab" data-tab="members" data-t="회원|Members"></button>
       <button class="admin-tab" data-tab="site" data-t="판매 설정|Sales"></button>
+      <button class="admin-tab" data-tab="staff" data-t="관리자|Staff"></button>
     </nav>
     <div id="admin-body" class="admin-body"></div>
   </section>

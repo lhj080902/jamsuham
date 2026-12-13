@@ -39,6 +39,7 @@ const PACK_PORT = process.argv[4];
   // 약관 동의 창: 닫을 수 없고, 나이를 골라야 [동의합니다] 가 켜진다
   await page.waitForSelector('.dialog input[type=radio]');
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(400); // 창이 뜬 바로 뒤의 바깥 누름은 어느 창에서나 받지 않는다 (3.9.0, 두 번 누르기)
   await page.mouse.click(5, 5);
   const stillOpen = await page.isVisible('.dialog input[type=radio]');
   const disabledFirst = await page.isDisabled('.dialog .actions .primary');
@@ -1840,7 +1841,7 @@ const PACK_PORT = process.argv[4];
   const ways = [
     ['닫기 단추', (pg) => pg.click('#dialog .actions .primary', quick)],
     ['Esc', (pg) => pg.keyboard.press('Escape')],
-    ['창 바깥 누르기', (pg) => pg.mouse.click(8, 400)],
+    ['창 바깥 누르기', async (pg) => { await pg.waitForTimeout(400); await pg.mouse.click(8, 400); }],
     ['아무것도 안 하고 창을 끔', () => {}],
   ];
   for (const [name, closeIt] of ways) {

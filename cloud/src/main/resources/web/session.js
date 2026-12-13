@@ -16,6 +16,7 @@ import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
 import { adopt, isLight, current } from './settings.js';
 import { syncBack, startBack, wasViewing } from './nav.js';
+import { onDeposit, onRole } from './admin.js';
 import { folds } from './fold.js';
 
 let source = null;
@@ -71,6 +72,8 @@ export function startStream() {
   on('pack', (d) => { const s = state.sessions.get(d.sid); if (s) { s.packs = d.packs || []; setPacks(d.sid, s.packs); if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('blocks', (d) => applyBlocks(d.blocks));
   on('settings', (d) => adopt(d.settings));
+  on('deposit', onDeposit);
+  on('role', onRole);
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
     // 다른 창에서 연결한 계정을 골랐으면 계정 목록부터 새로 받는다 (안 그러면 "계정 연결 필요" 로 보이고, 서버 설정 창이 첫 계정을 골라 둔다)
@@ -115,6 +118,7 @@ glyphHooks.changed = () => {
 
 export function onHello(d) {
   adopt(d.member && d.member.settings); // 끊긴 동안 다른 기기에서 바꾼 화면 설정
+  if (d.member) onRole(d.member); // 끊긴 동안 관리자에서 빠졌거나 추가됐을 수 있다
   state.account = d.account;
   state.accounts = d.accounts || [];
   state.limits = d.limits;

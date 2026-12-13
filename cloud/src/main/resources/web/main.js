@@ -1,6 +1,6 @@
 // 잠수크래프트 클라우드 웹 화면 — 시작점.
 // 이 파일 끝의 boot() 가 유일한 최상위 실행이다 (다른 모듈은 선언만 한다).
-import { $, t, toast, placeToast, applyLang, isEnglish, closeDialog, dialogHooks } from './ui.js';
+import { $, t, toast, placeToast, applyLang, isEnglish, closeDialog, justOpened, dialogHooks } from './ui.js';
 import { state } from './state.js';
 import { api, act, onLoginRequired } from './api.js';
 import { showLogin, wireLogin, takeLoginResult, loginResultText, renderLoginInfo } from './login.js';
@@ -48,6 +48,7 @@ export async function enter(result) {
   state.limits = me.limits;
   state.license = me.license;
   state.admin = !!me.member.admin;
+  state.owner = !!me.member.owner;
   state.adminOpen = false;
   state.fresh = true;
   adopt(me.member.settings); // 회원의 화면 설정 (다른 기기에서 바꾼 것 — 이 브라우저의 마지막 값보다 이긴다)
@@ -105,7 +106,7 @@ export function wire() {
   window.addEventListener('resize', placeToast);
   $('dialog').addEventListener('animationend', placeToast); // 떠오르는 동안에는 창의 단추 줄이 아직 제자리가 아니다
   document.addEventListener('touchstart', () => {}, { passive: true }); // 아이폰은 터치 듣기가 하나라도 있어야 누르는 동안의 모양(:active)을 보여 준다
-  $('shade').onclick = (ev) => { if (ev.target === $('shade')) closeDialog(); };
+  $('shade').onclick = (ev) => { if (ev.target === $('shade') && !justOpened()) closeDialog(); };
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('shade').hidden) closeDialog(); });
 
   const input = $('input');

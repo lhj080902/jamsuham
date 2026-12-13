@@ -1,16 +1,19 @@
-// 운영자 화면: 입금 확인 · 키 · 회원 · 판매 설정.
+// 운영 화면: 위의 숫자 다섯 개 · 입금 확인 · 키 · 회원 · 판매 설정 · 관리자 (뒤의 둘은 주인만 — 서버도 막는다).
 // 서버에서 온 글자(회원 이름·입금자·메모·사유)는 모두 textContent 로만 넣는다.
-import { $, el, t, toast, kst, dialog, actions, confirmBox, copyText } from './ui.js';
+import { $, el, t, toast, kst, when, ago, endDay, dialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { renderLicensePane, won } from './license.js';
 
 let tab = 'deposits';
+let filter = ''; // 회원 탭의 거르기 ('' = 전체, 나머지는 서버의 이름 그대로 — using·active·soon·suspended·none)
+let reload = () => {}; // 지금 탭의 목록을 새로 받는다
+const OWNER_ONLY = new Set(['site', 'staff']);
 
 export function openAdmin() {
   state.adminOpen = true;
   renderLicensePane();
-  showAdminTab(tab);
+  showAdminTab();
   refreshAdminCount();
 }
 
@@ -19,28 +22,88 @@ export function closeAdmin() {
   renderLicensePane();
 }
 
-/** 머리 줄 [운영] 옆의 대기 입금 수 "(n)" */
+let sumSeq = 0; // 늦게 온 예전 답이 그 뒤의 소식을 덮지 않게
+
+/** 대기 입금 수: 머리 줄 [운영] 옆의 "(n)" 와 운영 화면의 첫 숫자 */
+function showPending(n) {
+  $('admin-count').textContent = n > 0 ? `(${n})` : '';
+  showNumber('deposits', n);
+}
+
+function showNumber(go, n) {
+  const b = document.querySelector(`#admin-sum [data-go=${go}]`);
+  b.querySelector('b').textContent = String(n);
+  b.classList.toggle('zero', !n);
+}
+
+/** 숫자들을 새로 받는다 (운영 화면이 닫혀 있어도 [운영] 옆의 대기 입금 수는 보인다). 30초마다, 그리고 무엇을 처리할 때마다 */
 export async function refreshAdminCount() {
   if (!state.admin) return;
+  const my = ++sumSeq;
   const s = await api('GET', 'admin/summary').catch(() => null);
-  if (!s) return;
-  $('admin-count').textContent = s.pendingDeposits > 0 ? `(${s.pendingDeposits})` : '';
+  if (!s || my !== sumSeq) return;
+  showPending(s.pendingDeposits);
+  showNumber('using', s.usingMembers);
+  showNumber('active', s.activeMembers);
+  showNumber('soon', s.soonMembers);
+  showNumber('suspended', s.suspendedMembers);
+  for (const e of $('admin-body').querySelectorAll('[data-ago]')) e.textContent = ago(Number(e.dataset.ago)); // "3분 전" 도 흐른다
 }
 
 export function wireAdmin() {
   $('btn-admin').onclick = openAdmin;
   $('admin-back').onclick = closeAdmin;
-  for (const b of document.querySelectorAll('.admin-tab')) b.onclick = () => showAdminTab(b.dataset.tab);
+  for (const b of document.querySelectorAll('.admin-tab')) b.onclick = () => showAdminTab(b.dataset.tab, { filter: '' });
+  for (const b of $('admin-sum').children) b.onclick = () => (b.dataset.go === 'deposits' ? showAdminTab('deposits') : showAdminTab('members', { filter: b.dataset.go }));
 }
 
-const TABS = { deposits: tabDeposits, keys: tabKeys, members: tabMembers, site: tabSite };
+const TABS = { deposits: tabDeposits, keys: tabKeys, members: tabMembers, site: tabSite, staff: () => {} };
 
-export function showAdminTab(name = tab) {
-  tab = name;
-  for (const b of document.querySelectorAll('.admin-tab')) b.classList.toggle('on', b.dataset.tab === name);
-  const body = $('admin-body');
-  body.replaceChildren();
-  TABS[name](body);
+/** [name] 탭을 연다 (없으면 지금 탭을 다시). [filter] = 회원 탭의 거르기 */
+export function showAdminTab(name = tab, { filter: f = filter } = {}) {
+  tab = OWNER_ONLY.has(name) && !state.owner ? 'deposits' : name;
+  filter = f;
+  reload = () => {};
+  markTabs();
+  const box = el('div'); // 탭마다 새 상자 — 답을 늦게 받은 탭이 그 사이 연 다른 탭에 붙지 않게
+  $('admin-body').replaceChildren(box);
+  TABS[tab](box);
+}
+
+function markTabs() {
+  for (const b of document.querySelectorAll('.admin-tab')) {
+    b.hidden = OWNER_ONLY.has(b.dataset.tab) && !state.owner;
+    b.classList.toggle('on', b.dataset.tab === tab);
+  }
+  for (const b of $('admin-sum').children) b.classList.toggle('sel', b.dataset.go === (tab === 'members' ? filter : tab));
+}
+
+/** 실시간 소식: 입금 요청이 생겼거나 처리됨 (운영 화면을 쓰는 사람의 열려 있는 화면마다) */
+export function onDeposit(d) {
+  sumSeq++;
+  showPending(d.pending);
+  if (d.deposit.status === 'pending') toast(t(`새 입금 요청: ${d.deposit.depositor} ${won(d.deposit.amount)}`, `New deposit request: ${d.deposit.depositor} ${won(d.deposit.amount)}`));
+  if (!state.adminOpen || deciding) return;
+  refreshAdminCount();
+  if (tab === 'deposits') reload();
+}
+
+/** 실시간 소식: 내 권한이 바뀜 (관리자로 추가됨·빠짐, 정지). 빠졌으면 보던 운영 화면을 창까지 닫는다 */
+export function onRole(r) {
+  if (state.admin === !!r.admin && state.owner === !!r.owner) return;
+  state.admin = !!r.admin;
+  state.owner = !!r.owner;
+  if (state.adminOpen && !state.admin) {
+    closeDialog();
+    closeAdmin();
+    toast(t('관리자에서 빠져 운영 화면을 닫았습니다', 'You are no longer staff, so the admin screen was closed'));
+    return;
+  }
+  renderLicensePane();
+  refreshAdminCount();
+  if (!state.adminOpen) return;
+  if (OWNER_ONLY.has(tab) && !state.owner) showAdminTab('deposits');
+  else markTabs();
 }
 
 // ------------------------------------------------------------ 공통
@@ -61,70 +124,144 @@ const guard = (fn) => {
     try { await fn(); } finally { busy = false; if (b) b.disabled = false; }
   };
 };
+/** 이름이 붙은 체크 칸 → [label, input] */
+const check = (id, label) => { const l = el('label', 'check'), i = el('input'); i.type = 'checkbox'; i.id = id; l.append(i, el('span', null, label)); return [l, i]; };
+/**
+ * 목록 하나 ([list] = 빈 상자): 처음에는 거품을 띄우고, [get] 의 답을 [draw] 로 그린다. 돌려주는 함수 = 새로 받기 (늦게 온 예전 답은 버린다).
+ * 실패하면 까닭은 알림으로 나가고 보이던 것은 그대로
+ */
+const loader = (list, get, draw) => {
+  let seq = 0;
+  list.append(loading());
+  return async () => {
+    const my = ++seq;
+    const r = await act(get);
+    if (my !== seq || !list.isConnected) return;
+    if (r) draw(r);
+    else for (const e of list.querySelectorAll('.loading')) e.remove();
+  };
+};
 /** 기간 글자: 무기한 / 없음 / 한국 시각 */
 const untilText = (ms, forever) => (forever ? t('무기한', 'Unlimited') : ms == null ? t('없음', 'None') : kst(ms));
-const planName = (plans, id) => ((plans || []).find((p) => p.id === id) || {}).name || id;
 
 // ------------------------------------------------------------ 입금 확인
+let deciding = 0; // 내가 처리하는 중인 입금 수 — 그동안 온 소식으로는 목록을 새로 받지 않는다 (끝나면 받는다. 줄이 사라지는 움직임이 끊기지 않게)
+
 function tabDeposits(body) {
-  const all = el('input');
-  all.type = 'checkbox';
-  all.id = 'dep-all';
-  const lab = el('label', 'check');
-  lab.append(all, el('span', null, t('처리한 것도 보기', 'Show processed too')));
+  const [lab, all] = check('dep-all', t('처리한 것도 보기', 'Show handled ones too'));
   const list = el('div');
   list.id = 'dep-list';
   body.append(lab, list);
-  const load = async () => {
-    const r = await act(() => api('GET', 'admin/deposits?status=' + (all.checked ? 'all' : 'pending')));
-    if (!r) return;
-    list.replaceChildren();
-    if (!r.deposits.length) list.append(el('p', 'muted pad', t('입금 요청이 없습니다.', 'No deposit requests.')));
-    for (const d of r.deposits) list.append(depositRow(d, load));
-    refreshAdminCount();
-  };
-  all.onchange = load;
-  load();
+  reload = loader(list, () => api('GET', 'admin/deposits?status=' + (all.checked ? 'all' : 'pending')), (r) => {
+    list.replaceChildren(...r.deposits.map(depositRow));
+    if (!r.deposits.length) list.append(el('p', 'muted pad', all.checked ? t('입금 요청이 없습니다.', 'No deposit requests.') : t('기다리는 입금 요청이 없습니다.', 'No deposit requests waiting.')));
+  });
+  all.onchange = reload;
+  reload();
 }
 
-function depositRow(d, reload) {
-  const row = el('div', 'admin-row dep');
+/** 입금자와 금액 (크게) */
+function whoLine(d, cls) {
+  const w = el('div', cls);
+  w.append(el('span', null, d.depositor), el('span', 'won', won(d.amount)));
+  return w;
+}
+
+const DECIDED = { confirmed: () => t('확인됨', 'Confirmed'), rejected: () => t('거절됨', 'Rejected'), cancelled: () => t('회원이 취소함', 'Cancelled by the member') };
+
+function depositRow(d) {
+  const row = el('div', 'dep2 dep');
+  row.dataset.id = d.id;
   const info = el('div', 'grow');
-  info.append(el('div', null, `${d.id} · ${d.memberName || d.member} · ${d.depositor}`));
-  info.append(el('div', 'muted small-text', `${d.planName} · ${won(d.amount)} · ${kst(d.createdAt)}`));
-  if (d.status !== 'pending') {
-    const label = { confirmed: t('확인됨', 'Confirmed'), rejected: t('거절됨', 'Rejected'), cancelled: t('취소함', 'Cancelled') }[d.status] || d.status;
-    info.append(el('div', 'small-text', label + (d.decidedAt ? ' · ' + kst(d.decidedAt) : '') + (d.reason ? ' · ' + d.reason : '')));
-  }
+  const sub = el('div', 'muted small-text');
+  const at = el('span', null, ago(d.createdAt));
+  at.dataset.ago = d.createdAt;
+  sub.append(`${d.memberName || t('탈퇴한 회원', 'Deleted member')} · ${d.planName} (${t(`${d.days}일 · 동시 ${d.sessions}개`, `${d.days} days · ${d.sessions} concurrent`)}) · `, at, ` · ${d.id}`);
+  info.append(whoLine(d, 'who'), sub);
   row.append(info);
-  if (d.status === 'pending') {
-    row.append(btn(t('확인', 'Confirm'), 'primary small dep-confirm', guard(async () => {
-      // 탈퇴한 회원·번호 충돌은 서버가 409 와 이유를 준다 (그대로 띄운다)
-      if (await act(() => api('POST', `admin/deposits/${d.id}/confirm`, {}))) { toast(t('입금을 확인했습니다', 'Deposit confirmed')); reload(); }
-    })));
-    row.append(btn(t('거절', 'Reject'), 'plain small dep-reject', () => rejectDialog(d, reload)));
+  if (d.status !== 'pending') {
+    const label = DECIDED[d.status] ? DECIDED[d.status]() : d.status;
+    info.append(el('div', 'small-text', [label, d.decidedAt && when(d.decidedAt), d.decidedByName, d.reason].filter(Boolean).join(' · ')));
+  } else if (d.current && d.current.role && !state.owner) {
+    row.append(el('span', 'muted small-text', t('주인만 확인할 수 있습니다', 'Only the owner can confirm this')));
+  } else {
+    // 탈퇴한 회원(current 없음)의 입금은 늘릴 기간이 없다 — 거절하고 돌려주는 것만
+    if (d.current) row.append(btn(t('입금 확인', 'Confirm'), 'primary small dep-confirm', () => confirmDialog(d)));
+    row.append(btn(t('거절', 'Reject'), 'plain small dep-reject', () => rejectDialog(d)));
   }
   return row;
 }
 
-function rejectDialog(d, reload) {
+/** 지금 기한 [c] = { until, forever } 로 아직 쓸 수 있는가 */
+const running = (c) => !!c.forever || (c.until || 0) > Date.now();
+/** 지금 기한에 [days] 를 더하면 끝나는 때 (서버의 License.credit 과 같은 식) */
+const addDays = (c, days) => Math.max(Date.now(), c.until || 0) + days * 86400000;
+
+/** 통장과 맞춰 보게 묻는 창: 이름과 금액을 크게, 확인하면 이용 기간이 언제까지가 되는지 */
+function confirmDialog(d) {
+  const c = d.current;
+  const name = d.memberName;
+  const sessions = running(c) && c.sessions !== d.sessions ? t(`동시 ${c.sessions}개 → ${d.sessions}개`, `${c.sessions} → ${d.sessions} concurrent`) : t(`동시 ${d.sessions}개`, `${d.sessions} concurrent`);
+  const lines = [t('통장에 들어온 이름·금액과 같은지 봐 주세요.', 'Check that the name and amount match your bank account.')];
+  if (c.forever) lines.push(t(`${name} 은(는) 무기한이라 확인해도 이용 기간은 그대로입니다.`, `${name} has unlimited access, so the period will not change.`), '', sessions);
+  else {
+    lines.push(t(`확인하면 ${name} 의 이용 기간이 ${d.days}일 늘어납니다.`, `Confirming adds ${d.days} days to ${name}'s access.`), '');
+    const now = running(c) ? endDay(c.until) : t('이용권 없음', 'No licence');
+    lines.push(`${now} → ${t(`${endDay(addDays(c, d.days))} 까지`, `until ${endDay(addDays(c, d.days))}`)} · ${sessions}`);
+  }
+  if (c.suspended) lines.push('', t('정지된 회원입니다. 확인해도 정지는 그대로입니다.', 'This member is suspended. Confirming does not lift the suspension.'));
   dialog((box, close) => {
-    box.append(el('h2', null, t(`${d.id} 거절`, `Reject ${d.id}`)));
+    box.append(el('h2', null, t('입금을 확인할까요?', 'Confirm this deposit?')), whoLine(d, 'who big-left'), el('p', null, lines.join('\n')));
+    const go = guard(() => decide(d, close, 'confirm', {}, t('입금을 확인했습니다', 'Deposit confirmed')));
+    actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('입금 확인', 'Confirm'), 'primary', (ev) => { if (!justOpened()) go(ev); }]);
+  });
+}
+
+function rejectDialog(d) {
+  dialog((box, close) => {
+    box.append(el('h2', null, t('입금을 거절할까요?', 'Reject this deposit?')), whoLine(d, 'who big-left'));
     const reason = text('reject-reason', '', 100);
     box.append(field(t('거절 사유 (회원에게 보입니다)', 'Reason (shown to the member)'), reason));
     actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('거절하기', 'Reject'), 'danger', guard(async () => {
       if (!reason.value.trim()) { toast(t('사유를 적어 주세요', 'Enter a reason')); return; }
-      if (await act(() => api('POST', `admin/deposits/${d.id}/reject`, { reason: reason.value.trim() }))) { close(); reload(); }
+      await decide(d, close, 'reject', { reason: reason.value.trim() }, t('거절했습니다', 'Rejected'));
     })]);
   });
 }
 
+/** 입금 하나를 처리하고([what] = confirm·reject) 목록과 숫자를 새로. 내가 처리한 줄은 옆으로 사라진 뒤에 */
+async function decide(d, close, what, body, done) {
+  deciding++;
+  try {
+    let failed = null;
+    await act(() => api('POST', `admin/deposits/${d.id}/${what}`, body).catch((e) => { failed = e; throw e; }));
+    // 연결이 끊긴 것처럼 다시 누르면 될 것은 창을 그대로 둔다. 서버가 거절했으면(다른 사람이 먼저 처리함·탈퇴한 회원) 닫고 새로 받는다
+    if (failed && !(failed.status >= 400 && failed.status < 500)) return;
+    close();
+    if (!failed) {
+      toast(done);
+      await leave(document.querySelector(`#dep-list [data-id="${d.id}"]`));
+    }
+  } finally { deciding--; }
+  if (tab === 'deposits') reload();
+  refreshAdminCount();
+}
+
+/** 처리한 줄이 옆으로 사라지고 아래 줄이 올라온다 (0.18초, style.css 의 .dep2.gone). 처리한 것도 보는 중이면 그대로 */
+function leave(row) {
+  if (!row || $('dep-all').checked) return undefined;
+  row.style.marginBottom = -row.offsetHeight + 'px';
+  row.classList.add('gone');
+  return new Promise((r) => setTimeout(r, 180));
+}
+
 // ------------------------------------------------------------ 키
 async function tabKeys(body) {
+  body.append(loading());
   const site = await act(() => api('GET', 'admin/site'));
+  body.replaceChildren();
   if (!site) return;
   const plans = site.plans || [];
-  const form = el('div', 'admin-form');
   const sel = el('select');
   sel.id = 'key-plan';
   for (const p of plans) { const o = el('option', null, `${p.name} · ${t(`${p.days}일`, `${p.days} days`)} · ${t(`동시 ${p.sessions}개`, `${p.sessions} concurrent`)}`); o.value = p.id; sel.append(o); }
@@ -133,19 +270,16 @@ async function tabKeys(body) {
   sel.append(custom);
   const days = num('', 30, 1, 3650);
   days.id = 'key-days';
-  const forever = el('input');
-  forever.type = 'checkbox';
-  forever.id = 'key-forever';
-  const foreverLab = el('label', 'check');
-  foreverLab.append(forever, el('span', null, t('무기한', 'Unlimited')));
+  const [foreverLab, forever] = check('key-forever', t('무기한', 'Unlimited'));
   const sessions = num('', 2, 1, 10);
   sessions.id = 'key-sessions';
-  const customBox = el('div', 'row wrap');
+  const customBox = el('div', 'row key-custom');
   customBox.append(field(t('일수', 'Days'), days), field(t('동시 잠수 수', 'Concurrent'), sessions), foreverLab);
   const count = num('', 1, 1, 50);
   count.id = 'key-count';
   const memo = text('', '', 100);
   memo.id = 'key-memo';
+  memo.placeholder = t('예: 이벤트 당첨', 'e.g. event prize');
   const syncCustom = () => { customBox.hidden = sel.value !== ''; days.disabled = forever.checked; };
   sel.onchange = syncCustom;
   forever.onchange = syncCustom;
@@ -155,16 +289,19 @@ async function tabKeys(body) {
   const madeText = el('pre', 'keys-made');
   madeText.id = 'keys-made';
   made.append(madeText, btn(t('모두 복사', 'Copy all'), 'plain small', () => copyText(madeText.textContent)));
+  const head = el('div', 'row list-head');
+  const total = el('b', 'grow');
+  total.id = 'keys-count';
+  const [allLab, all] = check('keys-all', t('쓴 키·취소한 키도 보기', 'Show used and revoked keys too'));
+  head.append(total, allLab);
   const list = el('div');
   list.id = 'keys-list';
-  const loadList = async () => {
-    const r = await act(() => api('GET', 'admin/keys'));
-    if (!r) return;
-    list.replaceChildren();
-    if (!r.keys.length) list.append(el('p', 'muted pad', t('만든 키가 없습니다.', 'No keys yet.')));
-    for (const k of r.keys) list.append(keyRow(k, plans, loadList));
-  };
-  const make = btn(t('만들기', 'Create'), 'primary', guard(async () => {
+  reload = loader(list, () => api('GET', 'admin/keys' + (all.checked ? '' : '?unused=1')), (r) => {
+    total.textContent = all.checked ? t(`키 ${r.keys.length}개`, `${r.keys.length} keys`) : t(`안 쓴 키 ${r.keys.length}개`, `${r.keys.length} unused keys`);
+    list.replaceChildren(...r.keys.map((k) => keyRow(k, plans)));
+  });
+  all.onchange = reload;
+  const make = btn(t('키 만들기', 'Create keys'), 'primary', guard(async () => {
     const o = { count: Number(count.value), memo: memo.value.trim() };
     if (sel.value) o.plan = sel.value;
     else if (forever.checked) { o.forever = true; o.sessions = Number(sessions.value); }
@@ -173,22 +310,28 @@ async function tabKeys(body) {
     if (!r) return;
     madeText.textContent = r.keys.map((k) => k.key).join('\n');
     made.hidden = false;
-    loadList();
+    reload();
   }));
   make.id = 'key-make';
-  form.append(field(t('요금제', 'Plan'), sel), customBox, field(t('개수 (1~50)', 'Count (1-50)'), count), field(t('메모', 'Memo'), memo), make);
-  body.append(form, made, el('h3', null, t('만든 키', 'Keys')), list);
-  loadList();
+  const form = el('div', 'key-form');
+  const cell = (cls, e) => { e.classList.add(cls); return e; };
+  form.append(cell('k-plan', field(t('요금제', 'Plan'), sel)), cell('k-count', field(t('개수', 'Count'), count)), cell('k-memo', field(t('메모 (회원에게 안 보임)', 'Memo (not shown to members)'), memo)), make, customBox);
+  body.append(form, made, head, list);
+  reload();
 }
 
-function keyRow(k, plans, reload) {
+function keyRow(k, plans) {
   const row = el('div', 'admin-row key-row');
   const info = el('div', 'grow');
-  info.append(el('div', 'mono', k.key));
-  const what = k.plan ? planName(plans, k.plan) + ' · ' : '';
-  info.append(el('div', 'small-text', what + (k.forever ? t('무기한', 'Unlimited') : t(`${k.days}일`, `${k.days} days`)) + ' · ' + t(`동시 ${k.sessions}개`, `${k.sessions} concurrent`) + (k.memo ? ' · ' + k.memo : '')));
-  const status = k.usedBy ? t('쓴 회원: ', 'Used by ') + (k.usedByName || k.usedBy) + ' · ' + kst(k.usedAt) : k.revokedAt ? t('취소됨', 'Revoked') : t('안 씀', 'Unused');
-  info.append(el('div', 'muted small-text', status + ' · ' + kst(k.createdAt)));
+  // 요금제로 만든 키는 이름만. 그 뒤 요금제를 고쳤거나 직접 정한 키는 날수와 동시 수까지
+  const p = plans.find((x) => x.id === k.plan);
+  const same = p && p.days === k.days && p.sessions === k.sessions;
+  const what = [k.plan && (p ? p.name : k.plan), !same && (k.forever ? t('무기한', 'Unlimited') : t(`${k.days}일`, `${k.days} days`)), !same && t(`동시 ${k.sessions}개`, `${k.sessions} concurrent`), k.memo];
+  const by = k.mine ? '' : k.createdByName || '';
+  what.push(t(`${when(k.createdAt)} ${by ? by + ' ' : ''}만듦`, `made ${when(k.createdAt)}${by ? ' by ' + by : ''}`));
+  info.append(el('div', 'mono', k.key), el('div', 'muted small-text', what.filter(Boolean).join(' · ')));
+  if (k.usedBy) info.append(el('div', 'small-text', t(`${k.usedByName || '탈퇴한 회원'} 사용 · ${when(k.usedAt)}`, `Used by ${k.usedByName || 'a deleted member'} · ${when(k.usedAt)}`)));
+  else if (k.revokedAt) info.append(el('div', 'small-text', t(`취소됨 · ${when(k.revokedAt)}`, `Revoked · ${when(k.revokedAt)}`)));
   row.append(info, btn(t('복사', 'Copy'), 'plain small', () => copyText(k.key)));
   if (!k.usedBy && !k.revokedAt) {
     row.append(btn(t('취소', 'Revoke'), 'ghost small', () => confirmBox(t('키 취소', 'Revoke key'), t('이 키를 쓸 수 없게 할까요?', 'Make this key unusable?'), t('취소하기', 'Revoke'),
@@ -209,7 +352,7 @@ function tabMembers(body) {
   let seq = 0;
   const load = async () => {
     const my = ++seq;
-    const r = await act(() => api('GET', 'admin/members?q=' + encodeURIComponent(q.value.trim())));
+    const r = await act(() => api('GET', `admin/members?filter=${filter}&q=${encodeURIComponent(q.value.trim())}`));
     if (!r || my !== seq) return;
     list.replaceChildren();
     if (!r.members.length) list.append(el('p', 'muted pad', t('회원이 없습니다.', 'No members.')));
@@ -338,7 +481,9 @@ const BIZ = [['name', '상호', 'Business name'], ['owner', '대표자', 'Repres
   ['address', '주소', 'Address'], ['phone', '전화', 'Phone'], ['email', '이메일', 'Email']];
 
 async function tabSite(body) {
+  body.append(loading());
   const site = await act(() => api('GET', 'admin/site'));
+  body.replaceChildren();
   if (!site) return;
   const plansBox = el('div');
   plansBox.id = 'site-plans';
@@ -377,6 +522,8 @@ async function tabSite(body) {
     if (await act(() => api('PUT', 'admin/site', { plans, bank: bank.value, business, notice: notice.value }))) toast(t('저장했습니다', 'Saved'));
   });
   save.id = 'site-save';
+  const bar = el('div', 'save-bar');
+  bar.append(save);
   body.append(el('h3', null, t('요금제', 'Plans')), plansBox, add, field(t('계좌 안내 (로그인한 회원에게만 보입니다)', 'Bank details (shown to signed-in members only)'), bank),
-    el('h3', null, t('사업자 정보', 'Business information')), bizBox, field(t('공지', 'Notice'), notice), save);
+    el('h3', null, t('사업자 정보', 'Business information')), bizBox, field(t('공지', 'Notice'), notice), bar);
 }

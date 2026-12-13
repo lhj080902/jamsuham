@@ -81,6 +81,9 @@ export function loading() {
 export const dialogHooks = { changed: () => {} };
 const changed = () => { placeToast(); dialogHooks.changed(); };
 let locked = false; // 닫을 수 없는 창 (약관 동의)
+let openedAt = 0;
+/** 창을 연 바로 뒤(0.35초)인가 — 단추를 두 번 누른 둘째 누름이 방금 뜬 창을 닫거나 그 창의 단추를 누르지 않게 */
+export const justOpened = () => performance.now() - openedAt < 350;
 /** 닫을 수 있는 창이 떠 있는가 */
 export const windowOpen = () => !$('shade').hidden && !locked;
 /** 지금 열려 있는(또는 곧 만들) 창을 닫을 수 없게 한다 — 바깥을 눌러도 Esc 로도 안 닫힘. 다음 dialog() 때 풀림 */
@@ -93,6 +96,7 @@ export function dialog(build) {
   build(d, close);
   $('shade').classList.remove('late');
   $('shade').hidden = false;
+  openedAt = performance.now();
   changed();
   return close;
 }
@@ -164,6 +168,28 @@ const kstFull = new Intl.DateTimeFormat('ko-KR', { ...KST, hour: '2-digit', minu
 const kstDay = new Intl.DateTimeFormat('ko-KR', KST);
 export const kst = (ms) => kstFull.format(new Date(ms));
 export const kstDate = (ms) => kstDay.format(new Date(ms));
+
+// 운영 화면의 날짜 (3.9.0): 2027. 3. 13. · 오늘 18:49 · 12. 13. 18:49 · 3분 전. 모두 한국 시각
+const DAY = { ko: ['ko-KR', 'numeric'], en: ['en-US', 'short'] };
+for (const k of Object.keys(DAY)) DAY[k] = new Intl.DateTimeFormat(DAY[k][0], { timeZone: 'Asia/Seoul', year: 'numeric', month: DAY[k][1], day: 'numeric' });
+const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
+export const day = (ms) => DAY[english ? 'en' : 'ko'].format(ms);
+/** 이용 기간이 끝나는 날 (밤 12시 정각에 끝나면 그 앞날 — 서버의 남은 날과 같은 셈) */
+export const endDay = (ms) => day(ms - 1);
+/** 때: 오늘이면 '오늘 18:49', 올해면 '12. 13. 18:49', 다른 해는 연도까지 */
+export function when(ms) {
+  const d = day(ms), today = day(Date.now());
+  const year = (x) => x.match(/\d{4}/)[0];
+  const text = d === today ? t('오늘', 'today') : year(d) === year(today) ? d.replace(/^\d{4}\. |, \d{4}$/, '') : d;
+  return text + ' ' + clock.format(ms);
+}
+/** 얼마 전: 방금 · 3분 전 · 2시간 전, 하루가 넘으면 때 */
+export function ago(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return t('방금', 'just now');
+  if (m < 60) return t(`${m}분 전`, `${m}m ago`);
+  return m < 1440 ? t(`${Math.floor(m / 60)}시간 전`, `${Math.floor(m / 60)}h ago`) : when(ms);
+}
 
 export function duration(ms) {
   const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);

@@ -33,6 +33,7 @@ export function renderLicenseBadge() {
   // 폰(560px 이하)은 짧은 글만 보인다 (style.css 의 .lic-long·.lic-short) — 동시 접속 수는 빼고, 누르면 계정 창의 이용권 칸
   b.replaceChildren(el('span', 'lic-long', text), el('span', 'lic-short', allowanceLabel(a, true)));
   $('btn-admin').hidden = !state.admin;
+  document.querySelector('.top').classList.toggle('ops', state.admin);
 }
 
 /** 이용 기간이 없고 운영자가 아니면 이용권 화면만 보이고 서버 목록·세션은 숨긴다. 운영자 화면이 열려 있어도 같은 곳에서 가른다 */
