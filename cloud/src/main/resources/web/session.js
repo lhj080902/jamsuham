@@ -537,7 +537,7 @@ export function editServer(sid) {
     }
     const version = field(t('버전 (비워 두면 자동 감지)', 'Version (blank = auto-detect)'), input(e.fixedVersion, '1.21.4'));
     const cmds = field(t('접속 후 자동 실행 (한 줄에 하나)', 'Run after joining (one per line)'), area(e.joinCommands, '/잠수'));
-    d.append(el('p', 'hint', t('접속 중에 서버가 로비로 옮겨도 알아채고 다시 보냅니다', "If the server moves you to the lobby while you're connected, they are sent again")));
+    d.append(el('p', 'hint', t('접속 중에 서버가 로비로 옮겨도 알아채고 다시 보냅니다 (/ 로 시작하는 것만)', "If the server moves you to the lobby while you're connected, the ones starting with / are sent again")));
     const delay = field(t('첫 명령어까지 기다릴 시간(초)', 'Delay before the first command (s)'), input(String(e.joinDelaySec)));
     const interval = field(t('명령어 사이 간격(초)', 'Interval between commands (s)'), input(String(e.joinIntervalSec)));
     const rules = field(t('메뉴 자동 클릭 (메뉴 제목 > 아이템 이름)', 'Menu auto-click (menu title > item name)'), area(e.autoClickRules, t('리소스팩 > 적용', 'Resource pack > Apply')));

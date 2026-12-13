@@ -508,7 +508,7 @@ class AfkSession(
                 line(LogLine.Kind.SYSTEM, tr("잠수 자리로 아직 돌아가지 못했습니다. 될 때까지 자동 명령어를 다시 보냅니다", "Not back at your AFK spot yet. The auto commands will be sent again until it works"))
             AfkReturn.Todo.KICKED_TOO_OFTEN -> {
                 commandRun++
-                line(LogLine.Kind.SYSTEM, tr("1시간 안에 4번 옮겨져서 더 돌아가지 않습니다. 이 서버가 잠수를 막는 것일 수 있습니다", "You were moved out 4 times within an hour, so AFK stays here. This server may not allow AFK"))
+                line(LogLine.Kind.SYSTEM, tr("자꾸 옮겨져서 더 돌아가지 않습니다. 서버가 일부러 옮기는 것일 수 있습니다", "You keep being moved out, so AFK stays here. The server may be doing this on purpose"))
             }
             AfkReturn.Todo.GAVE_UP ->
                 line(LogLine.Kind.SYSTEM, tr("자동 명령어로 잠수 자리에 돌아가지 못해서 여기에 머뭅니다", "The auto commands didn't bring you back, so AFK stays here"))

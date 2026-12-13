@@ -297,6 +297,8 @@ fun goBackTest(): Boolean {
     same("대기열 서버에서 튕겨 다시 줄을 서도 같음", queueDied.kinds to queueDied.sends.size, listOf(Todo.RETURN, Todo.RETURN) to 2)
     val twice = Trip(LOBBY).settled().go(LOBBY).wait(120).go(lobby2).wait(60)
     same("돌아온 지 2분 만에 다른 로비로 튕겨도 앎", twice.kinds to twice.here, listOf(Todo.RETURN, Todo.RETURN) to AFK)
+    val lined = Trip(LOBBY).settled().apply { server = toQueue }.go(LOBBY).wait(60).go(AFK).wait(120).apply { server = { AFK } }.go(lobby2).wait(60)
+    same("대기열을 거쳐 돌아온 지 2분 만에 다른 로비로 튕겨도 앎", lined.kinds to lined.here, listOf(Todo.RETURN, Todo.RETURN) to AFK)
 
     // ---- 서버가 일부러 옮긴 것
     val wild = Place("minecraft:wild", 7, 900.5, 64.0, 0.5)
@@ -451,7 +453,6 @@ private fun returning(c: Checks, port: Int, version: String) {
     same("그때 한 번 알림", world.count("다른 곳으로 옮겨졌습니다"), 1)
     same("로비로 옮겨지면 명령어를 다시 보내 돌아감 (프록시)", proxy.sent to proxy.here, listOf(go, go) to "afk")
     same("돌아갈 때도 명령어 전에 한두 걸음", walk.count("한두 걸음") to walk.here, 2 to "afk")
-    same("네 번째로 내보내지면 그만두고 알림", Triple(kick.sent, kick.here, kick.count("더 돌아가지 않습니다")), Triple(listOf(go, go, go, go), "lobby", 1))
     same("앞 묶음의 남은 명령어는 보내지 않음", quick.sent to quick.here, listOf(go, go, "/afk @afk") to "afk")
     same("같은 자리 RESPAWN·죽고 같은 월드: 안 보냄", skin.sent to skin.here, listOf(go) to "afk+40")
     same("직접 친 명령어로 간 곳에서는 안 보냄", own.sent to own.here, listOf(go, "/로비 @afk") to "lobby")
@@ -466,6 +467,8 @@ private fun returning(c: Checks, port: Int, version: String) {
     same("재접속했는데 못 갔으면 알리고 다시", Triple(again.sent, again.here, again.count("아직 돌아가지 못했습니다")), Triple(listOf(go, go, go), "afk", 1))
     same("로그인 서버를 거쳐 재접속해도 같음", Triple(relog.sent, relog.here, relog.count("아직 돌아가지 못했습니다")), Triple(listOf("/login pw @auth", go, "/login pw @auth", go, go), "afk", 1))
     same("그 뒤로는 조용함", listOf(world, proxy, login).map { it.sent.size }, listOf(2, 2, 3))
+    until(125) // 들어가자마자 내보내는 서버는 30초·1분 간격으로 천천히 해 본다
+    same("네 번째로 내보내지면 그만두고 알림", Triple(kick.sent, kick.here, kick.count("더 돌아가지 않습니다")), Triple(listOf(go, go, go, go), "lobby", 1))
     all.forEach { it.session.shutdown() }
 }
 

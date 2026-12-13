@@ -215,7 +215,10 @@ class AfkReturn {
         learn(m.from)
         when {
             m.own || m.asked && !lobby(m.to) -> wentMyself(m)
-            away && isHome(m.to) -> arrive(m.at, m.to)
+            away && isHome(m.to) -> {
+                arrive(m.at, m.to)
+                sentAt = null // 닿았다 (대기열을 거쳤거나 서버가 되돌려 준 것)
+            }
             // 돌아가는 중에 또 다른 곳으로 (로비 1 → 로비 2): 아직 잠수 자리가 아니다. 거기서 처음부터
             state == State.OUT -> {
                 fresh = true

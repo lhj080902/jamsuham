@@ -142,11 +142,11 @@ class ServerEditActivity : BaseActivity() {
         cmdCard.addView(intervalRow, ui.lp())
         cmdCard.addView(ui.hint(tr("한 줄에 하나씩 적으면 접속·재접속할 때마다 위에서부터 차례로 보냅니다. " +
             "재접속하면 로비로 돌아가는 서버에서 잠수 서버로 다시 이동할 때 쓰세요. " +
-            "접속 중에 서버가 로비로 옮겨도 알아채고 다시 보냅니다.\n" +
+            "접속 중에 서버가 로비로 옮겨도 알아채고 다시 보냅니다 (/ 로 시작하는 것만).\n" +
             "명령어가 가끔 무시되면 서버가 너무 빠른 입력을 막는 것이니 '명령어 사이 간격'을 늘려 주세요 (예: 5초).",
             "One command per line; they are sent in order from the top every time you join or reconnect. " +
             "Use this to move back to the AFK server on servers that send you to the lobby after reconnecting. " +
-            "If the server moves you to the lobby while you're connected, they are sent again.\n" +
+            "If the server moves you to the lobby while you're connected, the ones starting with / are sent again.\n" +
             "If commands are sometimes ignored, the server is blocking fast input, so increase 'Interval between commands' (e.g. 5 s).")))
         form.addView(cmdCard, ui.gap(10))
 
