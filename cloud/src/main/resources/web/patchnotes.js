@@ -2,7 +2,7 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
-    v: '3.9.0', d: '2026-12-14',
+    v: '3.9.0', d: '2026-12-17',
     add: [
       ['사이트를 다시 열면 보던 서버가 바로 열립니다 (폰은 새로고침했을 때)', 'Opening the site again takes you straight to the server you were on (on phones, after a refresh)'],
       ['채팅을 위로 올려 읽다가 ▼ 단추로 맨 아래로 돌아옵니다. 그동안 온 새 채팅 수도 보입니다', 'While you read older chat, a ▼ button takes you back down and shows how many new lines came in'],
