@@ -226,6 +226,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('답이 늦으면 0.2초 뒤 제목과 거품이 든 창, 답이 오면 내용', seenAt >= 190 && seenAt < 900 && waiting.open && waiting.bub && waiting.title === '계정' && filled && gone);
     check('답을 기다리는 동안 창을 닫으면 답이 와도 다시 안 뜸', closedWhile && !cameBack);
 
+    // ------------------------------------------------------------ 바깥 누르기: 쉬지 않고 바뀌는 서버 메뉴 (움직이는 메뉴를 쓰는 서버)
+    await pc.evaluate(() => Promise.all([import('/state.js'), import('/session.js')]).then(([{ state }, m]) => {
+      let n = 0;
+      const turn = () => { state.sessions.get('u1').menu = { title: [{ t: '움직이는 메뉴' }], slots: 9, items: [{ slot: 0, id: 'clock', count: 1, name: [{ t: '시계 ' + n++ }] }] }; m.renderMenuNotice(); };
+      turn();
+      window.__turn = setInterval(turn, 100);
+    }));
+    await pc.dblclick('#btn-menu');
+    await sleep(600);
+    const inMenu = await pc.evaluate(() => [!document.getElementById('shade').hidden, (document.querySelector('.dialog .item') || { textContent: '' }).textContent]);
+    await sleep(150);
+    const ticking = await pc.evaluate((x) => (document.querySelector('.dialog .item') || { textContent: '' }).textContent !== x, inMenu[1]);
+    await pc.mouse.click(5, 5);
+    await sleep(150);
+    const menuGone = await pc.evaluate(() => document.getElementById('shade').hidden);
+    await pc.evaluate(() => { clearInterval(window.__turn); });
+    await pc.keyboard.press('Escape');
+    note('움직이는 메뉴: 두 번 눌러 연 뒤', inMenu, '· 바뀌는 중', ticking, '· 바깥을 누르면 닫힘', menuGone);
+    check('쉬지 않고 바뀌는 서버 메뉴도 바깥을 누르면 닫힘, [열기] 를 두 번 누른 둘째 누름으로는 안 닫힘', inMenu[0] && ticking && menuGone);
+
     // ------------------------------------------------------------ 뒤로 가기 (폰: 서버 < 운영 < 창)
     const p2 = await open('WebAdmin', { ...PHONE, viewport: { width: 360, height: 740 } }, [['b1', '첫째', 25570], ['b2', '둘째', 25570]]);
     const steps = [await where(p2)];

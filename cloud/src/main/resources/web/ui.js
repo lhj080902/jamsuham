@@ -88,7 +88,8 @@ export const justOpened = () => performance.now() - openedAt < 350;
 export const windowOpen = () => !$('shade').hidden && !locked;
 /** 지금 열려 있는(또는 곧 만들) 창을 닫을 수 없게 한다 — 바깥을 눌러도 Esc 로도 안 닫힘. 다음 dialog() 때 풀림 */
 export const lockDialog = () => { locked = true; };
-export function dialog(build) {
+/** [same] = 새 창이 아니라 떠 있는 창의 내용만 바뀜 (움직이는 서버 메뉴는 쉬지 않고 바뀐다 — 그때마다 justOpened 를 새로 세면 바깥을 눌러도 영영 안 닫힌다) */
+export function dialog(build, same = false) {
   const d = $('dialog');
   d.replaceChildren();
   locked = false;
@@ -98,7 +99,7 @@ export function dialog(build) {
   $('shade').classList.remove('late');
   $('shade').hidden = false;
   if (fresh) d.scrollTop = 0; // 사파리는 닫은 창을 내려 둔 자리를 되살린다. 떠 있는 채 바뀌는 창(저절로 바뀌는 서버 메뉴)은 보던 자리 그대로
-  openedAt = performance.now();
+  if (!same) openedAt = performance.now();
   changed();
   return close;
 }

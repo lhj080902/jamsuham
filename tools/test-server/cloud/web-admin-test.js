@@ -584,6 +584,61 @@ const BASE = 'http://127.0.0.1:18788/';
   await admin.locator('.dialog .actions button', { hasText: /^정지 풀기$/ }).click({ timeout: 2000 }).catch(() => {});
   check('[정지 풀기] → 다시 이용권으로', await until(admin, () => document.getElementById('shade').hidden, null, 2000) && !(await memberOf('WebBuyer')).suspended);
 
+  // ---- 입금 확인 탭을 띄워 둔 사이에 바뀐 것들
+  const askFor = (who) => papi(buyer, 'POST', 'license/deposit', { plan: 'm30', depositor: who });
+  const live = (on) => admin.evaluate((x) => import('/session.js').then((m) => (x ? m.startStream() : m.stopStream())), on);
+  // 그 회원의 기간이 바뀜 (회원이 키를 넣거나 다른 사람이 늘려도 운영 화면에는 소식이 없다)
+  await admin.click('.admin-tab[data-tab=deposits]');
+  await until(admin, noRows);
+  await askFor('뒤늦게');
+  await until(admin, pendingRow, null, 1500);
+  const was = await memberOf('WebBuyer');
+  await change('WebBuyer', 'extend', { days: 45 });
+  await admin.evaluate(() => { window.toastsSeen = []; });
+  await ask(admin);
+  await admin.waitForTimeout(600);
+  const lateAsk = ((await textOf(admin, '#dialog')).match(/(\d{4}\. \d+\. \d+\.) → (\d{4}\. \d+\. \d+\.) 까지/) || []).slice(1).join(' → ');
+  await okInWindow(admin).click({ timeout: 2000 }).catch(() => {});
+  await until(admin, noRows, null, 2000);
+  const is = await memberOf('WebBuyer');
+  const toldEnd = (await toastsOf(admin)).filter((x) => x.includes('확인했습니다')).pop();
+  note('묻는 창', lateAsk, '· 실제', day(was.until), '→ 45일 늘림 → 입금 30일 →', day(is.until), '· 알림', toldEnd);
+  check('목록을 띄워 둔 사이 회원의 기간이 바뀌었어도 묻는 창의 날 = 실제, 알림에도 끝나는 날', is.until - was.until === 75 * 86400000
+    && lateAsk === `${day(was.until + 45 * 86400000)} → ${day(is.until)}` && toldEnd === `입금을 확인했습니다 · ${day(is.until)} 까지`);
+  // 실시간 연결이 끊긴 사이에 회원이 취소한 입금을 누름
+  await askFor('취소할것');
+  await until(admin, pendingRow, null, 1500);
+  await live(false);
+  await papi(buyer, 'DELETE', 'license/deposit');
+  await admin.waitForTimeout(300);
+  const ghost = await admin.evaluate(pendingRow);
+  await admin.evaluate(() => { window.toastsSeen = []; });
+  await ask(admin);
+  const dropped = await until(admin, noRows, null, 2000) && await admin.evaluate(() => document.getElementById('shade').hidden);
+  note('끊긴 사이 취소된 입금: 남아 있던 줄', ghost, '· 누른 뒤 사라짐', dropped, await toastsOf(admin));
+  check('끊긴 사이 없어진 입금을 누르면 묻지 않고 까닭을 알리고 줄을 지움', ghost && dropped && (await toastsOf(admin)).some((x) => x.includes('이미 처리한 입금')));
+  if (!dropped) await admin.keyboard.press('Escape');
+  // 끊긴 사이에 온 입금은 다시 붙자마자 보인다 (지난 소식은 다시 오지 않는다)
+  await askFor('끊긴사이');
+  await admin.waitForTimeout(300);
+  const unseen = !(await textOf(admin, '#dep-list')).includes('끊긴사이');
+  await live(true);
+  const caught = await until(admin, () => document.getElementById('dep-list').textContent.includes('끊긴사이'), null, 2000) && await until(admin, pendingShown, 1, 2000);
+  note('끊긴 사이에 온 입금: 그때', unseen ? '안 보임' : '보임', '· 다시 붙은 뒤', caught);
+  check('실시간 연결이 끊긴 사이에 온 입금이 다시 붙자마자 줄·숫자로', unseen && caught);
+  await papi(buyer, 'DELETE', 'license/deposit');
+  await admin.click('.admin-tab[data-tab=deposits]');
+  await until(admin, noRows);
+  // [키] 를 누르고 답이 오기 전에 [입금 확인] 으로 돌아옴
+  await admin.route('**/api/admin/site', async (r) => { await new Promise((x) => setTimeout(x, 700)); await r.continue(); });
+  await admin.click('.admin-tab[data-tab=keys]');
+  await admin.click('.admin-tab[data-tab=deposits]');
+  await admin.waitForTimeout(1000);
+  await admin.unroute('**/api/admin/site');
+  await askFor('탭사이');
+  check('[키] 를 누르고 답이 오기 전에 [입금 확인] 으로 와도 새 입금이 바로 뜸', await until(admin, () => document.getElementById('dep-list').textContent.includes('탭사이'), null, 1500));
+  await papi(buyer, 'DELETE', 'license/deposit');
+
   // ---- 판매 설정 → 로그인 화면
   await guest.goto(BASE);
   await guest.waitForSelector('#plans .plan');

@@ -16,7 +16,7 @@ import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
 import { adopt, isLight, current } from './settings.js';
 import { syncBack, startBack, wasViewing } from './nav.js';
-import { onDeposit, onRole } from './admin.js';
+import { onDeposit, onRole, catchUp } from './admin.js';
 import { folds } from './fold.js';
 
 let source = null;
@@ -119,6 +119,7 @@ glyphHooks.changed = () => {
 export function onHello(d) {
   adopt(d.member && d.member.settings); // 끊긴 동안 다른 기기에서 바꾼 화면 설정
   if (d.member) onRole(d.member); // 끊긴 동안 관리자에서 빠졌거나 추가됐을 수 있다
+  if (!state.fresh) catchUp(); // 끊긴 동안 온 입금 요청
   state.account = d.account;
   state.accounts = d.accounts || [];
   state.limits = d.limits;
@@ -465,6 +466,7 @@ export function openMenu() {
   const s = state.sessions.get(sid);
   if (!s || !s.menu) return;
   const m = s.menu;
+  const same = openMenu.sid === sid && !!menuMark && menuMark.isConnected; // 떠 있는 메뉴 창의 내용만 바뀜
   openMenu.sid = sid;
   dialog((d, close) => {
     dialog.onClose = () => { openMenu.sid = null; };
@@ -503,7 +505,7 @@ export function openMenu() {
     actions(d,
       [t('메뉴 닫기', 'Close menu'), 'ghost', () => { act(() => api('POST', `servers/${sid}/menu/close`, {})); closeDialog(); }],
       [t('창만 닫기', 'Hide'), 'plain', closeDialog]);
-  });
+  }, same);
 }
 openMenu.sid = null;
 

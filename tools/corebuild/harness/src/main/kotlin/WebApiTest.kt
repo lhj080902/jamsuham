@@ -989,9 +989,9 @@ fun webApiTest(): Boolean {
         val untilAfter = untilOf(buyer) ?: 0L
         val ledgerU = admin.call("GET", "admin/members/$userId/ledger").json?.getAsJsonArray("entries")?.map { it.asJsonObject }.orEmpty()
         c.check(
-            "입금 확인 → 기간 +30일, 기록 dep:D2",
+            "입금 확인 → 기간 +30일, 기록 dep:D2, 답에 실제로 끝나는 때",
             confirm.status == 200 && untilAfter == untilBefore + 30 * D && ledgerU.any { it.get("ref").asString == "dep:D2" && it.get("kind").asString == "deposit" } &&
-                confirm.json?.getAsJsonObject("deposit")?.get("status")?.asString == "confirmed",
+                confirm.json?.getAsJsonObject("deposit")?.get("status")?.asString == "confirmed" && confirm.json?.get("until")?.asLong == untilAfter,
         )
         val confirmAgain = admin.call("POST", "admin/deposits/D2/confirm")
         c.check("이미 처리한 입금 다시 확인 → 409, 기간 그대로, 없는 번호 404", confirmAgain.status == 409 && untilOf(buyer) == untilAfter && admin.call("POST", "admin/deposits/D99/confirm").status == 404)

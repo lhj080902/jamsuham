@@ -325,7 +325,8 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                     Log.i("[입금] ${dep.id} 확인 — ${store.member(dep.member)?.name ?: dep.member} ${dep.days}일 ($who)")
                     licenseChanged(dep.member)
                     depositChanged(dep)
-                    ok(ex, "deposit" to depositRow(dep))
+                    // 실제로 끝나는 때 (묻는 창을 띄워 둔 사이에 기간이 또 바뀌었을 수 있다). 무기한이면 없음
+                    ok(ex, "deposit" to depositRow(dep), "until" to store.member(dep.member)?.licenseUntil?.takeIf { it != MemberRec.FOREVER })
                 }
                 Confirm.NotPending -> throw ApiError(409, "not_pending", "이미 처리한 입금입니다")
                 Confirm.Conflict -> throw ApiError(409, "deposit_conflict", "이 입금 번호는 기록 파일에 다른 입금으로 이미 있습니다. 운영자 로그를 확인해 주세요")

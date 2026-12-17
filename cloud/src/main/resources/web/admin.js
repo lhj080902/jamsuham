@@ -1,6 +1,6 @@
 // 운영 화면: 위의 숫자 다섯 개 · 입금 확인 · 키 · 회원 · 판매 설정 · 관리자 (뒤의 둘은 주인만 — 서버도 막는다).
 // 서버에서 온 글자(회원 이름·입금자·메모·사유)는 모두 textContent 로만 넣는다.
-import { $, el, t, toast, when, ago, endDay, dialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
+import { $, el, t, toast, when, ago, endDay, dialog, loadingDialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { renderLicensePane, won } from './license.js';
@@ -95,6 +95,12 @@ export function onDeposit(d) {
   if (!state.adminOpen || deciding) return;
   refreshAdminCount();
   if (tab === 'deposits') reload();
+}
+
+/** 실시간 연결이 다시 붙음: 끊긴 동안의 입금 소식은 다시 오지 않으므로 숫자와 보던 입금 목록을 새로 받는다 */
+export function catchUp() {
+  refreshAdminCount();
+  if (state.adminOpen && tab === 'deposits' && !deciding) reload(true);
 }
 
 /** 실시간 소식: 내 권한이 바뀜 (관리자로 추가됨·빠짐, 정지). 빠졌으면 보던 운영 화면을 창까지 닫는다 */
@@ -197,10 +203,22 @@ function depositRow(d) {
     row.append(el('span', 'muted small-text', t('주인만 확인할 수 있습니다', 'Only the owner can confirm this')));
   } else {
     // 탈퇴한 회원(current 없음)의 입금은 늘릴 기간이 없다 — 거절하고 돌려주는 것만
-    if (d.current) row.append(btn(t('입금 확인', 'Confirm'), 'primary small dep-confirm', () => confirmDialog(d)));
+    if (d.current) row.append(btn(t('입금 확인', 'Confirm'), 'primary small dep-confirm', () => openConfirm(d.id)));
     row.append(btn(t('거절', 'Reject'), 'plain small dep-reject', () => rejectDialog(d)));
   }
   return row;
+}
+
+/** 묻는 창을 연다. 회원이 키를 넣거나 다른 사람이 기간을 늘려도 이 목록에는 소식이 없어서 새로 받는다 — 보이는 날이 실제로 늘어날 날이게 */
+async function openConfirm(id) {
+  const still = loadingDialog(t('입금을 확인할까요?', 'Confirm this deposit?'));
+  const r = await act(() => api('GET', 'admin/deposits?status=pending'));
+  if (!still()) return;
+  const d = r && r.deposits.find((x) => x.id === id);
+  if (d && d.current) { confirmDialog(d); return; }
+  closeDialog();
+  if (r) toast(t('이미 처리한 입금이거나 탈퇴한 회원입니다', 'Already handled, or the member has left'));
+  reload();
 }
 
 /** 통장과 맞춰 보게 묻는 창: 이름과 금액을 크게, 확인하면 이용 기간이 언제까지가 되는지 */
@@ -218,7 +236,7 @@ function confirmDialog(d) {
   if (c.suspended) lines.push('', t('정지된 회원입니다. 확인해도 정지는 그대로입니다.', 'This member is suspended. Confirming does not lift the suspension.'));
   dialog((box, close) => {
     box.append(el('h2', null, t('입금을 확인할까요?', 'Confirm this deposit?')), whoLine(d, 'who big-left'), el('p', null, lines.join('\n')));
-    const go = guard(() => decide(d, close, 'confirm', {}, t('입금을 확인했습니다', 'Deposit confirmed')));
+    const go = guard(() => decide(d, close, 'confirm', {}, (r) => t('입금을 확인했습니다', 'Deposit confirmed') + (r.until ? t(` · ${endDay(r.until)} 까지`, ` · until ${endDay(r.until)}`) : '')));
     actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('입금 확인', 'Confirm'), 'primary', (ev) => { if (!justOpened()) go(ev); }]);
   });
 }
@@ -230,22 +248,22 @@ function rejectDialog(d) {
     box.append(field(t('거절 사유 (회원에게 보입니다)', 'Reason (shown to the member)'), reason));
     actions(box, [t('취소', 'Cancel'), 'ghost', close], [t('거절하기', 'Reject'), 'danger', guard(async () => {
       if (!reason.value.trim()) { toast(t('사유를 적어 주세요', 'Enter a reason')); return; }
-      await decide(d, close, 'reject', { reason: reason.value.trim() }, t('거절했습니다', 'Rejected'));
+      await decide(d, close, 'reject', { reason: reason.value.trim() }, () => t('거절했습니다', 'Rejected'));
     })]);
   });
 }
 
-/** 입금 하나를 처리하고([what] = confirm·reject) 목록과 숫자를 새로. 내가 처리한 줄은 옆으로 사라진 뒤에 */
+/** 입금 하나를 처리하고([what] = confirm·reject, [done] = 서버의 답 → 알림 글) 목록과 숫자를 새로. 내가 처리한 줄은 옆으로 사라진 뒤에 */
 async function decide(d, close, what, body, done) {
   deciding++;
   try {
     let failed = null;
-    await act(() => api('POST', `admin/deposits/${d.id}/${what}`, body).catch((e) => { failed = e; throw e; }));
+    const r = await act(() => api('POST', `admin/deposits/${d.id}/${what}`, body).catch((e) => { failed = e; throw e; }));
     // 연결이 끊긴 것처럼 다시 누르면 될 것은 창을 그대로 둔다. 서버가 거절했으면(다른 사람이 먼저 처리함·탈퇴한 회원) 닫고 새로 받는다
     if (failed && !(failed.status >= 400 && failed.status < 500)) return;
     close();
     if (!failed) {
-      toast(done);
+      toast(done(r));
       await leave(document.querySelector(`#dep-list [data-id="${d.id}"]`));
     }
   } finally { deciding--; }
@@ -266,7 +284,7 @@ async function tabKeys(body) {
   body.append(loading());
   const site = await act(() => api('GET', 'admin/site'));
   body.replaceChildren();
-  if (!site) return;
+  if (!site || !body.isConnected) return; // 답을 기다리는 사이 다른 탭으로 갔으면 그 탭의 reload 를 덮지 않는다
   const plans = site.plans || [];
   const sel = el('select');
   sel.id = 'key-plan';
