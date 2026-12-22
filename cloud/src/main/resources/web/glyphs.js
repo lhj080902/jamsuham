@@ -5,6 +5,7 @@ import { state } from './state.js';
 import {
   DEFAULT_FONT, isPrivateUse, mergeTables, glyphOf, textGlyph, advanceOf, heightEm,
   trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, paleKind, inkRgba,
+  planRuns, composeRun, runPlacement,
 } from './glyphrules.js';
 
 /**
@@ -334,6 +335,78 @@ function glyphNode(g, tint, wait) {
   return img;
 }
 
+/**
+ * 겹쳐 그릴 칸의 물들인 화소 (칸·색마다 한 번 — [tinted] 와 달리 밝은 화면 손질 없이. 그것은 합친 그림에 한 번 한다).
+ * 칸마다 보관해서 묶음의 그림 파일들이 한꺼번에 풀려 있지 않아도 된다 — 큰 그림 파일 둘이 서로를 내리며 끝없이 다시 받지 않게.
+ * 받는 중이면 PENDING, 받을 수 없으면 null
+ */
+function rawCell(g, info, tint, wait) {
+  const s = sheetOf(g);
+  const key = `raw|${s.key}|${g.col}|${g.row}|${tint == null ? '' : tint}`;
+  const hit = made.get(key);
+  if (hit) {
+    made.delete(key);
+    made.set(key, hit);
+    return hit.rgba;
+  }
+  if (s.state !== 'ready') return pending(s, wait) ? PENDING : null;
+  touchSheet(s);
+  const data = s.ctx.getImageData(info.x0, info.y0, info.w, info.h).data;
+  const m = { key, w: info.w, h: info.h, rgba: tint == null ? data : tintRgba(data, tint), pale: false, urls: new Map(), bytes: 0 };
+  made.set(key, m);
+  grow(m, info.w * info.h * 4);
+  return m.rgba;
+}
+
+/**
+ * 겹쳐 그리는 묶음([planRuns]) 한 장 (3.9.2): <img class="glyph"> 하나. 마인크래프트 단위의 자리를 왼쪽 여백(그린 범위의 시작)·오른쪽 여백(펜이 끝나는 곳)·
+ * vertical-align(마인크래프트 y 8 = 글자 기준선 — 하나씩 그리는 그림 글자와 같은 맞춤, 위아래 2.5em 까지)으로 옮긴다 ([runPlacement]).
+ * 화소는 그림마다 그 조각의 글자 색을 곱해 합치고, 밝은 화면에서는 합친 그림을 [paleKind] 로 한 번 가린다.
+ * 지금 그릴 수 없으면 false (받는 중이면 [wait] 에 알림 — 받을 그림 파일은 한꺼번에 부탁한다), 그릴 것이 없으면 true.
+ * 받지 못한 그림 파일이 있으면 그것을 빼고 그리되 보관하지 않는다 (60초 뒤 다시 받아 볼 수 있게)
+ */
+function compositeNode(lay, wait) {
+  const ink = glyphHooks.ink(0xFFFFFF);
+  const key = `run|${ink == null ? '' : 'light'}|` + lay.parts.map((p) => `${sheetOf(p.g).key}|${p.g.col}|${p.g.row}|${p.tint == null ? '' : p.tint}|${p.x}|${p.top}|${p.scale}|${p.bold ? 1 : 0}`).join(';');
+  let m = made.get(key);
+  if (m) {
+    made.delete(key);
+    made.set(key, m);
+  } else {
+    const pixels = new Map();
+    let waiting = false;
+    let incomplete = false;
+    for (const p of lay.parts) {
+      const info = cellInfo(p.g, wait);
+      const px = info === PENDING ? PENDING : info ? rawCell(p.g, info, p.tint, wait) : null;
+      if (px === PENDING) waiting = true;
+      else if (px) pixels.set(p, px);
+      else if (sheetOf(p.g).state === 'broken') incomplete = true; // 받지 못한 그림은 빼고 그린다 (칸이 비어 그릴 것이 없는 그림은 원래 빠진다)
+    }
+    if (waiting) return false;
+    const out = composeRun(lay, (p) => pixels.get(p) || null, MAX_FIT_PIXELS);
+    if (!out) return true;
+    const kind = ink == null ? '' : paleKind(out.rgba, out.w, out.h);
+    const rgba = kind === 'letter' ? inkRgba(out.rgba, ink) : out.rgba;
+    m = { key, w: out.w, h: out.h, rgba, pale: kind === 'pale', urls: new Map(), bytes: 0, box: { left: out.left, right: out.right, top: out.top, bottom: out.bottom } };
+    if (!incomplete) {
+      made.set(key, m);
+      // 열쇠 글자도 센다 — 그림이 아주 작아도 묶음이 길면 열쇠가 수백 KB 다 (악의적인 줄)
+      grow(m, out.w * out.h * 4 + key.length * 2);
+    }
+  }
+  const pl = runPlacement(m.box, lay.end);
+  const img = document.createElement('img');
+  img.className = m.pale ? 'glyph pale' : 'glyph';
+  img.alt = '';
+  img.draggable = false;
+  img.style.marginLeft = pl.left + 'em';
+  img.style.marginRight = pl.right + 'em';
+  img.style.verticalAlign = -pl.drop + 'em';
+  drawn.set(img, { m, em: pl.height });
+  return img;
+}
+
 function miss(font, cp) {
   if (missing.size < DIAG_MAX) missing.add(`${font || DEFAULT_FONT} U+${cp.toString(16).toUpperCase().padStart(4, '0')}`);
 }
@@ -394,6 +467,8 @@ function fill(wrap, spans, clickable, spanEl) {
   const wait = (s) => waits.add(s);
   const cellOf = (g) => { const c = cellInfo(g, wait); return c === PENDING ? null : c; };
   const skip = backgroundMarks(spans, set, cellOf);
+  // 겹쳐 그리는 묶음 (3.9.2): 묶음의 글자는 하나씩 그리지 않고, 첫 글자 자리에 합친 그림 한 장
+  const plan = planRuns(spans, set, (g) => { const c = cellInfo(g, wait); return c === PENDING ? undefined : c; });
   (spans || []).forEach((sp, si) => {
     const e = spanEl(sp, clickable);
     // 바닐라처럼 가공하지 않은 글자 색을 곱한다 (흰색이면 그대로)
@@ -401,6 +476,12 @@ function fill(wrap, spans, clickable, spanEl) {
     const text = sp.t || '';
     let run = '';
     const flush = () => { if (run) { e.append(run); run = ''; } };
+    const stack = (k) => {
+      const lay = plan.runs.get(k);
+      if (!lay) return; // 묶음의 첫 글자가 아니거나 아직 크기를 모름
+      const node = compositeNode(lay, wait);
+      if (node && node !== true) { flush(); e.append(node); }
+    };
     if (text) {
       const font = set.fonts.get(sp.f || DEFAULT_FONT);
       if (!font || !font.size) run = text;
@@ -408,7 +489,8 @@ function fill(wrap, spans, clickable, spanEl) {
         // 기본 글꼴의 한자 등을 리소스팩이 그림으로 바꾼 경우: 그 글자만 그림으로
         for (let i = 0; i < text.length;) {
           const cp = text.codePointAt(i);
-          if (!skip.has(`${si}:0:${i}`)) {
+          if (plan.covered.has(`${si}:0:${i}`)) stack(`${si}:0:${i}`);
+          else if (!skip.has(`${si}:0:${i}`)) {
             const g = textGlyph(set, sp.f, cp);
             const node = g ? glyphNode(g, tint, wait) : false;
             if (node === true) { /* 일부러 그리지 않는 그림 */ } else if (node) { flush(); e.append(node); } else if (!isPrivateUse(cp)) run += String.fromCodePoint(cp);
@@ -421,7 +503,10 @@ function fill(wrap, spans, clickable, spanEl) {
     const gl = sp.g || '';
     for (let i = 0; i < gl.length;) {
       const cp = gl.codePointAt(i);
-      if (!skip.has(`${si}:1:${i}`)) {
+      if (plan.covered.has(`${si}:1:${i}`)) {
+        stack(`${si}:1:${i}`);
+        if (!glyphOf(set, sp.f, cp) && advanceOf(set, sp.f, cp) === undefined) miss(sp.f, cp);
+      } else if (!skip.has(`${si}:1:${i}`)) {
         const g = glyphOf(set, sp.f, cp);
         if (g) { const node = glyphNode(g, tint, wait); if (node && node !== true) e.append(node); } else if (advanceOf(set, sp.f, cp) === undefined) miss(sp.f, cp); // 빈칸 글자는 원래 그림이 없다
       }

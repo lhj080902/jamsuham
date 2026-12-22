@@ -443,6 +443,8 @@ fun main(args: Array<String>) {
         "hardening" -> ok = hardeningTest()
         "packlimits" -> ok = packLimitsTest()
         "packweb" -> ok = packWebTest()
+        "packfix" -> ok = packFixTest()
+        "glyphrun" -> ok = glyphRunTest()
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "tape" -> ok = tapeTest()

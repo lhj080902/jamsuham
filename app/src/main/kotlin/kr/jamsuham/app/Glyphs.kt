@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.net.ConnectivityManager
@@ -15,8 +18,10 @@ import android.text.Spanned
 import android.text.style.DynamicDrawableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.ImageSpan
+import android.text.style.ReplacementSpan
 import android.text.style.StyleSpan
 import android.util.LruCache
+import kr.jamsuham.core.pack.GlyphRuns
 import kr.jamsuham.core.pack.PackFonts
 import kr.jamsuham.core.text.ChatSpan
 import kr.jamsuham.core.text.ChatText
@@ -37,6 +42,7 @@ object Glyphs {
     // 그림은 서버가 준 것이다: 작은 파일이 풀면 수십 MB 가 되므로 풀어 둔 크기로 센다 (4096×4096 한 장 = 64MB)
     private const val SHEET_CACHE_BYTES = 64 * 1024 * 1024
     private const val CELL_CACHE_BYTES = 24 * 1024 * 1024
+    private const val RUN_CACHE_BYTES = 8 * 1024 * 1024
     /** 글자 한 칸의 화소 수 상한 (2048×2048). 이보다 크면 그리지 않는다 — 큰 그림 한 장을 글자 하나로 쓰는 것은 칭호·아이콘이 아니다 */
     private const val MAX_CELL_PIXELS = 2048L * 2048
 
@@ -112,6 +118,7 @@ object Glyphs {
         }
         bitmaps.evictAll()
         cells.evictAll()
+        runImages.evictAll()
         noCell.clear()
         // 다시 읽은 팩은 번호가 새로 붙는다 — 예전 번호로 적어 둔 것은 쓸모가 없다
         broken.clear()
@@ -145,6 +152,7 @@ object Glyphs {
         missing.clear()
         bitmaps.evictAll()
         cells.evictAll()
+        runImages.evictAll()
         noCell.clear()
         File(context.filesDir, "packfonts").deleteRecursively()
     }
@@ -172,6 +180,12 @@ object Glyphs {
     private val cells = object : LruCache<String, Bitmap>(CELL_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
+    /** 겹쳐 그린 묶음 한 장 ([GlyphRuns], 앱 2.8.2): 열쇠 = 묶음의 그림·자리·색 (열쇠 글자도 크기에 센다 — 긴 묶음은 열쇠가 길다) */
+    private class RunImage(val bitmap: Bitmap, val left: Double, val right: Double, val top: Double, val bottom: Double)
+    private val runImages = object : LruCache<String, RunImage>(RUN_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: RunImage): Int = (value.bitmap.allocationByteCount + key.length * 2).coerceAtLeast(1)
+    }
+
     /** 그릴 것이 없다고 판단한 칸 (전부 투명하거나 너무 큼) — 매번 다시 살펴보지 않게 */
     private val noCell: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
@@ -311,11 +325,34 @@ object Glyphs {
      * 빈 조각은 건너뛴다 (길이 0 구간에 서식을 걸면 안드로이드가 예외를 낸다).
      */
     /** 위치 열쇠: 조각 번호 · 글자 부분(0 = text, 1 = glyphs) · 그 안의 글자 위치 */
-    private fun key(span: Int, part: Int, offset: Int): Long = (span.toLong() shl 32) or (part.toLong() shl 31) or offset.toLong()
+    private fun key(span: Int, part: Int, offset: Int): Long = GlyphRuns.key(span, part, offset)
 
-    /** 그 글자의 그림 (지정 글꼴에 없으면 개인 사용 영역 글자는 다른 글꼴에서) */
-    private fun glyphOf(set: PackFonts.FontSet, font: String?, cp: Int): PackFonts.Glyph? =
-        set.glyph(font, cp) ?: if (ChatText.isPrivateUse(cp)) set.glyphAny(cp) else null
+    /**
+     * 그 글자의 그림 (지정 글꼴에 없으면 개인 사용 영역 글자는 다른 글꼴에서. 그 글꼴이 빈칸으로 정한 글자는 남의 그림으로 바꾸지 않는다 —
+     * 바꾸면 "1칸 띄우기" 자리에 엉뚱한 그림이 나온다, 앱 2.8.2)
+     */
+    private fun glyphOf(set: PackFonts.FontSet, font: String?, cp: Int): PackFonts.Glyph? = set.glyphFor(font, cp)
+
+    /**
+     * 한 줄을 그리는 계획: 배경으로 건너뛸 그림([backgroundMarks]) + 한 장으로 겹쳐 그릴 묶음([GlyphRuns.plan] — 점을 하나씩 찍어 만든 그림, 앱 2.8.2).
+     * 줄마다 한 번 만들어 그 줄의 조각들을 [append] 할 때 넘긴다
+     */
+    class LinePlan(val skip: Set<Long>, val runs: GlyphRuns.Plan) {
+        companion object {
+            val EMPTY = LinePlan(emptySet(), GlyphRuns.Plan.EMPTY)
+        }
+    }
+
+    fun plan(spans: List<ChatSpan>, set: PackFonts.FontSet?): LinePlan {
+        if (set == null) return LinePlan.EMPTY
+        return LinePlan(backgroundMarks(spans, set), GlyphRuns.plan(spans, set) { g -> runCell(set, g) })
+    }
+
+    /** 묶음을 놓을 때 쓰는 칸 크기 (자른 폭·칸 높이·긴 꽉 찬 띠 — [appendGlyph] 가 건너뛰는 것과 같음) */
+    private fun runCell(set: PackFonts.FontSet, g: PackFonts.Glyph): GlyphRuns.Cell? {
+        val bmp = cell(set, g) ?: return null
+        return GlyphRuns.Cell(bmp.width, bmp.height, bmp.width > bmp.height * BACKGROUND_ASPECT && isSolid(bmp))
+    }
 
     /**
      * 한 줄(조각들)에서 **배경으로 깔리는 그림 글자**의 위치를 찾는다.
@@ -388,13 +425,15 @@ object Glyphs {
     /**
      * 채팅 조각 하나를 [sb] 에 붙인다: 글자는 [color] 색(·굵게), 그림 글자는 그림으로.
      * [set] 이 없거나 그 글자의 그림이 없으면 그림 글자는 숨긴다(예전과 같음). [textPx] 글자 크기(px).
-     * [skip] 은 [backgroundMarks] 결과, [spanIndex] 는 이 조각의 줄 안 번호 (배경 그림 건너뛰기용).
+     * [plan] 은 그 줄의 [plan] 결과, [spanIndex] 는 이 조각의 줄 안 번호 (배경 그림 건너뛰기·겹쳐 그리기용).
      * 빈 조각은 건너뛴다 (길이 0 구간에 서식을 걸면 안드로이드가 예외를 낸다).
      */
     fun append(
         sb: SpannableStringBuilder, span: ChatSpan, color: Int, textPx: Float, set: PackFonts.FontSet?,
-        tintColor: Int? = span.color, skip: Set<Long> = emptySet(), spanIndex: Int = 0,
+        tintColor: Int? = span.color, plan: LinePlan = LinePlan.EMPTY, spanIndex: Int = 0,
     ) {
+        val skip = plan.skip
+        val runs = plan.runs
         val text = span.text
         if (text.isNotEmpty()) {
             if (set == null || set.fonts[span.font ?: PackFonts.DEFAULT_FONT].isNullOrEmpty()) {
@@ -403,12 +442,17 @@ object Glyphs {
                 // 기본 글꼴의 한자 등을 리소스팩이 그림으로 바꾼 경우: 그 글자만 그림으로
                 val run = StringBuilder()
                 var i = 0
+                val flush = { if (run.isNotEmpty()) { appendText(sb, run.toString(), color, span.bold); run.setLength(0) } }
                 while (i < text.length) {
                     val cp = text.codePointAt(i)
                     val g = set.glyph(span.font, cp)
-                    if (key(spanIndex, 0, i) in skip) {
+                    val k = key(spanIndex, 0, i)
+                    if (k in runs.covered) {
+                        // 겹쳐 그리는 묶음: 첫 글자 자리에 한 장
+                        runs.runs[k]?.let { appendRun(sb, set, it, textPx, flush) }
+                    } else if (k in skip) {
                         // 배경 그림: 건너뜀
-                    } else if (g != null && appendGlyph(sb, set, g, textPx, tintColor, flush = { if (run.isNotEmpty()) { appendText(sb, run.toString(), color, span.bold); run.setLength(0) } })) {
+                    } else if (g != null && appendGlyph(sb, set, g, textPx, tintColor, flush = flush)) {
                         // 그림으로 넣음
                     } else if (ChatText.isPrivateUse(cp)) {
                         // 그리지 못한 개인 사용 영역 글자는 앱 글꼴로 깨지므로 넣지 않는다
@@ -425,7 +469,11 @@ object Glyphs {
         var i = 0
         while (i < glyphs.length) {
             val cp = glyphs.codePointAt(i)
-            if (key(spanIndex, 1, i) !in skip) {
+            val k = key(spanIndex, 1, i)
+            if (k in runs.covered) {
+                runs.runs[k]?.let { appendRun(sb, set, it, textPx) {} }
+                if (glyphOf(set, span.font, cp) == null && set.advance(span.font, cp) == null) miss(span.font, cp)
+            } else if (k !in skip) {
                 // 지정된 글꼴에 없으면, 개인 사용 영역 글자는 팩의 다른 글꼴에서 찾는다 (서버가 글꼴 지정을 빼먹는 경우)
                 val g = glyphOf(set, span.font, cp)
                 if (g != null) appendGlyph(sb, set, g, textPx, tintColor, flush = {})
@@ -442,6 +490,7 @@ object Glyphs {
     fun describe(spans: List<ChatSpan>, set: PackFonts.FontSet?): String {
         if (set == null) return tr("이 서버의 리소스팩 그림 글자를 아직 불러오지 않았습니다", "Resource pack glyphs for this server aren't loaded yet")
         val skip = backgroundMarks(spans, set)
+        val stacked = GlyphRuns.plan(spans, set) { g -> runCell(set, g) }.covered
         val sb = StringBuilder()
         var n = 0
         spans.forEachIndexed { si, sp ->
@@ -458,7 +507,8 @@ object Glyphs {
                         val bmp = cell(set, g)
                         val size = bmp?.let { "${it.width}×${it.height}" } ?: tr("그림 못 읽음", "unreadable")
                         val flags = buildList {
-                            if (key(si, part, off) in skip) add(tr("배경(뒤 빈칸)", "background(space)"))
+                            if (key(si, part, off) in stacked) add(tr("겹쳐 그림", "stacked"))
+                            else if (key(si, part, off) in skip) add(tr("배경(뒤 빈칸)", "background(space)"))
                             if (bmp != null && bmp.width > bmp.height * BACKGROUND_ASPECT && isSolid(bmp)) add(tr("긴 띠", "long bar"))
                             if (bmp != null && isFlatBar(bmp, sp.color?.takeIf { it != 0xFFFFFF })) add(tr("단색 띠", "flat bar"))
                         }
@@ -483,8 +533,8 @@ object Glyphs {
     /** [text] 전체를 화면용 글자로 (메뉴·인벤·접속자 목록용) */
     fun build(text: ChatText, colorOf: (ChatSpan) -> Int, textPx: Float, set: PackFonts.FontSet?): SpannableStringBuilder {
         val sb = SpannableStringBuilder()
-        val skip = backgroundMarks(text.spans, set)
-        text.spans.forEachIndexed { i, s -> append(sb, s, colorOf(s), textPx, set, skip = skip, spanIndex = i) }
+        val plan = plan(text.spans, set)
+        text.spans.forEachIndexed { i, s -> append(sb, s, colorOf(s), textPx, set, plan = plan, spanIndex = i) }
         return sb
     }
 
@@ -525,5 +575,73 @@ object Glyphs {
         sb.append('￼')
         sb.setSpan(ImageSpan(d, DynamicDrawableSpan.ALIGN_BASELINE), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return true
+    }
+
+    /**
+     * 겹쳐 그리는 묶음([GlyphRuns.plan])을 한 장으로 붙인다 (앱 2.8.2 — 웹 3.9.2 의 compositeNode 와 같은 자리 맞춤).
+     * 그림마다 그 조각의 글자 색을 곱해 합치고, 마인크래프트 단위의 자리를 화면 화소로 ([GlyphRuns.placement] × 글자 크기: 한 칸 = 글자 크기 × 0.95 / 8 —
+     * 보통 글자 높이 8 = [appendGlyph] 와 같음, 높이·위아래 자리는 글자 크기의 2.5배까지), y 8 = 글자 기준선. 그린 것이 없으면 아무것도 붙이지 않는다
+     */
+    private fun appendRun(sb: SpannableStringBuilder, set: PackFonts.FontSet, lay: GlyphRuns.Layout, textPx: Float, flush: () -> Unit) {
+        val img = runImage(set, lay) ?: return
+        flush()
+        val start = sb.length
+        sb.append('￼')
+        sb.setSpan(RunSpan(img, GlyphRuns.placement(img.left, img.right, img.top, img.bottom, lay.end), textPx), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    private fun runImage(set: PackFonts.FontSet, lay: GlyphRuns.Layout): RunImage? {
+        val key = "run|" + lay.parts.joinToString(";") { p ->
+            "${set.imageKey(p.glyph.image)}|${p.glyph.col}|${p.glyph.row}|${p.tint ?: ""}|${p.x}|${p.top}|${p.scale}|${if (p.bold) 1 else 0}"
+        }
+        runImages.get(key)?.let { return it }
+        return try {
+            // 같은 칸·색은 한 번만 읽고 물들인다 (점 그림은 같은 글자를 여러 번 쓴다)
+            val read = HashMap<String, IntArray>()
+            val out = GlyphRuns.compose(lay, { p ->
+                val bmp = cell(set, p.glyph)
+                if (bmp == null || bmp.width != p.w || bmp.height != p.h) null
+                else read.getOrPut("${set.imageKey(p.glyph.image)}|${p.glyph.col}|${p.glyph.row}|${p.tint ?: ""}") {
+                    val px = IntArray(p.w * p.h)
+                    bmp.getPixels(px, 0, p.w, 0, 0, p.w, p.h)
+                    p.tint?.let { GlyphRuns.tint(px, it) } ?: px
+                }
+            }) ?: return null
+            val bmp = Bitmap.createBitmap(out.argb, out.w, out.h, Bitmap.Config.ARGB_8888)
+            RunImage(bmp, out.left, out.right, out.top, out.bottom).also { runImages.put(key, it) }
+        } catch (_: OutOfMemoryError) {
+            null // 메모리가 모자라면 이 묶음은 그리지 않는다 (앱이 꺼지는 것보다 낫다)
+        }
+    }
+
+    /**
+     * 겹쳐 그린 한 장 ([pl] 은 글자 크기 배수, [textPx] 를 곱해 화소로): 차지하는 폭은 묶음의 펜이 끝나는 곳까지,
+     * 그림은 그린 범위(왼쪽이 펜 앞일 수도 — 뒤로 당긴 그림)에. 줄 높이는 그림이 글자보다 위아래로 나가는 만큼만 늘린다
+     */
+    private class RunSpan(private val img: RunImage, pl: GlyphRuns.Placement, textPx: Float) : ReplacementSpan() {
+        private val pixel = Paint().apply { isFilterBitmap = false } // 픽셀 그림이 뭉개지지 않게
+        private val left = pl.left * textPx
+        private val right = left + (img.right - img.left) * pl.unit * textPx
+        private val width = right + pl.right * textPx
+        private val bottomPx = pl.drop * textPx
+        private val topPx = bottomPx - pl.height * textPx
+
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) {
+                val p = paint.fontMetricsInt
+                val top = Math.floor(topPx).toInt()
+                val bottom = Math.ceil(bottomPx).toInt()
+                fm.ascent = minOf(p.ascent, top)
+                fm.top = minOf(p.top, top)
+                fm.descent = maxOf(p.descent, bottom)
+                fm.bottom = maxOf(p.bottom, bottom)
+            }
+            return Math.round(width).toInt().coerceAtLeast(0)
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val rect = RectF((x + left).toFloat(), (y + topPx).toFloat(), (x + right).toFloat(), (y + bottomPx).toFloat())
+            canvas.drawBitmap(img.bitmap, null, rect, pixel)
+        }
     }
 }

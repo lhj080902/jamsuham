@@ -359,13 +359,17 @@ internal class RangeServer {
     }
 }
 
-/** zip 에 넣을 항목. [phantomOffset] 이 있으면 목록에만 그 위치로 적고 실제 내용은 넣지 않는다 */
+/**
+ * zip 에 넣을 항목. [phantomOffset] 이 있으면 목록에만 그 위치로 적고 실제 내용은 넣지 않는다.
+ * [localName] 이 있으면 파일 앞 머리에는 그 이름을 적는다 (보호된 팩: 목록 "pack.mcmeta/", 머리 "PACK.MCMETA")
+ */
 internal class CraftEntry(
     val name: String,
     val data: ByteArray = ByteArray(0),
     val deflate: Boolean = false,
     val phantomOffset: Long? = null,
     val phantomSize: Int = 0,
+    val localName: String? = null,
 )
 
 /** zip 을 손으로 만든다 (검사값은 0 — 앱의 부분 다운로드 읽기는 검사값을 보지 않는다) */
@@ -384,9 +388,10 @@ internal fun craftZip(entries: List<CraftEntry>): ByteArray {
         val body = if (e.deflate) deflateRaw(e.data) else e.data
         val method = if (e.deflate) 8 else 0
         val offset = out.size().toLong()
+        val local = e.localName?.toByteArray() ?: name
         u32(0x04034b50); u16(20); u16(0); u16(method); u16(0); u16(0)
-        u32(0); u32(body.size.toLong()); u32(e.data.size.toLong()); u16(name.size); u16(0)
-        out.write(name)
+        u32(0); u32(body.size.toLong()); u32(e.data.size.toLong()); u16(local.size); u16(0)
+        out.write(local)
         out.write(body)
         recs += Rec(name, offset, body.size, e.data.size, method)
     }

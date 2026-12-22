@@ -1194,8 +1194,8 @@ class ChatPanel(
                 LogLine.Kind.SYSTEM -> p.info
                 LogLine.Kind.ERROR -> p.err
             }
-            // 배경으로 깔리는 그림 글자(뒤에 음수 빈칸이 오는 것)는 건너뛴다
-            val skip = Glyphs.backgroundMarks(line.text.spans, glyphs)
+            // 배경으로 깔리는 그림 글자(뒤에 음수 빈칸이 오는 것)는 건너뛰고, 점을 찍어 만든 그림은 한 장으로 겹쳐 그린다
+            val plan = Glyphs.plan(line.text.spans, glyphs)
             // 검색 중이면 찾은 글자의 자리 (줄 글자 좌표)
             val q = hits.query
             val occ = if (q != null) ChatSearch.find(line.text.plain, q) else emptyList()
@@ -1204,7 +1204,7 @@ class ChatPanel(
                 val c = if (line.kind == LogLine.Kind.CHAT && span.color != null) p.readable(span.color!!) else base
                 val start = sb.length
                 // 글자 + 리소스팩 그림 글자 (그림이 없으면 숨김)
-                Glyphs.append(sb, span, c, tv.textSize, glyphs, skip = skip, spanIndex = spanIndex)
+                Glyphs.append(sb, span, c, tv.textSize, glyphs, plan = plan, spanIndex = spanIndex)
                 // 찾은 글자에 색: 조각 글자가 그대로 들어간 곳만 (리소스팩 그림으로 바뀐 조각은 건너뜀)
                 val text = span.text
                 if (occ.isNotEmpty() && text.isNotEmpty() && sb.length - start >= text.length && TextUtils.regionMatches(sb, start, text, 0, text.length)) {

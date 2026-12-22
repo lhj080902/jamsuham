@@ -352,9 +352,33 @@ function stayChat (client) {
   })
 }
 
-/** 리소스팩 그림 글자가 섞인 채팅 한 줄: 기본 글꼴 U+E001, 한자 鱗(U+9C57 — 팩이 그림으로 바꿈), 전용 글꼴 server:rank 의 금색 U+E100 */
+/** JSON 채팅 → 1.20.3+ 의 NBT 채팅: 글자 = string, 참거짓 = byte, 정수 = int, 목록(extra·with) = compound 목록 */
+function chatNbt (v) {
+  if (typeof v === 'string') return nbt.string(v)
+  if (typeof v === 'boolean') return nbt.byte(v ? 1 : 0)
+  if (typeof v === 'number') return Number.isInteger(v) ? nbt.int(v) : nbt.float(v)
+  if (Array.isArray(v)) return nbt.list(nbt.comp(v.map((e) => (typeof e === 'string' ? { text: nbt.string(e) } : chatFields(e)))))
+  return nbt.comp(chatFields(v))
+}
+function chatFields (o) {
+  const out = {}
+  for (const [k, val] of Object.entries(o)) out[k] = chatNbt(val)
+  return out
+}
+
+/**
+ * 리소스팩 그림 글자가 섞인 채팅 한 줄: 기본 글꼴 U+E001, 한자 鱗(U+9C57 — 팩이 그림으로 바꿈), 전용 글꼴 server:rank 의 금색 U+E100.
+ * GLYPH_JSON=<파일> 이면 그 파일의 JSON 채팅을 그대로 보낸다 (다른 서버의 줄을 그 서버의 팩(PACK_URL)과 함께 다시 보기 — 3.9.2)
+ */
 function sendGlyphChat (client) {
   log('>> glyph chat')
+  if (process.env.GLYPH_JSON) {
+    const custom = JSON.parse(require('fs').readFileSync(process.env.GLYPH_JSON, 'utf8'))
+    if (nbtChat) client.write('system_chat', { content: chatNbt(custom), isActionBar: false })
+    else if (mcData.isNewerOrEqualTo('1.19')) client.write('system_chat', { content: JSON.stringify(custom), isActionBar: false, type: 1, formattedMessage: JSON.stringify(custom) })
+    else client.write('chat', { message: JSON.stringify(custom), position: 1, sender: '00000000-0000-0000-0000-000000000000' })
+    return
+  }
   const json = { text: '\ue001[VIP] 철수 \u9c57', extra: [{ text: '\ue100', font: 'server:rank', color: 'gold' }, { text: ' 안녕' }] }
   if (nbtChat) {
     const content = nbt.comp({ text: nbt.string('\ue001[VIP] 철수 \u9c57'), extra: nbt.list(nbt.comp([

@@ -34,7 +34,7 @@ jobs:
 
       - name: Tests (서버 없이 도는 시험 — 하나라도 실패하면 릴리스하지 않는다)
         run: |
-          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near goback kex26; do
+          for mode in wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb packfix glyphrun tape near goback kex26; do
             echo "::group::harness $mode"
             tools/corebuild/harness/build/install/harness/bin/harness "$mode" | tee "harness-$mode.log"
             echo "::endgroup::"
@@ -48,6 +48,9 @@ jobs:
 
       - name: Tests (웹 패치노트 — 지금 버전의 글이 없으면 릴리스하지 않는다)
         run: node tools/test-server/cloud/notes-test.mjs
+
+      - name: Tests (웹 그림 글자 규칙 — 겹쳐 그리기·빈칸 글자 (3.9.2))
+        run: node tools/test-server/cloud/glyphs-test.mjs
 
       - name: Package
         run: |

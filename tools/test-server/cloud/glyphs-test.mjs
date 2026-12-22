@@ -3,6 +3,7 @@
 import {
   DEFAULT_FONT, isPrivateUse, mergeTables, glyphOf, textGlyph, advanceOf, heightEm,
   trimWidth, isSolid, tintRgba, backgroundMarks, describe, fitRgba, SHARP, BOOST, paleKind, inkRgba,
+  layoutRun, planRuns, composeRun, runPlacement,
 } from '../../../cloud/src/main/resources/web/glyphrules.js';
 
 const results = [];
@@ -135,6 +136,130 @@ check('밝은 바탕: 모두 투명·거의 안 보이는 화소뿐이면 그대
 // 글자로 그리기: 색은 하나, 밝을수록 진하게 (검은 그림자·검은 글자는 투명해져 바탕이 비친다)
 check('글자로: 흰색 = 그 색, 검정 = 투명, 회색 = 그만큼, 투명도는 곱함', [...inkRgba(art('WKGw')[0], 0x4A5566)],
   [0x4A, 0x55, 0x66, 255, 0x4A, 0x55, 0x66, 0, 0x4A, 0x55, 0x66, 63, 0x4A, 0x55, 0x66, 60]);
+
+// ---- 겹쳐 그리기 (3.9.2): 도스온라인 26.4 팩의 칭호 앞 픽셀 그림 — 점 하나짜리 그림을 찍고 -1 로 되돌리며 줄마다 -8 등으로 맨 앞에 돌아가 다음 줄
+// 그림 pix_R_N = 가로 N × 세로 16, R 번째 줄에만 점 (높이 16 · ascent 6). 빈칸 E000 = +1, E010 -1, E011 -2, E012 -4, E013 -8.
+// 다른 글꼴(other:x)에는 E000 이 5×22 그림으로 있다 — 예전에는 이것이 "1칸 띄우기" 자리에 나와 검은 막대가 됐다
+const UI = 'dose_atm:ui';
+const D = {
+  images: [[1, 16], [2, 16], [1, 16], [2, 16], [1, 16], [2, 16], [5, 22], [40, 8], [20, 8], [16, 16]],
+  fonts: {
+    [UI]: [[0xE5D2, 0, 0, 0, 1, 1, 16, 6], [0xE5D3, 1, 0, 0, 1, 1, 16, 6], [0xE5E2, 2, 0, 0, 1, 1, 16, 6], [0xE5E3, 3, 0, 0, 1, 1, 16, 6],
+      [0xE5F2, 4, 0, 0, 1, 1, 16, 6], [0xE5F3, 5, 0, 0, 1, 1, 16, 6], [0xE700, 9, 0, 0, 1, 1, 8, 7]],
+    'other:x': [[0xE000, 6, 0, 0, 1, 1, 22, 20], [0xE5D2, 6, 0, 0, 1, 1, 22, 20]],
+    'bg:x': [[0xE100, 7, 0, 0, 1, 1, 8, 7], [0xE104, 8, 0, 0, 1, 1, 8, 7]],
+  },
+  spaces: { [UI]: [[0xE000, 1], [0xE010, -1], [0xE011, -2], [0xE012, -4], [0xE013, -8]], 'bg:x': [[0xE101, -41], [0xE102, -10]] },
+};
+const dset = mergeTables([{ id: 'D', gen: 1, table: D }]);
+check('glyphOf: 글꼴이 빈칸으로 정한 글자는 다른 글꼴의 그림으로 바꾸지 않음', [glyphOf(dset, UI, 0xE000), advanceOf(dset, UI, 0xE000)], [undefined, 1]);
+check('glyphOf: 글꼴에 없는 개인 사용 영역 글자는 그대로 다른 글꼴에서', glyphOf(dset, 'none:x', 0xE000)?.img, 6);
+check('glyphOf: 지정 글꼴의 그림이 먼저', glyphOf(dset, UI, 0xE5D2)?.img, 0);
+// 여러 팩: 뒤의 팩이 정한 것 하나만 (그림 또는 빈칸)
+const GA = { images: [[8, 8]], fonts: { 'f:a': [[0xE050, 0, 0, 0, 1, 1, 8, 7]] }, spaces: {} };
+const SB = { images: [], fonts: {}, spaces: { 'f:a': [[0xE050, 3]] } };
+const mAB = mergeTables([{ id: 'A', gen: 1, table: GA }, { id: 'B', gen: 1, table: SB }]);
+const mBA = mergeTables([{ id: 'B', gen: 1, table: SB }, { id: 'A', gen: 1, table: GA }]);
+check('merge: 뒤의 팩이 빈칸이면 빈칸만', [glyphOf(mAB, 'f:a', 0xE050), advanceOf(mAB, 'f:a', 0xE050)], [undefined, 3]);
+check('merge: 뒤의 팩이 그림이면 그림만', [glyphOf(mBA, 'f:a', 0xE050)?.pk, advanceOf(mBA, 'f:a', 0xE050)], ['A', undefined]);
+
+// 진단 글의 첫 37개 그대로 (#0 ~ #15) + 뒤의 보통 글자
+const G = (c, g) => ({ c, f: UI, g });
+const ICON = [
+  G(0xD6497F, '\uE000\uE5D2\uE010'), G(0xF58FB5, '\uE5D2\uE010'), G(0xF58FB5, '\uE000\uE5D3\uE010'),
+  G(0xD6497F, '\uE012\uE011\uE5E2\uE010'), G(0xFFFFFF, '\uE5E2\uE010'), G(0xF58FB5, '\uE5E3\uE010'), G(0xFFFFFF, '\uE5E2\uE010'), G(0xFFD9E0, '\uE5E3\uE010'), G(0xF07A7A, '\uE5E2\uE010'),
+  G(0xD6497F, '\uE013\uE5F2\uE010'), G(0xFAC5C8, '\uE5F2\uE010'), G(0xF6F6F9, '\uE5F3\uE010'), G(0xFAC5C8, '\uE5F2\uE010'), G(0xFFFFFF, '\uE5F2\uE010'), G(0xB7B7BB, '\uE5F2\uE010'), G(0xF07A7A, '\uE5F2\uE010'),
+  { t: '고아원총무', c: 0xFFFFFF },
+];
+const cellD = (g) => ({ w: g.sw, h: g.sh, solid: false });
+const plan = planRuns(ICON, dset, cellD);
+const lay = plan.runs.get('0:1:0');
+check('겹쳐 그리기: 그림 자리 (줄 0: 1·2·4, 줄 1: 0부터, 줄 2: 0부터)', lay && lay.parts.map((p) => p.x), [1, 2, 4, 0, 1, 2, 4, 5, 7, 0, 1, 2, 4, 5, 6, 7]);
+check('겹쳐 그리기: 위 = 7 − ascent 6, 펜 끝 8, 범위 0~8 · 1~17, 겹침', lay && [lay.parts[0].top, lay.end, lay.left, lay.right, lay.top, lay.bottom, lay.overlap], [1, 8, 0, 8, 1, 17, true]);
+check('겹쳐 그리기: 그림 글자 조각 16개의 글자 37개를 모두 덮고 보통 글자는 그대로', [plan.covered.size, plan.covered.has('16:0:0'), [...plan.runs.keys()]], [37, false, ['0:1:0']]);
+// 그림: 줄 R 에만 점, 흰색 (조각의 글자 색을 곱한 것은 pixelsOf 가 준다)
+const ROW = [0, 0, 1, 1, 2, 2];
+const pix = (p) => draw(p.w, p.h, (x, y) => y === ROW[p.g.img] && [255, 255, 255, 255]);
+const tinted = (p) => (p.tint == null ? pix(p) : tintRgba(pix(p), p.tint));
+const comp = composeRun(lay, tinted);
+const at = (o, x, y) => { const i = (y * o.w + x) * 4; return o.rgba[i + 3] ? (o.rgba[i] << 16) | (o.rgba[i + 1] << 8) | o.rgba[i + 2] : null; };
+check('합치기: 투명한 가장자리를 잘라 8×3, 범위 0~8 · 1~4', comp && [comp.w, comp.h, comp.left, comp.right, comp.top, comp.bottom], [8, 3, 0, 8, 1, 4]);
+check('합치기: 줄 0 = 비움·D6497F·F58FB5·비움·F58FB5·F58FB5·비움·비움', comp && all(8).map((x) => at(comp, x, 0)), [null, 0xD6497F, 0xF58FB5, null, 0xF58FB5, 0xF58FB5, null, null]);
+check('합치기: 줄 1 = 조각 색 그대로 (흰색 = 곱하지 않음)', comp && all(8).map((x) => at(comp, x, 1)), [0xD6497F, 0xFFFFFF, 0xF58FB5, 0xF58FB5, 0xFFFFFF, 0xFFD9E0, 0xFFD9E0, 0xF07A7A]);
+check('합치기: 줄 2', comp && all(8).map((x) => at(comp, x, 2)), [0xD6497F, 0xFAC5C8, 0xF6F6F9, 0xF6F6F9, 0xFAC5C8, 0xFFFFFF, 0xB7B7BB, 0xF07A7A]);
+// 진단 글: 겹쳐 그리는 그림 표시, 예전의 "배경(뒤 빈칸)" 은 안 붙음
+const diag = describe(ICON, dset, cellD, ko).split('\n');
+check('진단: 1칸 빈칸은 빈칸, 점 그림은 겹쳐 그림', [diag[0], diag[1], diag[2]], [
+  '#0 U+E000 dose_atm:ui #D6497F → 빈칸 +1', '#0 U+E5D2 dose_atm:ui #D6497F → 그림 1×16 h16 [겹쳐 그림]', '#0 U+E010 dose_atm:ui #D6497F → 뒤로 빈칸 -1']);
+check('진단: 줄 끝 점도 배경이 아니라 겹쳐 그림', diag.find((l) => l.startsWith('#8 U+E5E2')), '#8 U+E5E2 dose_atm:ui #F07A7A → 그림 1×16 h16 [겹쳐 그림]');
+
+// 겹치지 않는 묶음·배경 띠는 예전처럼 하나씩
+const plain = planRuns([{ f: 'bg:x', g: '\uE104\uE104' }, { t: 'abc' }], dset, cellD);
+check('겹치지 않는 그림 둘은 하나씩 (덮지 않음)', [plain.covered.size, plain.runs.size], [0, 0]);
+const bar = planRuns([{ f: 'bg:x', g: '\uE104\uE102\uE104\uE101' }, { t: 'abc' }], dset, cellD);
+check('겹친 배경 띠 뒤로 한참 당기면(위에 글자를 씀) 합치지 않음', [bar.covered.size, bar.runs.size], [0, 0]);
+const barLay = layoutRun([{ font: 'bg:x', cp: 0xE104, part: 1 }, { font: 'bg:x', cp: 0xE102, part: 1 }, { font: 'bg:x', cp: 0xE104, part: 1 }, { font: 'bg:x', cp: 0xE101, part: 1 }], dset, cellD);
+check('배경 띠 놓기: 0 과 11 에 그림, 펜 끝 -9', [barLay.parts.map((p) => p.x), barLay.end, barLay.right, barLay.overlap], [[0, 11], -9, 31, true]);
+// 크기를 아직 모르는 그림이 있으면 그 묶음은 다 올 때까지 그리지 않음
+const wait = planRuns(ICON, dset, (g) => (g.img === 3 ? undefined : cellD(g)));
+check('아직 모르는 그림: 덮고 나중에', [wait.covered.size, wait.runs.get('0:1:0')], [37, null]);
+// 모르는 그림이 앞에 있어도 묶음의 그림을 끝까지 다 묻는다 — 웹은 물을 때 그림 파일을 받기 시작하므로, 멈추면 뒤의 그림 파일은 앞의 것이 온 뒤에야 받는다 (3.9.2 시험에서 찾음)
+const asked = [];
+const askLay = layoutRun([{ font: 'bg:x', cp: 0xE104, part: 1 }, { font: UI, cp: 0xE5D2, part: 1 }, { font: UI, cp: 0xE700, part: 1 }], dset, (g) => { asked.push(g.img); return g.img === 8 ? undefined : cellD(g); });
+check('아직 모르는 그림 뒤의 그림도 묻고 모른다고 돌려줌', [askLay, asked], [undefined, [8, 0, 9]]);
+// 굵게: 그림마다 +1 옮기고 한 칸 옆에 한 번 더
+const boldLay = layoutRun([{ font: UI, cp: 0xE5D2, part: 1, bold: true }, { font: UI, cp: 0xE010, part: 1, bold: true }, { font: UI, cp: 0xE5D2, part: 1, bold: true }], dset, cellD);
+check('굵게: 가로 이동 +1 (그림 3, 빈칸 0)', [boldLay.parts.map((p) => p.x), boldLay.end], [[0, 3], 6]);
+const boldComp = composeRun(boldLay, pix);
+check('굵게: 점마다 두 칸', boldComp && [boldComp.w, all(boldComp.w).map((x) => at(boldComp, x, 0) != null)], [5, [true, true, false, true, true]]);
+// 촘촘한 그림 (칸 16 을 높이 8 로 = 마인크래프트 한 칸에 화소 둘): 한 칸에 화소 2 개로 합친다
+const fine = layoutRun([{ font: UI, cp: 0xE700, part: 1 }], dset, cellD);
+const fineComp = composeRun(fine, (p) => draw(p.w, p.h, (x, y) => x === 15 && y === 15 && [255, 0, 0, 255]));
+check('촘촘한 그림: 배율 0.5 → 한 칸에 화소 둘, 오른쪽 아래 점 하나', fineComp && [fine.parts[0].scale, fineComp.w, fineComp.h, fineComp.left, fineComp.right, fineComp.top, fineComp.bottom], [0.5, 1, 1, 7.5, 8, 7.5, 8]);
+// 나중 그림이 위에, 반투명은 섞임
+const two = { parts: [
+  { x: 0, top: 0, scale: 1, w: 1, h: 1, bold: false, px: [255, 0, 0, 255] },
+  { x: 0, top: 0, scale: 1, w: 1, h: 1, bold: false, px: [0, 0, 255, 128] },
+], end: 2, left: 0, right: 1, top: 0, bottom: 1, overlap: true };
+const mix = composeRun(two, (p) => new Uint8ClampedArray(p.px));
+check('합치기: 반투명 파랑이 빨강 위에 (투명도대로 섞음)', mix && [...mix.rgba], [127, 0, 128, 255]);
+check('합치기: 그린 것이 없으면 null', composeRun({ ...two }, () => null), null);
+// 한도 (악의적인 줄 — 3.9.2): 그림이 4,096개를 넘거나 칸 넓이 합계(마인크래프트 단위)가 4×1024×1024 를 넘는 묶음은 합치지 않고 예전처럼 하나씩
+const manyRun = (n) => planRuns([{ f: UI, g: '\uE5D3\uE011'.repeat(n) }], dset, cellD).covered.size;
+check('한도: 겹친 그림 4,096개까지는 합치고 4,097개면 하나씩', [manyRun(4096), manyRun(4097)], [8192, 0]);
+const BIG = { images: [[256, 256]], fonts: { 'big:x': [[0xE800, 0, 0, 0, 1, 1, 256, 7]] }, spaces: { 'big:x': [[0xE013, -8]] } };
+const bset = mergeTables([{ id: 'B', gen: 1, table: BIG }]);
+const bigRun = (n) => planRuns([{ f: 'big:x', g: ('\uE800' + '\uE013'.repeat(32)).repeat(n - 1) + '\uE800' }], bset, cellD).runs.size;
+check('한도: 큰 그림을 겹친 묶음은 넓이 합계가 넘으면 하나씩 (2개는 합침, 100개는 하나씩)', [bigRun(2), bigRun(100)], [1, 0]);
+// 넓이 합계 × k² 가 한도를 넘으면 k(한 칸의 화소 수)를 줄인다: 한 칸 8화소 그림 1,000개 → 81,000 × 64 > 한도 → k 7
+const tinyRun = (n) => ({ parts: Array.from({ length: n }, () => ({ x: 0, top: 0, scale: 1 / 8, w: 64, h: 64, tint: null, bold: false })), end: 8, left: 0, right: 8, top: 0, bottom: 8, overlap: true });
+const opaque64 = new Uint8ClampedArray(64 * 64 * 4).fill(255);
+check('한도: 넓이 합계가 크면 칸당 화소를 줄여 합침 (10개는 8, 1,000개는 7)', [composeRun(tinyRun(10), () => opaque64)?.w, composeRun(tinyRun(1000), () => opaque64)?.w], [64, 56]);
+
+// ---- 검토(2026-12-23)에서 더한 것
+// 누르는 동작·설명이 다른 조각은 묶음을 나눈다 — 합친 그림은 첫 조각 자리에만 들어가 그 조각의 동작으로 눌린다 ([수락] [거절] 그림 버튼)
+const BTN = '\uE5D3\uE011\uE5D2'; // 2칸 그림 → -2 → 1칸 그림 (겹침)
+const ACC = { a: 'RUN_COMMAND', v: '/accept' };
+const acts = (spans) => { const p = planRuns(spans, dset, cellD); return [p.covered.size, [...p.runs.keys()]]; };
+check('누르는 동작이 다른 조각은 따로 (그림 버튼 둘)', acts([{ f: UI, g: BTN, ck: ACC }, { f: UI, g: '\uE000' }, { f: UI, g: BTN, ck: { a: 'RUN_COMMAND', v: '/deny' } }]), [6, ['0:1:0', '2:1:0']]);
+check('동작이 같으면(값이 같은 다른 객체여도) 한 묶음', acts([{ f: UI, g: BTN, ck: ACC }, { f: UI, g: BTN, ck: { a: 'RUN_COMMAND', v: '/accept' } }]), [6, ['0:1:0']]);
+check('설명이 다르면 따로', acts([{ f: UI, g: BTN, h: 'A' }, { f: UI, g: BTN, h: 'B' }]), [6, ['0:1:0', '1:1:0']]);
+// 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (합칠 때 칸 화소를 모두 들고 있어야 한다)
+const S = { images: [[1024, 600], [512, 600]], fonts: { 'src:x': [[0xE900, 0, 0, 0, 1, 1, 8, 7], [0xE901, 1, 0, 0, 1, 1, 8, 7]] }, spaces: { 'src:x': [[0xE013, -8]] } };
+const sset = mergeTables([{ id: 'S', gen: 1, table: S }]);
+const srcRun = (g) => planRuns([{ f: 'src:x', g }], sset, cellD).runs.size;
+check('한도: 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (92만은 합침, 123만은 하나씩)', [srcRun('\uE900\uE013\uE901'), srcRun('\uE900\uE013\uE900')], [1, 0]);
+// 그린 범위가 1024×1024 (마인크래프트 단위)를 넘는 묶음은 하나씩 (한 장에 담을 수 없다)
+const B = { images: [[1, 8]], fonts: { 'box:x': [[0xE920, 0, 0, 0, 1, 1, 8, 1007], [0xE921, 0, 0, 0, 1, 1, 8, -993]] }, spaces: { 'box:x': [[0xE930, 1000], [0xE931, -1002], [0xE932, 100], [0xE933, -102]] } };
+const boxset = mergeTables([{ id: 'B', gen: 1, table: B }]);
+const boxRun = (g) => planRuns([{ f: 'box:x', g }], boxset, cellD).runs.size;
+check('한도: 그린 범위가 1024×1024 를 넘는 묶음은 하나씩 (103×2008 은 합침, 1003×2008 은 하나씩)', [boxRun('\uE920\uE932\uE921\uE933\uE920\uE932'), boxRun('\uE920\uE930\uE921\uE931\uE920\uE930')], [1, 0]);
+// 줄에 놓는 자리 (글자 크기 배수): 아래 끝은 기준선에서 위아래 2.5배까지 — ascent 가 엉뚱한 그림이 줄 높이를 수천 배로 늘리지 않게
+const place = (box, end) => { const p = runPlacement(box, end); return [p.unit, p.left, p.right, p.drop, p.height].map((v) => Math.round(v * 1e6) / 1e6); };
+check('자리: 도스온라인 아이콘 (0~8 · 1~4, 펜 끝 8)', place({ left: 0, right: 8, top: 1, bottom: 4 }, 8), [0.11875, 0, 0, -0.475, 0.35625]);
+check('자리: 뒤로 당긴 그림 (왼쪽 여백 음수), 펜 끝까지 오른쪽 여백', place({ left: -2, right: 6, top: 0, bottom: 8 }, 10), [0.11875, -0.2375, 0.475, 0, 0.95]);
+check('자리: 높은 그림은 2.5배로 줄임', place({ left: 0, right: 8, top: -32, bottom: 8 }, 8), [0.0625, 0, 0, 0, 2.5]);
+check('자리: 아주 아래(ascent -10000)·아주 위는 2.5배에서 멈춤', [place({ left: 0, right: 8, top: 10000, bottom: 10003 }, 8)[3], place({ left: 0, right: 8, top: -10003, bottom: -10000 }, 8)[3]], [2.5, -2.5]);
 
 const passed = results.filter(Boolean).length;
 console.log(`RESULT glyphs ${passed}/${results.length}`);

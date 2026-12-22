@@ -65,6 +65,13 @@ object PackFonts {
 
         fun glyph(font: String?, cp: Int): Glyph? = fonts[font ?: DEFAULT_FONT]?.get(cp)
 
+        /**
+         * 그릴 그림: [font] 의 그림 글자. 그 글꼴에 그림도 빈칸도 없는 개인 사용 영역 글자면 다른 글꼴의 그림 (서버가 글꼴 지정을 빼먹는 경우).
+         * 그 글꼴이 빈칸으로 정한 글자는 남의 그림으로 바꾸지 않는다 — 바꾸면 "1칸 띄우기" 자리에 엉뚱한 그림이 나온다 (도스온라인 26.4 팩)
+         */
+        fun glyphFor(font: String?, cp: Int): Glyph? =
+            glyph(font, cp) ?: if (advance(font, cp) == null && kr.jamsuham.core.text.ChatText.isPrivateUse(cp)) glyphAny(cp) else null
+
         /** 모든 글꼴을 합친 표 (기본 글꼴 우선). 개인 사용 영역 글자는 팩 안에서 보통 하나뿐이라, 글꼴이 안 맞을 때 찾아 쓴다 */
         private val any: Map<Int, Glyph> by lazy {
             val m = HashMap<Int, Glyph>()
@@ -91,7 +98,10 @@ object PackFonts {
             private val nextId = java.util.concurrent.atomic.AtomicLong()
             val EMPTY = FontSet(emptyMap(), emptyMap())
 
-            /** 여러 리소스팩을 겹친다 (뒤의 팩이 같은 글자를 덮어씀, 바닐라와 같은 순서) */
+            /**
+             * 여러 리소스팩을 겹친다 (뒤의 팩이 같은 글자를 덮어씀, 바닐라와 같은 순서).
+             * 글자 하나는 그림이거나 빈칸이거나 하나뿐이다: 뒤의 팩이 빈칸으로 정하면 앞 팩의 그림을, 그림으로 정하면 앞 팩의 빈칸을 지운다
+             */
             fun merge(sets: List<FontSet>): FontSet {
                 if (sets.isEmpty()) return EMPTY
                 if (sets.size == 1) return sets[0]
@@ -100,7 +110,13 @@ object PackFonts {
                 val spaces = HashMap<String, HashMap<Int, Float>>()
                 val keys = HashMap<String, String>()
                 sets.forEachIndexed { i, set ->
-                    for ((font, map) in set.spaces) spaces.getOrPut(font) { HashMap() }.putAll(map)
+                    for ((font, map) in set.spaces) {
+                        val sp = spaces.getOrPut(font) { HashMap() }
+                        for ((cp, a) in map) {
+                            sp[cp] = a
+                            fonts[font]?.remove(cp)
+                        }
+                    }
                     // 다른 팩의 같은 경로 그림과 섞이지 않게 팩 번호를 붙인다
                     for ((path, bytes) in set.images) {
                         images["$i/$path"] = bytes
@@ -108,7 +124,10 @@ object PackFonts {
                     }
                     for ((font, map) in set.fonts) {
                         val m = fonts.getOrPut(font) { HashMap() }
-                        for ((cp, g) in map) m[cp] = g.copy(image = "$i/${g.image}")
+                        for ((cp, g) in map) {
+                            m[cp] = g.copy(image = "$i/${g.image}")
+                            spaces[font]?.remove(cp)
+                        }
                     }
                 }
                 return FontSet(fonts, images, null, spaces, keys)
@@ -118,7 +137,8 @@ object PackFonts {
 
     const val DEFAULT_FONT = "minecraft:default"
     // 아래 한도 값을 바꾸면(특히 늘리면) 이 번호도 올릴 것 — 한도에 걸려 일부만 읽은 결과도 그대로 저장된다
-    private const val CACHE_VERSION = 6
+    // 7: 숨긴 pack.mcmeta 의 오버레이·먼저 나온 공급자 우선(빈칸과 그림 사이) — 예전에 잘못 읽어 둔 결과를 쓰지 않게 (앱 2.8.2 / 클라우드 3.9.2)
+    private const val CACHE_VERSION = 7
 
     /** 부분 다운로드로 받는 양의 상한 (글꼴 json + png 합계) */
     private const val MAX_RANGED_BYTES = 40L * 1024 * 1024
@@ -258,7 +278,7 @@ object PackFonts {
         var jsonBytes = 0L
         var jsonNodes = 0
         // 글꼴 설정들을 한꺼번에 미리 받는다
-        zip.prefetch(names.filter { fontRe.containsMatchIn(it) })
+        zip.prefetchListed(names.filter { fontRe.containsMatchIn(it) })
         for (name in names) {
             val m = fontRe.find(name) ?: continue
             if (jsonBytes > MAX_TOTAL_JSON_BYTES) {
@@ -267,7 +287,7 @@ object PackFonts {
             }
             val id = "${m.groupValues[1]}:${m.groupValues[2]}"
             try {
-                val bytes = zip.read(name, 2L * 1024 * 1024)
+                val bytes = zip.readListed(name, 2L * 1024 * 1024)
                 jsonBytes += bytes.size
                 val json = parseJson(bytes).asJsonObject
                 val list = json.getAsJsonArray("providers")
@@ -286,17 +306,16 @@ object PackFonts {
         }
         val fonts = HashMap<String, MutableMap<Int, Glyph>>()
         val images = HashMap<String, ByteArray>()
-        val nameSet = names.toHashSet()
-        // 그림 글자 공급자가 쓰는 그림들도 한꺼번에 미리 받는다
+        // 그림 글자 공급자가 쓰는 그림들도 한꺼번에 미리 받는다 (그림은 이름으로 바로 찾는다 — 숨긴 그림도 나온다)
         zip.prefetch(
             providers.values.flatten().filter { it.get("type")?.asString == "bitmap" }
                 .mapNotNull { p -> p.get("file")?.takeIf { it.isJsonPrimitive }?.asString?.let { texturePath(it) } }
-                .filter { it in nameSet }.toSet(),
+                .toSet().filter { zip.has(it) },
         )
 
         var imageBytes = 0L
         var imagesFull = false
-        // 너무 커서 받지 않기로 한 그림 (다른 공급자가 또 가리켜도 다시 받지 않는다)
+        // 받지 않기로 했거나(너무 큼) 읽지 못한 그림 (다른 공급자가 또 가리켜도 다시 받지 않는다)
         val rejected = HashSet<String>()
         var glyphs = 0
         var visits = 0
@@ -328,7 +347,7 @@ object PackFonts {
                     "bitmap" -> {
                         val file = p.get("file")?.asString ?: continue
                         val path = texturePath(file)
-                        if (path !in nameSet) { missing += path; continue }
+                        if (!zip.has(path)) { missing += path; continue }
                         if (path in rejected) continue
                         val rows = p.getAsJsonArray("chars")?.map { it.asString } ?: continue
                         if (rows.isEmpty()) continue
@@ -338,32 +357,33 @@ object PackFonts {
                         if (cols <= 0) continue
                         val height = p.get("height")?.asInt ?: 8
                         val ascent = p.get("ascent")?.asInt ?: 7
-                        var used = false
+                        // 이 공급자가 정할 글자: 0 은 빈 칸, 이미 앞 공급자가 정한 글자는 그대로 (바닐라: 먼저 나온 공급자가 우선 — 빈칸 공급자도)
+                        val claims = LinkedHashMap<Int, Glyph>()
                         rows.forEachIndexed { r, row ->
                             var c = 0
                             var i = 0
                             while (i < row.length) {
                                 val cp = row.codePointAt(i)
-                                // 0 은 빈 칸, 이미 앞 공급자가 정한 글자는 그대로 (바닐라: 먼저 나온 공급자가 우선)
-                                if (cp != 0 && cp != 0x20 && cp !in target) {
-                                    if (glyphs >= MAX_GLYPHS) {
+                                if (cp != 0 && cp != 0x20 && cp !in target && cp !in spaceTarget && cp !in claims) {
+                                    if (glyphs + claims.size >= MAX_GLYPHS) {
                                         limit(tr("그림 글자가 너무 많아 ${MAX_GLYPHS}개까지만 읽음", "Too many glyphs; read only the first $MAX_GLYPHS"))
                                         break
                                     }
-                                    target[cp] = Glyph(path, c, r, cols, rows.size, height, ascent)
-                                    glyphs++
-                                    used = true
+                                    claims[cp] = Glyph(path, c, r, cols, rows.size, height, ascent)
                                 }
                                 c++
                                 i += Character.charCount(cp)
                             }
                         }
-                        if (used && path !in images) {
+                        if (claims.isEmpty()) continue
+                        // 그림을 먼저 읽는다: 읽지 못했거나 받지 않기로 한 그림의 공급자는 건너뛰어 그 글자는 뒤의 공급자가 정한다
+                        // (바닐라도 그림을 못 읽은 공급자는 뺀다. 예전에는 글자를 먼저 차지한 뒤 그림을 못 읽으면 그 글자가 아무것도 아니게 됐다)
+                        if (path !in images) {
                             if (imagesFull) {
                                 rejected += path
                                 continue
                             }
-                            try {
+                            val ok = try {
                                 val bytes = zip.read(path, MAX_IMAGE_BYTES)
                                 val size = pngSize(bytes)
                                 when {
@@ -371,22 +391,30 @@ object PackFonts {
                                     size != null && !imageSizeOk(size.first, size.second) -> {
                                         rejected += path
                                         limit(tr("그림이 너무 큼: $path (${size.first}x${size.second})", "Image too large: $path (${size.first}x${size.second})"))
+                                        false
                                     }
                                     imageBytes + bytes.size > MAX_TOTAL_IMAGE_BYTES -> {
                                         rejected += path
                                         imagesFull = true
                                         limit(tr("그림이 너무 많아 일부만 읽음 (합계 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 까지)", "Too many images; read only part (up to ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB in total)"))
+                                        false
                                     }
                                     else -> {
                                         images[path] = bytes
                                         imageBytes += bytes.size
+                                        true
                                     }
                                 }
                             } catch (t: Throwable) {
+                                rejected += path // 다른 공급자가 또 가리켜도 다시 읽지 않는다
                                 log.w("글꼴 그림을 읽지 못했습니다: $path (${t.message})")
                                 errors += tr("그림 읽기 실패 $path: ${t.message}", "Failed to read image $path: ${t.message}")
+                                false
                             }
+                            if (!ok) continue
                         }
+                        target.putAll(claims)
+                        glyphs += claims.size
                     }
                     "space" -> {
                         // 빈칸 글자의 가로 이동 (먼저 나온 공급자가 우선)
@@ -396,7 +424,8 @@ object PackFonts {
                             if (k.isEmpty()) continue
                             val cp = k.codePointAt(0)
                             val a = try { v.asFloat } catch (_: Throwable) { continue }
-                            if (cp !in spaceTarget) spaceTarget[cp] = a
+                            // 앞 공급자가 그림으로 정한 글자는 그대로
+                            if (cp !in spaceTarget && cp !in target) spaceTarget[cp] = a
                         }
                     }
                     else -> {} // ttf, unihex 등은 그림이 아니라 건너뜀
@@ -477,11 +506,14 @@ object PackFonts {
      */
     private object Overlays {
         private const val FORMAT = 46
+        /** 적용하는 오버레이 수 상한 (악의적인 pack.mcmeta — 파일을 찾을 때마다 오버레이를 훑는다). 넘으면 뒤에 적힌 것(먼저 찾는 것)만 */
+        private const val MAX_OVERLAYS = 64
 
         fun apply(zip: ZipSource, log: CoreLog, notes: MutableList<String>): ZipSource {
-            val names = zip.names()
-            if ("pack.mcmeta" !in names) return zip
-            val dirs = try {
+            // 보호된 팩은 pack.mcmeta 를 목록에 "pack.mcmeta/"(폴더처럼)로 숨긴다 — 목록이 아니라 이름으로 바로 찾는다
+            // (마인크래프트도 자바 ZipFile 로 이렇게 읽어서 오버레이가 적용된다. 도스온라인 26.4 팩)
+            if (!zip.has("pack.mcmeta")) return zip
+            val listedDirs = try {
                 val meta = parseJson(zip.read("pack.mcmeta", 1024 * 1024)).asJsonObject
                 val entries = meta.getAsJsonObject("overlays")?.getAsJsonArray("entries") ?: return zip
                 entries.mapNotNull { el ->
@@ -493,21 +525,38 @@ object PackFonts {
                 log.w("pack.mcmeta 를 읽지 못했습니다: ${t.message}")
                 return zip
             }
+            // 같은 폴더를 여러 번 적었으면 마지막 자리 하나만 (찾는 결과는 같다)
+            var dirs = listedDirs.asReversed().distinct().asReversed()
+            if (dirs.size > MAX_OVERLAYS) {
+                notes += tr("오버레이가 너무 많아 뒤의 ${MAX_OVERLAYS}개만 적용 (${dirs.size}개)", "Too many overlays; applied only the last $MAX_OVERLAYS (${dirs.size})")
+                dirs = dirs.takeLast(MAX_OVERLAYS)
+            }
             if (dirs.isEmpty()) return zip
-            // 논리 경로(assets/...) → 실제 zip 경로. 뒤에 적힌 오버레이가 우선
-            val map = LinkedHashMap<String, String>()
-            for (n in names) if (n.startsWith("assets/")) map[n] = n
+            // 목록(글꼴 설정을 찾고 읽는 데 씀): 논리 경로(assets/...) → 실제 zip 경로, 뒤에 적힌 오버레이가 우선.
+            // 숨긴 파일은 목록에 없다 — 마인크래프트도 목록에서는 폴더로 보고 건너뛰고, 글꼴 설정은 목록에서 찾은 그 파일을 읽는다
+            val names = zip.names()
+            val listed = LinkedHashMap<String, String>()
+            for (n in names) if (n.startsWith("assets/")) listed[n] = n
             for (d in dirs) {
                 val prefix = "$d/"
-                for (n in names) if (n.startsWith(prefix + "assets/")) map[n.substring(prefix.length)] = n
+                for (n in names) if (n.startsWith(prefix + "assets/")) listed[n.substring(prefix.length)] = n
+            }
+            // 이름으로 바로 찾는 파일(그림): 뒤에 적힌 오버레이부터 — 숨긴 파일도 나온다 (자바 ZipFile.getEntry). 찾은 것은 기억해 둔다
+            val newestFirst = dirs.asReversed()
+            val found = HashMap<String, String>()
+            fun real(name: String): String = found.getOrPut(name) {
+                newestFirst.firstNotNullOfOrNull { d -> "$d/$name".takeIf { zip.has(it) } } ?: name
             }
             log.i("리소스팩 오버레이 ${dirs.size}개 적용: ${dirs.joinToString()}")
             notes += tr("오버레이 적용: ${dirs.joinToString()}", "Overlays applied: ${dirs.joinToString()}")
             return object : ZipSource {
-                override fun names(): List<String> = map.keys.toList()
-                override fun read(name: String, max: Long): ByteArray = zip.read(map[name] ?: name, max)
+                override fun names(): List<String> = listed.keys.toList()
+                override fun has(name: String): Boolean = zip.has(real(name))
+                override fun read(name: String, max: Long): ByteArray = zip.read(real(name), max)
+                override fun readListed(name: String, max: Long): ByteArray = zip.read(listed[name] ?: name, max)
                 override fun close() = zip.close()
-                override fun prefetch(names: Collection<String>) = zip.prefetch(names.map { map[it] ?: it })
+                override fun prefetch(names: Collection<String>) = zip.prefetch(names.map { real(it) })
+                override fun prefetchListed(names: Collection<String>) = zip.prefetch(names.map { listed[it] ?: it })
                 override val stats: String? get() = zip.stats
             }
         }
@@ -671,13 +720,27 @@ object PackFonts {
     // ------------------------------------------------------------ zip 읽기
 
     private interface ZipSource {
+        /** 목록에 보이는 파일 (폴더처럼 끝에 "/" 를 붙여 숨긴 것은 빠진다 — 마인크래프트의 목록과 같음) */
         fun names(): List<String>
+        /**
+         * 그 이름의 파일이 있는지. 목록에 없어도 "이름/" 으로 숨긴 파일이면 있다고 본다 — 자바 ZipFile.getEntry 와 같고,
+         * 마인크래프트는 pack.mcmeta·그림을 이렇게 이름으로 바로 찾는다 (보호된 팩이 그 자리에 숨겨 둔다)
+         */
+        fun has(name: String): Boolean
+        /** [has] 와 같은 방법으로 찾아 읽는다 */
         fun read(name: String, max: Long): ByteArray
+        /**
+         * [names] 로 찾은 파일을 읽는다 (글꼴 설정 — 마인크래프트는 목록에서 찾은 그 파일을 읽어서, 오버레이가 같은 이름을 숨겨 두어도 목록에 보이는 것을 쓴다).
+         * 오버레이가 없으면 [read] 와 같다
+         */
+        fun readListed(name: String, max: Long): ByteArray = read(name, max)
         fun close()
         /** 목록을 읽다 생긴 이상한 점 (진단용) */
         val note: String? get() = null
         /** 곧 읽을 파일들을 미리 한꺼번에 받아 둔다 (부분 다운로드일 때만 의미 있음) */
         fun prefetch(names: Collection<String>) {}
+        /** [readListed] 로 읽을 파일들을 미리 받아 둔다 */
+        fun prefetchListed(names: Collection<String>) = prefetch(names)
         /** 받은 양·요청 수 (진단용) */
         val stats: String? get() = null
     }
@@ -687,9 +750,13 @@ object PackFonts {
         private val zip = ZipFile(file)
         override val note: String?
             get() = if (zip.size() > MAX_ZIP_ENTRIES) tr("zip 목록이 너무 길어 앞의 ${MAX_ZIP_ENTRIES}개만 읽음", "The zip directory is too long; read only the first $MAX_ZIP_ENTRIES entries") else null
-        override fun names(): List<String> = zip.entries().asSequence().take(MAX_ZIP_ENTRIES).map { it.name }.toList()
+        // 숨긴 파일("이름/")·폴더는 목록에서 뺀다 (부분 다운로드와 같게)
+        override fun names(): List<String> = zip.entries().asSequence().take(MAX_ZIP_ENTRIES).map { it.name }.filter { !it.endsWith("/") }.toList()
+        /** 자바 ZipFile 은 "이름" 이 없으면 "이름/" 을 찾아 준다. 안드로이드에서도 같게 굳이 한 번 더 */
+        private fun entry(name: String) = zip.getEntry(name) ?: zip.getEntry("$name/")
+        override fun has(name: String): Boolean = entry(name) != null
         override fun read(name: String, max: Long): ByteArray {
-            val e = zip.getEntry(name) ?: throw IOException(tr("없음: $name", "Missing: $name"))
+            val e = entry(name) ?: throw IOException(tr("없음: $name", "Missing: $name"))
             // 적힌 크기는 믿지 않고 읽으면서 max 로 제한
             return zip.getInputStream(e).use { input -> ByteArrayOutputStream().also { copyLimited(input, it, max) }.toByteArray() }
         }
@@ -721,6 +788,9 @@ object PackFonts {
         private class Entry(val method: Int, val compSize: Long, val size: Long, val offset: Long, val rawOffset: Long = offset)
 
         private val entries = LinkedHashMap<String, Entry>()
+        /** 목록에 "이름/" 로 숨긴 파일 ("/" 를 뗀 이름 → 항목). 이름으로 찾을 때만 쓴다 ([has]) */
+        private val hidden = HashMap<String, Entry>()
+        private fun entry(name: String): Entry? = entries[name] ?: hidden[name]
         private val fetched = java.util.concurrent.atomic.AtomicLong()
         private val requests = java.util.concurrent.atomic.AtomicInteger()
         /** 미리 받아 둔 구간 (시작 위치, 내용) */
@@ -733,7 +803,7 @@ object PackFonts {
          * 한 묶음 4MB 이하), 묶음들을 동시에 6개씩 받는다. 실패한 묶음은 나중에 파일별로 다시 받는다.
          */
         override fun prefetch(names: Collection<String>) {
-            val spans = names.mapNotNull { entries[it] }
+            val spans = names.mapNotNull { entry(it) }
                 .map { it.offset to (it.offset + 30 + 1024 + it.compSize).coerceAtMost(total) }
                 // 위치가 파일 밖인 항목은 미리 받지 않는다 (읽을 때 실패로 처리된다)
                 .filter { (a, b) -> a >= 0 && a < b }
@@ -788,12 +858,13 @@ object PackFonts {
         private var truncated = false
 
         override fun names(): List<String> = entries.keys.toList()
+        override fun has(name: String): Boolean = entry(name) != null
 
         /** 목록을 하나도 못 읽음 */
         val empty: Boolean get() = entries.isEmpty()
 
         override fun read(name: String, max: Long): ByteArray {
-            val e = entries[name] ?: throw IOException(tr("없음: $name", "Missing: $name"))
+            val e = entry(name) ?: throw IOException(tr("없음: $name", "Missing: $name"))
             // 압축 전 크기(e.size)는 보호된 팩이 틀리게 적기도 해서 보지 않는다 (풀 때 max 로 제한)
             if (e.compSize > max) throw IOException(tr("너무 큼: $name", "Too large: $name"))
             // 로컬 헤더(30바이트 + 이름 + extra) 뒤에 압축 데이터. extra 길이를 모르니 넉넉히 받는다
@@ -891,6 +962,7 @@ object PackFonts {
         /** 목록을 읽어 항목 표에 넣는다. 읽은 개수를 돌려준다 */
         private fun parseDirectory(cd: ByteArray, delta: Long): Int {
             entries.clear()
+            hidden.clear()
             truncated = false
             var p = 0
             var parsed = 0
@@ -908,8 +980,9 @@ object PackFonts {
                 val offset = u32(cd, p + 42)
                 if (p + 46 + nameLen > cd.size) break
                 val name = String(cd, p + 46, nameLen, Charsets.UTF_8)
-                // 같은 이름이 여러 번 있으면 뒤의 것 (자바 ZipFile 과 같음)
-                if (!name.endsWith("/")) entries[name] = Entry(method, comp, size, offset + delta, offset)
+                // 같은 이름이 여러 번 있으면 뒤의 것 (자바 ZipFile 과 같음). 끝이 "/" 면 폴더 또는 숨긴 파일
+                val e = Entry(method, comp, size, offset + delta, offset)
+                if (!name.endsWith("/")) entries[name] = e else hidden[name.dropLast(1)] = e
                 p += 46 + nameLen + extraLen + commentLen
                 parsed++
             }

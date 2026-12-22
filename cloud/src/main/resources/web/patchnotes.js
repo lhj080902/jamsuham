@@ -2,6 +2,12 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.9.2', d: '2026-12-23',
+    fix: [
+      ['일부 서버에서 칭호 앞 그림이 검은 막대로 깨져 보이던 것 — 점을 하나씩 찍어 만든 그림도 게임처럼 한 장으로 그립니다', 'Title icons on some servers showing up as broken black bars — pictures built dot by dot are now drawn as one picture, like in the game'],
+    ],
+  },
+  {
     v: '3.9.1', d: '2026-12-22',
     add: [
       ['26.4·26.4.1 서버에 들어갈 수 있습니다', 'You can now join 26.4 and 26.4.1 servers'],

@@ -13,6 +13,7 @@ const isInt = (v) => Number.isInteger(v);
 
 /**
  * 팩들의 표를 겹친다. [list] = [{id, gen, table}] (서버가 보낸 차례). 뒤의 팩이 같은 (글꼴, 글자)를 덮는다 (바닐라·엔진 merge 와 같은 차례).
+ * 글자 하나는 그림이거나 빈칸이거나 하나뿐이다 — 뒤의 팩이 빈칸으로 정하면 앞 팩의 그림을, 그림으로 정하면 앞 팩의 빈칸을 지운다 (3.9.2).
  * 글자 하나 G = {pk: 팩 id, gen, img: 그림 번호, col, row, cols, rows, h: 높이, asc, sw·sh: 그림 가로세로}.
  * any = 모든 글꼴을 합친 표 (기본 글꼴 먼저, 그다음 다른 글꼴을 나온 차례로 비어 있을 때만) — 글꼴이 안 맞는 개인 사용 영역 글자용
  */
@@ -23,6 +24,16 @@ export function mergeTables(list) {
     const table = item && item.table;
     if (!table || typeof table !== 'object') continue;
     const images = Array.isArray(table.images) ? table.images : [];
+    for (const [font, rows] of Object.entries(table.spaces || {})) {
+      if (!Array.isArray(rows)) continue;
+      let m = spaces.get(font);
+      if (!m) spaces.set(font, (m = new Map()));
+      for (const r of rows) {
+        if (!Array.isArray(r) || !isInt(r[0]) || typeof r[1] !== 'number' || !Number.isFinite(r[1])) continue;
+        m.set(r[0], r[1]);
+        fonts.get(font)?.delete(r[0]);
+      }
+    }
     for (const [font, rows] of Object.entries(table.fonts || {})) {
       if (!Array.isArray(rows)) continue;
       let m = fonts.get(font);
@@ -33,14 +44,7 @@ export function mergeTables(list) {
         const size = images[img];
         if (!Array.isArray(size) || !isInt(size[0]) || !isInt(size[1]) || cols <= 0 || nrows <= 0) continue;
         m.set(cp, { pk: item.id, gen: item.gen, img, col, row, cols, rows: nrows, h, asc, sw: size[0], sh: size[1] });
-      }
-    }
-    for (const [font, rows] of Object.entries(table.spaces || {})) {
-      if (!Array.isArray(rows)) continue;
-      let m = spaces.get(font);
-      if (!m) spaces.set(font, (m = new Map()));
-      for (const r of rows) {
-        if (Array.isArray(r) && isInt(r[0]) && typeof r[1] === 'number' && Number.isFinite(r[1])) m.set(r[0], r[1]);
+        spaces.get(font)?.delete(cp);
       }
     }
   }
@@ -51,11 +55,16 @@ export function mergeTables(list) {
   return { fonts, spaces, any };
 }
 
-/** 그 글자의 그림 (지정 글꼴에 없으면 개인 사용 영역 글자는 다른 글꼴에서 — 서버가 글꼴 지정을 빼먹는 경우) */
+/**
+ * 그 글자의 그림 (지정 글꼴에 없으면 개인 사용 영역 글자는 다른 글꼴에서 — 서버가 글꼴 지정을 빼먹는 경우).
+ * 지정 글꼴이 빈칸으로 정한 글자는 다른 글꼴의 그림으로 바꾸지 않는다 (엔진 FontSet.glyphFor, 3.9.2 — "1칸 띄우기" 자리에 남의 그림이 나와 칭호가 막대로 깨졌다)
+ */
 export function glyphOf(set, font, cp) {
   if (!set) return undefined;
-  const g = set.fonts.get(font || DEFAULT_FONT)?.get(cp);
+  const f = font || DEFAULT_FONT;
+  const g = set.fonts.get(f)?.get(cp);
   if (g) return g;
+  if (set.spaces.get(f)?.has(cp)) return undefined;
   return isPrivateUse(cp) ? set.any.get(cp) : undefined;
 }
 
@@ -183,14 +192,19 @@ export function fitRgba(rgba, w, h, tw, th) {
   return out;
 }
 
-/** 조각들의 글자를 차례대로: {key: "조각:부분(0 = t, 1 = g):UTF-16 위치", font, cp} */
+/**
+ * 조각들의 글자를 차례대로: {key: "조각:부분(0 = t, 1 = g):UTF-16 위치", font, cp, part, tint: 곱할 글자 색(흰색·없음 = null), bold}
+ */
 function sequence(spans) {
   const seq = [];
   (spans || []).forEach((sp, si) => {
+    const tint = sp.c != null && sp.c !== 0xFFFFFF ? sp.c : null;
+    // 누르는 동작·설명 (다르면 겹쳐 그리는 묶음을 나눈다 — 값으로 견준다)
+    const act = sp.ck || sp.h ? JSON.stringify([sp.ck || null, sp.h || null]) : '';
     for (const [part, s] of [[0, sp.t || ''], [1, sp.g || '']]) {
       for (let i = 0; i < s.length;) {
         const cp = s.codePointAt(i);
-        seq.push({ key: `${si}:${part}:${i}`, font: sp.f, cp });
+        seq.push({ key: `${si}:${part}:${i}`, font: sp.f, cp, part, tint, bold: !!sp.b, act });
         i += cp > 0xffff ? 2 : 1;
       }
     }
@@ -258,6 +272,181 @@ export function backgroundMarks(spans, set, cellOf) {
   return marks;
 }
 
+// ------------------------------------------------------------ 겹쳐 그리기 (3.9.2)
+
+/** 바닐라 글자의 기준선: 그림 위 = 7 − ascent (ascent 7 · 높이 8 인 보통 글자가 0~8) */
+const BASELINE = 7;
+/** 이만큼(마인크래프트 단위)보다 더 겹쳐야 겹친 것으로 본다 — 가로 이동을 반올림해서 생기는 반 칸 이하의 겹침은 무시 */
+const OVERLAP = 0.5;
+/**
+ * 한 장으로 합치는 묶음의 한도 (악의적인 줄): 그림 수, 칸 넓이 합계(마인크래프트 단위, [runWork]). 넘으면 합치지 않고 예전처럼 하나씩 그린다.
+ * 합칠 때의 일은 넓이 합계 × k² 이라 이 한도 안에서 k 를 고른다 ([composeRun])
+ */
+const MAX_RUN_PARTS = 4096;
+const MAX_RUN_WORK = 4 * 1024 * 1024;
+const runWork = (lay) => lay.parts.reduce((sum, p) => sum + (Math.ceil(p.w * p.scale) + 1) * (Math.ceil(p.h * p.scale) + 1) * (p.bold ? 2 : 1), 0);
+/** 원본 화소 합계 한도 (합칠 때 칸 화소를 모두 들고 있어야 한다)와 한 장에 담는 범위의 한도 (마인크래프트 단위의 넓이 — 한 칸에 화소 하나로도 넘으면 담을 수 없다) */
+const MAX_RUN_SOURCE = 1024 * 1024;
+const MAX_RUN_AREA = 1024 * 1024;
+const runSource = (lay) => lay.parts.reduce((sum, p) => sum + p.w * p.h, 0);
+const runArea = (lay) => Math.ceil(lay.right - lay.left - 1e-6) * Math.ceil(lay.bottom - lay.top - 1e-6);
+
+/**
+ * 그림 글자·빈칸 글자가 이어진 묶음을 마인크래프트처럼 놓는다: 펜 x 는 0 에서 시작, 빈칸은 그 가로 이동만큼 옮기고,
+ * 그림 글자는 x 에 그린 뒤 (int)(0.5 + 자른 폭 × 배율) + 1 만큼 옮긴다 (굵게는 +1 — 그림도 한 칸 옆에 한 번 더). 높이가 0 이하인 그림은 그리지 않고 같은 셈으로 옮긴다.
+ * 그림의 위 = 7 − ascent, 아래 = 위 + 높이 (마인크래프트 단위, 아래로 갈수록 큼). 긴 꽉 찬 띠는 예전처럼 그리지 않는다 (옮기기는 함).
+ * [items] = sequence 의 글자들. [cellOf](G) = {w: 자른 폭, h: 칸 높이, solid: 긴 꽉 찬 띠} / null(그릴 것 없음 — 투명·못 읽음) / undefined(아직 모름 → 결과도 undefined — 그래도 묶음의 그림은 모두 묻는다).
+ * 돌려주는 것 = {parts: [{g, key, x, top, scale, w, h, tint, bold}], end: 마지막 펜 자리, left·right·top·bottom: 그린 범위, overlap: 앞에 그린 것과 반 칸 넘게 겹침}
+ */
+export function layoutRun(items, set, cellOf) {
+  let x = 0;
+  let reach = -Infinity;
+  let overlap = false;
+  let unknown = false;
+  const parts = [];
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (const it of items) {
+    const bold = it.bold ? 1 : 0;
+    const g = it.part === 0 ? textGlyph(set, it.font, it.cp) : glyphOf(set, it.font, it.cp);
+    if (!g) {
+      const a = advanceOf(set, it.font, it.cp);
+      if (a !== undefined) x += a + bold; // 팩에 없는 글자는 그리지도 옮기지도 않는다 (예전과 같음)
+      continue;
+    }
+    const c = cellOf(g);
+    // 크기를 모르는 그림: 멈추지 않고 나머지 그림도 끝까지 묻는다 (웹은 물을 때 그림 파일을 받기 시작한다 — 멈추면 뒤의 파일은 앞의 것이 온 뒤에야 받는다)
+    if (c === undefined) { unknown = true; continue; }
+    const w = c ? c.w : 0;
+    const scale = g.h / Math.max(1, c ? c.h : 1);
+    if (g.h > 0 && w > 0 && !c.solid) {
+      const right = x + w * scale + bold;
+      if (x < reach - OVERLAP) overlap = true;
+      reach = Math.max(reach, right);
+      const top = BASELINE - g.asc;
+      parts.push({ g, key: it.key, x, top, scale, w, h: c.h, tint: it.tint, bold: !!bold });
+      box.left = Math.min(box.left, x);
+      box.right = Math.max(box.right, right);
+      box.top = Math.min(box.top, top);
+      box.bottom = Math.max(box.bottom, top + g.h);
+    }
+    x += Math.trunc(0.5 + w * scale) + 1 + bold;
+  }
+  return unknown ? undefined : { parts, end: x, ...box, overlap };
+}
+
+/**
+ * 한 줄에서 겹쳐 그려야 하는 묶음: 그림 글자·빈칸 글자가 이어진 곳(글자 부분은 팩이 그림으로 바꾼 글자만)을 [layoutRun] 으로 놓아 보고,
+ * 그림끼리 겹치면(점 하나씩 찍고 뒤로 당겨 줄을 바꿔 그리는 픽셀 그림 — 도스온라인 26.4 칭호 앞 그림) 한 장으로 합쳐 그린다.
+ * 끝이 그린 범위보다 한참 왼쪽인 묶음(배경 띠 — 그 위에 글자를 쓴다)과 겹치지 않는 묶음, 한도([MAX_RUN_PARTS]·[MAX_RUN_WORK])를 넘는 묶음은 예전처럼 하나씩 그린다 ([backgroundMarks] 가 배경을 뺀다).
+ * 크기를 아직 모르는 그림이 있는 묶음은 다 올 때까지 그리지 않는다. 누르는 동작·설명이 다른 조각 사이에서는 묶음을 나눈다 — 합친 그림은 묶음 첫 조각의 자리에 들어가
+ * 그 조각의 동작으로 눌린다 (그림 버튼 [수락] [거절]).
+ * 돌려주는 것 = {covered: Set(이 묶음들의 "조각:부분:위치"), runs: Map(묶음 첫 글자의 위치 → layoutRun 결과, 아직 모르면 null)}
+ */
+export function planRuns(spans, set, cellOf) {
+  const covered = new Set();
+  const runs = new Map();
+  if (!set) return { covered, runs };
+  const seq = sequence(spans);
+  const joins = (it) => it.part === 1 || !!textGlyph(set, it.font, it.cp);
+  for (let i = 0; i < seq.length;) {
+    if (!joins(seq[i])) { i++; continue; }
+    let j = i + 1;
+    while (j < seq.length && joins(seq[j]) && seq[j].act === seq[i].act) j++;
+    const run = seq.slice(i, j);
+    i = j;
+    if (run.length < 2) continue;
+    const lay = layoutRun(run, set, cellOf);
+    if (lay !== undefined && (!lay.overlap || lay.right - lay.end > Math.max(2, (lay.right - lay.left) * 0.5) ||
+      lay.parts.length > MAX_RUN_PARTS || runWork(lay) > MAX_RUN_WORK || runSource(lay) > MAX_RUN_SOURCE || runArea(lay) > MAX_RUN_AREA)) continue;
+    for (const it of run) covered.add(it.key);
+    runs.set(run[0].key, lay === undefined ? null : lay);
+  }
+  return { covered, runs };
+}
+
+/** 마인크래프트 한 칸의 높이 (글자 크기 배수): 보통 글자 높이 8 = 0.95em ([heightEm] 과 같음) */
+export const UNIT_EM = 0.95 / 8;
+/** 합친 그림의 높이·위아래 자리의 한도 (글자 크기 배수, [heightEm] 의 최대와 같음) */
+export const MAX_RUN_EM = 2.5;
+
+/**
+ * 합친 그림([composeRun] 의 범위 [box])을 줄에 놓는 자리 (em): unit 마인크래프트 한 칸, height 그림 높이(2.5em 까지 — 넘으면 한 칸을 줄임),
+ * left 왼쪽 여백(그린 범위의 시작 — 뒤로 당긴 그림이면 음수), right 오른쪽 여백(펜 끝 [end] − 그린 범위의 끝 — 차지하는 폭은 펜 끝까지),
+ * drop 그림 아래 끝이 글자 기준선보다 아래로 내려간 만큼 (y 8 = 기준선). 위아래 2.5em 까지 — ascent 가 엉뚱한 그림이 줄 높이를 수천 em 으로 늘리지 않게.
+ * 엔진 GlyphRuns.placement 와 같음
+ */
+export function runPlacement(box, end) {
+  const unit = Math.min(UNIT_EM, MAX_RUN_EM / (box.bottom - box.top));
+  const drop = Math.max(-MAX_RUN_EM, Math.min(MAX_RUN_EM, (box.bottom - 8) * unit));
+  return { unit, height: (box.bottom - box.top) * unit, left: box.left * unit, right: (end - box.right) * unit, drop };
+}
+
+/**
+ * [layoutRun] 의 그림들을 한 장에 합친다: 화소는 가까운 것 하나(픽셀 그림 그대로), 나중 그림이 위에 (투명도대로 섞음 — 바닐라와 같음).
+ * [pixelsOf](part) = 그 그림의 물들인 화소 (자른 폭 w × 칸 높이 h, RGBA) 또는 null(빼고 그림).
+ * k = 마인크래프트 한 칸에 넣는 화소 수: 가장 촘촘한 그림의 화소가 뭉개지지 않게 1~8, 합친 그림이 [maxPixels] 를, 일(넓이 합계 × k²)이 [MAX_RUN_WORK] 를 넘지 않게.
+ * 그린 것이 없으면 null. 돌려주는 것 = {w, h, rgba, left, right, top, bottom} — 투명한 가장자리를 잘라 낸 범위 (마인크래프트 단위)
+ */
+export function composeRun(lay, pixelsOf, maxPixels = 1024 * 1024) {
+  if (!lay || !lay.parts.length) return null;
+  let k = 1;
+  for (const p of lay.parts) k = Math.max(k, Math.ceil(1 / p.scale - 1e-6));
+  k = Math.min(8, k);
+  const cells = (a, b) => Math.max(0, Math.ceil((b - a) * k - 1e-6));
+  const work = runWork(lay);
+  while (k > 1 && (cells(lay.left, lay.right) * cells(lay.top, lay.bottom) > maxPixels || work * k * k > MAX_RUN_WORK)) k--;
+  const W = cells(lay.left, lay.right);
+  const H = cells(lay.top, lay.bottom);
+  if (!W || !H || W * H > maxPixels) return null;
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (const p of lay.parts) {
+    const src = pixelsOf(p);
+    if (!src) continue;
+    for (const shift of p.bold ? [0, 1] : [0]) {
+      const x0 = Math.round((p.x + shift - lay.left) * k);
+      const x1 = Math.round((p.x + shift + p.w * p.scale - lay.left) * k);
+      const y0 = Math.round((p.top - lay.top) * k);
+      const y1 = Math.round((p.top + p.h * p.scale - lay.top) * k);
+      if (x1 <= x0 || y1 <= y0) continue;
+      for (let y = Math.max(0, y0); y < Math.min(H, y1); y++) {
+        const sy = Math.min(p.h - 1, Math.floor(((y - y0 + 0.5) * p.h) / (y1 - y0)));
+        for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
+          const sx = Math.min(p.w - 1, Math.floor(((x - x0 + 0.5) * p.w) / (x1 - x0)));
+          const s = (sy * p.w + sx) * 4;
+          const sa = src[s + 3];
+          if (!sa) continue;
+          const d = (y * W + x) * 4;
+          const da = out[d + 3];
+          if (sa === 255 || !da) {
+            out[d] = src[s]; out[d + 1] = src[s + 1]; out[d + 2] = src[s + 2]; out[d + 3] = sa;
+            continue;
+          }
+          const a = sa / 255;
+          const b = (da / 255) * (1 - a);
+          const o = a + b;
+          for (let c = 0; c < 3; c++) out[d + c] = (src[s + c] * a + out[d + c] * b) / o;
+          out[d + 3] = o * 255;
+        }
+      }
+    }
+  }
+  // 투명한 가장자리를 잘라 낸다 (칸 높이 16 에 점 한 줄뿐인 그림도 많다 — 줄 높이를 괜히 키우지 않게)
+  let cx0 = W, cy0 = H, cx1 = -1, cy1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!out[(y * W + x) * 4 + 3]) continue;
+    if (x < cx0) cx0 = x;
+    if (x > cx1) cx1 = x;
+    if (y < cy0) cy0 = y;
+    if (y > cy1) cy1 = y;
+  }
+  if (cx1 < 0) return null;
+  const w = cx1 - cx0 + 1;
+  const h = cy1 - cy0 + 1;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) rgba.set(out.subarray(((cy0 + y) * W + cx0) * 4, ((cy0 + y) * W + cx0 + w) * 4), y * w * 4);
+  return { w, h, rgba, left: lay.left + cx0 / k, right: lay.left + (cx1 + 1) / k, top: lay.top + cy0 / k, bottom: lay.top + (cy1 + 1) / k };
+}
+
 const hex = (n, digits) => n.toString(16).toUpperCase().padStart(digits, '0');
 /** 코틀린 "%.0f" 처럼 (반올림은 0 에서 먼 쪽) */
 const whole = (x) => (x < 0 ? '-' : '') + Math.round(Math.abs(x));
@@ -266,11 +455,13 @@ const signed = (x) => (x < 0 ? '-' : '+') + Math.round(Math.abs(x));
 
 /**
  * 진단 글 (앱 Glyphs.describe): 한 줄이 어떤 그림 글자·빈칸 글자로 이뤄졌는지. 줄 메뉴의 "그림 글자 정보" 창.
- * [t](한국어, 영어) = 화면 언어의 글. "단색 띠" 표시는 옮기지 않았다 (앱에서도 진단 창에만 있는 추정)
+ * [t](한국어, 영어) = 화면 언어의 글. "단색 띠" 표시는 옮기지 않았다 (앱에서도 진단 창에만 있는 추정).
+ * 한 장으로 합쳐 그리는 묶음([planRuns])의 그림에는 "겹쳐 그림" (3.9.2)
  */
 export function describe(spans, set, cellOf, t) {
   if (!set) return t('이 서버의 리소스팩 그림 글자를 아직 불러오지 않았습니다', "Resource pack glyphs for this server aren't loaded yet");
   const skip = backgroundMarks(spans, set, cellOf);
+  const stacked = planRuns(spans, set, (g) => cellOf(g) || null).covered;
   const out = [];
   let n = 0;
   (spans || []).forEach((sp, si) => {
@@ -288,7 +479,8 @@ export function describe(spans, set, cellOf, t) {
         const c = cellOf(g);
         const size = c ? `${c.w}×${c.h}` : t('그림 못 읽음', 'unreadable');
         const flags = [];
-        if (skip.has(`${si}:${part}:${off}`)) flags.push(t('배경(뒤 빈칸)', 'background(space)'));
+        if (stacked.has(`${si}:${part}:${off}`)) flags.push(t('겹쳐 그림', 'stacked'));
+        else if (skip.has(`${si}:${part}:${off}`)) flags.push(t('배경(뒤 빈칸)', 'background(space)'));
         if (c && c.w > c.h * 5 && c.solid) flags.push(t('긴 띠', 'long bar'));
         what = t(`그림 ${size} h${g.h}`, `image ${size} h${g.h}`) + (flags.length ? ` [${flags.join(', ')}]` : '');
       } else if (adv !== undefined) {
