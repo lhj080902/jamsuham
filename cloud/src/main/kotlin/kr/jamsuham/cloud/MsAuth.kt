@@ -2,6 +2,7 @@ package kr.jamsuham.cloud
 
 import com.google.gson.JsonParser
 import kr.jamsuham.core.AuthException
+import kr.jamsuham.core.JavaXsts
 import kr.jamsuham.core.JoinCredentials
 import net.lenni0451.commons.httpclient.HttpClient
 import net.raphimc.minecraftauth.MinecraftAuth
@@ -131,6 +132,7 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
     @Throws(LoginException::class)
     internal fun finish(manager: JavaAuthManager): Pair<JavaAuthManager, Profile> {
         try {
+            JavaXsts.prime(manager) // 기기 토큰 서버(device.auth)에 닿지 않는 인터넷에서도 되게
             manager.minecraftToken.refresh()
             val profile = manager.minecraftProfile.refresh()
             return manager to Profile(profile.id.toString(), profile.name)
@@ -193,6 +195,8 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
                 throw AuthException("저장된 로그인 정보를 읽지 못했습니다. 다시 로그인해 주세요", true, t)
             }
             try {
+                // 마인크래프트 토큰을 새로 받을 때는 XSTS 를 기기 토큰 없이 먼저 (JavaXsts)
+                if (forceRefresh || manager.minecraftToken.isExpired) JavaXsts.prime(manager)
                 val token = if (forceRefresh) manager.minecraftToken.refresh() else {
                     manager.minecraftToken.refreshIfExpired()
                     manager.minecraftToken.upToDate

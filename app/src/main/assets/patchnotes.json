@@ -1,5 +1,14 @@
 [
   {
+    "v": "2.8.1", "d": "",
+    "add": [
+      ["26.4·26.4.1 서버에 들어갈 수 있습니다", "You can now join 26.4 and 26.4.1 servers"]
+    ],
+    "fix": [
+      ["일부 인터넷에서 마이크로소프트 계정 추가와 다시 접속이 실패하던 것", "Adding a Microsoft account or reconnecting failing on some networks"]
+    ]
+  },
+  {
     "v": "2.8.0", "d": "2026-12-17",
     "add": [
       ["서버가 로비로 옮겨도 잠수 자리로 돌아갑니다. 서버 설정의 '접속 후 자동 실행'에 적은 / 명령어를 다시 보내고, 잠수 서버가 꺼져 있으면 켜질 때까지 다시 해 봅니다", "If the server moves you to the lobby, you go back to your AFK spot. The / commands in 'Run after joining' are sent again, and it keeps trying while the AFK server is down"],

@@ -436,6 +436,11 @@
 ## 계정
 - **정품(마이크로소프트) 계정만** 쓴다. 비정품 닉네임 접속은 v1.7.1(2026-11-23)에서 뺐다 (사용자 요청, Mojang 승인 자체 client ID 로 전환과 함께).
   예전에 저장한 비정품 계정은 `AccountStore.list()` 가 걸러서 지운다(`Account.microsoft=false`). core 의 `JoinCredentials.offline` 은 PC 시험 하네스용으로만 남김
+- **XSTS 는 Xbox 기기 토큰 없이 (`core/JavaXsts.kt`, 앱 2.8.1 / 클라우드 3.9.1, 2026-12-22)**: MinecraftAuth 5.0.2 는 자체 client ID 로그인에서도 XSTS 를 받을 때마다 기기 토큰(`device.auth.xboxlive.com`)부터 받는다.
+  사용자의 집 인터넷(LG U+, 노트북도 같은 곳)에서 **그 서버만** 연결 시간 초과·끊김이라(다른 Xbox·마이크로소프트·모장 서버는 됨, 바깥에서는 그 서버도 됨) 웹 로그인이 "잠시 뒤 다시 시도해 주세요" 로 실패했다.
+  마인크래프트 토큰을 새로 받기 직전에 `JavaXsts.prime` 이 사용자 토큰만으로 XSTS 를 받아 라이브러리의 `javaXstsToken` 칸에 넣는다 → 라이브러리가 기기 토큰을 찾지 않는다 (클라우드 `MsAuth.finish`·`credentials`, 앱 `AccountStore.finishMicrosoftLogin`·`credentials`).
+  공식 런처 client ID(SISU)는 건드리지 않는다. 이 PC 에서 웹 client ID 로 띄운 시험 서버(`http://localhost:18800`)에서 실제 계정 로그인으로 확인함 (`launcher/login` 이 기기 토큰 없는 XSTS 를 받아 줌).
+  **MinecraftAuth 를 올리면 이 우회가 아직 맞는지 볼 것** (XSTS 칸 이름·`isTitleClientId`·기기 토큰을 쓰는 곳). 클라우드의 로그인 실패 기록에는 이제 원인(예외 사슬, 토큰 같은 값은 가림)과 걸린 시간이 찍힌다
 
 ## 재접속 판단 규칙 (AfkSession)
 - 중복 로그인(다른 곳에서 같은 계정 접속, `duplicate_login`) → 멈춤 / 프록시 "already connected"(내 새 접속이 거절됨) → 기다렸다 재접속

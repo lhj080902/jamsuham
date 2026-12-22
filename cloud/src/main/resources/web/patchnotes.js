@@ -6,6 +6,9 @@ export const NOTES = [
     add: [
       ['26.4·26.4.1 서버에 들어갈 수 있습니다', 'You can now join 26.4 and 26.4.1 servers'],
     ],
+    fix: [
+      ['마이크로소프트 로그인이 "잠시 뒤 다시 시도해 주세요" 로 실패하던 것', 'Microsoft sign-in failing with "please try again later"'],
+    ],
   },
   {
     v: '3.9.0', d: '2026-12-17',

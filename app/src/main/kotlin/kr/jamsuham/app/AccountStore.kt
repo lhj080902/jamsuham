@@ -6,6 +6,7 @@ import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.CredentialsProvider
+import kr.jamsuham.core.JavaXsts
 import kr.jamsuham.core.JoinCredentials
 import net.lenni0451.commons.httpclient.HttpClient
 import net.raphimc.minecraftauth.MinecraftAuth
@@ -130,6 +131,7 @@ class AccountStore(context: Context) {
         val msaToken = client.executeAndHandle(MsaAuthCodeTokenRequest(msaConfig, authCode))
         // 로그인에 쓴 설정(client ID)을 그대로 넘겨야 한다. 안 넘기면 공식 런처 설정으로 처리돼 자체 client ID 토큰은 Xbox 인증에서 실패한다
         val manager = JavaAuthManager.create(client).msaApplicationConfig(msaConfig).login(msaToken)
+        JavaXsts.prime(manager) // 기기 토큰 서버(device.auth)에 닿지 않는 인터넷에서도 되게
         val profile = try {
             manager.minecraftProfile.upToDate
         } catch (e: IOException) {
@@ -159,6 +161,8 @@ class AccountStore(context: Context) {
                 throw AuthException(tr("저장된 로그인 정보를 읽지 못했습니다. 다시 로그인해 주세요", "Couldn't read the saved sign-in data. Please sign in again"), true, t)
             }
             try {
+                // 마인크래프트 토큰을 새로 받을 때는 XSTS 를 기기 토큰 없이 먼저 (JavaXsts)
+                if (forceRefresh || manager.minecraftToken.isExpired) JavaXsts.prime(manager)
                 val token = if (forceRefresh) manager.minecraftToken.refresh() else {
                     manager.minecraftToken.refreshIfExpired()
                     manager.minecraftToken.upToDate
