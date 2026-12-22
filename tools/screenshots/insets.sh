@@ -311,7 +311,11 @@ close_keyboard() {
     tap "Stay"; sleep 1
   fi
 }
-to_main() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
+# am start -W 는 30초까지만 기다린다: API 26 에서는 이미 떠 있는 서버 목록으로 보낼 때(--activity-clear-top, singleTop) 끝나지 않아 작업이 40분 제한에 걸렸다
+to_main() {
+  timeout 30 adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null || note "(am start -W 가 30초 안에 끝나지 않아 넘어감)"
+  sleep 3
+}
 # 지금 찍히는 그림이 가로면 1, 세로면 0
 is_land() { adb exec-out screencap -p | python3 -c 'import struct, sys; w, h = struct.unpack(">II", sys.stdin.buffer.read(24)[16:24]); print(1 if w > h else 0)'; }
 # rotate <0|1> — 자동 회전을 끄고 돌린 뒤 그림이 그 방향이 될 때까지 기다린다.
@@ -342,6 +346,16 @@ open_chat() {
   tap "Demo server"; sleep 4
   case "$(focus)" in *ChatActivity*) ;; *) note "찾지 못함: 채팅 화면 ($(focus))";; esac
 }
+# keyboard_off <단계> — 채팅 화면에 들어가자마자 키보드가 저절로 떠 있으면(API 26: adjustResize 창에서 입력 칸에 초점이 가면 띄운다)
+# 그 모습을 <단계> 로 찍고 재어 둔 뒤 닫는다 (뒤의 '키보드 없는' 그림·값이 정말 키보드 없이 찍히게)
+keyboard_off() {
+  if adb shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
+    note "키보드가 저절로 떠 있음 → $1 로 찍고 닫음"
+    shot "$1"
+    measure "$1" "$HINT"
+    close_keyboard
+  fi
+}
 
 adb root > /dev/null 2>&1; sleep 2; adb wait-for-device
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
@@ -357,7 +371,7 @@ adb logcat -c
 adb install -r "$APK" 2>&1 | tee -a "$LOG"
 
 # ---------------------------------------------------------------- 1. 첫 화면 (기기 밝게, 앱 = 폰 설정 따라)
-adb shell am start -W -n $PKG/.MainActivity > /dev/null
+timeout 60 adb shell am start -W -n $PKG/.MainActivity > /dev/null || note "(am start -W 가 60초 안에 끝나지 않아 넘어감)"
 sleep 6
 shot "00-terms"
 tap "Agree and start"
@@ -376,6 +390,7 @@ shot "02-list"
 tap "Start"
 sleep 18 # 접속 + 채팅이 다 올라올 때까지 (좁은 화면은 채팅 화면이 바로 열린다)
 case "$(focus)" in *ChatActivity*) ;; *) note "채팅 화면이 아님 → 서버를 누름: $(focus)"; open_chat;; esac
+keyboard_off "03a-chat-auto-keyboard"
 shot "03-chat-light"
 measure "03-chat-light" "$HINT"
 
@@ -409,6 +424,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 3
 shot "09-main-dark-app"
 measure "09-main-dark-app"
 open_chat
+keyboard_off "10a-chat-auto-keyboard-dark-app"
 shot "10-chat-dark-app"
 measure "10-chat-dark-app" "$HINT"
 tap "$HINT"; sleep 3
@@ -430,6 +446,7 @@ sleep 1
 shot "12-main-dark-system"
 measure "12-main-dark-system"
 open_chat
+keyboard_off "13a-chat-auto-keyboard-dark-system"
 shot "13-chat-dark-system"
 measure "13-chat-dark-system" "$HINT"
 to_main
@@ -456,6 +473,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 3
 shot "18-main-light-app-dark-system"
 measure "18-main-light-app-dark-system"
 open_chat
+keyboard_off "19a-chat-auto-keyboard-light-app-dark-system"
 shot "19-chat-light-app-dark-system"
 measure "19-chat-light-app-dark-system" "$HINT"
 to_main
