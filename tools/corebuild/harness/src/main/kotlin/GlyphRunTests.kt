@@ -157,6 +157,111 @@ fun glyphRunTest(): Boolean {
         GlyphRuns.plan(listOf(ChatSpan("", glyphs = "\uE104\uE102\uE104\uE101", font = "bg:x", hover = "x"), ChatSpan("", glyphs = "\uE104\uE102\uE104", font = "bg:x", hover = "y"), ChatSpan("abc")), set, cellOf).runs.keys ==
             setOf(GlyphRuns.key(1, 1, 0)),
     )
+    // 숨기는 긴 꽉 찬 띠(도스온라인의 장착 칭호)는 묶음 안에서도 자리를 차지하지 않는다 (3.9.4: '법봉이' 칭호 102×17 h8 이 숨으면서 토끼 그림과 [검사장] 사이에
+    // 그 폭만큼 빈칸이 남은 신고 — 사용자가 보낸 줄 데이터의 모양 그대로). 배경 띠(뒤로 당겨 그 위에 그림)는 예전처럼 펜을 옮긴다. 웹 시험과 같은 표·기대값
+    val tu = "title:ui"
+    val titleSet = PackFonts.FontSet(
+        fonts = mapOf(
+            tu to mapOf(
+                0xE5D2 to PackFonts.Glyph("t0", 0, 0, 1, 1, 16, 6), 0xE700 to PackFonts.Glyph("t3", 0, 0, 1, 1, 8, 7),
+                0xE800 to PackFonts.Glyph("t4", 0, 0, 1, 1, 8, 7), 0xE801 to PackFonts.Glyph("t5", 0, 0, 1, 1, 8, 7), 0xE802 to PackFonts.Glyph("t6", 0, 0, 1, 1, -60, 0),
+                0xE803 to PackFonts.Glyph("t7", 0, 0, 1, 1, 8, 7), 0xE804 to PackFonts.Glyph("t8", 0, 0, 1, 1, 8, 7),
+            ),
+            PackFonts.DEFAULT_FONT to mapOf(0xE483 to PackFonts.Glyph("t1", 0, 0, 1, 1, 8, 7), 0xE145 to PackFonts.Glyph("t2", 0, 0, 1, 1, 8, 7)),
+        ),
+        images = emptyMap(),
+        spaces = mapOf(
+            tu to mapOf(
+                0xE000 to 0f, 0xE002 to 4f, 0xE003 to 8f, 0xE011 to -2f, 0xE013 to -8f, 0xE014 to -41f, 0xE015 to -20f, 0xE016 to -5f, 0xE017 to -30f, 0xE018 to -31f,
+                0xE019 to -61f, 0xE01A to -122f, 0xE01B to -70f, 0xE01C to -71f, 0xE01D to -9f, 0xE01E to 1f, 0xE01F to -1f, 0xE020 to -3f, 0xE021 to -26f,
+            ),
+        ),
+    )
+    // 앱처럼: 가로가 세로의 5배를 넘고 꽉 찬 그림 = 띠 (이 표의 그림은 모두 꽉 찼다고 침)
+    val titleCell = { gl: PackFonts.Glyph ->
+        val (w, h) = when (gl.image) {
+            "t1" -> 102 to 17
+            "t2" -> 59 to 17
+            "t3" -> 60 to 8
+            "t4" -> 8 to 8
+            "t5" -> 5 to 8
+            "t6" -> 1 to 1
+            "t7" -> 4 to 8
+            "t8" -> 28 to 8
+            else -> 1 to 16
+        }
+        GlyphRuns.Cell(w, h, w > h * 5)
+    }
+    val info = ChatClick(ChatClick.Action.SUGGEST_COMMAND, "/정보 x")
+    fun ts(t: String = "", g: String? = null, f: String? = null, color: Int? = null) = ChatSpan(t, color = color, click = info, hover = "전송: x", glyphs = g, font = f)
+    val title = GlyphRuns.plan(
+        listOf(ts(g = "\uE5D2\uE011\uE5D2", f = tu, color = 0x1B1F24), ts(g = "\uE013\uE003\uE002", f = tu), ts(g = "\uE483", color = 0xFFFFFF), ts(" "), ts(g = "\uE145", color = 0xFFFFFF), ts("김연수")),
+        titleSet, titleCell,
+    )
+    val tl = title.runs[GlyphRuns.key(0, 1, 0)]
+    c.check(
+        "숨는 칭호는 묶음에서 자리도 차지하지 않음: 점 둘(0·0) 뒤 펜 6 에서 끝 (예전 55 — 칭호 폭 49 만큼 빈칸)",
+        tl != null && tl.parts.map { it.x } == listOf(0.0, 0.0) && tl.right == 1.0 && tl.end == 6.0,
+    )
+    c.check("그 뒤의 [검사장] 배지는 따로 하나씩 (보통 글자 빈칸이 묶음을 끊음)", title.runs.keys == setOf(GlyphRuns.key(0, 1, 0)) && GlyphRuns.key(4, 1, 0) !in title.covered)
+    val under = GlyphRuns.layout(
+        listOf(0xE700, 0xE014, 0xE015, 0xE5D2, 0xE011, 0xE5D2).mapIndexed { i, cp -> GlyphRuns.Item(GlyphRuns.key(0, 1, i), tu, cp, 1, null, false) },
+        titleSet, titleCell,
+    )
+    c.check("배경 띠(그 폭을 뒤로 당겨 위에 그림)는 펜을 옮긴다: 위의 점 둘이 띠 자리 0 에", under.parts.map { it.x } == listOf(0.0, 0.0) && under.left == 0.0 && under.end == 2.0)
+    // 숨긴 띠의 자리는 아무것도 쓰지 않는 곳만 뺀다 (3.9.4 마지막 검토 두 번) — 웹 시험과 같은 표·기대값
+    fun tl(vararg cps: Int) = GlyphRuns.layout(
+        cps.mapIndexed { i, cp -> GlyphRuns.Item(GlyphRuns.key(0, 1, i), if (cp == 0xE483) PackFonts.DEFAULT_FONT else tu, cp, 1, null, false) },
+        titleSet, titleCell,
+    )
+    fun xs(lay: GlyphRuns.Layout?) = lay?.parts?.map { it.x }
+    fun ps(g: String, f: String? = tu, hover: String? = null) = ChatSpan("", hover = hover, glyphs = g, font = f)
+    val back8 = GlyphRuns.plan(listOf(ps("\uE5D2\uE011\uE5D2\uE013\uE003\uE002"), ps("\uE483", null), ps("\uE013"), ChatSpan("abc")), titleSet, titleCell).runs[GlyphRuns.key(0, 1, 0)]
+    c.check("칭호 뒤 −8: 칭호 시작(6)에 멈추고 한 장으로 (예전 규칙은 −2 로 당겨 배경으로 보고 점 그림이 깨짐)", xs(back8) == listOf(0.0, 0.0) && back8?.end == 6.0)
+    val icon5 = tl(0xE800, 0xE483, 0xE016, 0xE801)
+    c.check("그림 + 칭호 + −5 + 그림: 뒤 그림은 앞 그림 바로 뒤(9), 펜 끝 15", xs(icon5) == listOf(0.0, 9.0) && icon5.end == 15.0)
+    c.check("여러 조각의 배경 띠 (띠 띠 −122): 둘 다 배경", xs(tl(0xE5D2, 0xE700, 0xE700, 0xE01A, 0xE5D2)) == listOf(0.0, 2.0))
+    c.check("0 칸 글자를 지나서 뒤로 당겨도 배경", xs(tl(0xE5D2, 0xE700, 0xE000, 0xE014, 0xE015, 0xE5D2)) == listOf(0.0, 2.0))
+    c.check("앞뒤로 섞인 이동(−8 +8 −61)도 배경", xs(tl(0xE5D2, 0xE700, 0xE013, 0xE003, 0xE019, 0xE5D2)) == listOf(0.0, 2.0))
+    c.check("띠 가운데로 되돌아와 그린 점: 그 앞의 쓰지 않는 띠 자리는 뺀다 (−31·−30 둘 다 0)", xs(tl(0xE700, 0xE018, 0xE5D2)) == listOf(0.0) && xs(tl(0xE700, 0xE017, 0xE5D2)) == listOf(0.0))
+    c.check("높이가 음수인 그림 글자로 뒤로 당겨도 같음 (점이 앞 그림 바로 뒤 2)", xs(tl(0xE5D2, 0xE700, 0xE802, 0xE5D2)) == listOf(0.0, 2.0))
+    c.check("팩에 없는 글자는 건너뛰고 본다: 띠 위의 점 0·2·12", xs(tl(0xE5D2, 0xE700, 0xE999, 0xE014, 0xE015, 0xE5D2, 0xE003, 0xE5D2)) == listOf(0.0, 2.0, 12.0))
+    val capped = tl(0xE5D2, 0xE700, 0xE5D2, 0xE014, 0xE015)
+    c.check("띠 끝의 마개 그림 뒤로 되돌아와 줄이 이어지면 마개는 띠 끝 자리 그대로 (61), 펜 끝 2", xs(capped) == listOf(0.0, 61.0) && capped.end == 2.0)
+    c.check("띠 위에 겹쳐 쓴 글의 띄어쓰기는 그대로 (점 0 · +4 · 점 6)", xs(tl(0xE700, 0xE019, 0xE5D2, 0xE002, 0xE5D2)) == listOf(0.0, 6.0))
+    val stacked = tl(0xE5D2, 0xE700, 0xE019, 0xE700)
+    c.check("겹쳐 놓은 띠 둘도 자리를 차지하지 않음: 펜 끝 2", xs(stacked) == listOf(0.0) && stacked.end == 2.0)
+    val s1 = tl(0xE803, 0xE700, 0xE803, 0xE01C, *IntArray(10) { 0xE801 })
+    c.check("S1 [마개 띠 마개 −71 글자 10]: 마개 0·66, 글자 0~54, 펜 끝 60", xs(s1) == listOf(0.0, 66.0) + (0 until 10).map { it * 6.0 } && s1.end == 60.0)
+    val s2 = tl(0xE700, 0xE800, 0xE01B, 0xE801, 0xE801, 0xE801)
+    c.check("S2 [띠 그림 −70 글자 3]: 그림 61, 글자 0·6·12", xs(s2) == listOf(61.0, 0.0, 6.0, 12.0) && s2.end == 18.0)
+    c.check(
+        "S3 띠 끝에 점으로 찍은 그림: 그림 모양 그대로 [1,2,0,1,2]",
+        xs(tl(0xE700, 0xE01F, 0xE01E, 0xE5D2, 0xE01F, 0xE5D2, 0xE01F, 0xE020, 0xE5D2, 0xE01F, 0xE5D2, 0xE01F, 0xE5D2)) == listOf(1.0, 2.0, 0.0, 1.0, 2.0),
+    )
+    val s3b = GlyphRuns.plan(listOf(ps("\uE5D2\uE011\uE5D2\uE800\uE01D\uE700"), ChatSpan("abc")), titleSet, titleCell).runs[GlyphRuns.key(0, 1, 0)]
+    c.check("그림 뒤에 놓인 띠: 한 장으로 [0,0,2], 펜 끝 11", xs(s3b) == listOf(0.0, 0.0, 2.0) && s3b?.end == 11.0)
+    fun split(h2: String) = GlyphRuns.plan(listOf(ps("\uE5D2\uE011\uE5D2\uE700", hover = "a"), ps("\uE015\uE5D2\uE011\uE5D2", hover = h2), ChatSpan("abc")), titleSet, titleCell)
+    val sameAct = split("a").runs[GlyphRuns.key(0, 1, 0)]
+    c.check("설명이 같으면 한 장: 점 0·0·2·2, 펜 끝 4", xs(sameAct) == listOf(0.0, 0.0, 2.0, 2.0) && sameAct?.end == 4.0)
+    val splitAct = split("b")
+    val r1 = splitAct.runs[GlyphRuns.key(0, 1, 0)]
+    val r2 = splitAct.runs[GlyphRuns.key(1, 1, 1)]
+    c.check("설명이 달라 나뉘어도 같은 자리: 앞 묶음 끝 + 뒤 묶음의 점 = 2", r1 != null && r2 != null && r1.end + r2.parts[0].x == 2.0 && r1.end + r2.end == 4.0)
+    val cross = GlyphRuns.plan(listOf(ps("\uE5D2\uE011\uE5D2\uE700", hover = "a"), ps("\uE014\uE015\uE5D2\uE011\uE5D2", hover = "b"), ChatSpan("abc")), titleSet, titleCell)
+    c.check(
+        "묶음을 건너는 뒤로 당기기: 앞 묶음 펜 끝 63, 뒤 묶음의 점은 −61",
+        cross.runs[GlyphRuns.key(0, 1, 0)]?.end == 63.0 && xs(cross.runs[GlyphRuns.key(1, 1, 2)]) == listOf(-61.0, -61.0),
+    )
+    // [그림 · 숨긴 칭호 · 배지 −26] + 글(배지 위에 겹쳐 씀): 배경인지는 빼기 전 자리로 본다 — 뺀 자리로 보면 그린 폭만 줄어 배경으로 보이고 하나씩 그려져 그림이 깨진다 (3.9.4 마지막 검토)
+    val badge = GlyphRuns.plan(listOf(ps("\uE5D2\uE011\uE5D2\uE002\uE700\uE804\uE021"), ChatSpan("Admin")), titleSet, titleCell).runs[GlyphRuns.key(0, 1, 0)]
+    c.check("그림 · 숨긴 칭호 · 글을 겹쳐 쓰는 배지: 한 장으로 (점 0·0, 배지 6, 펜 끝 9)", xs(badge) == listOf(0.0, 0.0, 6.0) && badge?.end == 9.0)
+    // 악의적인 줄: 띠와 그림을 번갈아 3만 쌍 (6만 자 — 채팅 한도) — 띠마다 앞의 뺀 자리를 모두 훑으면 몇 초 (검토에서 약 4초, 폰에서는 화면이 멈춤)
+    val evil = "\uE700\uE801".repeat(30000)
+    val t0 = System.nanoTime()
+    val evilPlan = GlyphRuns.plan(listOf(ps(evil)), titleSet, titleCell)
+    val evilMs = (System.nanoTime() - t0) / 1_000_000
+    c.check("악의적인 줄: 띠와 그림 3만 쌍도 1초 안 (${evilMs}ms)", evilMs < 1000 && evilPlan.covered.size >= 0)
     // 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (합칠 때 칸 화소를 모두 들고 있어야 한다)
     val srcSet = PackFonts.FontSet(
         mapOf("src:x" to mapOf(0xE900 to PackFonts.Glyph("s0", 0, 0, 1, 1, 8, 7), 0xE901 to PackFonts.Glyph("s1", 0, 0, 1, 1, 8, 7))),

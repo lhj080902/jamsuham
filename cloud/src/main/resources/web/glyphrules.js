@@ -294,12 +294,20 @@ const runArea = (lay) => Math.ceil(lay.right - lay.left - 1e-6) * Math.ceil(lay.
 /**
  * 그림 글자·빈칸 글자가 이어진 묶음을 마인크래프트처럼 놓는다: 펜 x 는 0 에서 시작, 빈칸은 그 가로 이동만큼 옮기고,
  * 그림 글자는 x 에 그린 뒤 (int)(0.5 + 자른 폭 × 배율) + 1 만큼 옮긴다 (굵게는 +1 — 그림도 한 칸 옆에 한 번 더). 높이가 0 이하인 그림은 그리지 않고 같은 셈으로 옮긴다.
- * 그림의 위 = 7 − ascent, 아래 = 위 + 높이 (마인크래프트 단위, 아래로 갈수록 큼). 긴 꽉 찬 띠는 예전처럼 그리지 않는다 (옮기기는 함).
+ * 그림의 위 = 7 − ascent, 아래 = 위 + 높이 (마인크래프트 단위, 아래로 갈수록 큼). 긴 꽉 찬 띠는 하나씩 그릴 때처럼 그리지 않고, 그 자리 가운데 아무것도 쓰지 않는 곳은
+ * 줄에서 뺀다 ([hiddenCuts] — 3.9.4: 도스온라인의 장착 칭호 배지도 이 띠에 걸려 숨는데, 칭호 앞 그림 바로 뒤에 오면 그 폭만큼 빈칸이 남았다).
  * [items] = sequence 의 글자들. [cellOf](G) = {w: 자른 폭, h: 칸 높이, solid: 긴 꽉 찬 띠} / null(그릴 것 없음 — 투명·못 읽음) / undefined(아직 모름 → 결과도 undefined — 그래도 묶음의 그림은 모두 묻는다).
- * 돌려주는 것 = {parts: [{g, key, x, top, scale, w, h, tint, bold}], end: 마지막 펜 자리, left·right·top·bottom: 그린 범위, overlap: 앞에 그린 것과 반 칸 넘게 겹침}
+ * [place] = {at: 마인크래프트 자리 → 뺀 자리 (없으면 그대로), origin: 이 묶음이 시작하는 자리} — [planRuns] 는 묶음으로 나누기 전의 이어진 곳 전체로 정해 넘긴다
+ * (묶음을 나눠도 자리가 같게). 주지 않으면 이 묶음만 보고 정함.
+ * 돌려주는 것 = {parts: [{g, key, x, top, scale, w, h, tint, bold}], end: 마지막 펜 자리, left·right·top·bottom: 그린 범위, overlap: 앞에 그린 것과 반 칸 넘게 겹침,
+ *   mc: {left, right, end} 숨긴 띠의 자리를 빼기 전(마인크래프트 자리)의 그린 범위·끝 — 배경 띠 판단은 이것으로 ([planRuns])}
  */
-export function layoutRun(items, set, cellOf) {
-  let x = 0;
+export function layoutRun(items, set, cellOf, place = { at: hiddenCuts(items, set, cellOf).at, origin: 0 }) {
+  const { at, origin } = place;
+  const base = at ? at(origin) : 0;
+  const pos = at ? (v) => at(origin + v) - base : (v) => v; // 묶음 안의 펜 자리 → 그리는 자리
+  let pen = 0; // 마인크래프트의 펜 자리
+  let mcLeft = Infinity, mcRight = -Infinity; // 그린 범위의 마인크래프트 자리 (빼기 전)
   let reach = -Infinity;
   let overlap = false;
   let unknown = false;
@@ -310,7 +318,7 @@ export function layoutRun(items, set, cellOf) {
     const g = it.part === 0 ? textGlyph(set, it.font, it.cp) : glyphOf(set, it.font, it.cp);
     if (!g) {
       const a = advanceOf(set, it.font, it.cp);
-      if (a !== undefined) x += a + bold; // 팩에 없는 글자는 그리지도 옮기지도 않는다 (예전과 같음)
+      if (a !== undefined) pen += a + bold; // 팩에 없는 글자는 그리지도 옮기지도 않는다 (예전과 같음)
       continue;
     }
     const c = cellOf(g);
@@ -318,7 +326,9 @@ export function layoutRun(items, set, cellOf) {
     if (c === undefined) { unknown = true; continue; }
     const w = c ? c.w : 0;
     const scale = g.h / Math.max(1, c ? c.h : 1);
-    if (g.h > 0 && w > 0 && !c.solid) {
+    const adv = Math.trunc(0.5 + w * scale) + 1 + bold;
+    if (c && !c.solid && g.h > 0 && w > 0) {
+      const x = pos(pen);
       const right = x + w * scale + bold;
       if (x < reach - OVERLAP) overlap = true;
       reach = Math.max(reach, right);
@@ -328,10 +338,96 @@ export function layoutRun(items, set, cellOf) {
       box.right = Math.max(box.right, right);
       box.top = Math.min(box.top, top);
       box.bottom = Math.max(box.bottom, top + g.h);
+      mcLeft = Math.min(mcLeft, pen);
+      mcRight = Math.max(mcRight, pen + w * scale + bold);
     }
-    x += Math.trunc(0.5 + w * scale) + 1 + bold;
+    pen += adv;
   }
-  return unknown ? undefined : { parts, end: x, ...box, overlap };
+  return unknown ? undefined : { parts, end: pos(pen), ...box, overlap, mc: { left: mcLeft, right: mcRight, end: pen } };
+}
+
+/**
+ * 숨기는 긴 꽉 찬 띠의 자리 가운데 줄에서 뺄 곳 (3.9.4, 엔진 GlyphRuns.cuts 와 같음): [items](sequence 의 이어진 글자들)를 마인크래프트처럼 놓았을 때 띠가 차지하는 범위에서
+ * 다른 것이 쓰는 곳 — 그린 그림·앞으로 옮기는 빈칸(띄어쓰기)이 지나가는 곳, 이어진 곳의 시작(0) 앞(앞의 글이 쓴다), 끝 펜 뒤(뒤의 글이 쓴다) — 을 뺀 나머지.
+ * 그 위에 겹쳐 쓴 배경 띠는 그대로 두고, 아무것도 쓰지 않는 칭호 배지는 통째로 빠져 뒤의 것이 그만큼 왼쪽으로 온다 (뒤로 당겨 그 자리로 돌아온 그림도 같이 — 그림끼리의 자리는 그대로).
+ * 돌려주는 것 = {at: 마인크래프트 자리 → 뺀 만큼 왼쪽으로 옮긴 자리 (뺄 곳이 없으면 null), pens: 글자마다 그 앞의 펜 자리}.
+ * 크기를 모르는 그림은 없는 것으로 친다 (그 묶음은 어차피 다 올 때까지 안 그린다 — 오면 다시 정함)
+ */
+export function hiddenCuts(items, set, cellOf) {
+  let pen = 0;
+  const pens = new Array(items.length);
+  const bars = [];
+  const used = [];
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    pens[k] = pen;
+    const bold = it.bold ? 1 : 0;
+    const g = it.part === 0 ? textGlyph(set, it.font, it.cp) : glyphOf(set, it.font, it.cp);
+    let adv;
+    let bar = false;
+    if (!g) {
+      const a = advanceOf(set, it.font, it.cp);
+      if (a === undefined) continue;
+      adv = a + bold;
+    } else {
+      const c = cellOf(g);
+      if (c === undefined) continue;
+      const w = c ? c.w : 0;
+      adv = Math.trunc(0.5 + w * (g.h / Math.max(1, c ? c.h : 1))) + 1 + bold;
+      bar = !!(c && c.solid && g.h > 0 && w > 0);
+    }
+    if (bar) bars.push([pen, pen + adv]);
+    else if (adv > 0) used.push([pen, pen + adv]);
+    pen += adv;
+  }
+  if (!bars.length) return { at: null, pens };
+  used.push([-Infinity, 0], [pen, Infinity]);
+  return { at: shiftLeft(subtractRanges(mergeRanges(bars), mergeRanges(used))), pens };
+}
+
+/** 범위들 [a, b) 를 시작 순서로 놓고 겹치거나 맞닿은 것을 합친다 */
+function mergeRanges(list) {
+  list.sort((p, q) => p[0] - q[0]);
+  const out = [];
+  for (const [a, b] of list) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) { if (b > last[1]) last[1] = b; } else out.push([a, b]);
+  }
+  return out;
+}
+
+/** 차례로 놓인 범위들 [from] 에서 [minus] 가 덮는 곳을 뺀다 (둘 다 [mergeRanges] 결과) */
+function subtractRanges(from, minus) {
+  const out = [];
+  let j = 0;
+  for (const [a, b] of from) {
+    while (j < minus.length && minus[j][1] <= a) j++;
+    let s = a;
+    for (let k = j; s < b; k++) {
+      if (k >= minus.length || minus[k][0] >= b) { out.push([s, b]); break; }
+      if (minus[k][0] > s) out.push([s, minus[k][0]]);
+      s = Math.max(s, minus[k][1]);
+    }
+  }
+  return out;
+}
+
+/** 뺄 범위들(차례대로, 겹치지 않음) → 자리 v 를 그 앞에서 뺀 만큼 왼쪽으로 (범위 안이면 그 시작으로). 뺄 곳이 없으면 null */
+function shiftLeft(cut) {
+  if (!cut.length) return null;
+  const before = [];
+  let total = 0;
+  for (const [a, b] of cut) { before.push(total); total += b - a; }
+  return (v) => {
+    let lo = 0;
+    let hi = cut.length; // 끝이 v 보다 뒤인 첫 범위
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cut[mid][1] > v) hi = mid; else lo = mid + 1;
+    }
+    if (lo === cut.length) return v - total;
+    return v - before[lo] - (cut[lo][0] < v ? v - cut[lo][0] : 0);
+  };
 }
 
 /**
@@ -350,10 +446,12 @@ export function planRuns(spans, set, cellOf) {
   const seq = sequence(spans);
   const joins = (it) => it.part === 1 || !!textGlyph(set, it.font, it.cp);
   const drawn = (it) => !!(it.part === 0 ? textGlyph(set, it.font, it.cp) : glyphOf(set, it.font, it.cp));
-  const add = (run, first) => {
+  const add = (run, first, place) => {
     if (run.length < 2) return;
-    const lay = layoutRun(run, set, cellOf);
-    if (lay !== undefined && (!lay.overlap || lay.right - lay.end > Math.max(2, (lay.right - lay.left) * 0.5) ||
+    const lay = layoutRun(run, set, cellOf, place);
+    // 배경 띠(끝이 그린 범위보다 한참 왼쪽 — 뒤의 글이 그 위에 겹쳐 씀)인지는 숨긴 띠의 자리를 빼기 전의 자리로 본다: 빼고 나면 그린 폭만 줄어서
+    // [그림 · 숨긴 칭호 · 글을 겹쳐 쓰는 배지] 가 배경으로 보여 하나씩 그려지고 그림이 다시 깨진다 (3.9.4 마지막 검토)
+    if (lay !== undefined && (!lay.overlap || lay.mc.right - lay.mc.end > Math.max(2, (lay.mc.right - lay.mc.left) * 0.5) ||
       lay.parts.length > MAX_RUN_PARTS || runWork(lay) > MAX_RUN_WORK || runSource(lay) > MAX_RUN_SOURCE || runArea(lay) > MAX_RUN_AREA)) return;
     for (const it of run) covered.add(it.key);
     runs.set(first.key, lay === undefined ? null : lay);
@@ -364,6 +462,8 @@ export function planRuns(spans, set, cellOf) {
     // 그 뒤의 빈칸은 뒤 묶음의 앞에, 줄의 그림 글자가 끝난 뒤의 빈칸은 마지막 묶음에
     let end = i;
     while (end < seq.length && joins(seq[end])) end++;
+    const cuts = hiddenCuts(seq.slice(i, end), set, cellOf); // 숨기는 띠의 자리는 이어진 곳 전체로 정한다 — 묶음을 나눠도 자리가 같게
+    const place = (from) => ({ at: cuts.at, origin: cuts.pens[from - i] });
     let start = i;
     let first = null;
     let last = -1; // 지금 묶음의 끝 (그림 글자 + 바로 뒤의 같은 동작 빈칸)
@@ -375,7 +475,7 @@ export function planRuns(spans, set, cellOf) {
         continue;
       }
       if (first && seq[k].act !== first.act) {
-        add(seq.slice(start, last + 1), first);
+        add(seq.slice(start, last + 1), first, place(start));
         start = last + 1;
         first = null;
       }
@@ -383,7 +483,7 @@ export function planRuns(spans, set, cellOf) {
       last = k;
       tied = true;
     }
-    if (first) add(seq.slice(start, end), first);
+    if (first) add(seq.slice(start, end), first, place(start));
     i = end;
   }
   return { covered, runs };
