@@ -211,7 +211,7 @@ check('아직 모르는 그림: 덮고 나중에', [wait.covered.size, wait.runs
 // 모르는 그림이 앞에 있어도 묶음의 그림을 끝까지 다 묻는다 — 웹은 물을 때 그림 파일을 받기 시작하므로, 멈추면 뒤의 그림 파일은 앞의 것이 온 뒤에야 받는다 (3.9.2 시험에서 찾음)
 const asked = [];
 const askLay = layoutRun([{ font: 'bg:x', cp: 0xE104, part: 1 }, { font: UI, cp: 0xE5D2, part: 1 }, { font: UI, cp: 0xE700, part: 1 }], dset, (g) => { asked.push(g.img); return g.img === 8 ? undefined : cellD(g); });
-check('아직 모르는 그림 뒤의 그림도 묻고 모른다고 돌려줌', [askLay, asked], [undefined, [8, 0, 9]]);
+check('아직 모르는 그림 뒤의 그림도 묻고 모른다고 돌려줌', [askLay, [...new Set(asked)]], [undefined, [8, 0, 9]]); // 배경 띠를 정할 때도 한 번 물으므로 처음 물은 차례만 본다
 // 굵게: 그림마다 +1 옮기고 한 칸 옆에 한 번 더
 const boldLay = layoutRun([{ font: UI, cp: 0xE5D2, part: 1, bold: true }, { font: UI, cp: 0xE010, part: 1, bold: true }, { font: UI, cp: 0xE5D2, part: 1, bold: true }], dset, cellD);
 check('굵게: 가로 이동 +1 (그림 3, 빈칸 0)', [boldLay.parts.map((p) => p.x), boldLay.end], [[0, 3], 6]);
@@ -271,6 +271,76 @@ check('끝의 뒤로 당기기도 마지막 묶음에 — 배경 띠 판단은 �
 // 앞 묶음과 동작이 같은 빈칸은 앞 묶음에 그대로 (3.9.2 와 같음): 배경 띠(조각 셋을 겹친 띠 → 뒤로 당김) 다음에 설명이 다른 그림이 와도 띠는 예전처럼 하나씩(배경이라 뺌)
 check('앞 묶음과 동작이 같은 끝 빈칸은 앞 묶음에 — 배경 띠는 그대로 하나씩, 뒤의 다른 그림만 합침',
   [...planRuns([{ f: 'bg:x', g: '\uE104\uE102\uE104\uE101', h: 'x' }, { f: 'bg:x', g: '\uE104\uE102\uE104', h: 'y' }, { t: 'abc' }], dset, cellD).runs.keys()], ['1:1:0']);
+// 숨기는 긴 꽉 찬 띠(도스온라인의 장착 칭호 — 배지 모양이라 이 띠에 걸린다)는 묶음 안에서도 자리를 차지하지 않는다 (3.9.4: '법봉이' 칭호 102×17 h8 이 숨으면서
+// 토끼 그림과 [검사장] 사이에 그 폭만큼 빈칸이 남은 신고 — 사용자가 보낸 줄 데이터의 모양 그대로: 점 그림(뒤로 당겨 겹침) → 빈칸 −8 +8 +4 → 기본 글꼴의 칭호 그림 →
+// 보통 글자 빈칸 → [검사장] 배지 그림 → 이름, 모두 같은 동작·설명). 배경 띠(뒤로 당겨 그 위에 그림)는 예전처럼 펜을 옮긴다
+const TU = 'title:ui';
+const TT = { images: [[1, 16], [102, 17], [59, 17], [60, 8], [8, 8], [5, 8], [1, 1], [4, 8], [28, 8]],
+  fonts: { [TU]: [[0xE5D2, 0, 0, 0, 1, 1, 16, 6], [0xE700, 3, 0, 0, 1, 1, 8, 7], [0xE800, 4, 0, 0, 1, 1, 8, 7], [0xE801, 5, 0, 0, 1, 1, 8, 7], [0xE802, 6, 0, 0, 1, 1, -60, 0],
+    [0xE803, 7, 0, 0, 1, 1, 8, 7], [0xE804, 8, 0, 0, 1, 1, 8, 7]],
+    [DEFAULT_FONT]: [[0xE483, 1, 0, 0, 1, 1, 8, 7], [0xE145, 2, 0, 0, 1, 1, 8, 7]] },
+  spaces: { [TU]: [[0xE000, 0], [0xE002, 4], [0xE003, 8], [0xE011, -2], [0xE013, -8], [0xE014, -41], [0xE015, -20], [0xE016, -5], [0xE017, -30], [0xE018, -31],
+    [0xE019, -61], [0xE01A, -122], [0xE01B, -70], [0xE01C, -71], [0xE01D, -9], [0xE01E, 1], [0xE01F, -1], [0xE020, -3], [0xE021, -26]] } };
+const tset = mergeTables([{ id: 'TT', gen: 1, table: TT }]);
+const cellT = (g) => ({ w: g.sw, h: g.sh, solid: g.sw > g.sh * 5 }); // 웹 glyphs.js 처럼: 가로가 세로의 5배를 넘고 꽉 찬 그림 = 띠 (이 표의 그림은 모두 꽉 찼다고 침)
+const INFO = { ck: { a: 'SUGGEST_COMMAND', v: '/정보 x' }, h: '전송: x' };
+const TITLE = [{ ...INFO, f: TU, c: 0x1B1F24, g: '\uE5D2\uE011\uE5D2' }, { ...INFO, f: TU, g: '\uE013\uE003\uE002' }, { ...INFO, c: 0xFFFFFF, g: '\uE483' },
+  { ...INFO, t: ' ' }, { ...INFO, c: 0xFFFFFF, g: '\uE145' }, { ...INFO, t: '김연수' }];
+const tplan = planRuns(TITLE, tset, cellT);
+const tlay = tplan.runs.get('0:1:0');
+check('숨는 칭호는 묶음에서 자리도 차지하지 않음: 점 둘(0·0) 뒤 펜 6 에서 끝 (예전 55 — 칭호 폭 49 만큼 빈칸)',
+  tlay && [tlay.parts.map((p) => p.x), tlay.right, tlay.end], [[0, 0], 1, 6]);
+check('그 뒤의 [검사장] 배지는 따로 하나씩 (보통 글자 빈칸이 묶음을 끊음)', [[...tplan.runs.keys()], tplan.covered.has('4:1:0')], [['0:1:0'], false]);
+check('진단 글: 칭호 그림은 겹쳐 그림 묶음 안의 긴 띠', describe(TITLE, tset, cellT, ko).split('\n').find((l) => l.startsWith('#2 U+E483')), '#2 U+E483 minecraft:default #FFFFFF → 그림 102×17 h8 [겹쳐 그림, 긴 띠]');
+const under = layoutRun([0xE700, 0xE014, 0xE015, 0xE5D2, 0xE011, 0xE5D2].map((cp, i) => ({ key: `0:1:${i}`, font: TU, cp, part: 1 })), tset, cellT);
+check('배경 띠(그 폭을 뒤로 당겨 위에 그림)는 펜을 옮긴다: 위의 점 둘이 띠 자리 0 에', [under.parts.map((p) => p.x), under.left, under.end], [[0, 0], 0, 2]);
+// 숨긴 띠의 자리는 아무것도 쓰지 않는 곳만 뺀다 (3.9.4 마지막 검토 두 번 — 띠 위에 겹쳐 쓴 것·띄어쓰기·줄이 이어지는 자리는 그대로, 묶음을 나눠도 같은 자리).
+// 칭호 뒤의 짧은 뒤로 당기기는 칭호 안에서 끝나므로 칭호의 시작 자리에 멈춘다 — 칭호 앞의 그림 위로 겹치지 않고, 묶음도 배경으로 잘못 보지 않는다
+const tx = (lay) => lay && lay.parts.map((p) => p.x);
+const tl = (cps) => layoutRun(cps.map((cp, i) => ({ key: `0:1:${i}`, font: cp === 0xE483 ? DEFAULT_FONT : TU, cp, part: 1 })), tset, cellT);
+const back8 = planRuns([{ f: TU, g: '\uE5D2\uE011\uE5D2\uE013\uE003\uE002' }, { g: '\uE483' }, { f: TU, g: '\uE013' }, { t: 'abc' }], tset, cellT).runs.get('0:1:0');
+check('칭호 뒤 −8: 칭호 시작(6)에 멈추고 한 장으로 (예전 규칙은 −2 로 당겨 배경으로 보고 점 그림이 깨짐)', back8 && [tx(back8), back8.end], [[0, 0], 6]);
+const icon5 = tl([0xE800, 0xE483, 0xE016, 0xE801]);
+check('그림 + 칭호 + −5 + 그림: 뒤 그림은 앞 그림 바로 뒤(9), 펜 끝은 그 그림 폭만큼 (15) — 앞 그림 위에 겹치지 않음', [tx(icon5), icon5.end], [[0, 9], 15]);
+check('여러 조각의 배경 띠 (띠 띠 −122): 둘 다 배경 — 위의 점이 띠 자리(2)에', tx(tl([0xE5D2, 0xE700, 0xE700, 0xE01A, 0xE5D2])), [0, 2]);
+check('0 칸 글자를 지나서 뒤로 당겨도 배경', tx(tl([0xE5D2, 0xE700, 0xE000, 0xE014, 0xE015, 0xE5D2])), [0, 2]);
+check('앞뒤로 섞인 이동(−8 +8 −61)도 배경', tx(tl([0xE5D2, 0xE700, 0xE013, 0xE003, 0xE019, 0xE5D2])), [0, 2]);
+check('띠 가운데로 되돌아와 그린 점: 그 앞의 쓰지 않는 띠 자리는 뺀다 (−31·−30 둘 다 띠 시작 0)', [tx(tl([0xE700, 0xE018, 0xE5D2])), tx(tl([0xE700, 0xE017, 0xE5D2]))], [[0], [0]]);
+check('높이가 음수인 그림 글자로 뒤로 당겨도 같음 (−58 → 점이 앞 그림 바로 뒤 2)', tx(tl([0xE5D2, 0xE700, 0xE802, 0xE5D2])), [0, 2]);
+check('팩에 없는 글자는 건너뛰고 본다: 띠 위의 점 0·2·12 (사이의 +8 띄어쓰기도 그대로)', tx(tl([0xE5D2, 0xE700, 0xE999, 0xE014, 0xE015, 0xE5D2, 0xE003, 0xE5D2])), [0, 2, 12]);
+const capped = tl([0xE5D2, 0xE700, 0xE5D2, 0xE014, 0xE015]);
+check('띠 끝의 마개 그림 뒤로 되돌아와 줄이 이어지면 마개는 띠 끝 자리 그대로 (61), 펜 끝 2', [tx(capped), capped.end], [[0, 61], 2]);
+check('띠 위에 겹쳐 쓴 글의 띄어쓰기는 그대로 (점 0 · +4 · 점 6)', tx(tl([0xE700, 0xE019, 0xE5D2, 0xE002, 0xE5D2])), [0, 6]);
+const stacked = tl([0xE5D2, 0xE700, 0xE019, 0xE700]);
+check('겹쳐 놓은 띠 둘(칭호 테두리 + 내용)도 자리를 차지하지 않음: 펜 끝 2', [tx(stacked), stacked.end], [[0], 2]);
+// 검토자의 장면: 마개 띠 마개 위에 글 (S1), 띠 그림 위에 글 (S2) — 예전 그대로, 띠 끝의 픽셀 그림 (S3) — 그림 모양 그대로 앞으로, 그림 뒤의 띠 (3번 — 예전에는 배경으로 잘못 봐서 하나씩)
+const s1 = tl([0xE803, 0xE700, 0xE803, 0xE01C, ...Array(10).fill(0xE801)]);
+check('S1 [마개 띠 마개 −71 글자 10]: 마개 0·66, 글자 0~54, 펜 끝 60 (예전과 같음)', [tx(s1), s1.end], [[0, 66, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54], 60]);
+const s2 = tl([0xE700, 0xE800, 0xE01B, 0xE801, 0xE801, 0xE801]);
+check('S2 [띠 그림 −70 글자 3]: 그림 61, 글자 0·6·12 (예전과 같음 — 글자가 그림 위로 겹치지 않음)', [tx(s2), s2.end], [[61, 0, 6, 12], 18]);
+check('S3 띠 끝에 점으로 찍은 그림: 그림 모양 그대로 띠 시작으로 [1,2,0,1,2]',
+  tx(tl([0xE700, 0xE01F, 0xE01E, 0xE5D2, 0xE01F, 0xE5D2, 0xE01F, 0xE020, 0xE5D2, 0xE01F, 0xE5D2, 0xE01F, 0xE5D2])), [1, 2, 0, 1, 2]);
+const s3b = planRuns([{ f: TU, g: '\uE5D2\uE011\uE5D2\uE800\uE01D\uE700' }, { t: 'abc' }], tset, cellT).runs.get('0:1:0');
+check('그림 뒤에 놓인 띠: 한 장으로 [0,0,2], 펜 끝 11 (그림 바로 뒤)', s3b && [tx(s3b), s3b.end], [[0, 0, 2], 11]);
+// 설명이 다른 조각으로 나뉘어도 자리가 같다 (2번): 앞 묶음 끝 + 뒤 묶음의 점 자리 = 한 묶음일 때의 점 자리 2
+const split = (h2) => planRuns([{ f: TU, g: '\uE5D2\uE011\uE5D2\uE700', h: 'a' }, { f: TU, g: '\uE015\uE5D2\uE011\uE5D2', h: h2 }, { t: 'abc' }], tset, cellT);
+const sameAct = split('a').runs.get('0:1:0');
+const splitAct = split('b');
+check('설명이 같으면 한 장: 점 0·0·2·2, 펜 끝 4', sameAct && [tx(sameAct), sameAct.end], [[0, 0, 2, 2], 4]);
+check('설명이 달라 나뉘어도 같은 자리: 앞 묶음 끝 + 뒤 묶음의 점 = 2',
+  [splitAct.runs.get('0:1:0')?.end + splitAct.runs.get('1:1:1')?.parts[0].x, splitAct.runs.get('0:1:0')?.end + splitAct.runs.get('1:1:1')?.end], [2, 4]);
+// 악의적인 줄: 띠와 그림을 번갈아 1만 2천 쌍 (2만 4천 자) — 띠마다 앞의 뺀 자리를 모두 훑으면 몇 초가 걸린다 (검토에서 1.7초)
+const evil = '\uE700\uE801'.repeat(11950);
+const t0 = performance.now();
+const evilPlan = planRuns([{ f: TU, g: evil }], tset, cellT);
+const evilMs = performance.now() - t0;
+check(`악의적인 줄: 띠와 그림 1만 2천 쌍도 0.3초 안 (${evilMs.toFixed(0)}ms)`, evilMs < 300 && evilPlan.covered.size >= 0, true);
+// 뒤로 당기기가 설명이 다른 빈칸이라 뒤 묶음에 들어가도 줄 전체로 정한다 — 앞 묶음의 띠는 배경이라 펜 끝 63, 뒤 묶음은 그 자리에서 −61 (3.9.3 과 같음)
+const cross = planRuns([{ f: TU, g: '\uE5D2\uE011\uE5D2\uE700', h: 'a' }, { f: TU, g: '\uE014\uE015\uE5D2\uE011\uE5D2', h: 'b' }, { t: 'abc' }], tset, cellT);
+check('묶음을 건너는 뒤로 당기기: 앞 묶음 펜 끝 63, 뒤 묶음(첫 그림 글자 1:1:2 자리)의 점은 −61', [cross.runs.get('0:1:0')?.end, tx(cross.runs.get('1:1:2'))], [63, [-61, -61]]);
+// [그림 · 숨긴 칭호 · 배지 −26] + 글(배지 위에 겹쳐 씀): 배경인지는 빼기 전 자리로 본다 — 뺀 자리로 보면 그린 폭만 줄어 배경으로 보이고 하나씩 그려져 그림이 깨진다 (3.9.4 마지막 검토)
+const badge = planRuns([{ f: TU, g: '\uE5D2\uE011\uE5D2\uE002\uE700\uE804\uE021' }, { t: 'Admin' }], tset, cellT).runs.get('0:1:0');
+check('그림 · 숨긴 칭호 · 글을 겹쳐 쓰는 배지: 한 장으로 (점 0·0, 배지 6, 펜 끝 9)', badge && [tx(badge), badge.end], [[0, 0, 6], 9]);
 // 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (합칠 때 칸 화소를 모두 들고 있어야 한다)
 const S = { images: [[1024, 600], [512, 600]], fonts: { 'src:x': [[0xE900, 0, 0, 0, 1, 1, 8, 7], [0xE901, 1, 0, 0, 1, 1, 8, 7]] }, spaces: { 'src:x': [[0xE013, -8]] } };
 const sset = mergeTables([{ id: 'S', gen: 1, table: S }]);
