@@ -44,7 +44,7 @@ fun glyphRunTest(): Boolean {
         ChatSpan("고아원총무", color = 0xFFFFFF),
     )
     val plan = GlyphRuns.plan(icon, set, cellOf)
-    val lay = plan.runs[GlyphRuns.key(0, 1, 0)]
+    val lay = plan.runs[GlyphRuns.key(0, 1, 1)] // 묶음은 첫 그림 글자 자리에 (첫 글자는 빈칸 +1)
     c.check("겹쳐 그리기: 그림 자리 (줄 0: 1·2·4, 줄 1: 0부터, 줄 2: 0부터)", lay?.parts?.map { it.x } == listOf(1.0, 2.0, 4.0, 0.0, 1.0, 2.0, 4.0, 5.0, 7.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0, 7.0))
     c.check(
         "겹쳐 그리기: 위 = 7 − ascent 6, 펜 끝 8, 범위 0~8 · 1~17, 겹침",
@@ -52,7 +52,7 @@ fun glyphRunTest(): Boolean {
     )
     c.check(
         "겹쳐 그리기: 그림 글자 조각 16개의 글자 37개를 모두 덮고 보통 글자는 그대로",
-        plan.covered.size == 37 && GlyphRuns.key(16, 0, 0) !in plan.covered && plan.runs.keys == setOf(GlyphRuns.key(0, 1, 0)),
+        plan.covered.size == 37 && GlyphRuns.key(16, 0, 0) !in plan.covered && plan.runs.keys == setOf(GlyphRuns.key(0, 1, 1)),
     )
     // 그림: 줄 R 에만 흰 점 (조각의 글자 색을 곱한 것은 pixelsOf 가 준다)
     val rowOf = listOf(0, 0, 1, 1, 2, 2)
@@ -114,9 +114,9 @@ fun glyphRunTest(): Boolean {
     fun acts(spans: List<ChatSpan>) = GlyphRuns.plan(spans, set, cellOf).let { p -> p.covered.size to p.runs.keys.sorted() }
     val accept = ChatClick(ChatClick.Action.RUN_COMMAND, "/accept")
     c.check(
-        "누르는 동작이 다른 조각은 따로 (그림 버튼 둘)",
+        "누르는 동작이 다른 조각은 따로 (그림 버튼 둘 — 사이의 1칸은 뒤 묶음 앞에)",
         acts(listOf(ChatSpan("", glyphs = btn, font = ui, click = accept), ChatSpan("", glyphs = "\uE000", font = ui), ChatSpan("", glyphs = btn, font = ui, click = ChatClick(ChatClick.Action.RUN_COMMAND, "/deny")))) ==
-            (6 to listOf(GlyphRuns.key(0, 1, 0), GlyphRuns.key(2, 1, 0))),
+            (7 to listOf(GlyphRuns.key(0, 1, 0), GlyphRuns.key(2, 1, 0))),
     )
     c.check(
         "동작이 같으면(값이 같은 다른 객체여도) 한 묶음",
@@ -125,6 +125,37 @@ fun glyphRunTest(): Boolean {
     c.check(
         "설명이 다르면 따로",
         acts(listOf(ChatSpan("", glyphs = btn, font = ui, hover = "A"), ChatSpan("", glyphs = btn, font = ui, hover = "B"))) == (6 to listOf(GlyphRuns.key(0, 1, 0), GlyphRuns.key(1, 1, 0))),
+    )
+    // 동작이 다른 그림 글자 사이의 빈칸(뒤로 당기기 포함)은 버리지 않고 뒤 묶음의 앞에 — 펜이 게임처럼 이어지게 (3.9.3: 칭호 앞 그림과 [검사장] 사이가 64칸쯤 벌어진 신고 — 그 줄의 뒷부분은 못 봐서 그럴듯한 모양으로 다시 만든 장면).
+    // 묶음 앞의 빈칸은 그 묶음에, 끝의 빈칸은 마지막 묶음에. 합친 그림은 첫 그림 글자의 조각에 — 웹 시험과 같은 표·기대값
+    val gu = "gap:ui"
+    val gapSet = PackFonts.FontSet(
+        fonts = mapOf(gu to mapOf(0xE5D3 to PackFonts.Glyph("g0", 0, 0, 1, 1, 16, 6), 0xE5D2 to PackFonts.Glyph("g1", 0, 0, 1, 1, 16, 6))),
+        images = emptyMap(),
+        spaces = mapOf(gu to mapOf(0xE000 to 1f, 0xE002 to 4f, 0xE003 to 8f, 0xE006 to 64f, 0xE011 to -2f, 0xE013 to -8f, 0xE016 to -64f)),
+    )
+    val gapCell = { gl: PackFonts.Glyph -> if (gl.image == "g0") GlyphRuns.Cell(2, 16) else GlyphRuns.Cell(1, 16) }
+    fun gplan(spans: List<ChatSpan>) = GlyphRuns.plan(spans, gapSet, gapCell)
+    val tp = gplan(listOf(ChatSpan("", glyphs = btn, font = gu, hover = "칭호"), ChatSpan("", glyphs = "\uE013\uE003\uE002\uE016", font = gu), ChatSpan("", glyphs = "\uE006" + btn, font = gu, hover = "검사장")))
+    val t1 = tp.runs[GlyphRuns.key(0, 1, 0)]
+    val t2 = tp.runs[GlyphRuns.key(2, 1, 1)]
+    c.check(
+        "사이의 빈칸은 뒤 묶음 앞에: 둘째 그림이 게임처럼 펜 7 (첫 묶음 끝 3 + 둘째의 왼쪽 여백 4)",
+        tp.runs.keys.sorted() == listOf(GlyphRuns.key(0, 1, 0), GlyphRuns.key(2, 1, 1)) && tp.covered.size == 11 && t1?.end == 3.0 && t2?.left == 4.0,
+    )
+    val lead = gplan(listOf(ChatSpan("x"), ChatSpan("", glyphs = "\uE000\uE000", font = gu), ChatSpan("", glyphs = btn, font = gu, click = accept)))
+    c.check("앞의 빈칸은 동작이 달라도 그 묶음에 — 합친 그림은 첫 그림 글자의 조각(누르는 조각)에, 왼쪽 여백 2", lead.runs.keys == setOf(GlyphRuns.key(2, 1, 0)) && lead.runs[GlyphRuns.key(2, 1, 0)]?.left == 2.0)
+    val tail = gplan(listOf(ChatSpan("", glyphs = btn, font = gu, hover = "A"), ChatSpan("", glyphs = "\uE002", font = gu), ChatSpan("이름")))
+    c.check("끝의 빈칸은 동작이 달라도 마지막 묶음에 (펜 끝 3 + 4)", tail.runs[GlyphRuns.key(0, 1, 0)]?.end == 7.0)
+    c.check(
+        "끝의 뒤로 당기기도 마지막 묶음에 — 배경 띠 판단은 동작이 같을 때와 같다 (하나씩 그림)",
+        GlyphRuns.plan(listOf(ChatSpan("", glyphs = "\uE104\uE102\uE104", font = "bg:x", hover = "x"), ChatSpan("", glyphs = "\uE101", font = "bg:x"), ChatSpan("abc")), set, cellOf).runs.isEmpty(),
+    )
+    // 앞 묶음과 동작이 같은 빈칸은 앞 묶음에 그대로 (3.9.2 와 같음): 배경 띠(조각 셋을 겹친 띠 → 뒤로 당김) 다음에 설명이 다른 그림이 와도 띠는 예전처럼 하나씩(배경이라 뺌)
+    c.check(
+        "앞 묶음과 동작이 같은 끝 빈칸은 앞 묶음에 — 배경 띠는 그대로 하나씩, 뒤의 다른 그림만 합침",
+        GlyphRuns.plan(listOf(ChatSpan("", glyphs = "\uE104\uE102\uE104\uE101", font = "bg:x", hover = "x"), ChatSpan("", glyphs = "\uE104\uE102\uE104", font = "bg:x", hover = "y"), ChatSpan("abc")), set, cellOf).runs.keys ==
+            setOf(GlyphRuns.key(1, 1, 0)),
     )
     // 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (합칠 때 칸 화소를 모두 들고 있어야 한다)
     val srcSet = PackFonts.FontSet(

@@ -45,7 +45,7 @@ object GlyphRuns {
         val left: Double, val right: Double, val top: Double, val bottom: Double, val overlap: Boolean,
     )
 
-    /** [covered] 합쳐 그리는 묶음들의 글자 자리, [runs] 묶음 첫 글자 자리 → 놓은 결과 */
+    /** [covered] 합쳐 그리는 묶음들의 글자 자리, [runs] 묶음의 첫 그림 글자 자리 → 놓은 결과 */
     class Plan(val covered: Set<Long>, val runs: Map<Long, Layout>) {
         companion object {
             val EMPTY = Plan(emptySet(), emptyMap())
@@ -128,7 +128,9 @@ object GlyphRuns {
 
     /**
      * 한 줄에서 한 장으로 합쳐 그릴 묶음 (그림 글자·빈칸 글자가 둘 넘게 이어지고, 겹치고, 배경 띠가 아니고, 한도 안인 것).
-     * 누르는 동작·설명이 다른 조각 사이에서는 묶음을 나눈다 — 합친 그림은 묶음 첫 조각의 자리에 들어가 그 조각의 동작으로 눌린다 (그림 버튼 [수락] [거절])
+     * 누르는 동작·설명이 다른 그림 글자 사이에서는 묶음을 나눈다 — 합친 그림은 묶음의 첫 그림 글자 자리([Plan.runs] 의 열쇠)에 들어가 그 조각의 동작으로 눌린다 (그림 버튼 [수락] [거절]).
+     * 빈칸 글자는 나누지 않는다: 사이의 빈칸(뒤로 당기기 포함)은 뒤 묶음의 앞에, 끝의 빈칸은 마지막 묶음에 붙여 펜이 게임처럼 이어지게 한다
+     * (3.9.2 는 동작이 다른 빈칸만 모인 곳을 그리지 않아 그 이동을 잃었다)
      */
     fun plan(spans: List<ChatSpan>, set: PackFonts.FontSet?, cellOf: (PackFonts.Glyph) -> Cell?): Plan {
         if (set == null) return Plan.EMPTY
@@ -136,19 +138,42 @@ object GlyphRuns {
         val runs = HashMap<Long, Layout>()
         val seq = sequence(spans)
         fun joins(it: Item) = it.part == 1 || set.glyph(it.font, it.cp) != null
+        fun add(run: List<Item>, first: Item) {
+            if (run.size < 2) return
+            val lay = layout(run, set, cellOf)
+            if (!lay.overlap || lay.right - lay.end > max(2.0, (lay.right - lay.left) * 0.5) ||
+                lay.parts.size > MAX_PARTS || work(lay) > MAX_WORK || source(lay) > MAX_SOURCE || area(lay) > MAX_AREA) return
+            for (it in run) covered += it.key
+            runs[first.key] = lay
+        }
         var i = 0
         while (i < seq.size) {
             if (!joins(seq[i])) { i++; continue }
-            var j = i + 1
-            while (j < seq.size && joins(seq[j]) && seq[j].act == seq[i].act) j++
-            val run = seq.subList(i, j)
-            i = j
-            if (run.size < 2) continue
-            val lay = layout(run, set, cellOf)
-            if (!lay.overlap || lay.right - lay.end > max(2.0, (lay.right - lay.left) * 0.5) ||
-                lay.parts.size > MAX_PARTS || work(lay) > MAX_WORK || source(lay) > MAX_SOURCE || area(lay) > MAX_AREA) continue
-            for (it in run) covered += it.key
-            runs[run[0].key] = lay
+            // 이어진 곳 [i, end) 을 그림 글자의 동작이 바뀌는 곳에서 나눈다. 빈칸 글자로는 나누지 않는다 (3.9.3): 앞 묶음과 동작이 같은 빈칸은 앞 묶음에(3.9.2 와 같음),
+            // 그 뒤의 빈칸은 뒤 묶음의 앞에, 줄의 그림 글자가 끝난 뒤의 빈칸은 마지막 묶음에
+            var end = i
+            while (end < seq.size && joins(seq[end])) end++
+            var start = i
+            var first: Item? = null
+            var last = -1 // 지금 묶음의 끝 (그림 글자 + 바로 뒤의 같은 동작 빈칸)
+            var tied = true // 마지막 그림 글자 뒤로 같은 동작의 빈칸만 왔는지
+            for (k in i until end) {
+                if (glyphOf(set, seq[k]) == null) {
+                    if (first != null && tied && seq[k].act == first.act) last = k else tied = false
+                    continue
+                }
+                val f = first
+                if (f != null && seq[k].act != f.act) {
+                    add(seq.subList(start, last + 1), f)
+                    start = last + 1
+                    first = null
+                }
+                if (first == null) first = seq[k]
+                last = k
+                tied = true
+            }
+            first?.let { add(seq.subList(start, end), it) }
+            i = end
         }
         return if (covered.isEmpty()) Plan.EMPTY else Plan(covered, runs)
     }

@@ -338,9 +338,10 @@ export function layoutRun(items, set, cellOf) {
  * 한 줄에서 겹쳐 그려야 하는 묶음: 그림 글자·빈칸 글자가 이어진 곳(글자 부분은 팩이 그림으로 바꾼 글자만)을 [layoutRun] 으로 놓아 보고,
  * 그림끼리 겹치면(점 하나씩 찍고 뒤로 당겨 줄을 바꿔 그리는 픽셀 그림 — 도스온라인 26.4 칭호 앞 그림) 한 장으로 합쳐 그린다.
  * 끝이 그린 범위보다 한참 왼쪽인 묶음(배경 띠 — 그 위에 글자를 쓴다)과 겹치지 않는 묶음, 한도([MAX_RUN_PARTS]·[MAX_RUN_WORK])를 넘는 묶음은 예전처럼 하나씩 그린다 ([backgroundMarks] 가 배경을 뺀다).
- * 크기를 아직 모르는 그림이 있는 묶음은 다 올 때까지 그리지 않는다. 누르는 동작·설명이 다른 조각 사이에서는 묶음을 나눈다 — 합친 그림은 묶음 첫 조각의 자리에 들어가
- * 그 조각의 동작으로 눌린다 (그림 버튼 [수락] [거절]).
- * 돌려주는 것 = {covered: Set(이 묶음들의 "조각:부분:위치"), runs: Map(묶음 첫 글자의 위치 → layoutRun 결과, 아직 모르면 null)}
+ * 크기를 아직 모르는 그림이 있는 묶음은 다 올 때까지 그리지 않는다. 누르는 동작·설명이 다른 그림 글자 사이에서는 묶음을 나눈다 — 합친 그림은 묶음의 첫 그림 글자 자리에 들어가
+ * 그 조각의 동작으로 눌린다 (그림 버튼 [수락] [거절]). 빈칸 글자는 나누지 않는다: 사이의 빈칸(뒤로 당기기 포함)은 뒤 묶음의 앞에, 끝의 빈칸은 마지막 묶음에 붙여
+ * 펜이 게임처럼 이어지게 한다 (3.9.2 는 동작이 다른 빈칸만 모인 곳을 그리지 않아 그 이동을 잃었다).
+ * 돌려주는 것 = {covered: Set(이 묶음들의 "조각:부분:위치"), runs: Map(묶음 첫 그림 글자의 위치 → layoutRun 결과, 아직 모르면 null)}
  */
 export function planRuns(spans, set, cellOf) {
   const covered = new Set();
@@ -348,18 +349,42 @@ export function planRuns(spans, set, cellOf) {
   if (!set) return { covered, runs };
   const seq = sequence(spans);
   const joins = (it) => it.part === 1 || !!textGlyph(set, it.font, it.cp);
-  for (let i = 0; i < seq.length;) {
-    if (!joins(seq[i])) { i++; continue; }
-    let j = i + 1;
-    while (j < seq.length && joins(seq[j]) && seq[j].act === seq[i].act) j++;
-    const run = seq.slice(i, j);
-    i = j;
-    if (run.length < 2) continue;
+  const drawn = (it) => !!(it.part === 0 ? textGlyph(set, it.font, it.cp) : glyphOf(set, it.font, it.cp));
+  const add = (run, first) => {
+    if (run.length < 2) return;
     const lay = layoutRun(run, set, cellOf);
     if (lay !== undefined && (!lay.overlap || lay.right - lay.end > Math.max(2, (lay.right - lay.left) * 0.5) ||
-      lay.parts.length > MAX_RUN_PARTS || runWork(lay) > MAX_RUN_WORK || runSource(lay) > MAX_RUN_SOURCE || runArea(lay) > MAX_RUN_AREA)) continue;
+      lay.parts.length > MAX_RUN_PARTS || runWork(lay) > MAX_RUN_WORK || runSource(lay) > MAX_RUN_SOURCE || runArea(lay) > MAX_RUN_AREA)) return;
     for (const it of run) covered.add(it.key);
-    runs.set(run[0].key, lay === undefined ? null : lay);
+    runs.set(first.key, lay === undefined ? null : lay);
+  };
+  for (let i = 0; i < seq.length;) {
+    if (!joins(seq[i])) { i++; continue; }
+    // 이어진 곳 [i, end) 을 그림 글자의 동작이 바뀌는 곳에서 나눈다. 빈칸 글자로는 나누지 않는다 (3.9.3): 앞 묶음과 동작이 같은 빈칸은 앞 묶음에(3.9.2 와 같음),
+    // 그 뒤의 빈칸은 뒤 묶음의 앞에, 줄의 그림 글자가 끝난 뒤의 빈칸은 마지막 묶음에
+    let end = i;
+    while (end < seq.length && joins(seq[end])) end++;
+    let start = i;
+    let first = null;
+    let last = -1; // 지금 묶음의 끝 (그림 글자 + 바로 뒤의 같은 동작 빈칸)
+    let tied = true; // 마지막 그림 글자 뒤로 같은 동작의 빈칸만 왔는지
+    for (let k = i; k < end; k++) {
+      if (!drawn(seq[k])) {
+        if (first && tied && seq[k].act === first.act) last = k;
+        else tied = false;
+        continue;
+      }
+      if (first && seq[k].act !== first.act) {
+        add(seq.slice(start, last + 1), first);
+        start = last + 1;
+        first = null;
+      }
+      if (!first) first = seq[k];
+      last = k;
+      tied = true;
+    }
+    if (first) add(seq.slice(start, end), first);
+    i = end;
   }
   return { covered, runs };
 }
@@ -453,6 +478,11 @@ const whole = (x) => (x < 0 ? '-' : '') + Math.round(Math.abs(x));
 /** 코틀린 "%+.0f" 처럼 */
 const signed = (x) => (x < 0 ? '-' : '+') + Math.round(Math.abs(x));
 
+/** 진단 글의 글자 줄 한도 (넘으면 "… N개 더") — 점을 하나씩 찍어 그리는 그림은 한 줄에 수백 글자다 (예전 81줄에서는 뒤쪽 배지가 잘렸다) */
+const DESCRIBE_MAX = 2000;
+/** 진단 글 끝의 줄 데이터 한도 (글자) */
+const DESCRIBE_DATA_MAX = 100000;
+
 /**
  * 진단 글 (앱 Glyphs.describe): 한 줄이 어떤 그림 글자·빈칸 글자로 이뤄졌는지. 줄 메뉴의 "그림 글자 정보" 창.
  * [t](한국어, 영어) = 화면 언어의 글. "단색 띠" 표시는 옮기지 않았다 (앱에서도 진단 창에만 있는 추정).
@@ -463,12 +493,13 @@ export function describe(spans, set, cellOf, t) {
   const skip = backgroundMarks(spans, set, cellOf);
   const stacked = planRuns(spans, set, (g) => cellOf(g) || null).covered;
   const out = [];
-  let n = 0;
+  let more = 0;
+  const add = (line) => { if (out.length < DESCRIBE_MAX) out.push(line); else more++; };
   (spans || []).forEach((sp, si) => {
     const color = sp.c != null ? '#' + hex(sp.c, 6) : '-';
     const font = sp.f || DEFAULT_FONT;
     const one = (part, off, cp) => {
-      if (n++ > 80) return;
+      if (out.length >= DESCRIBE_MAX) { if (glyphOf(set, sp.f, cp) || advanceOf(set, sp.f, cp) !== undefined || isPrivateUse(cp)) more++; return; }
       const g = glyphOf(set, sp.f, cp);
       const adv = advanceOf(set, sp.f, cp);
       const neg = negativeAdvance(set, sp.f, cp, cellOf);
@@ -490,7 +521,7 @@ export function describe(spans, set, cellOf, t) {
       } else {
         return;
       }
-      out.push(`#${si} U+${hex(cp, 4)} ${font} ${color} → ${what}`);
+      add(`#${si} U+${hex(cp, 4)} ${font} ${color} → ${what}`);
     };
     for (const [part, s] of [[0, sp.t || ''], [1, sp.g || '']]) {
       for (let i = 0; i < s.length;) {
@@ -499,7 +530,12 @@ export function describe(spans, set, cellOf, t) {
         i += cp > 0xffff ? 2 : 1;
       }
     }
-    if (sp.t && sp.t.trim() && n <= 80) out.push(`#${si} "${sp.t.slice(0, 16)}" ${color}`);
+    if (sp.t && sp.t.trim()) add(`#${si} "${sp.t.slice(0, 16)}" ${color}`);
   });
-  return out.length ? out.join('\n') : t('이 줄에는 그림 글자가 없습니다', 'No glyphs in this line');
+  if (!out.length) return t('이 줄에는 그림 글자가 없습니다', 'No glyphs in this line');
+  if (more) out.push(t(`… ${more}개 더`, `… ${more} more`));
+  // 줄 데이터: 받은 조각 그대로 (서버 → 화면 모양) — 복사해 보내면 같은 팩으로 똑같이 다시 만들어 볼 수 있다
+  const data = JSON.stringify(spans || []);
+  out.push(t('줄 데이터: ', 'Line data: ') + (data.length > DESCRIBE_DATA_MAX ? data.slice(0, DESCRIBE_DATA_MAX) + '…' : data));
+  return out.join('\n');
 }

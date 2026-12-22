@@ -92,8 +92,13 @@ check('describe: 긴 띠', wide.includes('→ 그림 60×8 h8 [긴 띠]'), true)
 check('describe: 표가 없으면', describe([{ g: '' }], null, cell(6, 8), ko), '이 서버의 리소스팩 그림 글자를 아직 불러오지 않았습니다');
 check('describe: 그림 글자가 없는 줄', describe([{ t: '   ' }], one, cell(6, 8), ko), '이 줄에는 그림 글자가 없습니다');
 check('describe: 영어', describe([{ t: '' }], null, cell(6, 8), (k, e) => e), "Resource pack glyphs for this server aren't loaded yet");
-const many = describe([{ g: ''.repeat(200) }], one, cell(6, 8), ko).split('\n').length;
-check('describe: 줄 수 한도 (앱처럼 81줄)', many, 81);
+// 줄 수 한도는 2,000개 (점을 하나씩 찍는 그림은 한 줄에 수백 글자 — 예전 81줄에서는 배지 부분이 잘렸다), 끝에 줄 데이터(다시 만들어 볼 수 있게)
+const manySpans = (k) => [{ t: '', g: '\uE0FF'.repeat(k), c: 0xFFAA00 }];
+const many = describe(manySpans(200), one, cell(6, 8), ko).split('\n');
+const lots = describe(manySpans(2100), one, cell(6, 8), ko).split('\n');
+check('describe: 줄 수 한도 2,000개 + 줄 데이터', [many.length, lots.length, lots[2000]], [201, 2002, '… 100개 더']);
+check('describe: 끝 줄 = 줄 데이터 (그대로 읽힘)', JSON.parse(many[200].replace(/^줄 데이터: /, '')), manySpans(200));
+check('describe: 줄 데이터 영어', describe(manySpans(1), one, cell(6, 8), (k, e) => e).split('\n').pop().startsWith('Line data: [{'), true);
 
 // ---- 화면 화소 수에 맞춘 그림 (3.7.0): 줄일 때 한 화소짜리 획이 통째로 빠지지 않게 면적 평균 + 투명도 1.4배
 const WHITE = [255, 255, 255, 255];
@@ -173,10 +178,10 @@ const ICON = [
 ];
 const cellD = (g) => ({ w: g.sw, h: g.sh, solid: false });
 const plan = planRuns(ICON, dset, cellD);
-const lay = plan.runs.get('0:1:0');
+const lay = plan.runs.get('0:1:1'); // 묶음은 첫 그림 글자 자리에 (첫 글자는 빈칸 +1)
 check('겹쳐 그리기: 그림 자리 (줄 0: 1·2·4, 줄 1: 0부터, 줄 2: 0부터)', lay && lay.parts.map((p) => p.x), [1, 2, 4, 0, 1, 2, 4, 5, 7, 0, 1, 2, 4, 5, 6, 7]);
 check('겹쳐 그리기: 위 = 7 − ascent 6, 펜 끝 8, 범위 0~8 · 1~17, 겹침', lay && [lay.parts[0].top, lay.end, lay.left, lay.right, lay.top, lay.bottom, lay.overlap], [1, 8, 0, 8, 1, 17, true]);
-check('겹쳐 그리기: 그림 글자 조각 16개의 글자 37개를 모두 덮고 보통 글자는 그대로', [plan.covered.size, plan.covered.has('16:0:0'), [...plan.runs.keys()]], [37, false, ['0:1:0']]);
+check('겹쳐 그리기: 그림 글자 조각 16개의 글자 37개를 모두 덮고 보통 글자는 그대로', [plan.covered.size, plan.covered.has('16:0:0'), [...plan.runs.keys()]], [37, false, ['0:1:1']]);
 // 그림: 줄 R 에만 점, 흰색 (조각의 글자 색을 곱한 것은 pixelsOf 가 준다)
 const ROW = [0, 0, 1, 1, 2, 2];
 const pix = (p) => draw(p.w, p.h, (x, y) => y === ROW[p.g.img] && [255, 255, 255, 255]);
@@ -202,7 +207,7 @@ const barLay = layoutRun([{ font: 'bg:x', cp: 0xE104, part: 1 }, { font: 'bg:x',
 check('배경 띠 놓기: 0 과 11 에 그림, 펜 끝 -9', [barLay.parts.map((p) => p.x), barLay.end, barLay.right, barLay.overlap], [[0, 11], -9, 31, true]);
 // 크기를 아직 모르는 그림이 있으면 그 묶음은 다 올 때까지 그리지 않음
 const wait = planRuns(ICON, dset, (g) => (g.img === 3 ? undefined : cellD(g)));
-check('아직 모르는 그림: 덮고 나중에', [wait.covered.size, wait.runs.get('0:1:0')], [37, null]);
+check('아직 모르는 그림: 덮고 나중에', [wait.covered.size, wait.runs.get('0:1:1')], [37, null]);
 // 모르는 그림이 앞에 있어도 묶음의 그림을 끝까지 다 묻는다 — 웹은 물을 때 그림 파일을 받기 시작하므로, 멈추면 뒤의 그림 파일은 앞의 것이 온 뒤에야 받는다 (3.9.2 시험에서 찾음)
 const asked = [];
 const askLay = layoutRun([{ font: 'bg:x', cp: 0xE104, part: 1 }, { font: UI, cp: 0xE5D2, part: 1 }, { font: UI, cp: 0xE700, part: 1 }], dset, (g) => { asked.push(g.img); return g.img === 8 ? undefined : cellD(g); });
@@ -241,9 +246,31 @@ check('한도: 넓이 합계가 크면 칸당 화소를 줄여 합침 (10개는 
 const BTN = '\uE5D3\uE011\uE5D2'; // 2칸 그림 → -2 → 1칸 그림 (겹침)
 const ACC = { a: 'RUN_COMMAND', v: '/accept' };
 const acts = (spans) => { const p = planRuns(spans, dset, cellD); return [p.covered.size, [...p.runs.keys()]]; };
-check('누르는 동작이 다른 조각은 따로 (그림 버튼 둘)', acts([{ f: UI, g: BTN, ck: ACC }, { f: UI, g: '\uE000' }, { f: UI, g: BTN, ck: { a: 'RUN_COMMAND', v: '/deny' } }]), [6, ['0:1:0', '2:1:0']]);
+check('누르는 동작이 다른 조각은 따로 (그림 버튼 둘 — 사이의 1칸은 뒤 묶음 앞에)', acts([{ f: UI, g: BTN, ck: ACC }, { f: UI, g: '\uE000' }, { f: UI, g: BTN, ck: { a: 'RUN_COMMAND', v: '/deny' } }]), [7, ['0:1:0', '2:1:0']]);
 check('동작이 같으면(값이 같은 다른 객체여도) 한 묶음', acts([{ f: UI, g: BTN, ck: ACC }, { f: UI, g: BTN, ck: { a: 'RUN_COMMAND', v: '/accept' } }]), [6, ['0:1:0']]);
 check('설명이 다르면 따로', acts([{ f: UI, g: BTN, h: 'A' }, { f: UI, g: BTN, h: 'B' }]), [6, ['0:1:0', '1:1:0']]);
+// 동작이 다른 그림 글자 사이의 빈칸(뒤로 당기기 포함)은 버리지 않고 뒤 묶음의 앞에 붙인다 — 펜이 게임처럼 이어지게 (3.9.3: 도스온라인 칭호 앞 그림과 [검사장] 사이가 64칸쯤 벌어진 신고 — 그 줄의 뒷부분은 진단 글이 잘려 못 봤고, 이 장면은 그럴듯한 모양으로 다시 만든 것.
+// 3.9.2 는 동작이 다른 빈칸만 모인 묶음을 그리지 않아 그 이동을 잃었다). 묶음 앞의 빈칸은 그 묶음에, 끝의 빈칸은 마지막 묶음에. 합친 그림은 첫 그림 글자의 조각에 (그 조각의 동작으로 눌리게)
+const GU = 'gap:ui';
+const GT = { images: [[2, 16], [1, 16]], fonts: { [GU]: [[0xE5D3, 0, 0, 0, 1, 1, 16, 6], [0xE5D2, 1, 0, 0, 1, 1, 16, 6]] },
+  spaces: { [GU]: [[0xE000, 1], [0xE002, 4], [0xE003, 8], [0xE006, 64], [0xE011, -2], [0xE013, -8], [0xE016, -64]] } };
+const gset = mergeTables([{ id: 'G', gen: 1, table: GT }]);
+const gplan = (spans) => planRuns(spans, gset, cellD);
+// 그림(설명 '칭호', 펜 끝 3) → 빈칸 −8 +8 +4 −64 (동작 없음) → +64 로 시작하는 그림(설명 '검사장'): 게임에서 둘째 그림은 펜 7 에서 시작
+const tp = gplan([{ f: GU, g: BTN, h: '칭호' }, { f: GU, g: '\uE013\uE003\uE002\uE016' }, { f: GU, g: '\uE006' + BTN, h: '검사장' }]);
+const t1 = tp.runs.get('0:1:0');
+const t2 = tp.runs.get('2:1:1');
+check('사이의 빈칸은 뒤 묶음 앞에: 둘째 그림이 게임처럼 펜 7 (첫 묶음 끝 3 + 둘째의 왼쪽 여백 4)',
+  [[...tp.runs.keys()], tp.covered.size, t1 && t1.end, t2 && t2.left, t1 && t2 && t1.end + t2.left], [['0:1:0', '2:1:1'], 11, 3, 4, 7]);
+const lead = gplan([{ t: 'x' }, { f: GU, g: '\uE000\uE000' }, { f: GU, g: BTN, ck: ACC }]);
+check('앞의 빈칸은 동작이 달라도 그 묶음에 — 합친 그림은 첫 그림 글자의 조각(누르는 조각)에, 왼쪽 여백 2', [[...lead.runs.keys()], lead.runs.get('2:1:0')?.left], [['2:1:0'], 2]);
+const tail = gplan([{ f: GU, g: BTN, h: 'A' }, { f: GU, g: '\uE002' }, { t: '이름' }]);
+check('끝의 빈칸은 동작이 달라도 마지막 묶음에 (펜 끝 3 + 4)', tail.runs.get('0:1:0')?.end, 7);
+check('끝의 뒤로 당기기도 마지막 묶음에 — 배경 띠 판단은 동작이 같을 때와 같다 (하나씩 그림)',
+  planRuns([{ f: 'bg:x', g: '\uE104\uE102\uE104', h: 'x' }, { f: 'bg:x', g: '\uE101' }, { t: 'abc' }], dset, cellD).runs.size, 0);
+// 앞 묶음과 동작이 같은 빈칸은 앞 묶음에 그대로 (3.9.2 와 같음): 배경 띠(조각 셋을 겹친 띠 → 뒤로 당김) 다음에 설명이 다른 그림이 와도 띠는 예전처럼 하나씩(배경이라 뺌)
+check('앞 묶음과 동작이 같은 끝 빈칸은 앞 묶음에 — 배경 띠는 그대로 하나씩, 뒤의 다른 그림만 합침',
+  [...planRuns([{ f: 'bg:x', g: '\uE104\uE102\uE104\uE101', h: 'x' }, { f: 'bg:x', g: '\uE104\uE102\uE104', h: 'y' }, { t: 'abc' }], dset, cellD).runs.keys()], ['1:1:0']);
 // 원본 화소 합계가 1024×1024 를 넘는 묶음은 하나씩 (합칠 때 칸 화소를 모두 들고 있어야 한다)
 const S = { images: [[1024, 600], [512, 600]], fonts: { 'src:x': [[0xE900, 0, 0, 0, 1, 1, 8, 7], [0xE901, 1, 0, 0, 1, 1, 8, 7]] }, spaces: { 'src:x': [[0xE013, -8]] } };
 const sset = mergeTables([{ id: 'S', gen: 1, table: S }]);

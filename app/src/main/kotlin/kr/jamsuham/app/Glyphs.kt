@@ -21,6 +21,7 @@ import android.text.style.ImageSpan
 import android.text.style.ReplacementSpan
 import android.text.style.StyleSpan
 import android.util.LruCache
+import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.pack.GlyphRuns
 import kr.jamsuham.core.pack.PackFonts
 import kr.jamsuham.core.text.ChatSpan
@@ -483,6 +484,11 @@ object Glyphs {
         }
     }
 
+    /** 진단 글의 글자 줄 한도 (넘으면 "… N개 더") — 점을 하나씩 찍어 그리는 그림은 한 줄에 수백 글자다 (예전 81줄에서는 뒤쪽 배지가 잘렸다. 웹과 같음) */
+    private const val DESCRIBE_MAX = 2000
+    /** 진단 글 끝의 줄 데이터 한도 (글자) */
+    private const val DESCRIBE_DATA_MAX = 100_000
+
     /**
      * 진단용: 한 줄이 어떤 그림 글자·빈칸 글자로 이뤄졌는지 글로 정리한다 (채팅 줄을 길게 누르면 보임).
      * 배경 띠가 남거나 칭호가 사라질 때 원인을 찾는 데 쓴다.
@@ -492,11 +498,18 @@ object Glyphs {
         val skip = backgroundMarks(spans, set)
         val stacked = GlyphRuns.plan(spans, set) { g -> runCell(set, g) }.covered
         val sb = StringBuilder()
-        var n = 0
+        var lines = 0
+        var more = 0
+        fun put(line: String) {
+            if (lines < DESCRIBE_MAX) { sb.append(line).append('\n'); lines++ } else more++
+        }
         spans.forEachIndexed { si, sp ->
             val color = sp.color?.let { "#%06X".format(it) } ?: "-"
             fun one(part: Int, off: Int, cp: Int) {
-                if (n++ > 80) return
+                if (lines >= DESCRIBE_MAX) {
+                    if (glyphOf(set, sp.font, cp) != null || set.advance(sp.font, cp) != null || ChatText.isPrivateUse(cp)) more++
+                    return
+                }
                 val font = sp.font ?: PackFonts.DEFAULT_FONT
                 val g = glyphOf(set, sp.font, cp)
                 val adv = set.advance(sp.font, cp)
@@ -518,16 +531,21 @@ object Glyphs {
                     ChatText.isPrivateUse(cp) -> tr("팩에 없음", "not in pack")
                     else -> return
                 }
-                sb.append("#$si U+%04X $font $color → $what\n".format(cp))
+                put("#$si U+%04X $font $color → $what".format(cp))
             }
             var i = 0
             while (i < sp.text.length) { val cp = sp.text.codePointAt(i); one(0, i, cp); i += Character.charCount(cp) }
             val gl = sp.glyphs ?: ""
             i = 0
             while (i < gl.length) { val cp = gl.codePointAt(i); one(1, i, cp); i += Character.charCount(cp) }
-            if (sp.text.isNotBlank() && n <= 80) sb.append("#$si \"${sp.text.take(16)}\" $color\n")
+            if (sp.text.isNotBlank()) put("#$si \"${sp.text.take(16)}\" $color")
         }
-        return sb.toString().ifBlank { tr("이 줄에는 그림 글자가 없습니다", "No glyphs in this line") }
+        if (lines == 0) return tr("이 줄에는 그림 글자가 없습니다", "No glyphs in this line")
+        if (more > 0) sb.append(tr("… ${more}개 더", "… $more more")).append('\n')
+        // 줄 데이터: 받은 조각 그대로 (웹의 진단 글과 같은 모양 — Wire 의 조각 JSON) — 복사해 보내면 같은 팩으로 똑같이 다시 만들어 볼 수 있다
+        val data = Wire.text(ChatText(spans)).toString()
+        sb.append(tr("줄 데이터: ", "Line data: ")).append(if (data.length > DESCRIBE_DATA_MAX) data.take(DESCRIBE_DATA_MAX) + "…" else data)
+        return sb.toString()
     }
 
     /** [text] 전체를 화면용 글자로 (메뉴·인벤·접속자 목록용) */
