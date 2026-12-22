@@ -6,6 +6,7 @@ import com.viaversion.viaversion.ViaManagerImpl
 import com.viaversion.viaversion.api.Via
 import com.viaversion.viaversion.api.connection.UserConnection
 import com.viaversion.viaversion.api.platform.ViaPlatformLoader
+import com.viaversion.viaversion.api.protocol.packet.State
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import com.viaversion.viaversion.api.protocol.version.VersionProvider
 import com.viaversion.viaversion.api.protocol.version.VersionType
@@ -14,6 +15,8 @@ import com.viaversion.viaversion.configuration.AbstractViaConfig
 import com.viaversion.viaversion.platform.NoopInjector
 import com.viaversion.viaversion.platform.UserConnectionViaVersionPlatform
 import com.viaversion.viaversion.protocol.version.BaseVersionProvider
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.ConnectionOptionsProvider
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.KeyExchangeProvider
 import io.netty.util.AttributeKey
 import kr.jamsuham.core.net.Pipe
 import java.io.File
@@ -33,6 +36,25 @@ object ViaSetup {
 
     /** 접속할 서버 버전. 채널을 만들 때 넣어 둔다. */
     val TARGET_VERSION: AttributeKey<ProtocolVersion> = AttributeKey.valueOf("jamsuham-target-version")
+
+    /** 26.4+ 서버의 로그인을 맡을 쪽. 채널을 만들 때 넣어 둔다 (없으면 정품 서버 접속을 거절한다) */
+    val LOGIN_HOOKS: AttributeKey<LoginHooks> = AttributeKey.valueOf("jamsuham-login-hooks")
+
+    /**
+     * 26.4 부터 로그인이 바뀌었다: 키 교환이 X25519 이고, 세션 서버에 보내는 값도 다르며, 암호화·압축은 서버가
+     * "켜라"(APPLY_OPTIONS·로그인 성공의 옵션)고 할 때 켠다. ViaBackwards 가 그 일을 이쪽(앱)에 넘긴다.
+     * 모두 그 채널의 네티 스레드에서 불린다.
+     */
+    interface LoginHooks {
+        /** 서버가 키 교환을 요청함. 필요하면 세션 서버에 [KeyExchangeProvider.KeyExchange.sessionKeys] 의 authenticationDigest 로 들어간 뒤 sendResponse() */
+        fun keyExchange(kex: KeyExchangeProvider.KeyExchange)
+
+        /** 서버에 "켰다"고 답하기 **전에** 받는 쪽 암호화·압축을 켠다 (options = ENCRYPTION 1 · COMPRESSION 2) */
+        fun applyInbound(options: Int, compressionThreshold: Int)
+
+        /** 답한 **뒤에** 보내는 쪽 암호화·압축을 켠다 */
+        fun applyOutbound(options: Int, compressionThreshold: Int)
+    }
 
     @Volatile
     private var initialized = false
@@ -118,6 +140,13 @@ private class AppViaPlatform(dataDir: File) : UserConnectionViaVersionPlatform(d
 
 private class AppViaConfig(file: File, logger: Logger) : AbstractViaConfig(file, logger) {
     override fun isCheckForUpdates(): Boolean = false
+
+    /**
+     * ViaVersion 5.12.3 부터 기본으로 켜진 것: 1.20.5~1.21.4 클라이언트(= 우리 앱)가 보낸 창 클릭의 아이템 정보를 버리고
+     * 상태 번호를 -1 로 바꿔 서버가 창 전체를 다시 보내게 한다 (서버를 악의적인 클라이언트에게서 지키는 설정).
+     * 우리는 클라이언트라 지킬 것이 없고, 켜 두면 버리기·문 가방 옮기기의 클릭 뒤 서버의 답이 예전(5.12.2)과 달라진다 → 끈다
+     */
+    override fun ignore1_20_5To1_21_4ClickItems(): Boolean = false
 }
 
 private class AppInjector : NoopInjector() {
@@ -127,10 +156,40 @@ private class AppInjector : NoopInjector() {
 
 private class AppPlatformLoader : ViaPlatformLoader {
     override fun load() {
-        Via.getManager().providers.use(VersionProvider::class.java, AppVersionProvider())
+        val providers = Via.getManager().providers
+        providers.use(VersionProvider::class.java, AppVersionProvider())
+        // ViaBackwards 가 먼저 "지원 안 함"으로 넣어 둔 것을 덮는다 (이 load 는 프로토콜이 모두 등록된 뒤에 불린다)
+        providers.use(KeyExchangeProvider::class.java, AppKeyExchangeProvider())
+        providers.use(ConnectionOptionsProvider::class.java, AppConnectionOptionsProvider())
     }
 
     override fun unload() {}
+}
+
+private fun hooksOf(connection: UserConnection): ViaSetup.LoginHooks? =
+    connection.channel?.attr(ViaSetup.LOGIN_HOOKS)?.get()
+
+private class AppKeyExchangeProvider : KeyExchangeProvider {
+    override fun handleKeyExchange(connection: UserConnection, keyExchange: KeyExchangeProvider.KeyExchange) {
+        val hooks = hooksOf(connection) ?: throw UnsupportedOperationException("26.4+ 로그인을 맡을 곳이 없습니다")
+        hooks.keyExchange(keyExchange)
+    }
+}
+
+private class AppConnectionOptionsProvider : ConnectionOptionsProvider {
+    override fun applyInbound(connection: UserConnection, options: Byte, compressionThreshold: Int) {
+        hooksOf(connection)?.applyInbound(options.toInt(), compressionThreshold)
+    }
+
+    override fun applyOutbound(connection: UserConnection, options: Byte, compressionThreshold: Int) {
+        // ViaBackwards 5.13.2 의 버그 우회: 압축을 켜는 서버에서는 로그인 확인(LOGIN_ACKNOWLEDGED)을 ViaBackwards 가 다시 보내고 이것을 부르는데,
+        // 다시 보낼 때 그 뒤에 남은 변환기(26.4.1 서버면 26.4.1→26.4)가 이미 설정 단계로 바뀐 상태에서 같은 번호(3)를 "설정 끝"으로 읽어
+        // 클라이언트 상태를 PLAY 로 바꿔 버린다 → 그 뒤 설정 단계의 패킷이 모두 플레이 패킷으로 바뀌어 서버가 끊는다 (26.4 서버는 남은 변환기가 없어 괜찮음).
+        // 제대로라면 여기서 클라이언트 PLAY·서버 CONFIGURATION 이 될 수 없으므로, 그때만 설정 단계로 되돌린다
+        val info = connection.protocolInfo
+        if (info.clientState == State.PLAY && info.serverState == State.CONFIGURATION) info.clientState = State.CONFIGURATION
+        hooksOf(connection)?.applyOutbound(options.toInt(), compressionThreshold)
+    }
 }
 
 private class AppVersionProvider : BaseVersionProvider() {

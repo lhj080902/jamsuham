@@ -2,7 +2,7 @@
 # ViaVersion / ViaBackwards / ViaRewind 를 새 버전으로 바꿀 때 쓰는 스크립트.
 # 새 마인크래프트 버전이 나오면 Via 쪽 새 릴리스 번호를 넣고 실행하세요. (JDK 17 이상 필요)
 #
-#   ./tools/update-via.sh 5.12.2 5.12.2 4.2.0
+#   ./tools/update-via.sh 5.13.2 5.13.2 4.2.1
 #                         ^VV    ^VB    ^VR
 set -euo pipefail
 VV="${1:?ViaVersion 버전}"

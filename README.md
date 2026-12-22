@@ -15,7 +15,7 @@
 |---|---|
 | 서버 버전 자동 감지 | 서버 목록 핑으로 버전을 알아내 그 버전으로 접속합니다. 실패하면 목록에서 직접 고를 수 있습니다. |
 | 대화창(1.21.6+) | 최신 서버가 띄우는 대화창(리소스팩 안내, 버튼 창 등)은 상자 메뉴로 바꿔 보여 주므로 메뉴 보기·자동 클릭으로 누를 수 있습니다 |
-| 넓은 버전 지원 | 서버 **1.8 ~ 26.3** (ViaVersion 5.12.2 / ViaBackwards 5.12.2 / ViaRewind 4.2.0 기준) |
+| 넓은 버전 지원 | 서버 **1.8 ~ 26.4.1** (ViaVersion 5.13.2 / ViaBackwards 5.13.2 / ViaRewind 4.2.1 기준) |
 | 자동 재접속 | 튕겼을 때만 다시 접속합니다. 직접 "연결 끊기"를 누르거나 전원이 꺼진 경우에는 다시 접속하지 않습니다. |
 | 서버 꺼짐 대기 | 서버가 꺼져 있으면 접속 시도 없이 핑만 보내며 기다리다가(10→15→30→60초) 켜지면 접속합니다 |
 | 모장 장애 대기 | 정품 인증 서버(모장 세션 서버)가 장애·요청 제한이면 접속하지 않고 복구될 때까지 확인만 합니다(30초→최대 5분) |
@@ -117,16 +117,20 @@ tools/  ViaPatcher.java, update-via.sh, test-server/
 ```
 
 앱은 항상 **1.21.4(프로토콜 769)** 로 말하고, 서버 버전이 다르면 파이프라인 중간의 ViaVersion 이
-패킷을 그 서버 버전에 맞게 바꿉니다. 그래서 앱 코드를 고치지 않아도 Via 만 올리면 새 버전을 지원합니다.
+패킷을 그 서버 버전에 맞게 바꿉니다. 그래서 보통은 앱 코드를 고치지 않아도 Via 만 올리면 새 버전을 지원합니다.
+(예외: 26.4 는 로그인 방식이 바뀌어서(키 교환 X25519) 키 교환·세션 인증·암호화를 앱이 맡는다 — `ViaSetup.LoginHooks`, `McConnection.LoginHooks26`)
 
 ## 새 마인크래프트 버전이 나오면
 
 ViaVersion 쪽에서 새 버전을 지원하는 릴리스가 나오면 번호만 바꿔 실행하고 앱을 다시 빌드하세요.
 ```bash
-./tools/update-via.sh 5.12.2 5.12.2 4.2.0   # ViaVersion ViaBackwards ViaRewind
+./tools/update-via.sh 5.13.2 5.13.2 4.2.1   # ViaVersion ViaBackwards ViaRewind
 ```
 안드로이드에는 `Runtime.version()` 같은 일부 Java API 가 없어서 Via 원본 jar 는 그대로 쓰면 바로 멈춥니다.
 `tools/ViaPatcher.java` 가 그런 호출을 `core/src/main/java/kr/jamsuham/compat` 의 대체 코드로 바꿔 줍니다.
+고칠 곳이 많은 클래스(`LongArrayType`·`SessionKeys26_4` — 안드로이드 13 미만에 없는 VarHandle·XDH 를 씀)는 jar 에서 빼고
+`core/src/main/java/com/viaversion/…` 의 같은 이름 클래스가 대신합니다. 뺀 클래스의 공개 멤버 목록은 `core/libs/via-replaced.txt` 에 남으니,
+Via 를 올린 뒤 이 파일이 바뀌었으면 대신하는 클래스도 맞춰 고치고 `harness kex26` 으로 확인하세요 (원본과 같은 값인지는 `VIA_ORIGINAL=<원본 ViaVersion jar>` 로).
 
 ## 테스트한 내용
 - PC 에서 core 모듈을 실제로 실행해 테스트 서버(node-minecraft-protocol)에 접속:

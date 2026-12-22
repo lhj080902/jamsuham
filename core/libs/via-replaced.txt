@@ -1,0 +1,20 @@
+# ViaPatcher 가 ViaVersion-5.13.2.jar 에서 뺀 클래스와 그 public·protected 멤버.
+# core/src/main/java 의 같은 이름 클래스가 대신한다. harness kex26 이 모두 있는지 본다 (손으로 고치지 말 것)
+com/viaversion/viaversion/api/type/types/LongArrayType
+  M <init>()V
+  M <init>(I)V
+  M read(Lio/netty/buffer/ByteBuf;)[J
+  M static readFixedLength(Lio/netty/buffer/ByteBuf;I)[J
+  M static writeFixedLength(Lio/netty/buffer/ByteBuf;[J)V
+  M write(Lcom/viaversion/viaversion/api/minecraft/codec/Ops;[J)V
+  M write(Lio/netty/buffer/ByteBuf;[J)V
+com/viaversion/viaversion/protocols/v26_3to26_4/crypto/SessionKeys26_4
+  F static DEFAULT_SERVER_NAME:Ljava/lang/String;
+  M authenticationDigest()Ljava/lang/String;
+  M clientboundCipher(I)Ljavax/crypto/Cipher;
+  M integrityDigest()[B
+  M serverboundCipher(I)Ljavax/crypto/Cipher;
+  M static create(ZLjava/security/KeyPair;Ljava/lang/String;Ljava/security/PublicKey;Ljava/lang/String;IJZ)Lcom/viaversion/viaversion/protocols/v26_3to26_4/crypto/SessionKeys26_4;
+  M static createKeyPair()Ljava/security/KeyPair;
+  M static createSalt()J
+  M static decodePublicKey([B)Ljava/security/PublicKey;

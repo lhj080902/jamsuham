@@ -2,6 +2,12 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.9.1', d: '2026-12-22',
+    add: [
+      ['26.4·26.4.1 서버에 들어갈 수 있습니다', 'You can now join 26.4 and 26.4.1 servers'],
+    ],
+  },
+  {
     v: '3.9.0', d: '2026-12-17',
     add: [
       ['사이트를 다시 열면 보던 서버가 바로 열립니다 (폰은 새로고침했을 때)', 'Opening the site again takes you straight to the server you were on (on phones, after a refresh)'],

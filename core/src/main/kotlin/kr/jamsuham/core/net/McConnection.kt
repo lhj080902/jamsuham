@@ -4,6 +4,9 @@ import kr.jamsuham.core.tr
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import com.viaversion.viaversion.platform.ViaChannelInitializer
 import com.viaversion.viaversion.platform.ViaCodecHandler
+import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.SessionKeys26_4
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.ConnectionOptionsProvider
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.KeyExchangeProvider
 import io.netty.bootstrap.Bootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.channel.Channel
@@ -183,6 +186,7 @@ class McConnection(
                     p.addLast("traffic", TrafficCounter())
                     p.addLast(Pipe.TIMEOUT, ReadTimeoutHandler(READ_TIMEOUT_SEC.toLong(), TimeUnit.SECONDS))
                     p.addLast(Pipe.FRAME, FrameCodec())
+                    ch.attr(ViaSetup.LOGIN_HOOKS).set(LoginHooks26(ch))
                     val user = ViaChannelInitializer.createUserConnection(ch, true)
                     p.addLast(Pipe.VIA, SafeViaCodec(user, log))
                     p.addLast(Pipe.HANDLER, Handler())
@@ -257,12 +261,16 @@ class McConnection(
         events.onClosed(reason)
     }
 
+    /** 틱 안에서 보낸 패킷을 모아 두었다가 틱 끝에 한 번에 내보내는 중인지 (이벤트 루프에서만) — [scheduleTick] */
+    private var batching = false
+
     private fun send(id: Int, body: (ByteBuf) -> Unit = {}) {
         val ch = channel ?: return
         val buf = ch.alloc().buffer()
         buf.writeVarInt(id)
         body(buf)
-        ch.writeAndFlush(buf).addListener(ChannelFutureListener { f ->
+        val sent = if (batching && ch.eventLoop().inEventLoop()) ch.write(buf) else ch.writeAndFlush(buf)
+        sent.addListener(ChannelFutureListener { f ->
             if (f.isSuccess) return@ChannelFutureListener
             val cause = f.cause()
             // 접속 중(플레이 단계)에 보낸 패킷 하나가 ViaVersion 변환에서 실패한 것이면(아이템 사용·메뉴 클릭 등)
@@ -398,18 +406,82 @@ class McConnection(
                     ch.pipeline().addBefore(Pipe.FRAME, Pipe.DECRYPT, DecryptHandler(secret))
                     ch.pipeline().addBefore(Pipe.FRAME, Pipe.ENCRYPT, EncryptHandler(secret))
                 }
-            } catch (e: SessionJoinException) {
-                closeReason = when {
-                    e.tokenProblem -> CloseReason.AuthFailed(e.message ?: tr("인증 실패", "Authentication failed"))
-                    e.rateLimited -> CloseReason.RateLimited(e.message ?: tr("모장 요청 제한", "Mojang rate limit"))
-                    e.serviceDown -> CloseReason.ServiceDown(e.message ?: tr("모장 인증 서버 장애", "Mojang auth server outage"))
-                    else -> CloseReason.Lost(e.message ?: tr("인증 실패", "Authentication failed"))
-                }
-                ch.close()
             } catch (t: Throwable) {
-                log.e("암호화 처리 실패", t)
-                closeReason = CloseReason.Lost(tr("암호화 처리 실패: ${describe(t)}", "Encryption setup failed: ${describe(t)}"))
-                ch.close()
+                encryptionFailed(ch, t)
+            }
+        }
+    }
+
+    /** 세션 서버 들어가기·암호화 준비가 실패함 → 이유를 남기고 끊는다 */
+    private fun encryptionFailed(ch: Channel, t: Throwable) {
+        if (t is SessionJoinException) {
+            closeReason = when {
+                t.tokenProblem -> CloseReason.AuthFailed(t.message ?: tr("인증 실패", "Authentication failed"))
+                t.rateLimited -> CloseReason.RateLimited(t.message ?: tr("모장 요청 제한", "Mojang rate limit"))
+                t.serviceDown -> CloseReason.ServiceDown(t.message ?: tr("모장 인증 서버 장애", "Mojang auth server outage"))
+                else -> CloseReason.Lost(t.message ?: tr("인증 실패", "Authentication failed"))
+            }
+        } else {
+            log.e("암호화 처리 실패", t)
+            closeReason = CloseReason.Lost(tr("암호화 처리 실패: ${describe(t)}", "Encryption setup failed: ${describe(t)}"))
+        }
+        ch.close()
+    }
+
+    /**
+     * 26.4+ 서버의 로그인 (ViaBackwards 가 넘겨줌, 모두 이 채널의 네티 스레드에서 불린다).
+     * 키 교환은 X25519 이고 세션 서버에는 [SessionKeys26_4.authenticationDigest] 를 보낸다.
+     * 암호화·압축은 서버가 켜라고 할 때 받는 쪽 먼저 켜고, 답을 보낸 뒤 보내는 쪽을 켠다 (26.3 이하는 [handleEncryption]·[setCompression]).
+     */
+    private inner class LoginHooks26(private val ch: Channel) : ViaSetup.LoginHooks {
+        @Volatile private var keys: SessionKeys26_4? = null
+
+        override fun keyExchange(kex: KeyExchangeProvider.KeyExchange) {
+            keys = kex.sessionKeys()
+            // 비정품 계정이면 세션 인증 없이 진행한다 (26.3 이하와 같음 — 정품 전용 서버면 서버가 킥한다)
+            val doJoin = kex.shouldAuthenticate() && credentials.online
+            if (kex.shouldAuthenticate() && !credentials.online) {
+                events.onInfo(tr("서버가 암호화를 요청했지만 비정품 계정이라 인증 없이 진행합니다", "The server requested encryption, but this is an offline account, so continuing without authentication"))
+            }
+            if (!doJoin) {
+                // 지금은 ViaBackwards 가 키 요청 패킷을 처리하는 도중이라, 그것이 끝난 뒤에 답한다
+                ch.eventLoop().execute { if (ch.isActive) kex.sendResponse() }
+                return
+            }
+            blocking.execute {
+                try {
+                    usedSessionServer = true
+                    joinSession(credentials, kex.sessionKeys().authenticationDigest())
+                    ch.eventLoop().execute { if (ch.isActive) kex.sendResponse() }
+                } catch (t: Throwable) {
+                    encryptionFailed(ch, t)
+                }
+            }
+        }
+
+        override fun applyInbound(options: Int, compressionThreshold: Int) {
+            val p = ch.pipeline()
+            if (options and ConnectionOptionsProvider.ENCRYPTION.toInt() != 0) {
+                val k = keys ?: throw IllegalStateException("서버가 암호화를 켜라고 했지만 키 교환을 하지 않았습니다")
+                p.addBefore(Pipe.FRAME, Pipe.DECRYPT, DecryptHandler(k.clientboundCipher(Cipher.DECRYPT_MODE)))
+            }
+            if (options and ConnectionOptionsProvider.COMPRESSION.toInt() != 0 && compressionThreshold >= 0) {
+                val d = p.get(Pipe.DECOMPRESS)
+                if (d is DecompressHandler) d.setCompressionThreshold(compressionThreshold)
+                else p.addBefore(Pipe.VIA, Pipe.DECOMPRESS, DecompressHandler(compressionThreshold))
+            }
+        }
+
+        override fun applyOutbound(options: Int, compressionThreshold: Int) {
+            val p = ch.pipeline()
+            if (options and ConnectionOptionsProvider.ENCRYPTION.toInt() != 0) {
+                val k = keys ?: throw IllegalStateException("서버가 암호화를 켜라고 했지만 키 교환을 하지 않았습니다")
+                p.addBefore(Pipe.FRAME, Pipe.ENCRYPT, EncryptHandler(k.serverboundCipher(Cipher.ENCRYPT_MODE)))
+            }
+            if (options and ConnectionOptionsProvider.COMPRESSION.toInt() != 0 && compressionThreshold >= 0) {
+                val c = p.get(Pipe.COMPRESS)
+                if (c is CompressHandler) c.setCompressionThreshold(compressionThreshold)
+                else p.addBefore(Pipe.VIA, Pipe.COMPRESS, CompressHandler(compressionThreshold))
             }
         }
     }
@@ -1521,11 +1593,19 @@ class McConnection(
             var active = false
             if (state == State.PLAY && hasPosition && ch.isActive) {
                 tickedAt = System.nanoTime()
+                // 이 틱에 보내는 것(이동·회전·웅크림·문)은 모아 두었다가 틱 끝 알림과 한 번에 내보낸다 — 패킷마다 따로 나가면 TCP 머리글만큼 데이터를 더 쓴다
+                batching = true
                 try {
                     active = tickMovement()
                 } catch (t: Throwable) {
                     log.w("이동 처리 오류", t)
+                } finally {
+                    batching = false
                 }
+                // 1.21.2 부터 클라이언트는 틱이 끝날 때마다 알린다. 26.4 서버는 이 알림 사이에 위치가 두 번 오면 끊는다
+                // (multiplayer.disconnect.invalid_player_movement). 그 전 서버에는 ViaVersion 이 보내지 않거나(1.9~1.21.1),
+                // 움직임이 없던 틱이면 제자리 패킷으로 바꾼다(1.8 — 바닐라 클라이언트와 같음)
+                send(PlayOut.CLIENT_TICK_END)
                 moveState = MoveState(tape.run, tape.tick, tape.next, x, y, z, body.vx, body.vy, body.vz, body.onGround, body.sneaking, yaw)
             }
             if (state == State.PLAY) {
@@ -1958,7 +2038,7 @@ class McConnection(
     private fun joinSession(c: JoinCredentials, hash: String) {
         val token = c.accessToken ?: throw SessionJoinException(tr("정품 계정이 아닙니다", "Not a premium (online-mode) account"), true)
         @Suppress("DEPRECATION")
-        val conn = URL("https://sessionserver.mojang.com/session/minecraft/join").openConnection() as HttpURLConnection
+        val conn = URL("$sessionServer/session/minecraft/join").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000
@@ -2015,6 +2095,10 @@ class McConnection(
 
         /** 세션 서버 요청처럼 오래 걸리는 작업용 */
         private val blocking = Executors.newCachedThreadPool(DefaultThreadFactory("jamsuham-io", true))
+
+        /** 모장 세션 서버. PC 시험만 `-Djamsuham.sessionServer=http://127.0.0.1:포트` 로 가짜 인증 서버를 쓴다 */
+        private val sessionServer: String
+            get() = (System.getProperty("jamsuham.sessionServer") ?: "https://sessionserver.mojang.com").trimEnd('/')
 
         fun serverHash(serverId: String, secret: ByteArray, publicKey: ByteArray): String {
             val sha = MessageDigest.getInstance("SHA-1")
@@ -2185,6 +2269,7 @@ internal object PlayOut {
     const val CHAT = 0x07
     const val CHUNK_BATCH_RECEIVED = 0x09
     const val CLIENT_COMMAND = 0x0A
+    const val CLIENT_TICK_END = 0x0B
     const val COMMAND_SUGGESTION = 0x0D
     const val CONFIGURATION_ACKNOWLEDGED = 0x0E
     const val CONTAINER_CLICK = 0x10

@@ -13,6 +13,7 @@ import java.util.zip.*;
  *    - List.toArray(IntFunction), Stream.toList()
  *    - Optional.isEmpty(), Optional.orElseThrow(), Objects.requireNonNullElse(Get)
  * 2) Bukkit / Velocity 같은 서버 플랫폼 전용 클래스와 META-INF/versions 를 뺀다.
+ * 3) 고칠 곳이 많은 클래스는 통째로 빼고 core 의 같은 이름 클래스가 대신한다 ({@link #REPLACED}, 옆에 via-replaced.txt).
  *
  * 사용법 (JDK 11 이상): java tools/ViaPatcher.java 입력.jar 출력.jar
  * 의존성 없이 클래스 파일의 상수 풀과 바이트코드만 직접 수정한다.
@@ -70,6 +71,18 @@ public class ViaPatcher {
     static final Set<String> SKIP_FILES = Set.of("plugin.yml", "paper-plugin.yml", "bungee.yml", "velocity-plugin.json", "fabric.mod.json",
         "META-INF/sponge_plugins.json", "LICENSE");
 
+    /**
+     * core 가 같은 이름의 클래스로 대신하는 것 (ViaVersion jar 에서 뺀다). 안드로이드 12 이하에 없는 API 를 써서 그대로는 못 쓴다:
+     * - LongArrayType: VarHandle (안드로이드 13+). Types 를 처음 쓸 때 만들어지므로 그대로 두면 안드로이드 8~12 에서 모든 서버 접속이 깨진다
+     * - SessionKeys26_4: 26.4 로그인 키 교환의 XDH(X25519)·NamedParameterSpec·XECPublicKey (안드로이드 13+)
+     * 대신하는 클래스는 core/src/main/java 의 같은 경로. 뺀 클래스의 public·protected 멤버를 출력 jar 옆 via-replaced.txt 에 적어 두고
+     * harness kex26 이 대신하는 클래스에 모두 있는지 비교한다 (Via 를 올려 멤버가 바뀌면 거기서 걸린다).
+     */
+    static final List<String> REPLACED = List.of(
+        "com/viaversion/viaversion/api/type/types/LongArrayType.class",
+        "com/viaversion/viaversion/protocols/v26_3to26_4/crypto/SessionKeys26_4.class"
+    );
+
     static int patchedClasses = 0;
     static int patchedCalls = 0;
 
@@ -82,6 +95,7 @@ public class ViaPatcher {
         Path out = Paths.get(args[1]);
         int skipped = 0;
         int total = 0;
+        Map<String, List<String>> replaced = new TreeMap<>();
         try (ZipInputStream zin = new ZipInputStream(new BufferedInputStream(Files.newInputStream(in)));
              ZipOutputStream zout = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(out)))) {
             Set<String> written = new HashSet<>();
@@ -90,6 +104,11 @@ public class ViaPatcher {
                 String name = e.getName();
                 if (e.isDirectory()) continue;
                 if (shouldSkip(name)) {
+                    skipped++;
+                    continue;
+                }
+                if (REPLACED.contains(name)) {
+                    replaced.put(name, members(zin.readAllBytes()));
                     skipped++;
                     continue;
                 }
@@ -110,6 +129,73 @@ public class ViaPatcher {
         }
         System.out.printf("%s -> %s : 항목 %d개, 제외 %d개, 수정된 클래스 %d개, 바뀐 호출 %d곳%n",
             in.getFileName(), out.getFileName(), total, skipped, patchedClasses, patchedCalls);
+        if (in.getFileName().toString().startsWith("ViaVersion-")) {
+            for (String r : REPLACED) {
+                if (!replaced.containsKey(r)) {
+                    System.err.println("대신할 클래스가 jar 에 없습니다: " + r
+                        + " — Via 가 바뀌었는지 보고 ViaPatcher.REPLACED 와 core 의 대신하는 클래스를 고치세요");
+                    System.exit(1);
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("# ViaPatcher 가 ").append(in.getFileName()).append(" 에서 뺀 클래스와 그 public·protected 멤버.\n");
+            sb.append("# core/src/main/java 의 같은 이름 클래스가 대신한다. harness kex26 이 모두 있는지 본다 (손으로 고치지 말 것)\n");
+            for (Map.Entry<String, List<String>> en : replaced.entrySet()) {
+                sb.append(en.getKey(), 0, en.getKey().length() - ".class".length()).append('\n');
+                for (String m : en.getValue()) sb.append("  ").append(m).append('\n');
+                System.out.println("  core 가 대신함: " + en.getKey());
+            }
+            Path list = out.toAbsolutePath().getParent().resolve("via-replaced.txt");
+            Files.write(list, sb.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** 클래스의 public·protected 멤버 (합성 제외). "M [static ]이름설명자" / "F [static ]이름:설명자" */
+    static List<String> members(byte[] data) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
+        in.readInt();
+        in.readUnsignedShort();
+        in.readUnsignedShort();
+        int count = in.readUnsignedShort();
+        String[] utf = new String[count];
+        for (int i = 1; i < count; i++) {
+            int tag = in.readUnsignedByte();
+            switch (tag) {
+                case 1 -> utf[i] = in.readUTF();
+                case 3, 4 -> in.readInt();
+                case 5, 6 -> { in.readLong(); i++; }
+                case 7, 8, 16, 19, 20 -> in.readUnsignedShort();
+                case 9, 10, 11, 12, 17, 18 -> in.readInt();
+                case 15 -> { in.readUnsignedByte(); in.readUnsignedShort(); }
+                default -> throw new IOException("알 수 없는 상수 태그 " + tag);
+            }
+        }
+        in.readUnsignedShort(); // access
+        in.readUnsignedShort(); // this
+        in.readUnsignedShort(); // super
+        int ifaces = in.readUnsignedShort();
+        for (int i = 0; i < ifaces; i++) in.readUnsignedShort();
+        List<String> out = new ArrayList<>();
+        for (int kind = 0; kind < 2; kind++) {
+            int n = in.readUnsignedShort();
+            for (int i = 0; i < n; i++) {
+                int access = in.readUnsignedShort();
+                String name = utf[in.readUnsignedShort()];
+                String desc = utf[in.readUnsignedShort()];
+                int attrs = in.readUnsignedShort();
+                for (int a = 0; a < attrs; a++) {
+                    in.readUnsignedShort();
+                    in.skipBytes(in.readInt());
+                }
+                boolean visible = (access & 0x0005) != 0; // public 또는 protected
+                boolean synthetic = (access & 0x1000) != 0 || (kind == 1 && (access & 0x0040) != 0); // 합성·브리지
+                if (!visible || synthetic) continue;
+                String stat = (access & 0x0008) != 0 ? "static " : "";
+                out.add(kind == 0 ? "F " + stat + name + ":" + desc : "M " + stat + name + desc);
+            }
+        }
+        Collections.sort(out);
+        return out;
     }
 
     static boolean shouldSkip(String name) {

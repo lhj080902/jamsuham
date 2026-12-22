@@ -10,9 +10,16 @@
 
 ## 구조
 - `core/` — 순수 Kotlin/JVM. 마인크래프트 프로토콜 클라이언트 (안드로이드 의존 없음, PC에서 바로 테스트 가능)
-  - 앱은 항상 **1.21.4(프로토콜 769)** 로 말하고, ViaVersion 5.12.2 + ViaBackwards 5.12.2 + ViaRewind 4.2.0 이
-    서버 버전(1.8 ~ 26.x)으로 변환한다. `core/libs/*-android.jar` 는 `tools/ViaPatcher.java` 로 안드로이드용 패치한 것
-    (`tools/update-via.sh` 로 다시 만든다). 패치는 Runtime.version 등 안드로이드에 없는 API 를 `kr.jamsuham.compat` 로 돌림
+  - 앱은 항상 **1.21.4(프로토콜 769)** 로 말하고, ViaVersion 5.13.2 + ViaBackwards 5.13.2 + ViaRewind 4.2.1 이
+    서버 버전(1.8 ~ 26.4.1)으로 변환한다. `core/libs/*-android.jar` 는 `tools/ViaPatcher.java` 로 안드로이드용 패치한 것
+    (`tools/update-via.sh` 로 다시 만든다). 패치는 Runtime.version 등 안드로이드에 없는 API 를 `kr.jamsuham.compat` 로 돌림.
+    고칠 곳이 많은 클래스는 jar 에서 빼고(`ViaPatcher.REPLACED`) core 의 같은 이름 클래스가 대신한다: `LongArrayType`(VarHandle, API 33)·`SessionKeys26_4`(XDH, API 33 → 순수 자바 `compat/X25519`).
+    뺀 클래스의 공개 멤버는 `core/libs/via-replaced.txt` — Via 를 올려 이 파일이 바뀌면 대신하는 클래스도 고칠 것 (`harness kex26` 이 맞춰 보고, `VIA_ORIGINAL=<원본 ViaVersion jar>` 면 원본과 같은 값인지도 봄)
+  - **26.4 로그인 (v2.8.1 / 클라우드 3.9.1, 2026-12-22)**: 26.4 부터 서버와 X25519 키 교환 → 방향마다 다른 AES/CFB8 키·IV, 세션 인증 값은 `authenticationDigest`(base32hex 40자, 같은 join 주소).
+    ViaBackwards 가 로그인 단계를 바꾸고 키 교환·암호화·압축 켜기는 공급자(`KeyExchangeProvider`·`ConnectionOptionsProvider`)에 맡긴다 → 앱 것(`ViaSetup.AppKeyExchangeProvider`·`AppConnectionOptionsProvider`)이 채널의 `LoginHooks`(`McConnection.LoginHooks26`)를 부른다.
+    ViaBackwards 5.13.2 버그 우회: 26.4.1 서버에서 압축을 켤 때 다시 보내는 로그인 확인을 남은 변환기(26.4.1→26.4)가 "설정 끝"으로 읽어 클라이언트 상태를 PLAY 로 바꿈 → `applyOutbound` 에서 되돌린다.
+    26.4 서버는 틱 끝 알림(`CLIENT_TICK_END` 0x0B, 1.21.2+ 패킷) 사이에 위치 패킷이 두 번 오면 끊는다(`invalid_player_movement`) → 틱마다 보낸다(틱 안의 패킷은 모아 두었다가 함께 — `batching`).
+    Via 5.12.3+ 의 `ignore-1_20_5-1_21_4-click-items`(1.21.5+ 서버에 창 클릭을 "바뀐 칸 없음"으로 보냄)는 끈다(`AppViaConfig`). 세션 서버 주소는 시험용으로 `-Djamsuham.sessionServer` 로 바꿀 수 있다
   - `AfkSession.kt` 접속·재접속·대기(서버 꺼짐 핑 대기, 모장 장애 대기, 백오프), 자동 명령어(메뉴 열려 있으면 미룸), 접속 중 로비로 옮겨지면 다시(`AfkReturn.kt`, 클라우드 3.8.0 항목)
   - `net/McConnection.kt` 실제 패킷 처리 (네티 파이프라인: timeout → decrypt/encrypt → frame → (de)compress → via-codec → handler).
     1.21.4 패킷 번호는 파일 아래쪽 `PlayIn`/`PlayOut`/`ConfigIn` 상수. 상태 전환은 ACK 보내기 **전에** 바꿔야 함.
@@ -125,7 +132,7 @@
   `LoginFlow.kt`·`HttpLogin.kt`(돌아오는 방식 로그인: 인증 코드+PKCE+state, 공개 클라이언트), `Site.kt`(판매 설정 `site.json`), `Ledger.kt`(`ledger.jsonl` 덧붙이기+fsync)·`Keys.kt`(`keys.json`)·`License.kt`(기간 판단·변경, 잠금 하나)·`Deposits.kt`(`deposits.json`),
   `HttpLicense.kt`·`HttpAdmin.kt`(이용권·입금 / 운영자 API). 웹은 ES 모듈로 나눔(`web/*.js`: ui·state·api·login·chat·move·session·account·main·terms·license·admin·legal) + 약관·방침 html 4개.
   로그 줄 `로그인: 이름 (uuid)` 의 UUID 를 `admins=` 에 넣어 운영자(3.9.0 부터 '주인')가 된다 — 도와줄 관리자는 화면에서 추가한다. 켜는 로그 순서: 버전 줄 → (v3 데이터 옮기기·이어서 접속) → 설정 파일/데이터 폴더/웹 주소 → 경고 → `계정 N개` (README.txt 가 이 문구를 인용 — 바꾸면 같이 고칠 것)
-- 새 하네스 모드(서버 없이): `members`(16)·`license`(44)·`webapi`(185: 회원·로그인·약관·키·입금·운영자·관리자·조작·채팅 기록·차단·지도·웨이포인트·화면 설정 경로)·`chatlog`(19, 3.3.0)·`mapgrid`(29, 3.4.0)·`packweb`(36, 3.5.0)·`tape`(27, 3.7.0)·`near`(20, 3.7.0). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near goback` 와 걷기 견주기(`harness walktrace` → `walk-test.mjs`)가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(70, `stay` 포트를 둘째 인자로)·`web-ui-test.js`(54)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
+- 새 하네스 모드(서버 없이): `members`(16)·`license`(44)·`webapi`(185: 회원·로그인·약관·키·입금·운영자·관리자·조작·채팅 기록·차단·지도·웨이포인트·화면 설정 경로)·`chatlog`(19, 3.3.0)·`mapgrid`(29, 3.4.0)·`packweb`(36, 3.5.0)·`tape`(27, 3.7.0)·`near`(20, 3.7.0). `cloud.yml` 이 `wire chatlimit sched linkcrypto linknet nodeunit members license webapi chatlog mapgrid packweb tape near goback kex26` 와 걷기 견주기(`harness walktrace` → `walk-test.mjs`)가 모두 통과해야 릴리스한다. 웹: `tools/test-server/cloud/web-admin-test.js`(70, `stay` 포트를 둘째 인자로)·`web-ui-test.js`(54)·`web-login-test.js`(17, 가짜 마이크로소프트를 다녀오는 돌아오는 로그인 — 띄우는 법은 파일 머리말)
 - **채팅 자동완성 (3.0.1, 설계 `docs/superpowers/specs/2026-12-08-web-autocomplete-design.md`)**: 치다가 0.25초 멈추면 저절로 — `/` 로 시작하면 마인크래프트 서버의 명령어 추천(`POST servers/{id}/suggest`, 저절로일 때는 오류를 알리지 않음), 그 추천이 비었고 글에 공백이 있으면(인자 자리) 접속자 닉네임(1글자부터), 일반 채팅은 마지막 단어를 접속자 닉네임으로(2글자부터). Tab = 떠 있는 첫 추천 적용, 없으면 바로 묻기(0글자부터, 한글 조합 중에는 무시). 늦게 온 답은 요청 번호·입력값·고른 서버로 버린다. 판단은 `web/complete.js`(`playerCompletion`·`applyCompletion`, 범위 규칙은 엔진 `CommandSuggestions.apply` 와 같음) → `node tools/test-server/cloud/complete-test.mjs`(21, CI 에는 없음), 화면은 `web-test.js` 의 자동완성 항목(전체 43 — 바닥글 버전 둘·조작(3.1.0) 포함, 0.25초 안에 보내기·▲▼·Tab 을 했을 때 기다리던 자동 추천을 버리는 것 포함, `cancelSuggest`). 앱의 닉네임 자동완성은 앱 단계에서
 - **버전 표시 (3.0.2)**: 웹 화면 바닥글 줄(공식 제품 아님 안내)의 오른쪽 끝에 작게 `v<서버 버전>`(`.foot-ver`, 로그인 화면·본 화면 바닥글 둘 다, `GET info` 의 version — 3.0.2 는 화면 구석에 따로 띄웠고 바닥글 안으로 옮긴 것은 다음 릴리스부터, 사용자 요청 "이 배너에 오른쪽 끝에 박아놓으라는 소리였는데"). Cloudflare 앞에서는 대시보드의 Browser Cache TTL 을 **Respect Existing Headers** 로 둘 것: 기본값 4시간이면 서버가 보내는 `no-cache` 를 `max-age=14400` 으로 덮어써서 업데이트 뒤에도 브라우저가 옛 js·css 를 쓴다 (2026-12-08 jamsucraft.com 에서 확인, `docs/CLOUD.md` 6번·README 8번·자주 겪는 문제)
 - **조작 (3.1.0, 계획 `docs/superpowers/plans/2026-12-08-web-phase2-controls.md` — 스펙 2단계를 사용자 결정으로 조작 3.1.0 / 3단 화면 3.2.0 으로 나눔)**:
@@ -420,7 +427,11 @@
     서버 없이 playupdate(22: Play 업데이트 알림 판단)·patchnotes(19: 앱 패치노트의 글과 팝업 판단, 저장소 맨 위에서 실행)·errorreport(59: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(16: 악의적인 리소스팩 한도) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
-- 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준)
+- 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준), 26.3·26.4·26.4.1 (실제 바닐라 서버 — 아래 `vanilla`)
+- 실제 바닐라 서버 시험 (2026-12-22): `harness vanilla <포트> offline|online [기대 버전]` = 접속·버전 감지·채팅·op 명령으로 놓은 문 열기·흙 버리기·걷기·접속 유지 (12개, 정품 모드는 세션 서버 값까지 13개).
+  서버는 모장의 server.jar(JDK 25 필요), `ops.json` 에 Tester 두 UUID(오프라인 f3d28cb0-…·가짜 인증 6a0f1e2d-…) 를 op 로. 정품 모드는 가짜 모장 인증 서버 `node tools/test-server/fake-session.js <포트>` 를 띄우고
+  서버를 `-Dminecraft.api.discovery.host=http://127.0.0.1:<포트>/minecraft/client` 로, harness 를 `JAVA_OPTS=-Djamsuham.sessionServer=http://127.0.0.1:<포트>` 로 (정품 시험 둘을 동시에 돌리면 세션 값 확인이 서로 섞임).
+  서버 없이 `harness kex26`(27: X25519 RFC 7748 값·JDK 와 200쌍·잘못된 키 거절·`SessionKeys26_4` 양쪽 대칭·원본 값(GOLDEN)·`LongArrayType`·대신하는 클래스의 멤버·ViaSetup — 저장소 맨 위에서 실행, `cloud.yml` 에도)
 
 ## 계정
 - **정품(마이크로소프트) 계정만** 쓴다. 비정품 닉네임 접속은 v1.7.1(2026-11-23)에서 뺐다 (사용자 요청, Mojang 승인 자체 client ID 로 전환과 함께).

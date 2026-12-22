@@ -67,11 +67,12 @@ class FrameCodec : ByteToMessageCodec<ByteBuf>() {
     }
 }
 
-/** AES/CFB8 복호화. */
-class DecryptHandler(secret: ByteArray) : MessageToMessageDecoder<ByteBuf>() {
-    private val cipher: Cipher = Cipher.getInstance("AES/CFB8/NoPadding").apply {
+/** AES/CFB8 복호화. 26.4 부터는 방향마다 키·IV 가 다른 [Cipher] 를 그대로 받는다 */
+class DecryptHandler(private val cipher: Cipher) : MessageToMessageDecoder<ByteBuf>() {
+    /** 26.3 이하: 서버와 나눈 비밀 값 하나가 키이자 IV */
+    constructor(secret: ByteArray) : this(Cipher.getInstance("AES/CFB8/NoPadding").apply {
         init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), IvParameterSpec(secret))
-    }
+    })
 
     override fun decode(ctx: ChannelHandlerContext, msg: ByteBuf, out: MutableList<Any>) {
         val len = msg.readableBytes()
@@ -84,11 +85,12 @@ class DecryptHandler(secret: ByteArray) : MessageToMessageDecoder<ByteBuf>() {
     }
 }
 
-/** AES/CFB8 암호화. */
-class EncryptHandler(secret: ByteArray) : MessageToByteEncoder<ByteBuf>() {
-    private val cipher: Cipher = Cipher.getInstance("AES/CFB8/NoPadding").apply {
+/** AES/CFB8 암호화. 26.4 부터는 방향마다 키·IV 가 다른 [Cipher] 를 그대로 받는다 */
+class EncryptHandler(private val cipher: Cipher) : MessageToByteEncoder<ByteBuf>() {
+    /** 26.3 이하: 서버와 나눈 비밀 값 하나가 키이자 IV */
+    constructor(secret: ByteArray) : this(Cipher.getInstance("AES/CFB8/NoPadding").apply {
         init(Cipher.ENCRYPT_MODE, SecretKeySpec(secret, "AES"), IvParameterSpec(secret))
-    }
+    })
 
     override fun encode(ctx: ChannelHandlerContext, msg: ByteBuf, out: ByteBuf) {
         val input = ByteArray(msg.readableBytes())
