@@ -87,27 +87,41 @@ def windows(text):
 
 
 def sources(text):
-    """안드로이드 11+ 의 인셋 자료(InsetsSource): 종류마다 서로 다른 (자리, visible) 를 몇 개"""
+    """안드로이드 11+ 의 인셋 자료(InsetsSource): 종류마다 서로 다른 (자리, visible) 를 몇 개.
+    한 줄에 여러 개가 붙어 있는 곳(11 의 mRequestedInsetsState 등)이 있어서 'InsetsSource' 마다 잘라서 본다
+    (줄 하나로 보면 키보드 종류에 상태바 자리를 붙이게 된다)"""
     out = {}
     for line in text.split("\n"):
-        s = line.strip()
-        if re.search(r"ITYPE_IME\b|\btype=ime\b|\bmType=ime\b", s):
-            kind = "ime"
-        elif re.search(r"ITYPE_STATUS_BAR\b|\btype=statusBars\b|\bmType=statusBars\b", s):
-            kind = "status"
-        elif re.search(r"ITYPE_NAVIGATION_BAR\b|\btype=navigationBars\b|\bmType=navigationBars\b", s):
-            kind = "nav"
-        else:
-            continue
-        r = nums(re.search(RECT, s))
-        if not r:
-            continue
-        v = re.search(r"[vV]isible=(true|false)", s)
-        item = (r, v.group(1) if v else "?")
-        lst = out.setdefault(kind, [])
-        if item not in lst and len(lst) < 4:
-            lst.append(item)
+        for s in re.split(r"(?=\bInsetsSource\b[ :])", line)[1:]:
+            if re.search(r"ITYPE_IME\b|\btype=ime\b|\bmType=ime\b", s):
+                kind = "ime"
+            elif re.search(r"ITYPE_STATUS_BAR\b|\btype=statusBars\b|\bmType=statusBars\b", s):
+                kind = "status"
+            elif re.search(r"ITYPE_NAVIGATION_BAR\b|\btype=navigationBars\b|\bmType=navigationBars\b", s):
+                kind = "nav"
+            else:
+                continue
+            r = nums(re.search(r"(?<![A-Za-z])m?[Ff]rame=" + RECT, s))
+            if not r:
+                continue
+            v = re.search(r"(?<![A-Za-z])m?[Vv]isible=(true|false)", s)
+            item = (r, v.group(1) if v else "?")
+            lst = out.setdefault(kind, [])
+            if item not in lst and len(lst) < 4:
+                lst.append(item)
     return out
+
+
+def bar(kind, win, src):
+    """상태바·내비게이션바가 앱에 주는 자리. 11+ 는 인셋 자료(제스처 내비게이션은 창이 126px 이어도 인셋은 63px,
+    16 은 내비게이션바 창이 아니라 Taskbar 창이 준다), 10 이하는 그 창의 frame"""
+    for r, v in src.get(kind, []):
+        if v == "true" and r[2] > r[0] and r[3] > r[1]:
+            return r, "인셋 자료"
+    w = win.get(kind)
+    if w and w["frame"]:
+        return w["frame"], "창"
+    return None, None
 
 
 def ime_top(win, src):
@@ -170,8 +184,9 @@ def measure(step, path, values, hint):
         t2 = max(texts, key=lambda x: x[1][3])
         line += " | 맨 위 글자 '%s' %s | 맨 아래 글자 '%s' %s" % (t1[0][:24], fmt(t1[1]), t2[0][:24], fmt(t2[1]))
     print(line)
-    st = (win.get("status") or {}).get("frame")
-    nv = (win.get("nav") or {}).get("frame")
+    st, st_how = bar("status", win, src)
+    nv, nv_how = bar("nav", win, src)
+    print("[%s] 바 자리: 상태바 %s (%s) | 내비게이션바 %s (%s)" % (step, fmt(st), st_how or "-", fmt(nv), nv_how or "-"))
     side = None
     if nv and nv[2] > nv[0] and nv[3] > nv[1]:
         side = "bottom" if nv[1] > 0 else ("right" if nv[0] > 0 else "left")
@@ -297,6 +312,31 @@ close_keyboard() {
   fi
 }
 to_main() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
+# 지금 찍히는 그림이 가로면 1, 세로면 0
+is_land() { adb exec-out screencap -p | python3 -c 'import struct, sys; w, h = struct.unpack(">II", sys.stdin.buffer.read(24)[16:24]); print(1 if w > h else 0)'; }
+# rotate <0|1> — 자동 회전을 끄고 돌린 뒤 그림이 그 방향이 될 때까지 기다린다.
+# 처음에 한 번 꺼 둔 것으로는 모자랐다: API 28·34·36 에뮬레이터는 그 뒤에도 자동 회전(USER_ROTATION_FREE)이라 user_rotation 을 바꿔도 안 돌았다
+# (smoke.sh 처럼 돌리기 바로 앞에서 끈다. 그래도 안 되면 한 번 더 + wm user-rotation)
+rotate() {
+  local want=$1 try i
+  for try in 1 2; do
+    adb shell settings put system accelerometer_rotation 0
+    adb shell settings put system user_rotation "$want"
+    [ "$try" = 2 ] && note "다시 돌림: wm user-rotation lock $want → $(adb shell wm user-rotation lock "$want" 2>&1 | tr -d '\r' | head -1)"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      sleep 1
+      if [ "$(is_land)" = "$want" ]; then
+        LAND=$want
+        note "화면 방향 $want ($try 번째, ${i}초 — 자동 회전 $(adb shell settings get system accelerometer_rotation | tr -d '\r'))"
+        sleep 2
+        return 0
+      fi
+    done
+  done
+  LAND=$(is_land)
+  note "찾지 못함: 화면 방향 $want (자동 회전 $(adb shell settings get system accelerometer_rotation | tr -d '\r'), user_rotation $(adb shell settings get system user_rotation | tr -d '\r'))"
+  return 1
+}
 # 서버 목록의 체험 서버를 눌러 채팅 화면을 연다 (세로 화면)
 open_chat() {
   tap "Demo server"; sleep 4
@@ -312,6 +352,7 @@ note "내비게이션 방식(navigation_mode — 0 = 버튼 3개, 1 = 버튼 2�
 adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
+note "자동 회전(accelerometer_rotation, 방금 0 으로): $(adb shell settings get system accelerometer_rotation | tr -d '\r')"
 adb logcat -c
 adb install -r "$APK" 2>&1 | tee -a "$LOG"
 
@@ -394,7 +435,7 @@ measure "13-chat-dark-system" "$HINT"
 to_main
 
 # ---------------------------------------------------------------- 7. 가로 화면 (서버 목록 + 채팅 두 칸, 설정) — 내비게이션바가 옆으로 간다
-adb shell settings put system user_rotation 1; LAND=1; sleep 5
+rotate 1
 shot "14-land-main"
 measure "14-land-main" "$HINT"
 tap "⚙ Settings"; sleep 3
@@ -404,7 +445,7 @@ scroll_down
 shot "16-land-settings-bottom"
 measure "16-land-settings-bottom"
 adb shell input keyevent KEYCODE_BACK; sleep 2
-adb shell settings put system user_rotation 0; LAND=0; sleep 5
+rotate 0
 shot "17-portrait-again"
 measure "17-portrait-again"
 
