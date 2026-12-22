@@ -115,7 +115,13 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // 두 판 모두: 화면 끝까지 그리기(Ui.setupWindow 의 WindowCompat.enableEdgeToEdge — 1.17.0 부터 있음. 1.18 은 compileSdk 36.1 이 필요하다).
+    // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
+    implementation("androidx.core:core:1.17.0")
     // Play 판만: Google Play 의 앱 안 업데이트 (PlayUpdate.kt). GitHub 판은 Updater 가 GitHub 릴리스로 업데이트하므로 넣지 않는다.
     // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
     "playImplementation"("com.google.android.play:app-update:2.1.0")
+    // 위 라이브러리가 끌고 오는 fragment 는 1.0.0 이다(play-services-basement 18.1.0) → Play Console 이 "오래된 SDK 버전" 으로 알린다(1.2.1 이상 권장).
+    // 앱 코드는 fragment 를 쓰지 않는다. 의존 관계를 덜 바꾸려고 1.9 가 아닌 1.8 의 마지막 판으로 올려 둔다
+    "playImplementation"("androidx.fragment:fragment:1.8.9")
 }

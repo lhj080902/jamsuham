@@ -25,6 +25,11 @@
 -keep class kr.jamsuham.core.pack.PackFonts$CacheIndex { <fields>; <init>(...); }
 -keep class kr.jamsuham.core.pack.PackFonts$Glyph { <fields>; <init>(...); }
 
+# 화면 끝까지 그리기 (v2.8.2, Ui.setupWindow): Play Console 은 앱 코드(DEX)에서 androidx 의 edge-to-edge 호출을 찾아
+# "일부 사용자에게는 더 넓은 화면이 표시되지 않을 수 있습니다" 를 판단하는 것으로 보인다. R8 이 이 메서드를 부르는 곳에 합쳐 넣으면(인라인)
+# 호출이 사라지므로 그대로 둔다 (규칙이 빠지면 AAB 안의 DEX 에 호출이 남는지 다시 볼 것)
+-keep class androidx.core.view.WindowCompat { public static void enableEdgeToEdge(android.view.Window); }
+
 # 위 라이브러리들 안에는 PC·서버용 코드(Bukkit·Velocity, 자바FX 로그인 창, java.net.http 등)가 섞여 있어 안드로이드에 없는 클래스를 가리킨다.
 # 실행 중에 그 코드로 가지 않으므로 없어도 된다 (R8 을 켜기 전에도 없었다)
 -dontwarn com.viaversion.**

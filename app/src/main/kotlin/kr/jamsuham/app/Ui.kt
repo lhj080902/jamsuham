@@ -6,18 +6,19 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 
 /**
  * 색상표. 디자인([AppSettings.Theme]) × 밝기(밝게/어둡게)로 색이 정해진다.
@@ -239,36 +240,29 @@ class Ui(val ctx: Context) {
 }
 
 /**
- * 안드로이드 15+ 는 화면 끝까지 그리므로 상태바/내비게이션바/키보드 만큼 띄운다.
- * 14 이하는 시스템이 알아서 띄워 준다.
+ * 화면 끝까지 그리고(edge-to-edge) 상태바·내비게이션바·화면 구멍·키보드 만큼 띄운다 — 모든 안드로이드 버전에서 같게 (v2.8.2).
+ * 15+ 는 시스템이 늘 끝까지 그리고, 14 이하는 [WindowCompat.enableEdgeToEdge] 가 같게 만든다 (바는 투명해지고 그 뒤에 [root] 의 배경색이 보인다).
+ * 예전에는 14 이하에서 시스템이 띄워 줬는데, Play Console 이 "일부 사용자에게는 더 넓은 화면이 표시되지 않을 수 있습니다" 를 띄웠다.
+ * Play 는 앱 코드에 이 호출이 있는지 보는 것으로 보여서, R8 이 호출을 없애거나 합치지 않게 proguard-rules.pro 에서 둔다.
+ * 키보드 높이는 [WindowInsetsCompat] 가 버전마다 맞춰 준다 (14 이하는 adjustResize 화면이 키보드 높이를 여백으로 받는다).
  */
 fun Activity.setupWindow(root: View, palette: Palette, basePadDp: Int = 12) {
     val density = resources.displayMetrics.density
     val pad = (basePadDp * density + 0.5f).toInt()
+    WindowCompat.enableEdgeToEdge(window)
     root.setBackgroundColor(palette.bg)
     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(palette.bg))
     root.setPadding(pad, pad, pad, pad)
-    // 앱 밝기 설정이 폰과 달라도 상태바 아이콘이 보이게 (안드로이드 11+)
-    if (Build.VERSION.SDK_INT >= 30) {
-        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        root.post { window.insetsController?.setSystemBarsAppearance(if (palette.dark) 0 else light, light) }
-    }
-    if (Build.VERSION.SDK_INT < 35) {
-        @Suppress("DEPRECATION")
-        window.statusBarColor = palette.bg
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = palette.bg
-        if (!palette.dark) {
-            @Suppress("DEPRECATION")
-            root.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                (if (Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+    // 앱 밝기 설정이 폰과 달라도 상태바·내비게이션바 아이콘이 보이게 (예전처럼 화면이 붙은 뒤에)
+    root.post {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = !palette.dark
+            isAppearanceLightNavigationBars = !palette.dark
         }
     }
-    root.setOnApplyWindowInsetsListener { v, insets ->
-        if (Build.VERSION.SDK_INT >= 35) {
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
-            v.setPadding(pad + b.left, pad + b.top, pad + b.right, pad + b.bottom)
-        }
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
+        v.setPadding(pad + b.left, pad + b.top, pad + b.right, pad + b.bottom)
         insets
     }
 }
