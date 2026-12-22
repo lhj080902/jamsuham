@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kr.jamsuham.core.cloud.long
 import kr.jamsuham.core.cloud.str
+import kr.jamsuham.core.report.ErrorReport
 import net.raphimc.minecraftauth.java.JavaAuthManager
 import net.raphimc.minecraftauth.msa.model.MsaToken
 import java.io.IOException
@@ -120,18 +121,19 @@ class RedirectLogin(
             }
             return Done(rec.mode, rec.memberId, rec.tokenHash, profile, null, dev = true)
         }
+        val began = System.nanoTime()
         val (checked, profile) = try {
             auth.finish(
                 JavaAuthManager.create(auth.http()).msaApplicationConfig(cfg.withRedirectUri(callbackUrl))
                     .login(MsaToken(System.currentTimeMillis() + t.expiresIn * 1000, t.access, t.refresh)),
             )
         } catch (e: LoginException) {
-            // 여기까지 왔으면 코드 → 토큰은 된 것이다 (공개 클라이언트로 받아 줌). 오류 코드만 남긴다
-            Log.w("마이크로소프트 로그인 실패 (마인크래프트 단계): ${e.code}")
+            // 여기까지 왔으면 코드 → 토큰은 된 것이다 (공개 클라이언트로 받아 줌). 오류 코드와 걸린 시간, 원인 (토큰 같은 값은 가림)
+            Log.w("마이크로소프트 로그인 실패 (마인크래프트 단계, ${since(began)}): ${e.code}" + (e.cause?.let { " — " + causeOf(it) } ?: ""))
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // 라이브러리의 다른 오류 (기기 코드 로그인의 같은 단계도 모두 실패로 본다)
-            Log.w("마이크로소프트 로그인 실패 (마인크래프트 단계): ms_error")
+            Log.w("마이크로소프트 로그인 실패 (마인크래프트 단계, ${since(began)}): ms_error — ${causeOf(e)}")
             throw LoginException("ms_error", MS_ERROR)
         }
         return Done(rec.mode, rec.memberId, rec.tokenHash, profile, auth.seal(checked), dev = false)
@@ -172,10 +174,11 @@ class RedirectLogin(
                 ),
             )
             .build()
+        val began = System.nanoTime()
         val res = try {
             http.send(req, HttpResponse.BodyHandlers.ofString())
         } catch (e: IOException) {
-            Log.w("마이크로소프트 로그인 실패 (토큰 요청): 연결하지 못함 (${e.javaClass.simpleName})")
+            Log.w("마이크로소프트 로그인 실패 (토큰 요청, ${since(began)}): 연결하지 못함 (${e.javaClass.simpleName})")
             throw LoginException("ms_error", MS_ERROR)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -191,7 +194,7 @@ class RedirectLogin(
         val expiresIn = o?.long("expires_in")
         if (res.statusCode() != 200 || access == null || refresh == null || expiresIn == null) {
             val aadsts = o?.str("error_description")?.let { AADSTS.find(it)?.value }
-            Log.w("마이크로소프트 로그인 실패 (토큰 요청): HTTP ${res.statusCode()} ${o?.str("error").orEmpty()} ${aadsts.orEmpty()}".trimEnd())
+            Log.w("마이크로소프트 로그인 실패 (토큰 요청, ${since(began)}): HTTP ${res.statusCode()} ${o?.str("error").orEmpty()} ${aadsts.orEmpty()}".trimEnd())
             throw LoginException("ms_error", MS_ERROR)
         }
         return Tokens(access, refresh, expiresIn)
@@ -208,6 +211,15 @@ class RedirectLogin(
         private const val MS_ERROR = "마이크로소프트 로그인에 실패했습니다. 잠시 뒤 다시 시도해 주세요"
         private const val NOT_CONFIGURED = "이 서버에는 마이크로소프트 로그인이 설정되어 있지 않습니다"
         private val AADSTS = Regex("AADSTS\\d+")
+
+        /** 걸린 시간 (기록용, 예: 1.2초) */
+        private fun since(began: Long): String = String.format(java.util.Locale.ROOT, "%.1f초", (System.nanoTime() - began) / 1e9)
+
+        /** 기록에 남길 원인: 예외 사슬의 종류·메시지 4겹까지 한 줄로, 600자 (토큰처럼 보이는 값·메일 주소는 가림 — ErrorReport.scrub) */
+        private fun causeOf(t: Throwable): String = ErrorReport.scrub(
+            generateSequence(t) { it.cause }.take(4).joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+                .replace(Regex("\\s+"), " "),
+        ).take(600)
 
         private fun sha256(s: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
 

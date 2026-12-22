@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
 
 /** 로그인 실패를 사용자에게 보여 줄 코드·문구로 */
-class LoginException(val code: String, message: String) : Exception(message)
+class LoginException(val code: String, message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * 마이크로소프트 로그인. 웹의 기기 코드 방식 (microsoft.com/link 에 코드를 입력) — 서버가 직접 토큰을 받는다.
@@ -139,7 +139,7 @@ class MsAuth(private val config: Config, private val store: DataStore, private v
             if (m.contains("not_found") || m.contains("notfound") || m.contains("404")) {
                 throw LoginException("no_minecraft", "이 마이크로소프트 계정에서 마인크래프트 자바 에디션을 찾지 못했습니다")
             }
-            throw LoginException("ms_error", "마인크래프트 계정을 확인하지 못했습니다: ${e.message}")
+            throw LoginException("ms_error", "마인크래프트 계정을 확인하지 못했습니다: ${e.message}", e)
         }
     }
 
