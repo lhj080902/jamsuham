@@ -1219,8 +1219,10 @@ const PACK_PORT = process.argv[4];
   const keepTop = () => page.evaluate(() => { const c = document.getElementById('chat'); const m = c.querySelector('[data-keep]'); return m ? Math.round(m.getBoundingClientRect().top - c.getBoundingClientRect().top) : null; });
   const near2 = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 2;
 
+  // 일반 채팅은 '나: …' 줄을 남기지 않는다 — 서버가 돌려준 줄로 보인다 (3.9.6. 시험 서버 stay 는 돌려주지 않음). 명령어만 남긴다
   await say('안녕하세요');
-  check("보낸 채팅은 '나: …' 줄", await lineWith('나: 안녕하세요'));
+  await page.waitForTimeout(1000);
+  check("보낸 일반 채팅은 '나: …' 줄 없음", !(await page.evaluate(() => document.getElementById('chat').textContent.includes('나: 안녕하세요'))));
   await say('/login secret123');
   const masked = await lineWith('나: /login ****');
   const leaked = await page.evaluate(() => document.getElementById('chat').textContent.includes('secret123'));
@@ -1345,7 +1347,10 @@ const PACK_PORT = process.argv[4];
   await lineEl('<Notch> 안녕').click({ button: 'right' });
   const chatMenu = await menuItems();
   if (chatMenu.length) await closeDialog();
-  await lineEl('나: say Notch 안녕').click({ button: 'right' });
+  // 안내 줄 = 보낸 명령어 (일반 채팅은 3.9.6 부터 '나: …' 줄을 남기지 않음. 시험 서버는 명령어를 무시)
+  await say('/me 안내 줄');
+  await lineWith('나: /me 안내 줄');
+  await lineEl('나: /me 안내 줄').click({ button: 'right' });
   const sysMenu = await menuItems();
   if (sysMenu.length) await closeDialog();
   console.log('        줄 메뉴', JSON.stringify(chatMenu), JSON.stringify(sysMenu));
@@ -1357,7 +1362,7 @@ const PACK_PORT = process.argv[4];
   if ((await menuItems()).length) await page.click('.dialog .line-menu button:has-text("이 채팅 숨기기")');
   const hidden1 = await gone('<Notch> 안녕');
   const countAfter = await page.locator('#chat .line').count();
-  check('숨기기는 그 줄만', hidden1 && (await chatHas('나: say Notch 안녕')) && countAfter === countBefore - 1);
+  check('숨기기는 그 줄만', hidden1 && (await chatHas('나: /me 안내 줄')) && countAfter === countBefore - 1);
 
   // 신고: 사유 4개·"이 사용자도 차단" 기본 켜짐 → 끄고 보내기 → mailto 주소·제목·본문, 그 뒤 "메일 창이 열리지 않았으면" 창
   await say('say Notch 안녕');
@@ -1390,7 +1395,7 @@ const PACK_PORT = process.argv[4];
   if (askBlock) await page.click('.dialog .actions .primary');
   const allGone = await gone('<Notch>');
   await say('say Notch 또또');
-  await lineWith('나: say Notch 또또');
+  await page.waitForFunction(() => document.getElementById('input').value === ''); // 보내짐
   await page.waitForTimeout(1200);
   const filtered = !(await chatHas('<Notch> 또또'));
   await page.click('[data-side=players]');
@@ -1417,7 +1422,7 @@ const PACK_PORT = process.argv[4];
   if (nameBox) { await page.fill('.dialog input:not([type=checkbox]):not([type=radio])', 'Ghost'); await page.click('.dialog .actions .primary'); }
   const ghostGone = await gone('<Ghost> 하이');
   await say('say Ghost 하이2');
-  await lineWith('나: say Ghost 하이2');
+  await page.waitForFunction(() => document.getElementById('input').value === ''); // 보내짐
   await page.waitForTimeout(1200);
   check('쓴 사람을 못 찾으면 닉네임을 적어 차단', nameBox && ghostGone && !(await chatHas('<Ghost> 하이2')));
 
@@ -1503,13 +1508,13 @@ const PACK_PORT = process.argv[4];
 
   const turnedOn = logOpen1 && (await switchTo(true));
   await closeDialog();
-  await say('기록 시험');
-  await lineWith('나: 기록 시험');
+  await say('/me 기록 시험'); // 기록에 남는 내 줄 = 보낸 명령어 (3.9.6)
+  await lineWith('나: /me 기록 시험');
   await openLog();
   const todayRow = page.locator(`.dialog .log-day[data-date="${kstToday}"]`);
   const hasToday = (await todayRow.count()) === 1;
   if (hasToday) await todayRow.click();
-  const viewed = await page.waitForFunction(() => { const v = document.querySelector('.dialog .log-view'); return !!v && v.textContent.includes('* 나: 기록 시험'); }, null, { timeout: 5000 }).then(() => true, () => false);
+  const viewed = await page.waitForFunction(() => { const v = document.querySelector('.dialog .log-view'); return !!v && v.textContent.includes('* 나: /me 기록 시험'); }, null, { timeout: 5000 }).then(() => true, () => false);
   check('채팅 기록: 켜면 적히고 날짜별로 보임', turnedOn && hasToday && viewed && (await logSwitch().isChecked()));
 
   let dl = null;
@@ -1519,7 +1524,7 @@ const PACK_PORT = process.argv[4];
   }
   console.log('        내려받은 파일', dl && dl.name, dl && JSON.stringify(dl.text.split('\n').slice(0, 5)));
   check('채팅 기록: .txt 내려받기', !!dl && dl.name === `jamsucraft-웹 시험 서버-${kstToday}.txt` && dl.text.split('\n')[0] === '잠수크래프트 채팅 기록 · 웹 시험 서버' &&
-    dl.text.includes(`날짜: ${kstToday}`) && dl.text.includes('나: 기록 시험'));
+    dl.text.includes(`날짜: ${kstToday}`) && dl.text.includes('나: /me 기록 시험'));
 
   let cleared = false;
   if (await page.isVisible('.dialog .log-clear')) {
@@ -1532,8 +1537,8 @@ const PACK_PORT = process.argv[4];
 
   const turnedOff = cleared && (await switchTo(false));
   await closeDialog();
-  await say('안 적힘');
-  await lineWith('나: 안 적힘');
+  await say('/me 안 적힘');
+  await lineWith('나: /me 안 적힘');
   await openLog();
   check('채팅 기록: 끄면 안 적힘', turnedOff && (await dayRows().count()) === 0 && !(await logSwitch().isChecked()));
   await closeDialog();

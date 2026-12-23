@@ -407,6 +407,8 @@ button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { tran
 .item { text-align: left; padding: 10px; font-size: calc(13px * var(--ts)); }
 .item .lore { color: var(--muted); font-size: calc(12px * var(--ts)); margin-top: 4px; white-space: pre-wrap; }
 .item .slot { color: var(--muted); font-size: calc(11px * var(--ts)); float: right; }
+/* 서버 창(다이얼로그): 창의 글은 맨 위에 넓게, 버튼은 그 아래 */
+.items.dlg .text { grid-column: 1 / -1; padding: 2px 2px 6px; white-space: pre-wrap; font-size: calc(13px * var(--ts)); }
 .itemwrap { display: flex; flex-direction: column; gap: 4px; }
 .itemwrap .item { flex: 1; }
 .itemwrap .auto { font-size: calc(12px * var(--ts)); padding: 4px 6px; }

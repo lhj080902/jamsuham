@@ -51,9 +51,53 @@ object ServerDialogs {
             putInt("columns", 1)
             put("dialogs", ListTag(CompoundTag::class.java).apply { for (d in dialogs) add(d.copy()) })
         }
+        DialogClicks.fixLabels(tag)
         provider.openDialog(user, Dialog(registry, user.get(ServerLinks::class.java), tag))
         return true
     }
+
+    /**
+     * 서버가 보낸 다이얼로그(SHOW_DIALOG)를 연다 — ViaBackwards 의 처리와 같고, 지금 띄운 것과 같은 창을 다시 보내면 내용만 바꾼다
+     * ([AppDialogViewProvider.refresh]). 받아 둔 원본(레지스트리의 것)은 그대로 두고 사본을 쓴다
+     */
+    internal fun show(user: UserConnection, raw: CompoundTag?) {
+        val tag = (raw ?: throw IllegalArgumentException("서버가 보낸 다이얼로그가 없습니다")).copy()
+        dump(tag)
+        DialogClicks.fixLabels(tag)
+        val dialog = Dialog(user.get(RegistryAndTags::class.java), user.get(ServerLinks::class.java), tag)
+        val provider = Via.getManager().providers.get(DialogViewProvider::class.java) ?: return
+        if (provider is AppDialogViewProvider && provider.refresh(user, dialog)) return
+        provider.openDialog(user, dialog)
+    }
+
+    /** 서버가 보낸 다이얼로그를 열다 난 오류 (원인은 그대로 둠) — mcstructs 의 오류는 스택이 없어 [isFailure] 가 코드 위치로 알아보지 못한다 */
+    /**
+     * 시험용: `-Djamsuham.viaDump=<폴더>` 면 받은 다이얼로그를 그 폴더에 `dialog-*.txt`(bytes= 줄, NBT) 로 남긴다.
+     * 숫자만 다른 것(창을 다시 보낼 때 바뀌는 번호)은 한 번만, 200개까지
+     */
+    private val dumped = java.util.Collections.synchronizedSet(HashSet<Int>())
+    private fun dump(tag: CompoundTag) {
+        val dir = System.getProperty("jamsuham.viaDump")?.takeIf { it.isNotBlank() } ?: return
+        try {
+            val out = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(out).use { it.writeByte(0); it.writeByte(0); it.writeByte(tag.tagId); tag.write(it) }
+            val bytes = out.toByteArray()
+            val key = String(bytes, Charsets.ISO_8859_1).filterNot { it in '0'..'9' }.hashCode()
+            if (dumped.size >= 200 || !dumped.add(key)) return
+            java.io.File(dir).mkdirs()
+            java.io.File(dir, "dialog-${System.currentTimeMillis()}-${dumped.size}.txt")
+                .writeText("bytes=" + java.util.Base64.getEncoder().encodeToString(bytes) + "\n")
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 이 창 번호가 지금 띄운 다이얼로그(상자 메뉴로 흉내 낸 것)인지 — 화면이 쪽 번호·자동 클릭 추가를 뺀다 */
+    fun isDialogWindow(user: UserConnection?, windowId: Int): Boolean {
+        val st = user?.get(com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.storage.ChestDialogStorage::class.java) ?: return false
+        return st.containerId() == windowId && st.phase() != null
+    }
+
+    class Failure(cause: Throwable) : RuntimeException(cause)
     /** ViaBackwards 의 다이얼로그 → 메뉴 창 코드 (1.21.6 → 1.21.5) */
     private const val DIALOG_CODE = "com.viaversion.viabackwards.protocol.v1_21_6to1_21_5."
     private val DIALOG_PARTS = listOf("data.", "provider.", "storage.")
@@ -63,6 +107,7 @@ object ServerDialogs {
         var c: Throwable? = t
         var depth = 0
         while (c != null && depth++ < 8) {
+            if (c is Failure) return true
             if (c.stackTrace.any { f -> DIALOG_PARTS.any { f.className.startsWith(DIALOG_CODE + it) } }) return true
             c = c.cause
         }

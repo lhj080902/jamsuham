@@ -5,6 +5,11 @@
       ["1.21.6 이상 서버의 서버 메뉴(게임에서 빠른 동작 키나 ESC 화면으로 여는 창)를 채팅 화면 위의 ☰ 단추로 엽니다 — 서버가 메뉴를 보냈을 때만 보입니다", "On 1.21.6+ servers, the ☰ button at the top of the chat screen opens the server menu (the window you open with the Quick Actions key or from the ESC screen in the game) — it only shows when the server has one"]
     ],
     "better": [
+      ["서버 창(다이얼로그)을 그림으로 그리는 서버에서도 창 안의 누를 수 있는 것들이 이름과 설명이 붙은 버튼으로 나옵니다 — 상점의 상품은 상품 이름과 설명으로", "On servers that draw their windows (dialogs) with pictures, the things you can press now show up as buttons with names and descriptions — shop items with their item names and descriptions"],
+      ["서버 창이 한 화면에 더 많이 나와 쪽을 넘기지 않아도 됩니다. 서버 창의 단추는 누르면 바로 눌리고, 설명은 길게 눌러서 봅니다", "Server windows fit more on one screen, so you rarely need to turn pages. Buttons in server windows are pressed with a tap; long-press to read the description"],
+      ["서버 창의 주소 단추는 링크를 열지 묻는 창으로, 복사 단추는 복사 창으로 열립니다", "Link buttons in server windows now ask before opening the link, and copy buttons open a copy window"],
+      ["서버의 답을 기다리는 창의 '뒤로'가 1초 뒤에 눌립니다 (예전에는 한참 동안 눌리지 않았습니다)", "The 'Back' button on the waiting-for-the-server screen now works after a second (it used to stay unusable for a long time)"],
+      ["일반 채팅을 보내면 '나: …' 줄을 따로 남기지 않습니다 — 서버가 보여 주는 줄로 한 번만 보입니다. 명령어는 그대로 남습니다", "Plain chat messages you send no longer get an extra 'Me: …' line — they show up once, as the server shows them. Commands are still shown"],
       ["서버가 보낸 창(다이얼로그)을 열지 못하면 그 이유를 채팅에 알려 드립니다", "If a window (dialog) from the server can't be opened, chat now tells you why"],
       ["서버가 보낸 창(다이얼로그)의 확인·예·아니요 같은 단추 글이 우리말로 나옵니다", "Buttons such as OK, Yes and No in server windows (dialogs) now follow your language"]
     ]

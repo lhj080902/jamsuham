@@ -1188,9 +1188,9 @@ fun nodeUnitTest(): Boolean {
         r.sessions.putEntry(a.id, CloudEntry(id = "h2", name = "둘째", address = "mc.example.net"), null)
         val sent3 = r.sessions.chat(a.id, "h2", "hello")
         val bufJson = r.sessions.hub(a.id).boxes["h1"]!!.lines.joinToString("\n") { it.json }
-        c.check("보낸 채팅은 '나: …' 줄로, 비밀번호는 가려서 (서버에는 그대로), 못 보냈으면 줄 없음",
-            sent1 == null && sent2 == null && sent3 != null && buffered().containsAll(listOf("나: /login ****", "나: hello")) && !bufJson.contains("secret") &&
-                logged().contains("] * 나: /login ****") && logged().contains("] * 나: hello") && !logged().contains("secret") &&
+        c.check("보낸 명령어는 '나: …' 줄로(비밀번호는 가려서, 서버에는 그대로), 일반 채팅은 줄 없음(서버가 돌려줌), 못 보냈으면 줄 없음",
+            sent1 == null && sent2 == null && sent3 != null && buffered().contains("나: /login ****") && buffered().none { it.contains("hello") } && !bufJson.contains("secret") &&
+                logged().contains("] * 나: /login ****") && !logged().contains("hello") && !logged().contains("secret") &&
                 buffered(a, "h2").isEmpty() && run.sent == listOf("/login secret pw", "hello"))
 
         val many = (600 downTo 1).map { i -> PlayerInfo(UUID(0L, i.toLong()), "P$i", null, 0, 0, null, i) }

@@ -549,6 +549,42 @@ class ChatPanel(
             .show()
     }
 
+    /** 링크 열기 (채팅의 링크·서버 창의 주소 버튼) — 서버가 보낸 링크라 어디로 가는지 먼저 보여 준다 */
+    private fun confirmOpenUrl(raw: String, hover: String?) {
+        val url = raw.trim()
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) {
+            Toast.makeText(activity, tr("열 수 없는 주소입니다", "This address cannot be opened"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        android.app.AlertDialog.Builder(activity)
+            .setTitle(tr("링크 열기", "Open link"))
+            .setMessage(url + (hover?.let { "\n\n$it" } ?: ""))
+            .setPositiveButton(tr("열기", "Open")) { _, _ ->
+                try {
+                    activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                } catch (_: Throwable) {
+                    Toast.makeText(activity, tr("링크를 열 앱이 없습니다", "No app can open this link"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton(tr("복사", "Copy")) { _, _ -> copyText(url) }
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .show()
+    }
+
+    override fun onDialogAction(serverId: String, action: String, value: String) {
+        if (serverId != this.serverId || !isShown) return
+        when (action) {
+            "open_url" -> confirmOpenUrl(value, null)
+            "copy_to_clipboard" -> android.app.AlertDialog.Builder(activity)
+                .setTitle(tr("복사", "Copy"))
+                .setMessage(value)
+                .setPositiveButton(tr("복사", "Copy")) { _, _ -> copyText(value) }
+                .setNegativeButton(tr("취소", "Cancel"), null)
+                .show()
+        }
+    }
+
     override fun onMenu(serverId: String, menu: Menu?) {
         if (serverId != this.serverId) return
         if (menu == null) {
@@ -590,10 +626,18 @@ class ChatPanel(
     private fun fillMenu(menu: Menu) {
         val box = menuDialogBox ?: return
         box.removeAllViews()
-        box.addView(ui.hint(tr("누르면 설명이 보이고, 그 창의 '클릭'을 눌러야 실제로 누릅니다 (구매 등). 길게 누르면 자동 클릭 규칙에 추가합니다.", "Tap to see details; the item is only clicked when you press 'Click' in that window (purchases etc.). Long-press to add an auto-click rule.")))
+        if (menu.dialog) {
+            box.addView(ui.hint(tr("서버 창입니다. 버튼을 누르면 바로 누릅니다. 길게 누르면 설명을 봅니다.", "Server window. Tap a button to press it; long-press to see details.")))
+        } else {
+            box.addView(ui.hint(tr("누르면 설명이 보이고, 그 창의 '클릭'을 눌러야 실제로 누릅니다 (구매 등). 길게 누르면 자동 클릭 규칙에 추가합니다.", "Tap to see details; the item is only clicked when you press 'Click' in that window (purchases etc.). Long-press to add an auto-click rule.")))
+        }
         val items = menu.items.filter { it.slot < menu.containerSlots }.sortedBy { it.slot }
         if (items.isEmpty()) box.addView(ui.text(tr("빈 메뉴입니다", "Empty menu"), 14f, p.muted).apply { setPadding(0, ui.dp(12), 0, 0) })
         for (item in items) {
+            if (menu.dialog) {
+                box.addView(dialogRow(menu, item), ui.lp().apply { topMargin = ui.dp(6) })
+                continue
+            }
             val row = ui.vertical().apply {
                 background = ui.rounded(p.input, 10)
                 setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
@@ -617,6 +661,39 @@ class ChatPanel(
         }
     }
 
+    /**
+     * 서버 창(다이얼로그)의 한 줄: 창의 글(종이)은 누르지 않는 글로 전부, 버튼은 누르면 바로 (서버 창의 버튼은 게임에서도 바로 눌리고,
+     * 구매처럼 되돌릴 수 없는 것은 서버가 확인 단계를 따로 둔다). 칸 번호·자동 클릭 규칙은 없음
+     */
+    private fun dialogRow(menu: Menu, item: kr.jamsuham.core.MenuItem): android.view.View {
+        val lore = item.lore.filter { it.plain.isNotBlank() }
+        if (item.itemId == "minecraft:paper") {
+            return ui.vertical().apply {
+                setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
+                addView(ui.text(spans(item.name), 14f))
+                for (l in lore) addView(ui.text(spans(l), 13f, p.muted))
+            }
+        }
+        val row = ui.vertical().apply {
+            background = ui.rounded(p.input, 10)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            isClickable = true
+            setOnClickListener {
+                val now = SessionHub.menu(serverId)
+                if (now == null || now.windowId != menu.windowId) {
+                    Toast.makeText(activity, tr("창이 닫혔거나 바뀌어서 누르지 않았습니다", "Not pressed: the window was closed or changed"), Toast.LENGTH_SHORT).show()
+                } else if (!SessionHub.clickMenu(serverId, item.slot)) {
+                    Toast.makeText(activity, tr("누르지 못했습니다", "Could not press"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            setOnLongClickListener { showMenuItem(menu, item); true }
+        }
+        row.addView(ui.marquee(ui.text(spans(item.name), 15f, bold = true)))
+        for (l in lore.take(2)) row.addView(ui.text(spans(l), 12f, p.muted).apply { maxLines = 1 })
+        if (lore.size > 2) row.addView(ui.text(tr("… 설명 ${lore.size - 2}줄 더 (길게 눌러서 보기)", "… ${lore.size - 2} more lines (long-press to view)"), 11f, p.muted))
+        return row
+    }
+
     /** 메뉴 아이템 설명 창: 이름·개수·설명 전체. '클릭'을 눌러야 서버에 실제로 클릭을 보낸다 */
     private fun showMenuItem(menu: Menu, item: kr.jamsuham.core.MenuItem) {
         val box = ui.vertical().apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4)) }
@@ -626,7 +703,8 @@ class ChatPanel(
             if (item.count > 1) append(tr(" · ${item.count}개", " · ×${item.count}"))
             if (item.itemId.isNotBlank()) append(" · ").append(kr.jamsuham.core.text.ItemNames.name(item.itemId))
         }
-        box.addView(ui.text(info, 12f, p.muted).apply { setPadding(0, ui.dp(2), 0, ui.dp(8)) })
+        // 서버 창(다이얼로그)의 칸 번호·아이템 종류(참나무 버튼)는 뜻이 없다
+        if (!menu.dialog) box.addView(ui.text(info, 12f, p.muted).apply { setPadding(0, ui.dp(2), 0, ui.dp(8)) })
         val lore = item.lore
         if (lore.none { it.plain.isNotBlank() }) {
             box.addView(ui.text(tr("설명이 없습니다", "No description"), 13f, p.muted))
@@ -647,8 +725,8 @@ class ChatPanel(
                 }
             }
             .setNegativeButton(tr("닫기", "Close"), null)
-        // 체험 서버에는 자동 클릭 규칙을 만들지 않는다 (체험 서버 설정에는 규칙을 지우는 칸이 없다)
-        if (store.server(serverId)?.demo != true) {
+        // 체험 서버에는 자동 클릭 규칙을 만들지 않는다 (체험 서버 설정에는 규칙을 지우는 칸이 없다). 서버 창(다이얼로그)에도 없음
+        if (store.server(serverId)?.demo != true && !menu.dialog) {
             dialog.setNeutralButton(tr("자동 클릭 규칙", "Auto-click rule")) { _, _ -> addRule(menu, item) }
         }
         dialog.show()
@@ -815,10 +893,10 @@ class ChatPanel(
             return
         }
         if (SessionHub.sendChat(serverId, msg)) {
+            // 보낸 명령어만 채팅에 적는다 — 일반 채팅은 서버가 돌려준 줄로 보여서, 적으면 두 번 보인다.
             // 비밀번호가 든 명령어(/login …)는 가려서 적는다 (입력 기록에는 Store 가 넣지 않는다)
-            val shown = kr.jamsuham.core.text.CommandPrivacy.mask(msg)
             store.addHistory(serverId, msg)
-            SessionHub.note(serverId, tr("나: $shown", "Me: $shown"))
+            if (msg.startsWith("/")) SessionHub.note(serverId, tr("나: ${kr.jamsuham.core.text.CommandPrivacy.mask(msg)}", "Me: ${kr.jamsuham.core.text.CommandPrivacy.mask(msg)}"))
             historyIndex = -1
             draft = ""
             input.setText("")
@@ -943,28 +1021,7 @@ class ChatPanel(
     private fun onChatClick(span: kr.jamsuham.core.text.ChatSpan) {
         val click = span.click ?: return
         when (click.action) {
-            kr.jamsuham.core.text.ChatClick.Action.OPEN_URL -> {
-                val url = click.value.trim()
-                val uri = android.net.Uri.parse(url)
-                if (uri.scheme?.lowercase() !in setOf("http", "https")) {
-                    Toast.makeText(activity, tr("열 수 없는 주소입니다", "This address cannot be opened"), Toast.LENGTH_SHORT).show()
-                    return
-                }
-                // 서버가 보낸 링크라 어디로 가는지 먼저 보여 준다
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle(tr("링크 열기", "Open link"))
-                    .setMessage(url + (span.hover?.let { "\n\n$it" } ?: ""))
-                    .setPositiveButton(tr("열기", "Open")) { _, _ ->
-                        try {
-                            activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
-                        } catch (_: Throwable) {
-                            Toast.makeText(activity, tr("링크를 열 앱이 없습니다", "No app can open this link"), Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    .setNeutralButton(tr("복사", "Copy")) { _, _ -> copyText(url) }
-                    .setNegativeButton(tr("취소", "Cancel"), null)
-                    .show()
-            }
+            kr.jamsuham.core.text.ChatClick.Action.OPEN_URL -> confirmOpenUrl(click.value, span.hover)
             kr.jamsuham.core.text.ChatClick.Action.RUN_COMMAND -> {
                 if (click.value.isBlank()) return
                 // "/" 로 시작하는 명령어만 바로 보낸다. 아니면 누르는 순간 내 이름으로 채팅이 나가므로,

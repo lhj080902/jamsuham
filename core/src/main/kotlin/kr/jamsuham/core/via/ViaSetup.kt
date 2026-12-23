@@ -40,6 +40,13 @@ object ViaSetup {
     /** 26.4+ 서버의 로그인을 맡을 쪽. 채널을 만들 때 넣어 둔다 (없으면 정품 서버 접속을 거절한다) */
     val LOGIN_HOOKS: AttributeKey<LoginHooks> = AttributeKey.valueOf("jamsuham-login-hooks")
 
+    /** 서버 창(다이얼로그)의 버튼이 주소 열기·복사를 하라고 할 때 알릴 곳. 채널을 만들 때 넣어 둔다 */
+    fun interface DialogHooks {
+        /** [action] = open_url | copy_to_clipboard */
+        fun action(action: String, value: String)
+    }
+    val DIALOG_HOOKS: AttributeKey<DialogHooks> = AttributeKey.valueOf("jamsuham-dialog-hooks")
+
     /**
      * 26.4 부터 로그인이 바뀌었다: 키 교환이 X25519 이고, 세션 서버에 보내는 값도 다르며, 암호화·압축은 서버가
      * "켜라"(APPLY_OPTIONS·로그인 성공의 옵션)고 할 때 켠다. ViaBackwards 가 그 일을 이쪽(앱)에 넘긴다.
@@ -161,6 +168,8 @@ private class AppPlatformLoader : ViaPlatformLoader {
         // ViaBackwards 가 먼저 "지원 안 함"으로 넣어 둔 것을 덮는다 (이 load 는 프로토콜이 모두 등록된 뒤에 불린다)
         providers.use(KeyExchangeProvider::class.java, AppKeyExchangeProvider())
         providers.use(ConnectionOptionsProvider::class.java, AppConnectionOptionsProvider())
+        // 다이얼로그: 본문의 누르는 글자를 버튼으로, 다시 보낸 같은 창은 내용만 바꾸기, 쪽 넘기기 고침
+        if (!AppDialogViewProvider.install()) System.err.println("[jamsuham] 다이얼로그 처리를 바꾸지 못함 (ViaBackwards 1.21.6→1.21.5 없음)")
     }
 
     override fun unload() {}

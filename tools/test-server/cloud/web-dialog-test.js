@@ -67,6 +67,38 @@ const check = (name, ok, extra = '') => { if (ok) pass++; else fail++; console.l
   await page.press('#input', 'Enter');
   const note = await page.waitForFunction(() => !document.getElementById('s-menu').hidden || (document.querySelector('.dialog h2') || {}).textContent === '공지 창', null, { timeout: 8000 }).then(() => true, () => false);
   check('서버가 띄운 다이얼로그 (op 가 없으면 명령 거절 — 건너뜀 가능)', true, note ? '열림' : '안 열림(권한)');
+  // 본문의 누르는 글자로만 된 창(도스온라인 방식) → 버튼, 주소 버튼은 메뉴가 아니라 "링크 열기" 확인 창 (3.9.6)
+  if (note) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await page.fill('#input', '/dialog show @s test:glyph');
+    await page.press('#input', 'Enter');
+    // 명령으로 띄운 창은 알림 줄에 먼저 뜬다 → [열기]
+    await page.waitForFunction(() => document.getElementById('s-menu-text').textContent.includes('그림 메뉴'), null, { timeout: 8000 }).catch(() => {});
+    await page.click('#btn-menu');
+    const g2 = await page.waitForFunction(() => (document.querySelector('.dialog h2') || {}).textContent === '그림 메뉴', null, { timeout: 8000 }).then(() => true, () => false);
+    const names = g2 ? await page.locator('.dialog .items .item').allTextContents() : [];
+    check('누르는 글자가 버튼으로', names.some((t) => t.includes('항목 3')), JSON.stringify(names.slice(0, 6)));
+    // 서버 창(3.9.6): 창의 글은 버튼이 아닌 글로, 칸 번호·자동 클릭 추가 없음, 한 쪽에 45개, 쪽 넘기기는 한국어
+    const look = await page.evaluate(() => ({
+      text: [...document.querySelectorAll('.dialog .items .item.text')].map((e) => e.tagName + ':' + e.textContent.slice(0, 12)),
+      slots: document.querySelectorAll('.dialog .items .slot').length,
+      auto: document.querySelectorAll('.dialog .items .auto').length,
+      buttons: document.querySelectorAll('.dialog .items button.item').length,
+    }));
+    check('창의 글은 글로, 칸 번호·자동 클릭 없음', look.text.length === 1 && look.text[0].startsWith('DIV:') && look.slots === 0 && look.auto === 0, JSON.stringify(look));
+    check('한 쪽에 45칸(창의 글 + 버튼 44) + 닫기·쪽 넘기기', look.buttons === 46, String(look.buttons));
+    await page.locator('.dialog .items >> text=다음 쪽 ▶ (1/2)').first().click();
+    const p2 = await page.waitForFunction(() => [...document.querySelectorAll('.dialog .items .item > div')].some((e) => e.textContent === '카페'), null, { timeout: 8000 }).then(() => true, () => false);
+    check('다음 쪽에 주소 버튼', p2);
+    await page.screenshot({ path: OUT + '/glyph-' + W + '.png' });
+    await page.locator('.dialog .items .item', { has: page.locator('div', { hasText: /^카페$/ }) }).first().click();
+    const link = await page.waitForFunction(() => { const h = document.querySelector('.dialog h2'); return h && h.textContent === '링크 열기' && document.querySelector('.dialog').textContent.includes('https://example.com/cafe'); }, null, { timeout: 8000 }).then(() => true, () => false);
+    check('주소 버튼 → 링크 열기 확인 창', link);
+    await page.screenshot({ path: OUT + '/link-' + W + '.png' });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+  }
   console.log('problems', JSON.stringify(problems));
   check('화면 오류 없음', problems.filter((p) => !p.includes('401')).length === 0);
   await page.keyboard.press('Escape');

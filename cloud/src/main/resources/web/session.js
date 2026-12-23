@@ -1,9 +1,9 @@
 // 실시간 연결과 서버 목록·서버 화면.
-import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish, bubbles } from './ui.js';
+import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish, bubbles, copyText } from './ui.js';
 import { state, isActive, addressKey, accountOf } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
-import { addLine, drawChat, chatToBottom, appendSpans, redrawChat } from './chat.js';
+import { addLine, drawChat, chatToBottom, appendSpans, redrawChat, clickAction } from './chat.js';
 import { setPacks, glyphHooks, glyphStamp, glyphDiag } from './glyphs.js';
 import { leaveServer, onLive, onMotion, renderMove, renderDoor } from './move.js';
 import { renderMap } from './map.js';
@@ -63,6 +63,12 @@ export function startStream() {
   on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; renderList(); if (d.sid === state.selected) renderMenuNotice(); } });
+  // 서버 창(다이얼로그)의 주소 열기·복사 버튼 — 메뉴 창으로는 못 하니 보고 있는 화면이 묻고 한다 (새 탭은 확인 창의 [열기] 를 누를 때 열어서 팝업 차단에 안 걸림)
+  on('dialogAction', (d) => {
+    if (d.sid !== state.selected || typeof d.value !== 'string') return;
+    if (d.action === 'open_url') clickAction({ a: 'OPEN_URL', v: d.value });
+    else if (d.action === 'copy_to_clipboard') confirmBox(t('복사', 'Copy'), d.value, t('복사', 'Copy'), () => copyText(d.value));
+  });
   on('death', (d) => { const s = state.sessions.get(d.sid); if (s) { s.death = d.death; renderList(); if (d.sid === state.selected) { renderDeath(); if (shown('status')) renderStatus(); } } });
   on('pos', (d) => { const s = state.sessions.get(d.sid); if (s) { s.pos = d.pos; if (d.sid === state.selected && shown('move')) renderMove(); } });
   on('motion', onMotion);
@@ -507,13 +513,27 @@ export function openMenu() {
     appendSpans(h, m.title);
     if (!plain(m.title)) h.textContent = t('서버 메뉴', 'Server menu');
     d.append(h);
-    const grid = el('div', 'items');
+    // 서버 창(1.21.6+ 다이얼로그를 메뉴로 흉내 낸 것): 칸 번호·자동 클릭 추가는 빼고, 창의 글(종이)은 버튼이 아니라 글로 맨 위에 넓게
+    const grid = el('div', m.dialog ? 'items dlg' : 'items');
     const items = m.items.filter((i) => i.slot < m.slots);
     if (!items.length) d.append(el('p', 'muted', t('메뉴에 아이템이 없습니다', 'This menu has no items')));
     for (const it of items) {
+      if (m.dialog && it.id === 'minecraft:paper') {
+        const txt = el('div', 'item text');
+        const name = el('div');
+        appendSpans(name, it.name);
+        txt.append(name);
+        if (it.lore && it.lore.length) {
+          const lore = el('div', 'lore');
+          it.lore.forEach((l, i) => { if (i) lore.append('\n'); appendSpans(lore, l); });
+          txt.append(lore);
+        }
+        grid.append(txt);
+        continue;
+      }
       const b = el('button', 'item plain');
       b.type = 'button';
-      b.append(el('span', 'slot', '#' + it.slot));
+      if (!m.dialog) b.append(el('span', 'slot', '#' + it.slot));
       const name = el('div');
       appendSpans(name, it.name);
       if (!plain(it.name)) name.textContent = it.id;
@@ -525,6 +545,7 @@ export function openMenu() {
         b.append(lore);
       }
       b.onclick = () => act(() => api('POST', `servers/${sid}/menu/click`, { slot: it.slot }));
+      if (m.dialog) { grid.append(b); continue; }
       // 다음부터 이 메뉴가 열리면 자동으로 누르게 규칙에 넣는다 (앱에서 아이템을 길게 누르는 것과 같음)
       const auto = el('button', 'ghost auto', t('＋ 자동 클릭에 추가', '+ Add to auto-click'));
       auto.type = 'button';

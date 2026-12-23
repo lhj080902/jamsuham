@@ -339,6 +339,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             override fun onDeath(death: DeathInfo) = ev("death", Wire.death(death))
             override fun onResourcePack(url: String, hash: String) = ev("pack", jsonOf("url" to url, "hash" to hash))
             override fun onDuplicateLogin() = ev("dup", null)
+            override fun onDialogAction(action: String, value: String) = ev("dialogAction", jsonOf("action" to action, "value" to value))
         }
         val hooks = object : LaunchHooks {
             override fun credentials(forceRefresh: Boolean): JoinCredentials {

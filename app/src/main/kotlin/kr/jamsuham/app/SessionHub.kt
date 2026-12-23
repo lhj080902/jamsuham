@@ -42,6 +42,8 @@ object SessionHub {
         fun onGlyphs(serverId: String) {}
         /** 이미 보낸 줄 가운데 일부가 빠졌을 때 (차단·숨기기). [lines] 로 다시 채운다 */
         fun onLinesReset(serverId: String) {}
+        /** 서버 창(다이얼로그)의 주소 열기(open_url)·복사(copy_to_clipboard) 버튼 — 그 서버를 보고 있는 화면이 묻고 한다 */
+        fun onDialogAction(serverId: String, action: String, value: String) {}
     }
 
     private class Entry {
@@ -365,6 +367,10 @@ object SessionHub {
                         for (o in observers.toList()) o.onVitals(serverId, vitals)
                     }
                 }
+            }
+
+            override fun onDialogAction(action: String, value: String) {
+                main.post { if (e.token === myToken) for (o in observers.toList()) o.onDialogAction(serverId, action, value) }
             }
 
             override fun onResourcePack(url: String, hash: String) {

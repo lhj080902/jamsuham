@@ -140,6 +140,8 @@ data class Menu(
     val title: ChatText,
     val containerSlots: Int,
     val items: List<MenuItem>,
+    /** 1.21.6+ 서버 창(다이얼로그)을 메뉴로 흉내 낸 것 — 칸 번호에 뜻이 없고, 버튼은 바로 누른다 */
+    val dialog: Boolean = false,
 )
 
 /**
@@ -232,6 +234,11 @@ interface SessionListener {
     fun onResourcePack(url: String, hash: String) {}
     /** 다른 곳(PC 게임 등)에서 같은 계정으로 들어와서 밀려났다 (이 뒤에 세션은 멈춘다) */
     fun onDuplicateLogin() {}
+    /**
+     * 서버 창(다이얼로그)의 버튼이 주소를 열라고(open_url, http·https 만) 하거나 글을 복사하라고(copy_to_clipboard) 함.
+     * 메뉴 창으로는 할 수 없으니 화면이 사람에게 묻고 한다 (게임도 링크는 묻고 연다)
+     */
+    fun onDialogAction(action: String, value: String) {}
 }
 
 /** 아주 단순한 로거 (안드로이드에서는 Logcat 으로 연결) */

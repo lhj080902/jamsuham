@@ -385,8 +385,8 @@ fun webApiTest(): Boolean {
             "채팅 기록: 처음엔 꺼짐 → 켜기 → 보낸 채팅이 오늘 기록에 → 없는 날짜 404·잘못된 날짜 400 → 지우기 → 없는 서버 404",
             cl0.json?.get("on")?.asBoolean == false && dates(cl0) == emptyList<String>() && clOn.json?.get("on")?.asBoolean == true &&
                 cl1.json?.get("on")?.asBoolean == true && dates(cl1) == listOf(today) &&
-                dayLog.first == 200 && dayLog.second?.startsWith("text/plain; charset=utf-8") == true && dayText.contains("] * 나: hello") &&
-                dayText.contains("나: /login ****") &&
+                dayLog.first == 200 && dayLog.second?.startsWith("text/plain; charset=utf-8") == true && !dayText.contains("hello") &&
+                dayText.contains("] * 나: /login ****") &&
                 noDay.status == 404 && errorOf(noDay) == "not_found" && badDay.status == 400 && errorOf(badDay) == "bad_request" &&
                 clDel.status == 200 && dates(cl2) == emptyList<String>() && cl2.json?.get("on")?.asBoolean == true && noServer.status == 404,
         )

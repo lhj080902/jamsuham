@@ -479,6 +479,10 @@ class AfkSession(
             if (generation == gen) listener.onResourcePack(url, hash)
         }
 
+        override fun onDialogAction(action: String, value: String) {
+            if (generation == gen) listener.onDialogAction(action, value)
+        }
+
         override fun onServerMenu(available: Boolean) = submit {
             if (generation != gen) return@submit
             serverMenuNow = available

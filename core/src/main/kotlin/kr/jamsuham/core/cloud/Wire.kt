@@ -267,6 +267,7 @@ object Wire {
         o.addProperty("w", m.windowId)
         o.add("title", text(m.title))
         o.addProperty("slots", m.containerSlots)
+        if (m.dialog) o.addProperty("dialog", true)
         val items = JsonArray()
         for (i in m.items) items.add(item(i))
         o.add("items", items)
@@ -280,6 +281,7 @@ object Wire {
             title = parseText(o.get("title")),
             containerSlots = o.int("slots") ?: 0,
             items = o.arr("items").mapNotNull { (it as? JsonObject)?.let(::parseItem) },
+            dialog = o.get("dialog")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
         )
     }
 

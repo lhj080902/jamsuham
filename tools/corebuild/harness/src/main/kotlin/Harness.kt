@@ -464,6 +464,7 @@ fun main(args: Array<String>) {
         "vanilla" -> ok = vanillaTest(args[1], args.getOrElse(2) { "offline" }, args.getOrNull(3))
         "dialog" -> ok = dialogTest(args[1])
         "dialognote" -> ok = dialogNoteTest()
+        "dialogclicks" -> ok = dialogClicksTest(args.getOrNull(1))
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)

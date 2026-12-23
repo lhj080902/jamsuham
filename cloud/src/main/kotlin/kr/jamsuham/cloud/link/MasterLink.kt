@@ -227,6 +227,7 @@ private class RemoteRunner(
                 "death" -> Wire.parseDeath(v)?.let { events.onDeath(it) }
                 "pack" -> (v as? JsonObject)?.let { events.onResourcePack(it.str("url") ?: return, it.str("hash") ?: "") }
                 "dup" -> events.onDuplicateLogin()
+                "dialogAction" -> (v as? JsonObject)?.let { events.onDialogAction(it.str("action") ?: return, it.str("value") ?: return) }
                 "pos" -> lastPos = Wire.parsePos(v)
                 "door" -> lastDoor = v?.takeIf { it.isJsonPrimitive }?.asString?.take(16)
                 "motion" -> (v as? JsonObject)?.let { Motion.parse(it) }?.let { m ->

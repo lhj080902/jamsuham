@@ -80,6 +80,8 @@ interface ConnectionEvents {
     fun onResourcePack(url: String, hash: String) {}
     /** 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그)가 있는지 바뀜 — [McConnection.openServerMenu] */
     fun onServerMenu(available: Boolean) {}
+    /** 서버 창(다이얼로그)의 버튼: 주소 열기(open_url)·복사(copy_to_clipboard) — [SessionListener.onDialogAction] */
+    fun onDialogAction(action: String, value: String) {}
     /** 접속은 그대로인데 서버가 월드나 서버를 바꿔 [from] 에서 [to] 로 옮겼다 ([died] = 죽어서 되살아난 것). 같은 자리로 올 때도 있다 */
     fun onMoved(from: Place, to: Place, died: Boolean) {}
 }
@@ -154,6 +156,7 @@ class McConnection(
         private set
     private var menuTitle = ChatText(emptyList())
     private var menuType = 0
+    private var menuDialog = false
     private var menuStateId = 0
     private var menuSlots: Array<MenuItem?> = emptyArray()
     private var menuAutoClicked = false
@@ -195,6 +198,7 @@ class McConnection(
                     p.addLast(Pipe.TIMEOUT, ReadTimeoutHandler(READ_TIMEOUT_SEC.toLong(), TimeUnit.SECONDS))
                     p.addLast(Pipe.FRAME, FrameCodec())
                     ch.attr(ViaSetup.LOGIN_HOOKS).set(LoginHooks26(ch))
+                    ch.attr(ViaSetup.DIALOG_HOOKS).set(ViaSetup.DialogHooks { a, v -> events.onDialogAction(a, v) })
                     val user = ViaChannelInitializer.createUserConnection(ch, true)
                     viaUser = user
                     p.addLast(Pipe.VIA, SafeViaCodec(user, log) { events.onInfo(it) })
@@ -883,6 +887,7 @@ class McConnection(
                 menuId = buf.readVarInt()
                 menuType = buf.readVarInt()
                 menuTitle = ChatText.fromTag(buf.readAnonymousTag())
+                menuDialog = kr.jamsuham.core.via.ServerDialogs.isDialogWindow(viaUser, menuId)
                 menuSlots = emptyArray()
                 menuAutoClicked = false
                 events.onInfo(tr("서버 메뉴 열림: ${menuTitle.plain.ifBlank { "(제목 없음)" }}", "Server menu opened: ${menuTitle.plain.ifBlank { "(untitled)" }}"))
@@ -1111,7 +1116,7 @@ class McConnection(
 
     private fun currentMenu(): Menu? {
         if (menuId <= 0) return null
-        return Menu(menuId, menuTitle, containerSize(menuSlots.size), menuSlots.filterNotNull())
+        return Menu(menuId, menuTitle, containerSize(menuSlots.size), menuSlots.filterNotNull(), menuDialog)
     }
 
     private fun clearMenu() {
@@ -2167,23 +2172,28 @@ class McConnection(
  * (ViaProxy 의 "변환 오류 무시" 옵션과 같은 방식)
  */
 internal class SafeViaCodec(
-    user: com.viaversion.viaversion.api.connection.UserConnection,
+    private val via: com.viaversion.viaversion.api.connection.UserConnection,
     private val log: CoreLog,
     /** 서버가 보낸 다이얼로그를 메뉴 창으로 바꾸지 못했을 때 채팅에 남길 안내 (이벤트 루프 스레드) */
     private val dialogFailed: (String) -> Unit = {},
-) : ViaCodecHandler(user) {
+) : ViaCodecHandler(via) {
     private companion object {
         val LOG_ALL = System.getProperty("jamsuham.viaLogAll") == "true"
+        /** 시험용: 변환하지 못한 패킷의 전체 오류와 받은 바이트를 이 폴더에 남긴다 (`-Djamsuham.viaDump=<폴더>`, 한 연결에 20개까지) */
+        val DUMP_DIR: java.io.File? = System.getProperty("jamsuham.viaDump")?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
     }
+    private var dumps = 0
     private var lastLog = 0L
     private var suppressed = 0
     private var lastDialogNote = 0L
 
     override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
+        val copy = if (DUMP_DIR != null && dumps < 20 && msg is ByteBuf) msg.copy() else null
         try {
             super.channelRead(ctx, msg)
         } catch (t: Throwable) {
             if (t is com.viaversion.viaversion.exception.CancelCodecException) throw t
+            if (copy != null) dump(t, copy)
             val now = System.currentTimeMillis()
             if (now - lastLog > 10_000 || LOG_ALL) {
                 log.w("버전 변환 중 패킷 하나를 처리하지 못해 건너뜁니다" + (if (suppressed > 0) " (그 사이 ${suppressed}개 더)" else ""), t)
@@ -2197,6 +2207,24 @@ internal class SafeViaCodec(
                 lastDialogNote = now
                 dialogFailed(ServerDialogs.failureNote(t))
             }
+        } finally {
+            copy?.release()
+        }
+    }
+
+    private fun dump(t: Throwable, bytes: ByteBuf) {
+        try {
+            val dir = DUMP_DIR ?: return
+            dir.mkdirs()
+            val raw = ByteArray(bytes.readableBytes()).also { bytes.getBytes(bytes.readerIndex(), it) }
+            val sw = java.io.StringWriter()
+            t.printStackTrace(java.io.PrintWriter(sw))
+            val state = via.protocolInfo.serverState
+            val f = java.io.File(dir, "via-${System.currentTimeMillis()}-${dumps++}.txt")
+            f.writeText("state=$state\nbytes=${java.util.Base64.getEncoder().encodeToString(raw)}\n\n$sw")
+            log.w("변환하지 못한 패킷을 남김: ${f.path}")
+        } catch (e: Exception) {
+            log.w("패킷을 남기지 못함", e)
         }
     }
 }

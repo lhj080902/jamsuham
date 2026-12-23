@@ -845,6 +845,10 @@ class SessionManager(
                 }
             }
             override fun onDuplicateLogin() = mine { box.duplicateAt = System.currentTimeMillis() }
+            // 서버 창의 주소 열기·복사 버튼 → 그 서버를 보고 있는 웹 화면이 묻고 한다 (남겨 두지 않음 — 화면을 닫아 두었으면 사라짐)
+            override fun onDialogAction(action: String, value: String) = mine {
+                if (action == "open_url" || action == "copy_to_clipboard") publish(h, "dialogAction", jsonOf("sid" to id, "action" to action, "value" to value))
+            }
         }
         val hooks = object : LaunchHooks {
             override fun credentials(forceRefresh: Boolean): JoinCredentials {
@@ -1155,8 +1159,9 @@ class SessionManager(
             if (box.sentAt.size >= 20) return "너무 빨리 보내고 있습니다. 잠시 뒤 다시 보내 주세요"
             if (box.status.state != SessionState.ONLINE || box.run?.sendChat(clean) != true) return "서버에 접속해 있을 때만 보낼 수 있습니다"
             box.sentAt.addLast(now)
-            // 보낸 것을 채팅에 남긴다 (앱과 같음). 비밀번호가 든 명령어(/login …)는 가려서 — 서버에는 그대로 보냈다
-            addLine(h, box, LogLine(now, LogLine.Kind.SYSTEM, ChatText.of("나: " + CommandPrivacy.mask(clean))))
+            // 보낸 명령어만 채팅에 남긴다 (앱과 같음 — 일반 채팅은 서버가 돌려준 줄로 보여서, 남기면 두 번 보인다).
+            // 비밀번호가 든 명령어(/login …)는 가려서 — 서버에는 그대로 보냈다
+            if (clean.startsWith("/")) addLine(h, box, LogLine(now, LogLine.Kind.SYSTEM, ChatText.of("나: " + CommandPrivacy.mask(clean))))
             return null
         }
     }

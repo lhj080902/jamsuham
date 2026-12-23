@@ -2,6 +2,21 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.9.6', d: '2026-12-23',
+    better: [
+      ['서버 창(다이얼로그)을 그림으로 그리는 서버에서도 창 안의 누를 수 있는 것들이 이름과 설명이 붙은 버튼으로 나옵니다 — 상점의 상품은 상품 이름과 설명으로', 'On servers that draw their windows (dialogs) with pictures, the things you can press now show up as buttons with names and descriptions — shop items with their item names and descriptions'],
+      ['서버 창이 한 화면에 더 많이 나와 쪽을 넘기지 않아도 됩니다. 넘겨야 할 때는 몇째 쪽인지 우리말로 보여 드립니다', 'Server windows fit more on one screen, so you rarely need to turn pages — and when you do, the page button tells you which page you are on'],
+      ['서버 창의 주소 단추는 링크를 열지 묻는 창으로, 복사 단추는 복사 창으로 열립니다', 'Link buttons in server windows now ask before opening the link, and copy buttons open a copy window'],
+      ["일반 채팅을 보내면 '나: …' 줄을 따로 남기지 않습니다 — 서버가 보여 주는 줄로 한 번만 보입니다. 명령어는 그대로 남습니다", "Plain chat messages you send no longer get an extra 'Me: …' line — they show up once, as the server shows them. Commands are still shown"],
+    ],
+    fix: [
+      ['일부 서버에서 서버 창이 빈 메뉴로 열리던 것', 'Server windows opening as an empty menu on some servers'],
+      ["서버가 같은 창을 다시 보낼 때마다 '서버 메뉴 열림'이 채팅에 쌓이고 보던 쪽이 처음으로 돌아가던 것", "'Server menu opened' piling up in chat and the page jumping back to the start every time the server re-sent the same window"],
+      ['서버 창의 둘째 쪽 첫 단추를 누르면 닫기 단추까지 같이 눌리던 것', 'Pressing the first button on the second page of a server window also pressed its close button'],
+      ["서버의 답을 기다리는 창에서 '뒤로'가 한참 동안 눌리지 않던 것", "The 'Back' button on the waiting-for-the-server screen staying unusable for a long time"],
+    ],
+  },
+  {
     v: '3.9.5', d: '2026-12-23',
     add: [
       ['1.21.6 이상 서버의 서버 메뉴(게임에서 빠른 동작 키나 ESC 화면으로 여는 창)를 서버 화면 위의 ☰ 단추로 엽니다 — 서버가 메뉴를 보냈을 때만 보입니다', 'On 1.21.6+ servers, the ☰ button at the top of the server view opens the server menu (the window you open with the Quick Actions key or from the ESC screen in the game) — it only shows when the server has one'],
