@@ -282,7 +282,23 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
         }
 
         /** ViaBackwards 의 공급자와 다이얼로그 받기를 이것으로 바꾼다 (프로토콜이 모두 등록된 뒤에) */
-        fun install(): Boolean {
+        @Volatile
+        private var installed = false
+
+        /** 한 번만 바꿔 끼운다. 실패해도 접속은 막지 않는다 (ViaBackwards 그대로 — 다음 접속 때 다시 해 봄) */
+        @Synchronized
+        fun ensureInstalled() {
+            if (installed) return
+            installed = try {
+                install()
+            } catch (e: Throwable) {
+                System.err.println("[jamsuham] 다이얼로그 처리를 바꾸지 못함: $e")
+                false
+            }
+        }
+
+        /** 1.21.6→1.21.5 프로토콜의 패킷 처리가 등록된 뒤에 부를 것 (`completeMappingDataLoading` 뒤) */
+        private fun install(): Boolean {
             val protocol = Via.getManager().protocolManager.getProtocol(Protocol1_21_6To1_21_5::class.java) ?: return false
             Via.getManager().providers.use(DialogViewProvider::class.java, AppDialogViewProvider(protocol))
             protocol.replaceClientbound(ClientboundPackets1_21_6.SHOW_DIALOG) { wrapper ->

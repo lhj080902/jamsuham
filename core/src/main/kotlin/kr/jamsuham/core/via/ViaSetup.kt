@@ -125,6 +125,9 @@ object ViaSetup {
                 } catch (_: Throwable) {
                 }
             }
+            // 1.21.6+ 서버: 다이얼로그 처리를 바꿔 끼운다 (본문의 누르는 글자를 버튼으로, 다시 보낸 같은 창은 내용만, 쪽 넘기기 등).
+            // 그 프로토콜의 패킷 처리는 위에서 변환 데이터를 다 읽은 뒤에야 등록돼 있다
+            if (path.any { it.protocol() is com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.Protocol1_21_6To1_21_5 }) AppDialogViewProvider.ensureInstalled()
         } catch (_: Throwable) {
         }
     }
@@ -168,8 +171,8 @@ private class AppPlatformLoader : ViaPlatformLoader {
         // ViaBackwards 가 먼저 "지원 안 함"으로 넣어 둔 것을 덮는다 (이 load 는 프로토콜이 모두 등록된 뒤에 불린다)
         providers.use(KeyExchangeProvider::class.java, AppKeyExchangeProvider())
         providers.use(ConnectionOptionsProvider::class.java, AppConnectionOptionsProvider())
-        // 다이얼로그: 본문의 누르는 글자를 버튼으로, 다시 보낸 같은 창은 내용만 바꾸기, 쪽 넘기기 고침
-        if (!AppDialogViewProvider.install()) System.err.println("[jamsuham] 다이얼로그 처리를 바꾸지 못함 (ViaBackwards 1.21.6→1.21.5 없음)")
+        // 다이얼로그 처리는 여기서 바꾸지 않는다 — 변환 데이터가 있는 프로토콜은 패킷 처리를 데이터를 다 읽은 뒤에 등록하므로
+        // 아직 없을 수 있다(PC 는 빨라서 있었고 안드로이드에서는 없어서 초기화 전체가 실패했다). → prepare 에서 그 프로토콜을 다 읽은 뒤에
     }
 
     override fun unload() {}
