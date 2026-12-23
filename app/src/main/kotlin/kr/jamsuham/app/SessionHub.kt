@@ -141,6 +141,22 @@ object SessionHub {
         return e.session?.dropItem(slot, all) ?: false
     }
 
+    /**
+     * 서버 메뉴 열기 — 1.21.6+ 서버의 빠른 동작 키·일시 정지 화면 버튼으로 여는 다이얼로그 (v2.8.3). 메뉴 창으로 열린다.
+     * 클라우드 잠수에서는 아직 지원하지 않는다
+     */
+    fun openServerMenu(serverId: String): Boolean {
+        val e = entries[serverId] ?: return false
+        if (e.remote) return false
+        return e.session?.openServerMenu() ?: false
+    }
+
+    /** 이 서버 화면에 [서버 메뉴] 버튼을 보일지 (폰 잠수가 접속 중이고 서버가 서버 메뉴를 보냈을 때) */
+    fun hasServerMenu(serverId: String): Boolean {
+        val e = entries[serverId] ?: return false
+        return !e.remote && e.status.state == SessionState.ONLINE && e.status.serverMenu
+    }
+
     /** 서버 메뉴(상자 창 등)가 열려 있는지 */
     fun menuOpen(serverId: String): Boolean = entries[serverId]?.menu != null
 

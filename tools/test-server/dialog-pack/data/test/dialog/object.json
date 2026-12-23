@@ -1,0 +1,1 @@
+{"type":"minecraft:notice","title":[{"type":"object","atlas":"minecraft:items","sprite":"item/diamond"},{"text":" 그림 제목"}],"body":{"type":"minecraft:plain_message","contents":[{"type":"object","player":{"name":"Tester"}},{"text":" 머리 그림"}]},"action":{"label":{"text":"\uE000 글꼴","font":"minecraft:default"}}}

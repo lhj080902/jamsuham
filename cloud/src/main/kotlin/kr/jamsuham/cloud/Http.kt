@@ -741,6 +741,14 @@ class HttpApi(app: CloudApp) {
                 if (!sessions.menuClick(memberId, id, slot)) throw ApiError(409, "not_sent", "지금은 누를 수 없습니다 (메뉴가 닫혔거나 접속 중이 아님)")
                 ok(ex)
             }
+            action == "menu" && sub == "open" && method == "POST" -> {
+                limit("servermenu:$memberId", 60, 60)
+                sessions.openServerMenu(memberId, id)?.let { code ->
+                    if (code == "not_found") throw ApiError(404, "not_found", controlMessage(code))
+                    throw ApiError(409, code, controlMessage(code))
+                }
+                ok(ex)
+            }
             action == "menu" && sub == "close" && method == "POST" -> {
                 sessions.menuClose(memberId, id)
                 ok(ex)
@@ -957,7 +965,7 @@ private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
     "waypoints", "pack", "fonts", "img",
-    "inventory", "lock", "menu", "move", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
+    "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
 )
 

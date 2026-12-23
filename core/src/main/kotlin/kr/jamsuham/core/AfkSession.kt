@@ -103,6 +103,8 @@ class AfkSession(
     @Volatile private var onlineSinceShared: Long? = null
     @Volatile private var totalOnlineShared = 0L
     @Volatile private var status = SessionStatus(SessionState.IDLE)
+    /** 지금 연결에 서버 메뉴가 있는지 (접속 중일 때만 상태에 실린다) */
+    @Volatile private var serverMenuNow = false
 
     private val joinCommands = config.joinCommands.map { it.trim() }.filter { it.isNotEmpty() }
     /** 잠수 자리로 돌아갈 때 보낼 명령어. 비밀번호가 든 것(/login …)과 그냥 채팅(인사말)은 접속할 때만 보낸다 */
@@ -224,6 +226,12 @@ class AfkSession(
         return if (status.state == SessionState.ONLINE) connection?.dropItem(slot, all) ?: false else false
     }
 
+    /** 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그) 열기 — 메뉴 창으로 열린다. 없거나 접속 중이 아니면 false */
+    fun openServerMenu(): Boolean {
+        userActed(canMove = true)
+        return if (status.state == SessionState.ONLINE) connection?.openServerMenu() ?: false else false
+    }
+
     /** 열린 메뉴 닫기 */
     fun closeMenu() {
         connection?.closeMenu()
@@ -322,6 +330,7 @@ class AfkSession(
 
             setStatus(SessionState.CONNECTING, tr("접속 중… (${target.connectHost}:${target.connectPort})", "Connecting… (${target.connectHost}:${target.connectPort})"), version.name)
             generation++
+            serverMenuNow = false
             val conn = McConnection(target, version, creds, Events(generation), log, transferIntent = transfer != null, autoClickRules = config.autoClickRules)
             connection = conn
             transferTo = null
@@ -468,6 +477,15 @@ class AfkSession(
 
         override fun onResourcePack(url: String, hash: String) {
             if (generation == gen) listener.onResourcePack(url, hash)
+        }
+
+        override fun onServerMenu(available: Boolean) = submit {
+            if (generation != gen) return@submit
+            serverMenuNow = available
+            if (status.state == SessionState.ONLINE && status.serverMenu != available) {
+                status = status.copy(serverMenu = available)
+                listener.onStatus(status)
+            }
         }
 
         // 이미 처리한(세대가 지난) 연결의 종료 알림은 무시한다
@@ -725,6 +743,7 @@ class AfkSession(
             onlineSinceMs = null,
             reconnectCount = reconnectCount,
             totalOnlineMs = totalOnlineMs,
+            serverMenu = false,
         )
         listener.onStatus(status)
         pending = exec.schedule({ attempt() }, delaySec, TimeUnit.SECONDS)
@@ -755,6 +774,7 @@ class AfkSession(
             nextAttemptAtMs = null,
             reconnectCount = reconnectCount,
             totalOnlineMs = totalOnlineMs,
+            serverMenu = state == SessionState.ONLINE && serverMenuNow,
         )
         listener.onStatus(status)
     }

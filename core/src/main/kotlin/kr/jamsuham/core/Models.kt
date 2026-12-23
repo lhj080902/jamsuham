@@ -81,6 +81,8 @@ data class SessionStatus(
     val nextAttemptAtMs: Long? = null,
     val reconnectCount: Int = 0,
     val totalOnlineMs: Long = 0,
+    /** 접속 중이고 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그)가 있음 → 화면에 [서버 메뉴] 버튼 */
+    val serverMenu: Boolean = false,
 )
 
 /** 화면에 띄울 채팅/시스템 줄 */

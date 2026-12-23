@@ -82,6 +82,12 @@ interface RunHandle {
     fun setMovement(mask: Int)
     fun clickMenu(slot: Int): Boolean
     fun closeMenu()
+
+    /**
+     * 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그) 열기 — 메뉴 창으로 열려 메뉴 소식이 온다 (3.9.5).
+     * 있는지는 상태의 `serverMenu`. 예전 접속용 서버는 이 소식을 모르고 무시한다 (`LINK_VERSION` 4 그대로)
+     */
+    fun openServerMenu(): Boolean
     fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit): Boolean
     fun traffic(): Traffic?
 
@@ -213,6 +219,7 @@ class LocalRunner(
         override fun setMovement(mask: Int) { if (!steering()) s.setMovement(mask) }
         override fun clickMenu(slot: Int) = s.clickMenu(slot)
         override fun closeMenu() = s.closeMenu()
+        override fun openServerMenu() = s.openServerMenu()
         override fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit) = s.requestSuggestions(text, callback)
         override fun traffic(): Traffic = s.traffic
 

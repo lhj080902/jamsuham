@@ -266,6 +266,10 @@ export function renderSessionHead() {
   if (b.textContent !== label) b.replaceChildren(...(w ? [bubbles()] : []), label);
   b.className = (on ? 'plain' : 'primary') + ' small';
   b.disabled = !!w;
+  const sm = $('btn-smenu');
+  sm.hidden = !(s.status.state === 'ONLINE' && s.status.serverMenu);
+  sm.title = t('서버 메뉴', 'Server menu');
+  sm.setAttribute('aria-label', sm.title);
   const others = holders(s);
   $('s-presence').hidden = others.length === 0;
   $('s-presence').textContent = others.map(holderText).join(' · ');
@@ -451,7 +455,35 @@ export function renderMenuNotice() {
   $('s-menu').hidden = !m;
   if (m) $('s-menu-text').textContent = t('서버 메뉴: ', 'Server menu: ') + (plain(m.title) || t('(제목 없음)', '(untitled)'));
   // 열어 둔 메뉴 창이 지금 떠 있으면 내용도 맞춘다. 다른 창으로 바뀌었으면(자동 클릭 확인 창, 그 뒤에 연 설정 창 등) 건드리지 않는다
-  if (openMenu.sid === state.selected && menuMark && menuMark.isConnected) { if (m) openMenu(); else closeDialog(); }
+  if (openMenu.sid === state.selected && menuMark && menuMark.isConnected) {
+    if (m) openMenu();
+    else {
+      // 서버가 닫고 곧 다른 메뉴를 열 수 있다 (다이얼로그의 목록 → 고른 창): 그 메뉴는 창으로 바로
+      showNext = { sid: state.selected, until: Date.now() + 1500 };
+      closeDialog();
+    }
+  } else if (m && showNext.sid === state.selected && Date.now() < showNext.until) {
+    showNext.until = 0;
+    openMenu();
+  }
+}
+
+/** 이때까지 새로 열린 메뉴는 알림 줄만이 아니라 메뉴 창으로 바로 보여 준다 */
+let showNext = { sid: null, until: 0 };
+
+/** 서버 메뉴 (3.9.5) — 1.21.6+ 서버의 빠른 동작·일시 정지 화면 다이얼로그를 메뉴 창으로 연다 */
+export function openServerMenu() {
+  const sid = state.selected;
+  if (!sid) return;
+  showNext = { sid, until: Date.now() + 5000 };
+  act(async () => {
+    try {
+      await api('POST', `servers/${sid}/menu/open`, {});
+    } catch (e) {
+      showNext.until = 0;
+      throw e;
+    }
+  });
 }
 
 /**

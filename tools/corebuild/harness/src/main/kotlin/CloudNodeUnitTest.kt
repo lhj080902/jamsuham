@@ -96,6 +96,7 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
         override fun setMovement(mask: Int) {}
         override fun clickMenu(slot: Int) = true
         override fun closeMenu() {}
+        override fun openServerMenu() = true
         override fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit) = false
 
         // 조작 (3.1.0): 받은 것을 기록한다

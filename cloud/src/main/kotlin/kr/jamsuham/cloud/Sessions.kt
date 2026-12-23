@@ -1450,6 +1450,18 @@ class SessionManager(
         return synchronized(h) { h.boxes[id]?.run?.clickMenu(slot) ?: false }
     }
 
+    /** 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그) 열기 (3.9.5). 실패하면 코드 */
+    fun openServerMenu(memberId: String, id: String): String? {
+        val h = hub(memberId)
+        synchronized(h) {
+            val box = h.boxes[id] ?: return "not_found"
+            val run = box.run
+            if (run == null || box.status.state != SessionState.ONLINE) return "not_online"
+            if (!box.status.serverMenu) return "no_server_menu"
+            return if (run.openServerMenu()) null else "not_sent"
+        }
+    }
+
     fun menuClose(memberId: String, id: String) {
         val h = hub(memberId)
         synchronized(h) { h.boxes[id]?.run?.closeMenu() }
@@ -1881,6 +1893,7 @@ fun controlMessage(code: String): String = when (code) {
     "locked" -> "잠긴 아이템은 버릴 수 없습니다"
     "menu_open" -> "서버 메뉴가 열려 있으면 버릴 수 없습니다. 메뉴를 닫고 다시 해 주세요"
     "too_many" -> "잠금은 서버마다 ${MAX_LOCKS_PER_SERVER}개까지입니다"
+    "no_server_menu" -> "이 서버에는 서버 메뉴가 없습니다"
     else -> "보내지 못했습니다"
 }
 

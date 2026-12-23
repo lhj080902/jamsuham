@@ -249,6 +249,7 @@ private class RemoteRunner(
         override fun setMovement(mask: Int) { send("move", "mask" to mask) }
         override fun clickMenu(slot: Int) = send("click", "slot" to slot)
         override fun closeMenu() { send("closeMenu") }
+        override fun openServerMenu() = send("serverMenu")
 
         override fun requestSuggestions(text: String, callback: (CommandSuggestions?) -> Unit): Boolean {
             val now = System.currentTimeMillis()

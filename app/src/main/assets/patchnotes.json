@@ -1,5 +1,15 @@
 [
   {
+    "v": "2.8.3", "d": "2026-12-23",
+    "add": [
+      ["1.21.6 이상 서버의 서버 메뉴(게임에서 빠른 동작 키나 ESC 화면으로 여는 창)를 채팅 화면 위의 ☰ 단추로 엽니다 — 서버가 메뉴를 보냈을 때만 보입니다", "On 1.21.6+ servers, the ☰ button at the top of the chat screen opens the server menu (the window you open with the Quick Actions key or from the ESC screen in the game) — it only shows when the server has one"]
+    ],
+    "better": [
+      ["서버가 보낸 창(다이얼로그)을 열지 못하면 그 이유를 채팅에 알려 드립니다", "If a window (dialog) from the server can't be opened, chat now tells you why"],
+      ["서버가 보낸 창(다이얼로그)의 확인·예·아니요 같은 단추 글이 우리말로 나옵니다", "Buttons such as OK, Yes and No in server windows (dialogs) now follow your language"]
+    ]
+  },
+  {
     "v": "2.8.2", "d": "2026-12-23",
     "better": [
       ["채팅 줄을 길게 눌러 여는 '그림 글자 정보'가 줄 끝까지 나오고 줄 데이터도 함께 복사됩니다 — 칭호 그림이 이상하게 보이면 복사해서 문의에 붙여 주세요", "'Glyph info' (long-press a chat line) now covers the whole line and copies its line data too — if a title icon looks wrong, paste it into your report"]

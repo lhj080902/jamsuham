@@ -74,7 +74,10 @@ class ChatPanel(
     private var menuDialog: android.app.AlertDialog? = null
     private var menuDialogBox: LinearLayout? = null
     private var lastMenuWindow = -1
+    /** 이때까지 새로 열린 메뉴는 자동 클릭 규칙이 있어도 바로 보여 준다 — [서버 메뉴] 버튼을 눌렀거나, 보고 있던 메뉴를 서버가 닫고 다시 열 때(다이얼로그의 목록 → 고른 창) */
+    private var showNextMenuUntil = 0L
     private val actionButton: Button
+    private val serverMenuButton: Button
     private val playerPanel: PlayerPanel
     private val mapPage: MapPanel
     private val invPanel: InventoryPanel
@@ -156,6 +159,13 @@ class ChatPanel(
         detailRow.addView(detailView, ui.lp(0, Ui.WRAP, 1f))
         titles.addView(detailRow)
         row.addView(titles, ui.lp(0, Ui.WRAP, 1f))
+        // 서버 메뉴 (v2.8.3): 게임의 빠른 동작 키·ESC 화면 버튼으로 여는 1.21.6+ 다이얼로그. 서버가 보냈을 때만 보인다 (접속 중에는 [접속] 버튼이 숨어 자리가 남음)
+        serverMenuButton = ui.button("☰", "ghost") { openServerMenu() }.apply {
+            contentDescription = tr("서버 메뉴", "Server menu")
+            tooltipText = contentDescription
+            visibility = GONE
+        }
+        row.addView(serverMenuButton, ui.lp(ui.dp(44), ui.dp(40)))
         row.addView(ui.button("🔍", "ghost") { openSearch() }, ui.lp(ui.dp(44), ui.dp(40)))
         row.addView(ui.button("💾", "ghost") { (activity as? BaseActivity)?.exportChatLog(serverId) }, ui.lp(ui.dp(44), ui.dp(40)))
         row.addView(ui.button("⚙", "ghost") { onEdit() }, ui.lp(ui.dp(44), ui.dp(40)))
@@ -543,6 +553,7 @@ class ChatPanel(
         if (serverId != this.serverId) return
         if (menu == null) {
             menuBanner.visibility = GONE
+            if (menuDialog?.isShowing == true) showNextMenuUntil = System.currentTimeMillis() + 1500
             menuDialog?.dismiss()
             menuDialog = null
             lastMenuWindow = -1
@@ -552,8 +563,11 @@ class ChatPanel(
         menuBanner.visibility = VISIBLE
         if (menuDialog?.isShowing == true) {
             fillMenu(menu)
-        } else if (menu.windowId != lastMenuWindow && isShown && store.server(serverId)?.autoClickRules.isNullOrEmpty()) {
+        } else if (menu.windowId != lastMenuWindow && isShown &&
+            (store.server(serverId)?.autoClickRules.isNullOrEmpty() || System.currentTimeMillis() < showNextMenuUntil)
+        ) {
             // 자동 클릭 규칙이 없으면 새 메뉴가 열릴 때 바로 보여 준다
+            showNextMenuUntil = 0L
             showMenuDialog()
         }
         lastMenuWindow = menu.windowId
@@ -764,6 +778,16 @@ class ChatPanel(
         detailView.setTextIfChanged(parts.joinToString(" · "))
         val vis = if (s.state.isActive()) GONE else VISIBLE
         if (actionButton.visibility != vis) actionButton.visibility = vis
+        val menuVis = if (SessionHub.hasServerMenu(serverId)) VISIBLE else GONE
+        if (serverMenuButton.visibility != menuVis) serverMenuButton.visibility = menuVis
+    }
+
+    private fun openServerMenu() {
+        showNextMenuUntil = System.currentTimeMillis() + 5000
+        if (!SessionHub.openServerMenu(serverId)) {
+            showNextMenuUntil = 0L
+            Toast.makeText(activity, tr("지금은 서버 메뉴를 열 수 없습니다", "Can't open the server menu right now"), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun stateLabel(st: SessionState) = when (st) {

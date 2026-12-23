@@ -2,6 +2,16 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.9.5', d: '2026-12-23',
+    add: [
+      ['1.21.6 이상 서버의 서버 메뉴(게임에서 빠른 동작 키나 ESC 화면으로 여는 창)를 서버 화면 위의 ☰ 단추로 엽니다 — 서버가 메뉴를 보냈을 때만 보입니다', 'On 1.21.6+ servers, the ☰ button at the top of the server view opens the server menu (the window you open with the Quick Actions key or from the ESC screen in the game) — it only shows when the server has one'],
+    ],
+    better: [
+      ['서버가 보낸 창(다이얼로그)을 열지 못하면 그 이유를 채팅에 알려 드립니다', "If a window (dialog) from the server can't be opened, chat now tells you why"],
+      ['서버가 보낸 창(다이얼로그)의 확인·예·아니요 같은 단추 글이 우리말로 나옵니다', 'Buttons such as OK, Yes and No in server windows (dialogs) now follow your language'],
+    ],
+  },
+  {
     v: '3.9.4', d: '2026-12-23',
     fix: [
       ['칭호 앞 그림과 칭호 사이에 남던 빈칸을 마저 고쳤습니다 — 채팅에 보이지 않는 장착 칭호가 그 자리를 차지하고 있었습니다', 'Fixed the gap that was still left between the title icon and the title — an equipped title that chat does not show was taking up that space'],

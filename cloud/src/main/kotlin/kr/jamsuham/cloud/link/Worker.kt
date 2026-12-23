@@ -274,6 +274,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             "move" -> h.setMovement(msg.int("mask") ?: 0)
             "click" -> h.clickMenu(msg.int("slot") ?: return)
             "closeMenu" -> h.closeMenu()
+            "serverMenu" -> h.openServerMenu()
             "sneak" -> h.setSneak(msg.bool("on") == true)
             "use" -> h.useItem(msg.int("slot") ?: return)
             "drop" -> h.dropItem(msg.int("slot") ?: return, msg.bool("all") == true)

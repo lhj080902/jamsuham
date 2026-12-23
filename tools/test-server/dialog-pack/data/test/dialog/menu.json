@@ -1,0 +1,1 @@
+{"type":"minecraft:multi_action","title":"도스 메뉴","external_title":"빠른 메뉴","columns":2,"actions":[{"label":"첫째 버튼","action":{"type":"minecraft:run_command","command":"say menu-a"}},{"label":"둘째 버튼","action":{"type":"minecraft:run_command","command":"say menu-b"}}]}

@@ -12,7 +12,7 @@ import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab, closeAdmin } from './admin.js';
 import { tickMembers } from './members.js';
-import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, toggle, editServer } from './session.js';
+import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, openServerMenu, toggle, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
@@ -93,6 +93,7 @@ export function wire() {
   $('btn-edit').onclick = () => editServer(state.selected);
   $('btn-toggle').onclick = toggle;
   $('btn-menu').onclick = openMenu;
+  $('btn-smenu').onclick = openServerMenu;
   $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
   $('btn-reload').onclick = () => location.reload();
   // 창으로 돌아오면 서버가 그동안 업데이트됐는지 본다 (실시간 연결은 끊기지 않았을 수도 있어서)

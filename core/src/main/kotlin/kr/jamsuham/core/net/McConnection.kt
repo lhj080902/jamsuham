@@ -36,6 +36,7 @@ import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.text.DeathMessages
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.via.ServerDialogs
 import kr.jamsuham.core.via.ViaSetup
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
@@ -77,6 +78,8 @@ interface ConnectionEvents {
     fun onDeath(death: DeathInfo) {}
     /** 서버가 리소스팩을 보내라고 함 (그림 글자를 읽어 오는 데 씀). [hash] = SHA-1 (없으면 빈 글자) */
     fun onResourcePack(url: String, hash: String) {}
+    /** 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그)가 있는지 바뀜 — [McConnection.openServerMenu] */
+    fun onServerMenu(available: Boolean) {}
     /** 접속은 그대로인데 서버가 월드나 서버를 바꿔 [from] 에서 [to] 로 옮겼다 ([died] = 죽어서 되살아난 것). 같은 자리로 올 때도 있다 */
     fun onMoved(from: Place, to: Place, died: Boolean) {}
 }
@@ -100,6 +103,11 @@ class McConnection(
     private enum class State { HANDSHAKE, LOGIN, CONFIG, PLAY }
 
     @Volatile private var channel: Channel? = null
+    /** 이 연결의 ViaVersion 쪽 (서버 메뉴 다이얼로그를 ViaBackwards 에서 꺼내는 데 씀) */
+    @Volatile private var viaUser: com.viaversion.viaversion.api.connection.UserConnection? = null
+    /** 서버 메뉴가 있는지 (마지막으로 알린 값, 네티 스레드에서만 바꿈) */
+    @Volatile var serverMenu = false
+        private set
     @Volatile private var state = State.HANDSHAKE
     private val closed = AtomicBoolean(false)
     @Volatile private var closeReason: CloseReason? = null
@@ -188,7 +196,8 @@ class McConnection(
                     p.addLast(Pipe.FRAME, FrameCodec())
                     ch.attr(ViaSetup.LOGIN_HOOKS).set(LoginHooks26(ch))
                     val user = ViaChannelInitializer.createUserConnection(ch, true)
-                    p.addLast(Pipe.VIA, SafeViaCodec(user, log))
+                    viaUser = user
+                    p.addLast(Pipe.VIA, SafeViaCodec(user, log) { events.onInfo(it) })
                     p.addLast(Pipe.HANDLER, Handler())
                 }
             })
@@ -683,6 +692,8 @@ class McConnection(
                     worldSeed = buf.readLong()
                 } catch (_: Exception) {
                 }
+                // 서버(프록시가 옮긴 새 서버도)는 설정 단계에서 다이얼로그 태그를 보낸다 → 들어갔다고 알리기 전에 서버 메뉴가 있는지
+                refreshServerMenu()
                 if (!joined) {
                     joined = true
                     events.onJoined()
@@ -867,6 +878,7 @@ class McConnection(
                 val n = buf.readVarInt()
                 repeat(n) { world.players.remove(buf.readVarInt()) }
             }
+            UPDATE_TAGS -> refreshServerMenu() // 서버가 데이터팩을 다시 읽음 (/reload)
             PlayIn.OPEN_SCREEN -> {
                 menuId = buf.readVarInt()
                 menuType = buf.readVarInt()
@@ -1143,6 +1155,40 @@ class McConnection(
                 }
             }
         }, 150, TimeUnit.MILLISECONDS)
+    }
+
+    /** 네티 스레드에서: 서버 메뉴가 있는지 다시 보고 바뀌었으면 알린다 */
+    private fun refreshServerMenu() {
+        val user = viaUser ?: return
+        val now = try {
+            ServerDialogs.list(user).isNotEmpty()
+        } catch (t: Throwable) {
+            log.w("서버 메뉴(다이얼로그)를 확인하지 못했습니다", t)
+            false
+        }
+        if (now != serverMenu) {
+            serverMenu = now
+            events.onServerMenu(now)
+        }
+    }
+
+    /**
+     * 서버 메뉴 열기 — 게임의 빠른 동작 키·일시 정지 화면 버튼으로 여는 다이얼로그 (1.21.6+). 서버가 띄우는 다이얼로그처럼 메뉴 창으로 열린다.
+     * 열 것이 없거나 접속 중이 아니면 false. 아무 스레드에서나 불러도 된다
+     */
+    fun openServerMenu(): Boolean {
+        val ch = channel ?: return false
+        val user = viaUser ?: return false
+        if (state != State.PLAY || !serverMenu) return false
+        ch.eventLoop().execute {
+            if (state != State.PLAY) return@execute
+            try {
+                if (!ServerDialogs.open(user, tr("서버 메뉴", "Server menu"))) log.w("열 서버 메뉴가 없습니다")
+            } catch (t: Throwable) {
+                log.w("서버 메뉴(다이얼로그)를 열지 못했습니다", t)
+            }
+        }
+        return true
     }
 
     /** 메뉴 칸 왼쪽 클릭. 아무 스레드에서나 불러도 된다 */
@@ -2120,12 +2166,18 @@ class McConnection(
  * 버전 변환 중 오류가 난 패킷 하나 때문에 접속이 끊기지 않게, 그 패킷만 버리고 계속한다.
  * (ViaProxy 의 "변환 오류 무시" 옵션과 같은 방식)
  */
-internal class SafeViaCodec(user: com.viaversion.viaversion.api.connection.UserConnection, private val log: CoreLog) : ViaCodecHandler(user) {
+internal class SafeViaCodec(
+    user: com.viaversion.viaversion.api.connection.UserConnection,
+    private val log: CoreLog,
+    /** 서버가 보낸 다이얼로그를 메뉴 창으로 바꾸지 못했을 때 채팅에 남길 안내 (이벤트 루프 스레드) */
+    private val dialogFailed: (String) -> Unit = {},
+) : ViaCodecHandler(user) {
     private companion object {
         val LOG_ALL = System.getProperty("jamsuham.viaLogAll") == "true"
     }
     private var lastLog = 0L
     private var suppressed = 0
+    private var lastDialogNote = 0L
 
     override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
         try {
@@ -2139,6 +2191,11 @@ internal class SafeViaCodec(user: com.viaversion.viaversion.api.connection.UserC
                 suppressed = 0
             } else {
                 suppressed++
+            }
+            // 다이얼로그였으면 아무 일도 없던 것처럼 넘어가지 않고 채팅에 이유를 남긴다 (10초에 한 번)
+            if (ServerDialogs.isFailure(t) && now - lastDialogNote > 10_000) {
+                lastDialogNote = now
+                dialogFailed(ServerDialogs.failureNote(t))
             }
         }
     }
@@ -2154,6 +2211,9 @@ data class CommandSuggestions(val start: Int, val length: Int, val matches: List
         return input.substring(0, s) + match + input.substring(e)
     }
 }
+
+/** 1.21.4 의 태그 패킷 번호 (서버 메뉴 다이얼로그 태그가 바뀌었는지 볼 때) */
+private val UPDATE_TAGS = com.viaversion.viaversion.protocols.v1_21to1_21_2.packet.ClientboundPackets1_21_2.UPDATE_TAGS.id
 
 /** 1.21.4 패킷 번호 (ViaVersion 의 ClientboundPackets1_21_2 / ServerboundPackets1_21_4 기준) */
 internal object LoginIn {

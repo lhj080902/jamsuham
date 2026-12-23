@@ -1,0 +1,1 @@
+{"type":"minecraft:confirmation","title":"일시 정지 추가","external_title":"ESC 추가","yes":{"label":"예","action":{"type":"minecraft:run_command","command":"say pause-yes"}},"no":{"label":"아니오"}}

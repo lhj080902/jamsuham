@@ -130,6 +130,7 @@ object Wire {
         s.nextAttemptAtMs?.let { o.addProperty("nextAttemptAtMs", it) }
         o.addProperty("reconnectCount", s.reconnectCount)
         o.addProperty("totalOnlineMs", s.totalOnlineMs)
+        if (s.serverMenu) o.addProperty("serverMenu", true)
         return o
     }
 
@@ -148,6 +149,7 @@ object Wire {
             nextAttemptAtMs = o.long("nextAttemptAtMs"),
             reconnectCount = o.int("reconnectCount") ?: 0,
             totalOnlineMs = o.long("totalOnlineMs") ?: 0L,
+            serverMenu = o.bool("serverMenu") == true,
         )
     }
 

@@ -462,6 +462,8 @@ fun main(args: Array<String>) {
         "lobby" -> ok = lobbyTest(args[1].toInt(), args.getOrElse(2) { "1.21.4" })
         "kex26" -> ok = kex26Test()
         "vanilla" -> ok = vanillaTest(args[1], args.getOrElse(2) { "offline" }, args.getOrNull(3))
+        "dialog" -> ok = dialogTest(args[1])
+        "dialognote" -> ok = dialogNoteTest()
         else -> error(mode)
     }
     System.exit(if (ok) 0 else 1)
