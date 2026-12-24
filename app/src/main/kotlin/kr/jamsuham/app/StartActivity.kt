@@ -21,7 +21,8 @@ class StartActivity : BaseActivity() {
         hello.addView(centered(ui.text(tr("마인크래프트 서버에 잠수해 두고 채팅도 하는 앱", "Stay AFK on Minecraft servers and keep chatting"), 15f, ui.p.muted)), ui.gap(6))
 
         val root = ui.vertical().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        root.addView(ScrollView(this).apply { isFillViewport = true; addView(hello) }, ui.lp(Ui.MATCH, 0, 1f))
+        // 초점 표시는 끈다: 안드로이드 8 이나 키보드로 켠 기기에서는 이 칸이 첫 초점을 받아 회색 네모로 덮인다
+        root.addView(ScrollView(this).apply { isFillViewport = true; defaultFocusHighlightEnabled = false; addView(hello) }, ui.lp(Ui.MATCH, 0, 1f))
         // 태블릿·가로 화면에서 단추가 끝에서 끝까지 늘어나지 않게
         val width = if (resources.configuration.screenWidthDp > 480) ui.dp(420) else Ui.MATCH
         root.addView(ui.button(tr("시작하기", "Get started"), "primary") {

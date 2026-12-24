@@ -200,6 +200,7 @@ class SettingsActivity : BaseActivity() {
             if (Build.VERSION.SDK_INT < 28) {
                 descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
                 isFocusableInTouchMode = true
+                defaultFocusHighlightEnabled = false
             }
         }
         scroll = sv
