@@ -10,7 +10,7 @@ const [version, portStr, scenario = 'full'] = process.argv.slice(2)
 const server = mc.createServer({
   'online-mode': false,
   encryption: true,
-  host: '127.0.0.1',
+  host: process.env.HOST || '127.0.0.1', // 다른 주소로도 받을 때만 HOST=0.0.0.0 (tools/screenshots/link-host.sh)
   port: Number(portStr),
   version,
   compressionThreshold: 64,

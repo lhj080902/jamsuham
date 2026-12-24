@@ -10,7 +10,7 @@ module.exports = function ({ mcData, nbt, text, sendChat, sendPosition, varint, 
   const DEMO = !!process.env.DEMO
   const L = (ko, en) => EN ? en : ko
   const PEOPLE = [
-    { uuid: '5d3c2a1b-0000-4000-8000-00000000a1f5', name: 'Jamsu_Diver', ping: 38, display: null },
+    { uuid: 'c2cfd3ab-0fb0-36df-9636-127079e4e014', name: 'Jamsu_Diver', ping: 38, display: null },
     { uuid: '0c1d2e3f-1111-4111-8111-000000000001', name: 'Haneul_Fish', ping: 52, display: '§6[VIP] §fHaneul_Fish' },
     { uuid: '0c1d2e3f-1111-4111-8111-000000000002', name: 'Coral_Min', ping: 74, display: L('§b[어부] §fCoral_Min', '§b[Fisher] §fCoral_Min') },
     { uuid: '0c1d2e3f-1111-4111-8111-000000000003', name: 'Sea_Otter', ping: 31, display: null },

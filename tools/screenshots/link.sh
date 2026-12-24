@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# 웹과 연결 눌러 보기 (앱 2.9.0): 코드로 연결 → 웹의 서버가 목록에 → 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) →
+# 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기. GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
+# 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 GitHub 판 debug APK
+#                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
+# 결과: shots/link/*.png, log.txt, crash.txt. 끝에 smoke-verdict.sh 가 판정한다 (smoke.sh 와 같은 규칙)
+set -u
+OUT=shots/link
+PKG=kr.jamsuham.app
+APK=app/build/outputs/apk/github/debug/app-github-debug.apk
+UI="python3 tools/screenshots/ui.py"
+mkdir -p "$OUT"
+LOG=$OUT/log.txt
+: > "$LOG"
+
+note() { echo "$*" | tee -a "$LOG"; }
+shot() { # shot <이름>
+  sleep 1
+  adb exec-out screencap -p > "$OUT/$1.png"
+  echo "== $1: $($UI texts)" >> "$LOG"
+  echo "shot $1"
+}
+tap() { $UI tap "$1" | tee -a "$LOG"; }
+taplast() { $UI taplast "$1" | tee -a "$LOG"; }
+# 화면을 아래로 내려 가며 찾아 누른다 (긴 설정 화면)
+find_tap() {
+  local i out
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if out=$(UI_TRIES=1 $UI tap "$1"); then note "$out"; return 0; fi
+    adb shell input swipe 540 1500 540 800 300; sleep 1
+  done
+  note "찾지 못함: $1"
+}
+# see <글자> [초]: 그 글자가 보일 때까지 기다린다
+see() {
+  local end=$((SECONDS + ${2:-20}))
+  while [ $SECONDS -lt $end ]; do
+    if $UI texts | grep -q -- "$1"; then note "있음 확인: $1"; return 0; fi
+    sleep 1
+  done
+  note "실패: 보여야 하는 글자가 없음 '$1'"
+}
+unseen() {
+  if $UI texts | grep -q -- "$1"; then note "실패: 보이면 안 되는 글자가 보임 '$1'"; else note "없음 확인: $1"; fi
+}
+# 웹(과 게임) 쪽: link-web.js 의 명령을 그대로
+web() {
+  local out
+  if out=$(node tools/screenshots/link-web.js "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
+}
+list() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
+service() { adb shell dumpsys activity services $PKG 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground" | head -4; }
+# stick <옆> <아래> <ms>: 조이스틱 가운데에서 그만큼 끈다. 글자가 없는 그림이라 자리는 [웅크리기] 단추를 기준으로 (1080 폭 폰)
+stick() {
+  local x1 y1 x2 y2 x y
+  read -r x1 y1 x2 y2 < <($UI bounds "$SNEAK")
+  x=$(((x1 + x2) / 2 - 354)); y=$(((y1 + y2) / 2 - 125))
+  adb shell input swipe $x $y $((x + $1)) $((y + $2)) "$3"
+}
+SNEAK=웅크리기
+south() { node tools/screenshots/link-web.js at web | cut -d' ' -f2; }
+
+adb root > /dev/null 2>&1; sleep 2; adb wait-for-device
+adb shell settings put secure show_ime_with_hard_keyboard 0
+adb install -r "$APK"
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+adb logcat -c
+
+# ---------------------------------------------------------------- 1. 연결
+adb shell am start -W -n $PKG/.MainActivity > /dev/null
+sleep 8
+see "바다마을 야생"
+unseen "클라우드"
+shot "01-before"
+tap "⚙ 설정"; sleep 2
+find_tap "예: K7PM-4XQD"; sleep 1
+adb shell input text "WRONGCODE"; sleep 1
+tap "연결"
+see "코드가 맞지 않거나"
+shot "02-wrong-code"
+tap "WRONGCODE"; sleep 1
+for _ in 1 2 3 4 5 6 7 8 9; do adb shell input keyevent KEYCODE_MOVE_END KEYCODE_DEL; done
+adb shell input text "$(node tools/screenshots/link-web.js code)"; sleep 1
+tap "연결"
+see "웹에도 넣을까요?"
+shot "03-share"
+tap "넣기"
+see "Jamsu_Diver 님의 웹과 연결됨"
+shot "04-card"
+list
+see "웹에서 고친 이름"
+see "웹에만 있는 서버"
+unseen "바다마을 야생"
+shot "05-list"
+web servers
+
+# ---------------------------------------------------------------- 2. 웹에만 있던 서버: 클라우드에서 도는 잠수를 앱 화면으로
+taplast "시작"
+see "READY" 60
+see "웹에만 있는 서버"
+web wait web cloud
+shot "06-cloud-chat"
+tap "채팅 또는 /명령어"; sleep 1
+adb shell input text "count"; sleep 1
+tap "전송"
+see "COUNT moves="
+tap "지도"
+see "X 10"
+sleep 3
+shot "07-cloud-map"
+tap "문 열기"
+see "문 닫기"
+shot "08-door"
+Z0=$(south)
+stick 0 150 1500; sleep 2
+Z1=$(south)
+if python3 -c 'import sys; a, b = map(float, sys.argv[1:]); sys.exit(0 if b - a > 1 else 1)' "$Z0" "$Z1"; then note "걷기 확인: z $Z0 → $Z1"; else note "실패: 조이스틱을 남쪽으로 끌어도 안 걸음 (z $Z0 → $Z1)"; fi
+shot "09-walked"
+see "Z $(python3 -c 'import math, sys; print(math.floor(float(sys.argv[1])))' "$Z1")"
+tap "$SNEAK"; SNEAK="웅크리는 중"; sleep 1
+stick 0 150 1500; sleep 2
+Z2=$(south)
+if python3 -c 'import sys; a, b, c = map(float, sys.argv[1:]); sys.exit(0 if 0.1 < c - b < (b - a) * 0.7 else 1)' "$Z0" "$Z1" "$Z2"; then note "웅크려 걷기 확인: z $Z1 → $Z2"; else note "실패: 웅크리면 천천히 걸어야 함 (z $Z0 → $Z1 → $Z2)"; fi
+shot "10-sneak"
+tap "인벤"; sleep 2
+shot "11-inventory"
+list
+see "☁ 클라우드"
+shot "12-list-cloud"
+tap "끊기"
+web wait web -
+
+# ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
+tap "시작"
+see "서버에 들어갔습니다" 60
+web wait pair app
+shot "13-phone"
+if service | grep -q "isForeground=true"; then note "isForeground=true 확인"; else note "찾지 못함: isForeground=true (폰 잠수)"; fi
+# 웹에서 이어받기 → 폰은 스스로 나온다
+web start pair
+web wait pair cloud
+see "클라우드에서 잠수 중이라\|다른 곳에서 이어받아"
+shot "14-web-took"
+list
+see "☁ 클라우드"
+if service | grep -q "isForeground=true"; then note "실패: 폰 잠수가 끝났는데 포그라운드 서비스가 남음"; else note "폰 잠수 서비스가 끝남"; fi
+web stop pair
+web wait pair -
+# 게임이 들어오면 쉬었다가, 게임이 끝나면 돌아온다
+see "시작"
+tap "시작"
+see "서버에 들어갔습니다" 60
+web wait pair app
+node tools/screenshots/link-web.js game pair 12 > "$OUT/game.txt" 2>&1 &
+GAME=$!
+web wait pair game
+see "게임에서 플레이 중"
+shot "15-resting"
+wait $GAME || note "실패: 게임 흉내: $(cat "$OUT/game.txt")"
+web wait pair app
+see "서버에 들어갔습니다"
+shot "16-back"
+list
+tap "끊기"
+web wait pair -
+# 게임이 하고 있는 서버에서 [시작] 을 누르면 물어본다
+node tools/screenshots/link-web.js game pair 25 quit > "$OUT/game2.txt" 2>&1 &
+GAME=$!
+web wait pair game
+see "게임에서 플레이 중"
+tap "시작"
+see "끊고 시작"
+shot "17-ask"
+tap "취소"; sleep 1
+wait $GAME || note "실패: 게임 흉내: $(cat "$OUT/game2.txt")"
+
+# ---------------------------------------------------------------- 4. 연결 끊기: 서버는 폰에 남고 예전처럼 돌아간다
+list
+tap "⚙ 설정"; sleep 2
+find_tap "연결 끊기"; sleep 1
+shot "18-unlink"
+taplast "연결 끊기"
+see "예: K7PM-4XQD"
+list
+see "웹에만 있는 서버"
+unseen "☁"
+shot "19-after"
+
+adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
+adb logcat -d | grep -E "jamsuham|AndroidRuntime" | tail -n 300 > "$OUT/app.log" 2>&1
+ls -la "$OUT"
+bash tools/screenshots/smoke-verdict.sh "$OUT"

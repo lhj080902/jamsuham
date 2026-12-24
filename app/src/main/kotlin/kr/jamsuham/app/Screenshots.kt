@@ -15,7 +15,8 @@ object Screenshots {
         private set
 
     const val NAME = "Jamsu_Diver"
-    val account = Account(id = "ms:screenshot", name = NAME, microsoft = true, uuid = "5d3c2a1b-0000-4000-8000-00000000a1f5")
+    /** uuid 는 이 이름의 비정품 UUID — 시험용 클라우드의 시험 로그인과 같은 계정이 되게 (tools/screenshots/link.sh) */
+    val account = Account(id = "ms:screenshot", name = NAME, microsoft = true, uuid = "c2cfd3ab-0fb0-36df-9636-127079e4e014")
 
     /** AppSettings.init 보다 먼저 부른다 (언어 기본값을 넣으려고) */
     fun init(context: Context) {

@@ -1,0 +1,105 @@
+// 눌러 보기(link.sh)의 웹 쪽: 시험용 클라우드(127.0.0.1:18787, -Djamsu.devLogin=true)에 앱의 시험 계정(Jamsu_Diver)으로 로그인해 웹·모드가 하는 일을 대신한다.
+//   node link-web.js setup              로그인, 약관 동의, 서버 두 개 (pair = 폰의 첫 서버와 같은 주소, web = 웹에만 있는 서버). 토큰은 $LINK_STATE 파일에만 둔다
+//   node link-web.js code               연결 코드 하나를 만들어 찍는다
+//   node link-web.js servers            한 줄에 하나: <id> <상태> <누가 들어가 있나: cloud|app|app(rest)|game|-> <이름>
+//   node link-web.js wait <id> <누구>   그 서버에 그쪽이 들어갈 때까지 30초 기다린다 (- = 아무도 없음). 못 보면 종료 코드 1
+//   node link-web.js start|stop <id>    웹의 [시작](이어받기)·[끊기]
+//   node link-web.js at <id>            그 잠수의 자리 "x z" (소수 첫째 자리까지)
+//   node link-web.js game <id> <초> [quit]  모드를 넣은 게임이 그 서버에 들어가 <초> 동안 있다가 나온 뒤 잠수를 다시 켜 달라고 한다 (quit = 켜 달라고 하지 않음)
+// 환경 변수: LINK_STATE (토큰을 둘 파일), LINK_HOST (서버 주소의 앞부분, 기본 10.0.2.2 = 에뮬레이터에서 본 PC)
+const fs = require('fs');
+const BASE = 'http://127.0.0.1:18787/api/';
+const STATE = process.env.LINK_STATE || '/tmp/link-web.json';
+const HOST = process.env.LINK_HOST || '10.0.2.2';
+const [cmd, id, arg, how] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const saved = () => JSON.parse(fs.readFileSync(STATE, 'utf8'));
+
+async function call(method, path, body, token) {
+  const r = await fetch(BASE + path, { method, headers: { 'X-Jamsu': '1', 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${o.error || ''} ${o.message || ''}`);
+  return o;
+}
+const web = (method, path, body) => call(method, path, body, saved().token);
+
+/** 웹이 처음 받는 소식 (hello): 회원의 서버와 잠수 상태, 누가 어디에 들어가 있는지 */
+async function hello() {
+  const stop = new AbortController();
+  const r = await fetch(BASE + 'events', { headers: { Authorization: 'Bearer ' + saved().token }, signal: stop.signal });
+  let buf = '';
+  const text = new TextDecoder();
+  try {
+    for await (const part of r.body) {
+      buf += text.decode(part, { stream: true });
+      const m = buf.match(/^event: ?hello\r?\n(?:.*\r?\n)*?data: ?(.*)\r?\n\r?\n/m);
+      if (m) return JSON.parse(m[1]);
+    }
+  } finally { stop.abort(); }
+}
+async function list() {
+  const h = await hello();
+  return h.sessions.map(({ entry, status }) => {
+    const here = h.presence.filter((p) => p.sid === entry.id);
+    const p = here.find((x) => x.holder === 'game') || here[0];
+    return { id: entry.id, state: status.state, name: entry.name, who: !p ? '-' : p.rest ? p.holder + '(rest)' : p.holder };
+  });
+}
+
+async function game(sid, seconds, back) {
+  const { code } = await web('POST', 'link/code', {});
+  const { token } = await call('POST', 'link/claim', { code, client: 'game', version: '1.21.4', os: 'Linux' });
+  const run = 'run-' + Math.random().toString(36).slice(2, 12).padEnd(10, '0');
+  const stream = new AbortController();
+  fetch(BASE + `events?only=control&run=${run}`, { headers: { Authorization: 'Bearer ' + token }, signal: stream.signal })
+    .then(async (r) => { for await (const _ of r.body); }).catch(() => {});
+  await sleep(500);
+  // 모드가 접속하기 전에 하는 것과 같은 차례: 이 자리의 잠수를 내보내고 → 들어가고 → 1분마다 알리고 → 나온 지 10초 뒤 다시 켜 달라고
+  await call('POST', `servers/${sid}/stop`, { take: true, run }, token);
+  await sleep(1500);
+  await call('POST', 'presence', { run, playing: sid }, token);
+  await sleep(seconds * 1000);
+  await call('POST', 'presence', { run, playing: null }, token);
+  if (back) {
+    await sleep(10000);
+    await call('POST', `servers/${sid}/start`, { run }, token);
+  }
+  await sleep(1000);
+  stream.abort();
+}
+
+(async () => {
+  switch (cmd) {
+    case 'setup': {
+      const o = await call('POST', 'login/dev', { name: 'Jamsu_Diver', client: 'app' });
+      fs.writeFileSync(STATE, JSON.stringify({ token: o.token }));
+      const { termsVersion } = await call('GET', 'info');
+      await web('POST', 'terms', { version: termsVersion, age: 'adult' });
+      await web('PUT', 'servers/pair', { name: '웹에서 고친 이름', address: HOST + ':25565', walkOnJoin: false, joinCommands: [] });
+      await web('PUT', 'servers/web', { name: '웹에만 있는 서버', address: HOST + ':25568', walkOnJoin: false });
+      break;
+    }
+    case 'code': console.log((await web('POST', 'link/code', {})).code); break;
+    case 'servers': for (const s of await list()) console.log(`${s.id} ${s.state} ${s.who} ${s.name}`); break;
+    case 'wait': {
+      let last;
+      for (const end = Date.now() + 30000; Date.now() < end; await sleep(500)) {
+        last = (await list()).find((s) => s.id === id);
+        // 클라우드는 자리만 잡은 것이 아니라 서버에 들어간 것까지 본다
+        if (last && last.who === arg && (arg !== 'cloud' || last.state === 'ONLINE')) { console.log(`${id}: ${arg}`); return; }
+      }
+      console.log(`${id}: ${arg} 를 기다렸지만 ${last ? `${last.who} (${last.state})` : '목록에 없음'}`);
+      process.exitCode = 1;
+      break;
+    }
+    case 'start': await web('POST', `servers/${id}/start`, { take: true }); break;
+    case 'stop': await web('POST', `servers/${id}/stop`, {}); break;
+    case 'at': {
+      const { view } = await web('POST', `servers/${id}/map`, { r: 4 });
+      console.log(`${view.x} ${view.z}`);
+      break;
+    }
+    case 'game': await game(id, Number(arg), how !== 'quit'); break;
+    default: throw new Error('모르는 명령: ' + cmd);
+  }
+})().then(() => process.exit(process.exitCode || 0), (e) => { console.error(String(e.message || e)); process.exit(1); });
