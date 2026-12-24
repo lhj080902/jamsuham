@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "jamsucraft-selftest",
+  "version": "1",
+  "name": "잠수크래프트 게임 안 시험",
+  "description": "배포하지 않는다. mod/selftest/run.sh 가 CI 에서만 쓴다.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["kr.jamsuham.mod.selftest.SelfTest"]
+  },
+  "depends": {
+    "jamsucraft": "*",
+    "fabric-api": "*"
+  }
+}

@@ -1,0 +1,61 @@
+// mc-* 빌드가 같이 쓰는 부분. core + shared + shared-1x|26 + 그 버전 폴더의 소스를 한데 모아 버전마다 jar 하나를 만든다.
+def modProperties = new Properties()
+file("../version.properties").withInputStream { modProperties.load(it) }
+def javaVersion = project.java_version as int
+
+version = modProperties.getProperty("mod_version")
+group = "kr.jamsuham.mod"
+
+// build/libs/jamsucraft-<마인크래프트 버전>-<모드 버전>.jar
+base {
+    archivesName = "jamsucraft-${project.minecraft_version}"
+}
+
+sourceSets {
+    main {
+        java.srcDirs "../core/src/main/java", "../shared/src/main/java"
+        resources.srcDirs "../shared/src/main/resources"
+    }
+}
+
+processResources {
+    def values = [version: project.version, minecraft_version: project.minecraft_version, java_version: javaVersion]
+    def languages = ["ko_kr", "en_us"].collect { file("../shared/src/main/resources/assets/jamsucraft/lang/${it}.json") }
+    inputs.properties values
+
+    // 언어 파일이 깨지면 게임은 그 파일을 통째로 건너뛰고, 한쪽에만 있는 글은 열쇠 이름 그대로 보인다. 빌드에서 막는다.
+    doFirst {
+        def keys = languages.collect { language ->
+            try {
+                new groovy.json.JsonSlurper().parse(language, "UTF-8").keySet()
+            } catch (Exception e) {
+                throw new GradleException("언어 파일 문법 오류: ${language.name}: ${e.message}")
+            }
+        }
+        def odd = (keys[0] + keys[1]) - keys[0].intersect(keys[1])
+        if (odd) {
+            throw new GradleException("한쪽 언어 파일에만 있는 열쇠: ${odd.sort().join(', ')}")
+        }
+    }
+
+    filesMatching(["fabric.mod.json", "jamsucraft.mixins.json"]) {
+        expand values
+    }
+}
+
+// GPL 전문을 jar 에 같이 넣는다
+jar {
+    from("../../LICENSE") {
+        rename { "LICENSE_jamsucraft" }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = javaVersion
+    options.encoding = "UTF-8"
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion(javaVersion)
+    targetCompatibility = JavaVersion.toVersion(javaVersion)
+}
