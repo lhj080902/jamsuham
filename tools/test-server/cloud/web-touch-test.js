@@ -106,6 +106,7 @@ async function run(browser, label, device, results, wide = false) {
   await page.screenshot({ path: `${S}/shots/touch-${label}-notes-popup.png` });
   if (pop) await page.locator('#dialog .actions button', { hasText: '닫기' }).tap({ timeout: 2500 }).catch(() => {});
   const popClosed = !!pop && !(await page.isVisible('#shade'));
+  await page.waitForTimeout(300); // 창을 닫으면 방문 기록도 하나 되돌린다 (nav.js). 그 도중에 새로고침하면 브라우저가 새로고침을 그만둔다
   await page.reload();
   await page.waitForSelector('#main:not([hidden])');
   const popAgain = await waitNotes(1200);
