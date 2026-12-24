@@ -2,6 +2,8 @@
 //   node link-web.js setup              로그인, 약관 동의, 서버 두 개 (pair = 폰의 첫 서버와 같은 주소, web = 웹에만 있는 서버). 토큰은 $LINK_STATE 파일에만 둔다
 //   node link-web.js code               연결 코드 하나를 만들어 찍는다
 //   node link-web.js servers            한 줄에 하나: <id> <상태> <누가 들어가 있나: cloud|app|app(rest)|game|-> <이름>
+//   node link-web.js has <id> <이름> [명령어]  웹의 그 서버가 이 이름과 자동 명령어 하나를 가질 때까지 30초 기다린다
+//   node link-web.js rename <id> <이름>  웹에서 이름을 고친다 (나머지 설정은 그대로)
 //   node link-web.js wait <id> <누구>   그 서버에 그쪽이 들어갈 때까지 30초 기다린다 (- = 아무도 없음). 못 보면 종료 코드 1
 //   node link-web.js start|stop <id>    웹의 [시작](이어받기)·[끊기]
 //   node link-web.js at <id>            그 잠수의 자리 "x z" (소수 첫째 자리까지)
@@ -62,7 +64,7 @@ async function game(sid, seconds, back) {
   await call('POST', 'presence', { run, playing: null }, token);
   if (back) {
     await sleep(10000);
-    await call('POST', `servers/${sid}/start`, { run }, token);
+    await call('POST', `servers/${sid}/start`, { restore: true }, token);
   }
   await sleep(1000);
   stream.abort();
@@ -92,6 +94,17 @@ async function game(sid, seconds, back) {
       process.exitCode = 1;
       break;
     }
+    case 'has': {
+      let entry;
+      for (const end = Date.now() + 30000; Date.now() < end; await sleep(500)) {
+        entry = (await hello()).sessions.map((s) => s.entry).find((e) => e.id === id);
+        if (entry && entry.name === arg && (!how || (entry.joinCommands || []).join() === how)) { console.log(`${id}: ${arg} ${how || ''}`); return; }
+      }
+      console.log(`${id}: 기다렸지만 ${entry ? `${entry.name} [${entry.joinCommands}]` : '목록에 없음'}`);
+      process.exitCode = 1;
+      break;
+    }
+    case 'rename': await web('PUT', 'servers/' + id, { ...(await hello()).sessions.map((s) => s.entry).find((e) => e.id === id), name: arg }); break;
     case 'start': await web('POST', `servers/${id}/start`, { take: true }); break;
     case 'stop': await web('POST', `servers/${id}/stop`, {}); break;
     case 'at': {

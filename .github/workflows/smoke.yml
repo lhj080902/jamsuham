@@ -172,6 +172,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Link
+        # 에뮬레이터가 멈춰도 그때까지의 그림과 기록은 올라가게 작업의 한도보다 짧게
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

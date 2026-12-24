@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 웹과 연결 눌러 보기 (앱 2.9.0): 코드로 연결 → 웹의 서버가 목록에 → 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) →
-# 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기. GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
+# 웹과 연결 눌러 보기 (앱 2.9.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) →
+# 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결. GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
 # 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 GitHub 판 debug APK
 #                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
 # 결과: shots/link/*.png, log.txt, crash.txt. 끝에 smoke-verdict.sh 가 판정한다 (smoke.sh 와 같은 규칙)
@@ -8,7 +8,10 @@ set -u
 OUT=shots/link
 PKG=kr.jamsuham.app
 APK=app/build/outputs/apk/github/debug/app-github-debug.apk
-UI="python3 tools/screenshots/ui.py"
+# 에뮬레이터가 답하지 않아도 스크립트가 끝나서 그림과 기록이 올라가게, 밖을 부르는 것은 모두 시간을 정해 둔다
+UI="timeout 120 python3 tools/screenshots/ui.py"
+WEB="timeout 60 node tools/screenshots/link-web.js"
+adb() { timeout 180 adb "$@"; }
 mkdir -p "$OUT"
 LOG=$OUT/log.txt
 : > "$LOG"
@@ -46,7 +49,7 @@ unseen() {
 # 웹(과 게임) 쪽: link-web.js 의 명령을 그대로
 web() {
   local out
-  if out=$(node tools/screenshots/link-web.js "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
+  if out=$($WEB "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
 }
 list() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
 # 서버 목록을 맨 아래로·맨 위로 (넷째 서버의 [시작] 은 화면 밖에 있다)
@@ -61,7 +64,12 @@ stick() {
   adb shell input swipe $x $y $((x + $1)) $((y + $2)) "$3"
 }
 SNEAK=웅크리기
-south() { node tools/screenshots/link-web.js at web | cut -d' ' -f2; }
+south() { $WEB at web | cut -d' ' -f2; }
+# 카드에 새 코드를 적고 연결한다
+link() {
+  adb shell input text "$($WEB code)"; sleep 1
+  tap "연결"
+}
 
 adb root > /dev/null 2>&1; sleep 2; adb wait-for-device
 adb shell settings put secure show_ime_with_hard_keyboard 0
@@ -83,17 +91,21 @@ see "코드가 맞지 않거나"
 shot "02-wrong-code"
 tap "WRONGCODE"; sleep 1
 for _ in 1 2 3 4 5 6 7 8 9; do adb shell input keyevent KEYCODE_MOVE_END KEYCODE_DEL; done
-adb shell input text "$(node tools/screenshots/link-web.js code)"; sleep 1
-tap "연결"
+link
+# 첫 서버는 웹에도 있고 이름과 자동 명령어가 다르다
+see "어느 쪽 설정을 쓸까요?"
+shot "03-which"
+tap "이 폰의 설정"
 see "웹에도 넣을까요?"
 shot "03-share"
 tap "넣기"
 see "Jamsu_Diver 님의 웹과 연결됨"
 shot "04-card"
+web has pair "바다마을 야생" /잠수
 list
-see "웹에서 고친 이름"
+see "바다마을 야생"
 see "웹에만 있는 서버"
-unseen "바다마을 야생"
+unseen "웹에서 고친 이름"
 shot "05-list"
 web servers
 
@@ -157,7 +169,7 @@ see "시작"
 tap "시작"
 see "서버에 들어갔습니다" 60
 web wait pair app
-node tools/screenshots/link-web.js game pair 12 > "$OUT/game.txt" 2>&1 &
+$WEB game pair 12 > "$OUT/game.txt" 2>&1 &
 GAME=$!
 web wait pair game
 see "게임에서 플레이 중"
@@ -170,7 +182,7 @@ list
 tap "끊기"
 web wait pair -
 # 게임이 하고 있는 서버에서 [시작] 을 누르면 물어본다
-node tools/screenshots/link-web.js game pair 25 quit > "$OUT/game2.txt" 2>&1 &
+$WEB game pair 25 quit > "$OUT/game2.txt" 2>&1 &
 GAME=$!
 web wait pair game
 see "게임에서 플레이 중"
@@ -191,6 +203,21 @@ list
 see "웹에만 있는 서버"
 unseen "☁"
 shot "19-after"
+
+# ---------------------------------------------------------------- 5. 그 사이 웹에서 고쳤다: 다시 연결하면 또 묻고, 이번에는 웹의 것을 쓴다
+web rename pair "웹에서 고친 이름"
+tap "⚙ 설정"; sleep 2
+find_tap "예: K7PM-4XQD"; sleep 1
+link
+see "어느 쪽 설정을 쓸까요?"
+shot "20-which-again"
+tap "웹의 설정"
+see "Jamsu_Diver 님의 웹과 연결됨"
+unseen "웹에도 넣을까요?"
+list
+see "웹에서 고친 이름"
+unseen "바다마을 야생"
+shot "21-webs"
 
 adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
 adb logcat -d | grep -E "jamsuham|AndroidRuntime" | tail -n 300 > "$OUT/app.log" 2>&1
