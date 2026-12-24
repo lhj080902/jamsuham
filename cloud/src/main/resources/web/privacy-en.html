@@ -22,10 +22,12 @@
 <li>Microsoft profile: the uuid and nickname of your Minecraft account</li>
 <li>Encrypted sign-in information (Microsoft, Xbox and Minecraft authentication tokens). We never receive your password.</li>
 <li>The Minecraft server addresses and settings you register (auto commands, waypoints and so on)</li>
-<li>Display settings (design, brightness, language, text size, chat text size, timestamps, motion, defaults for new servers) and the version of the last patch notes you saw, used to show the same screen on all your devices and not to show the same notes twice.</li>
+<li>Display settings (design, brightness, language, text size, chat text size, timestamps, motion, defaults for new servers, taking over from the game without asking) and the version of the last patch notes you saw, used to show the same screen on all your devices and not to show the same notes twice.</li>
 <li>Chat logs: only for servers you turn this on for (off by default), chat from that server is saved in one file per day. Known password commands (/login and so on) are masked.</li>
 <li>Block list: the nicknames you block (and their uuid when it was known). It is used to remove blocked people's chat from your screens and chat logs.</li>
 <li>The name of each signed-in device (for example "Web · Chrome") and when it was last used</li>
+<li>If you link the Minecraft mod, what the mod sends: your Minecraft version and type of operating system when you link it, which of the servers in your server list you are playing on while the game is running, and the name and address of a server when you add it to your list from the game</li>
+<li>The Minecraft mod does not send the addresses of servers that are not in your list, chat, coordinates, the game access token or your computer's name.</li>
 <li>Your IP address for rate limiting (kept in memory only, never written to a file)</li>
 <li>The depositor name and amount used to confirm a payment, and records of your usage period</li>
 </ul>
@@ -63,6 +65,7 @@
 <p>Version 2: describes how chat logs are kept (period and size), the block list, reports, waypoints (the names and coordinates of places you mark on the map) and display settings, and adds a note about backups. (Version 1: December 6, 2026)</p>
 <p>December 13, 2026: "the version of the last patch notes you saw" was added to the display settings in section 1.</p>
 <p>December 17, 2026: section 1 now says what the operator and staff can see, and "motion" was added to the display settings.</p>
+<p>December 24, 2026: section 1 now says what the Minecraft mod sends and does not send, and "taking over from the game without asking" was added to the display settings.</p>
 
 <section class="biz" data-biz-box hidden>
 <h2>Business information</h2>

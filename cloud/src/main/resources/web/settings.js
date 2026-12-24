@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { refitGlyphs } from './glyphs.js';
 import { compareVersions } from './patchnotes.js';
 
-export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true, motion: true });
+export const DEFAULTS = Object.freeze({ theme: 'classic', night: 'system', lang: 'system', textScale: 'normal', chatSize: 14, timestamps: true, newPackGlyphs: true, motion: true, takeNoAsk: false });
 const KEY = 'jamsu_settings';
 const CHOICES = { theme: ['classic', 'pixel', 'clean'], night: ['system', 'light', 'dark'], lang: ['system', 'ko', 'en'], textScale: ['small', 'normal', 'large', 'huge'] };
 
@@ -18,7 +18,7 @@ function clean(o) {
   if (!o || typeof o !== 'object') return out;
   for (const [k, v] of Object.entries(o)) {
     if (CHOICES[k]) { if (CHOICES[k].includes(v)) out[k] = v; }
-    else if (k === 'timestamps' || k === 'newPackGlyphs' || k === 'motion') { if (typeof v === 'boolean') out[k] = v; }
+    else if (k === 'timestamps' || k === 'newPackGlyphs' || k === 'motion' || k === 'takeNoAsk') { if (typeof v === 'boolean') out[k] = v; }
     else if (k === 'chatSize') { if (Number.isInteger(v) && v >= 10 && v <= 24) out[k] = v; }
     else if (k === 'seenNotes') { if (typeof v === 'string' && /^\d{1,4}(\.\d{1,4}){2}$/.test(v)) out[k] = v; } // 마지막으로 본 패치노트 (notes.js)
   }
@@ -212,6 +212,8 @@ export function settingsDialog() {
       section(t('새 서버 기본값', 'Defaults for new servers'));
       check('newPackGlyphs', '리소스팩 그림 글자(칭호·아이콘) 표시', 'Show resource pack glyphs (titles, icons)');
       d.append(el('p', 'hint', t('서버를 새로 추가할 때 이 값으로 시작합니다. 서버마다 서버 설정에서 따로 바꿀 수 있습니다.', 'New servers start with these values. You can still change them per server.')));
+      section(t('게임 연결', 'Linked game'));
+      check('takeNoAsk', '게임 중인 서버의 잠수를 켤 때 묻지 않고 이어받기', 'Take over from the game without asking');
       d.append(el('p', 'hint set-foot', t('설정은 이 회원으로 로그인한 모든 기기에 같이 적용됩니다.', 'Settings apply to every device signed in to this member.')));
       actions(d, [t('닫기', 'Close'), 'primary', close]);
       d.scrollTop = keepScroll;

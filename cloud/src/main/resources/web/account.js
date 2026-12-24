@@ -6,6 +6,7 @@ import { showLogin } from './login.js';
 import { applyAccounts } from './session.js';
 import { licenseSection } from './license.js';
 import { blockListSection } from './blocks.js';
+import { linkSection, opsSwitch } from './link.js';
 
 /** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
 export function showLinked(name, moved) {
@@ -13,7 +14,7 @@ export function showLinked(name, moved) {
   accountDialog();
 }
 
-/** [focus] = 'license' 면 이용권 칸이 보이게 한다 */
+/** [focus] = 'license' 면 이용권 칸, 'devices' 면 로그인한 기기가 보이게 한다 */
 export async function accountDialog(focus) {
   const still = loadingDialog(t('계정', 'Account'));
   const me = await act(() => api('GET', 'me'));
@@ -84,16 +85,23 @@ export async function accountDialog(focus) {
       d.append(row);
     }
 
+    // 마인크래프트 모드 (3.10.0)
+    d.append(linkSection());
+
     // 차단한 사용자 (회원 단위 — 모든 서버·모든 화면에 같이)
     d.append(el('label', null, t('차단한 사용자', 'Blocked users')));
     d.append(blockListSection());
     d.append(el('p', 'hint', t('차단한 사람의 채팅은 모든 서버·모든 화면에서 보이지 않습니다. 채팅 줄을 오른쪽 클릭(폰은 길게 누르기)하거나 접속자 칸에서 차단할 수 있습니다.',
       'Chat from blocked users is hidden on all your servers and screens. Block someone by right-clicking a chat line (long-press on a phone) or from the Players list.')));
 
-    d.append(el('label', null, t('로그인한 기기', 'Signed-in devices')));
+    const devices = el('label', null, t('로그인한 기기', 'Signed-in devices'));
+    devices.id = 'dev-section';
+    d.append(devices);
     for (const dev of me.devices) {
       const row = el('div', 'device');
-      row.append(el('span', 'grow', dev.label + (dev.current ? t(' (이 기기)', ' (this device)') : '')), el('span', 'muted', new Date(dev.lastSeenAt).toLocaleDateString()));
+      const name = el('span', 'grow', dev.label + (dev.current ? t(' (이 기기)', ' (this device)') : ''));
+      if (dev.kind === 'game' && me.member.admin) name.append(opsSwitch(dev));
+      row.append(name, el('span', 'muted', new Date(dev.lastSeenAt).toLocaleDateString()));
       if (!dev.current) {
         // 본인이 한 로그인이 아닌 기기가 있으면 여기서 로그아웃시킨다
         const out = el('button', 'ghost small', t('로그아웃', 'Sign out'));
@@ -114,5 +122,6 @@ export async function accountDialog(focus) {
       [t('닫기', 'Close'), 'primary', close]);
   });
   // 창이 보인 다음에 (숨겨진 동안은 스크롤되지 않는다)
-  if (focus === 'license') { await filled; $('lic-section').scrollIntoView(); }
+  const at = { license: 'lic-section', devices: 'dev-section' }[focus];
+  if (at) { await filled; const e = $(at); if (e) e.scrollIntoView(); }
 }

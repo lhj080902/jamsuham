@@ -14,6 +14,7 @@ export const state = {
   selected: null,
   fresh: false, // 로그인하고 첫 서버 목록을 기다리는 중 (받으면 session.js 가 보던 서버를 연다)
   version: null, // 이 화면을 받은 서버 버전 (GET info)
+  clockAhead: 0, // 서버 시계가 이 컴퓨터의 시계보다 앞선 ms (hello 의 serverTime) — 연결 코드의 남은 시간
   tab: 'chat', // 좁은 화면의 위 탭 (chat·players·inv·move·status)
   sideTab: 'players', // 4칸의 접속자·인벤토리 칸 탭 (players·inv)
   lowTab: 'status', // 3단의 지도 아래 탭 (status·players·inv)
