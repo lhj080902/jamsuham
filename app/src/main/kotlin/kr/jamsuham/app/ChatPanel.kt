@@ -736,17 +736,22 @@ class ChatPanel(
         Glyphs.build(t, { s -> s.color?.let { p.readable(it) } ?: p.text }, ui.dp(15).toFloat(), SessionHub.glyphs(serverId))
 
     private fun addRule(menu: Menu, item: kr.jamsuham.core.MenuItem) {
-        val server = store.server(serverId) ?: return
         val title = menu.title.plain.trim().ifBlank { "*" }
         val rule = "$title > ${item.name.plain.trim()}"
         android.app.AlertDialog.Builder(activity)
             .setTitle(tr("자동 클릭 규칙 추가", "Add auto-click rule"))
             .setMessage(tr("다음부터 이 메뉴가 열리면 자동으로 누릅니다.\n\n$rule\n\n(서버 설정에서 고치거나 지울 수 있습니다)", "From now on this will be clicked automatically when this menu opens.\n\n$rule\n\n(You can edit or delete it in server settings)"))
             .setPositiveButton(tr("추가", "Add")) { _, _ ->
-                val updated = server.copy(autoClickRules = (server.autoClickRules.filter { it != rule } + rule))
+                val now = store.server(serverId) ?: return@setPositiveButton
+                val rules = now.autoClickRules.filter { it != rule } + rule
+                if (rules.size > ServerEntry.MAX_RULES) {
+                    Toast.makeText(activity, tr("규칙은 서버마다 ${ServerEntry.MAX_RULES}개까지라 추가하지 않았습니다. 서버 설정에서 안 쓰는 규칙을 지워 주세요", "Not added: a server can have up to ${ServerEntry.MAX_RULES} rules. Delete one you don't use in the server settings"), Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val updated = now.copy(autoClickRules = rules)
                 store.saveServer(updated)
                 // 클라우드 잠수면 실제로 누르는 쪽은 클라우드이므로 규칙을 올려 준다
-                CloudHub.entrySaved(server, updated)
+                CloudHub.entrySaved(now, updated)
                 Toast.makeText(activity, tr("추가했습니다. 다음 접속부터 적용됩니다", "Added. Applies from the next connection"), Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(tr("취소", "Cancel"), null)

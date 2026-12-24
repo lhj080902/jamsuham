@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import kr.jamsuham.core.cloud.ListSync
 import kr.jamsuham.core.via.ViaSetup
 
 /** 서버 추가/편집: 이름, 주소, 버전, 계정, 접속 후 자동 명령어, 재접속 옵션 */
@@ -245,8 +246,12 @@ class ServerEditActivity : BaseActivity() {
         }
     }
 
-    /** 고른 계정이 없을 때 쓸 것. 웹에서 고른 계정이 이 폰에 없는 서버는 저절로 다른 계정으로 바꾸지 않는다 */
-    private fun firstAccount(): String? = if (original?.let(CloudHub::webOnlyAccount) != null) null else accounts.list().firstOrNull()?.id
+    /** 고른 계정이 없을 때 쓸 것: 웹에서 고른 계정, 그것이 이 폰에 없으면 비워 둔다 (저절로 다른 계정으로 바꾸지 않는다). 이 폰에만 있는 서버면 첫 계정 */
+    private fun firstAccount(): String? {
+        val s = original
+        if (s != null && CloudHub.webOnlyAccount(s) != null) return null
+        return s?.let(CloudHub::webAccount) ?: accounts.list().firstOrNull()?.id
+    }
 
     private fun loadAccounts() {
         val lines = ArrayList<Pair<String?, String>>()
@@ -285,13 +290,15 @@ class ServerEditActivity : BaseActivity() {
             return
         }
         val pos = versionSpinner.selectedItemPosition
-        // 웹과 함께 쓰는 표시는 이 화면을 연 뒤에 웹에서 바뀌었을 수 있다
-        val now = original?.let { store.server(it.id) }
-        val entry = (original ?: ServerEntry(
+        val old = original ?: ServerEntry(
             packGlyphs = AppSettings.defaultPackGlyphs,
             packWifiOnly = AppSettings.defaultPackWifiOnly,
             resumeOnBoot = AppSettings.defaultResumeOnBoot,
-        )).copy(
+        )
+        // 웹과 함께 쓰는 서버는 이 화면을 연 뒤에 웹에서 바뀌었거나 지워졌을 수 있다
+        val now = original?.let { store.server(it.id) }
+        val share = shareSwitch?.isChecked.let { if (it == null || (now != null && it == (old.cloudId != null))) now?.cloudId != null else it }
+        val typed = old.copy(
             name = nameInput.text.toString().trim(),
             address = address,
             fixedVersion = if (pos <= 0) null else versionNames[pos],
@@ -299,35 +306,39 @@ class ServerEditActivity : BaseActivity() {
             joinCommands = commandsInput.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(10),
             joinDelaySec = delayInput.text.toString().toIntOrNull()?.coerceIn(0, 120) ?: 3,
             joinIntervalSec = intervalInput.text.toString().toIntOrNull()?.coerceIn(0, 120) ?: 3,
-            autoClickRules = rulesInput.text.toString().lines().map { it.trim() }.filter { it.contains('>') }.take(20),
+            autoClickRules = rulesInput.text.toString().lines().map { it.trim() }.filter { it.contains('>') }.take(ServerEntry.MAX_RULES),
             autoReconnect = autoReconnect.isChecked,
             reconnectOnKick = reconnectOnKick.isChecked,
             packGlyphs = packGlyphs.isChecked,
             resumeOnBoot = resumeOnBoot.isChecked,
             walkOnJoin = walkOnJoin.isChecked,
             packWifiOnly = packWifiOnly.isChecked,
-            cloud = cloudSwitch?.isChecked ?: now?.cloud ?: false,
+            cloud = CloudHub.linked && share && (cloudSwitch?.isChecked ?: now?.cloud ?: false),
             cloudId = now?.cloudId,
             cloudAccount = now?.cloudAccount,
         )
-        if (shareSwitch?.isChecked != false || !CloudHub.shared(entry)) return finishSave(now, entry)
+        // 여기서 손대지 않은 칸은 그 사이 웹에서 바뀐 것을 따른다
+        val entry = if (now == null) typed else typed.withShared(ListSync.rebase(old.cloudEntry(), typed.cloudEntry(), now.cloudEntry())).copy(
+            accountId = if (typed.accountId == old.accountId) now.accountId else typed.accountId,
+        )
+        if (share || !CloudHub.shared(entry)) return finishSave(now, entry, share)
         AlertDialog.Builder(this)
             .setTitle(tr("이 폰에만 둘까요?", "Keep it only on this phone?"))
             .setMessage(tr(
                 "'${entry.displayName}' 을(를) 웹의 목록에서 빼고 이 폰에만 둡니다. 웹의 채팅 기록과 웨이포인트도 지워지고, 클라우드에서 잠수 중이면 끊깁니다.",
                 "'${entry.displayName}' will be removed from the web and stay only on this phone. Its chat logs and waypoints on the web are deleted too, and cloud AFK is disconnected if it is running.",
             ))
-            .setPositiveButton(tr("이 폰에만 두기", "Keep on this phone")) { _, _ -> finishSave(now, entry) }
+            .setPositiveButton(tr("이 폰에만 두기", "Keep on this phone")) { _, _ -> finishSave(now, entry, share) }
             .setNegativeButton(tr("취소", "Cancel"), null)
             .show()
     }
 
-    private fun finishSave(before: ServerEntry?, entry: ServerEntry) {
+    private fun finishSave(before: ServerEntry?, entry: ServerEntry, share: Boolean) {
         store.saveServer(entry)
-        when (shareSwitch?.isChecked) {
-            true -> if (entry.cloudId == null) CloudHub.share(entry.id) else CloudHub.entrySaved(before, entry)
-            false -> CloudHub.unshare(entry.id)
-            null -> CloudHub.entrySaved(before, entry)
+        when {
+            !share -> CloudHub.unshare(entry.id)
+            entry.cloudId == null -> CloudHub.share(entry.id)
+            else -> CloudHub.entrySaved(before, entry)
         }
         if (SessionHub.isActive(entry.id)) toast(tr("저장했습니다. 바뀐 설정은 다음 접속부터 적용됩니다", "Saved. Changes apply from the next connection")) else toast(tr("저장했습니다", "Saved"))
         finish()

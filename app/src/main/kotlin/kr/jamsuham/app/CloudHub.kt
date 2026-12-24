@@ -54,6 +54,14 @@ object CloudHub {
     private const val DIRTY = "dirty"
     /** 폰에서 지웠는데 웹에서도 지워졌는지 모르는 서버 (웹의 id) */
     private const val GONE = "gone"
+    /** 연결할 때 폰과 웹의 설정이 달라서 어느 쪽 것을 쓸지 아직 안 고른 서버 (폰의 id) */
+    private const val UNDECIDED = "undecided"
+    /** 이 폰에서 고른 계정을 아직 웹에 못 알린 서버 (폰의 id). 웹에 없는 계정이면 웹에 생길 때까지 남는다 */
+    private const val ACCOUNT = "account"
+    /** 웨이포인트가 웹의 한도를 넘어 일부가 이 폰에만 있다고 알린 서버 (폰의 id) */
+    private const val OVER = "over"
+    /** 이 폰에만 있는 서버를 웹에도 넣을지 아직 답을 듣지 못했다 */
+    private const val OFFER = "offer"
     /** 아직 웹에 못 올린 차단·해제: "+이름\tuuid" 또는 "-이름" */
     private const val BLOCKS = "blk"
     /** 화면에 안 보이는 동안 모아 두는 채팅 줄 수 (처음 붙을 때 서버가 주는 수와 같다) */
@@ -61,6 +69,8 @@ object CloudHub {
     /** 웹이 만든 웨이포인트 번호는 이보다 길지 않다 → 더 긴 것(폰이 만든 UUID 36자)은 아직 웹에 못 올린 것 */
     private const val WEB_WAYPOINT_ID = 32
     private const val WAYPOINT_NAME = 30
+    /** 웹은 웨이포인트를 서버마다 이만큼 받는다 */
+    private const val WEB_WAYPOINTS = 100
 
     private val main = Handler(Looper.getMainLooper())
     /** 채팅·클릭 같은 조작은 보낸 순서대로 */
@@ -226,10 +236,15 @@ object CloudHub {
         conn = null
         PhoneSeats.unlink()
         c?.stream?.stop()
+        Questions.cancel("settings")
         Questions.cancel("share")
-        sp.edit().remove("token").remove("member").remove("fresh").remove(DIRTY).remove(GONE).remove(BLOCKS).apply()
+        val e = sp.edit()
+        for (key in listOf("token", "member", "fresh", DIRTY, GONE, UNDECIDED, ACCOUNT, OVER, OFFER, BLOCKS)) e.remove(key)
+        e.apply()
         boxes.clear()
         pushing.clear()
+        starting.clear()
+        refused.clear()
         webAccounts = emptyMap()
         holders = emptyList()
         license = null
@@ -400,10 +415,12 @@ object CloudHub {
         if (sp.getBoolean("fresh", false)) firstMeet()
         takeBlocks(d)
         sendBlocks(blockQueue())
-        refused.clear()
+        // 이 폰에서 고른 계정을 그 사이 웹에 연결했으면 이제 알린다
+        for (id in ids(ACCOUNT)) if (store.server(id)?.let(::accountFor) != null) mark(DIRTY, id, true)
         sync()
         for (s in store.servers()) show(s.id)
         for (e in ears.toList()) e.live(true)
+        askFirst()
     }
 
     private fun line(c: Conn, d: JsonObject) {
@@ -496,6 +513,12 @@ object CloudHub {
     /** 클라우드가 이 서버에 쓰는 계정의 이름 (이 폰에 없는 계정일 수 있다) */
     fun accountName(server: ServerEntry): String? = server.cloudAccount?.let { webAccounts[it]?.name ?: accounts.get(accountOf(it))?.name }
 
+    /** 웹에서 이 서버에 고른 계정이 이 폰에도 있으면 그 id */
+    fun webAccount(server: ServerEntry): String? = if (shared(server)) accountOf(server.cloudAccount) else null
+
+    /** 이 폰에서 고르고 아직 웹에 못 알린 계정. 알릴 것이 없거나 웹에 없는 계정이면 null */
+    private fun accountFor(s: ServerEntry): WebAccount? = if (s.id in ids(ACCOUNT)) webAccounts[uuidOf(s.accountId)] else null
+
     /** 웹에서 고른 계정이 이 폰에 없으면 그 이름 */
     fun webOnlyAccount(server: ServerEntry): String? =
         if (!shared(server) || server.cloudAccount == null || accountOf(server.cloudAccount) != null) null else accountName(server) ?: "?"
@@ -512,42 +535,105 @@ object CloudHub {
 
     private fun phones(): List<ListSync.Phone> {
         val dirty = ids(DIRTY)
-        return store.servers().filter { !it.demo }.map { ListSync.Phone(it.id, it.cloudId, it.address, uuidOf(it.accountId), it.id in dirty) }
+        val undecided = ids(UNDECIDED)
+        return store.servers().filter { !it.demo }.map { ListSync.Phone(it.id, it.cloudId, it.address, uuidOf(it.accountId), it.id in dirty, it.id in undecided) }
     }
 
     private fun webs(): List<ListSync.Web> = boxes.values.map { ListSync.Web(it.entry.id, it.entry.address, it.account) }
 
-    /** 연결하고 처음 받은 목록: 같은 서버는 한 줄로 묶고, 이 폰에만 있는 서버를 웹에도 넣을지 묻는다 */
+    /**
+     * 연결하고 처음 받은 목록: 같은 서버는 한 줄로 묶고 웨이포인트는 합친다. 설정이 서로 다르면 말없이 덮지 않는다 —
+     * 고를 때까지 둘 다 그대로 두고 [askFirst] 가 묻는다 (연결을 끊은 동안 이 폰에서 고친 것도 마찬가지)
+     */
     private fun firstMeet() {
-        sp.edit().remove("fresh").apply()
         // 예전 연결의 표시가 남은 줄: 그 서버가 웹에 없거나 그 사이 주소를 바꿨으면 처음 보는 서버로 친다
         for (s in store.servers()) {
             val b = boxes[s.cloudId ?: continue]
             if (b == null || Wire.addressKey(b.entry.address) != Wire.addressKey(s.address)) store.saveServer(alone(s))
         }
         for (b in BlockList.list()) queueBlock("+${b.name}\t${b.uuid.orEmpty()}")
-        val first = ListSync.first(phones(), webs())
-        for ((phone, web) in first.pairs) {
-            freshWaypoints(phone)
-            store.server(phone)?.let { store.saveServer(merged(it, boxes.getValue(web))) }
+        for ((phone, web) in ListSync.first(phones(), webs()).pairs) {
+            store.server(phone)?.let { store.saveServer(it.copy(cloudId = web, cloudAccount = boxes.getValue(web).account)) }
         }
-        val only = first.only.filter { !store.server(it)?.address.isNullOrBlank() }
-        if (only.isEmpty()) return
+        for (s in store.servers()) {
+            if (boxes[s.cloudId] == null) continue
+            freshWaypoints(s.id)
+            mark(UNDECIDED, s.id, differences(s).isNotEmpty())
+        }
+        sp.edit().remove("fresh").putBoolean(OFFER, true).apply()
+    }
+
+    /** 이 폰과 웹에서 서로 다른 설정의 이름들 */
+    private fun differences(s: ServerEntry): List<String> = boxes[s.cloudId]?.let { ListSync.differences(s.cloudEntry(), it.entry) } ?: emptyList()
+
+    /** 연결하고 나서 들어야 할 답 둘을 차례로. 답을 듣기 전에 앱이 꺼지면 다음에 붙을 때 다시 묻는다 */
+    private fun askFirst() {
+        val differ = ids(UNDECIDED).mapNotNull(store::server)
+        if (differ.isEmpty()) return askShare()
+        if (Questions.waiting("settings")) return
+        val list = differ.take(6).joinToString("\n") { "· ${it.displayName}: ${differences(it).joinToString(", ")}" } +
+            if (differ.size > 6) tr("\n· 그 밖에 ${differ.size - 6}개", "\n· and ${differ.size - 6} more") else ""
+        Questions.ask("settings") { a ->
+            AlertDialog.Builder(a)
+                .setTitle(tr("어느 쪽 설정을 쓸까요?", "Which settings should be used?"))
+                .setMessage(tr(
+                    "웹에도 있는 서버인데 이 폰과 설정이 다릅니다.\n\n$list\n\n고른 쪽의 설정을 웹과 이 폰이 함께 쓰고, 다른 쪽의 것은 지워집니다. 웨이포인트는 합칩니다.",
+                    "These servers are on the web too, but their settings differ from this phone's.\n\n$list\n\nThe web and this phone will both use the settings you choose, and the other ones are deleted. Waypoints are merged.",
+                ))
+                .setPositiveButton(tr("이 폰의 설정", "This phone's")) { _, _ -> decide(mine = true) }
+                .setNegativeButton(tr("웹의 설정", "The web's")) { _, _ -> decide(mine = false) }
+                .setCancelable(false)
+                .create()
+        }
+    }
+
+    private fun decide(mine: Boolean) {
+        for (id in ids(UNDECIDED)) {
+            mark(UNDECIDED, id, false)
+            val s = store.server(id) ?: continue
+            val b = boxes[s.cloudId] ?: continue
+            if (mine) {
+                if (uuidOf(s.accountId) != b.account) mark(ACCOUNT, id, s.accountId != null)
+                mark(DIRTY, id, true)
+                push(id)
+            } else {
+                store.saveServer(webs(s, b))
+                takeWaypoints(id, b)
+            }
+        }
+        askFirst()
+    }
+
+    private fun askShare() {
+        if (!sp.getBoolean(OFFER, false) || Questions.waiting("share")) return
+        val only = ListSync.first(phones(), webs()).only.mapNotNull(store::server).filter { it.address.isNotBlank() }
+        fun answered() = sp.edit().remove(OFFER).apply()
+        if (only.isEmpty()) return answered()
+        val away = only.mapNotNull { accounts.get(it.accountId) }.filter { uuidOf(it) !in webAccounts }.map { it.name }.distinct().joinToString(", ")
         Questions.ask("share") { a ->
             AlertDialog.Builder(a)
                 .setTitle(tr("웹에도 넣을까요?", "Add them to the web too?"))
                 .setMessage(tr(
                     "이 폰에만 있는 서버 ${only.size}개를 웹에도 넣을까요? 넣으면 이름·주소·자동 명령어·웨이포인트가 웹에 저장되어 웹과 게임에서도 보이고, 클라우드에서도 잠수할 수 있습니다.",
                     "Add the ${only.size} server(s) that are only on this phone to the web too? Their names, addresses, auto commands and waypoints are saved on the web, so they show up on the web and in the game, and you can AFK on them in the cloud.",
+                ) + if (away.isEmpty()) "" else tr(
+                    "\n\n웹에 없는 계정($away)의 서버는 클라우드에서 웹에 있는 다른 계정으로 들어갑니다. 웹의 계정 창에서 연결하면 그 계정으로 바뀝니다.",
+                    "\n\nServers whose account isn't on the web ($away) use another account from the web in the cloud. Link that account in the web's Account window and they switch to it.",
                 ))
-                .setPositiveButton(tr("넣기", "Add")) { _, _ -> only.forEach(::share) }
-                .setNegativeButton(tr("이 폰에만 두기", "Keep on this phone"), null)
+                .setPositiveButton(tr("넣기", "Add")) { _, _ ->
+                    answered()
+                    for (s in only) share(s.id, tell = false)
+                }
+                .setNegativeButton(tr("이 폰에만 두기", "Keep on this phone")) { _, _ -> answered() }
+                .setOnCancelListener { answered() }
                 .create()
         }
     }
 
     /** 웹의 목록이 바뀔 때마다: 폰의 목록을 맞추고, 폰에서 고친 것을 올린다 */
     private fun sync() {
+        // 고르기 전에 웹에서 지워졌거나 같아졌으면 물을 것이 없다
+        for (id in ids(UNDECIDED)) if (store.server(id)?.let(::differences).isNullOrEmpty()) mark(UNDECIDED, id, false)
         val plan = ListSync.plan(phones(), webs(), ids(GONE))
         for (web in plan.add) {
             val b = boxes.getValue(web)
@@ -564,47 +650,74 @@ object CloudHub {
             follow(s, b)
             takeWaypoints(id, b)
         }
-        for (id in plan.upload) push(id)
+        for (id in plan.upload) {
+            // 웹에서 지워진 것을 이 폰의 것으로 다시 만든다: 웨이포인트도 다시 올라가게 (안 그러면 빈 목록을 따라 지워진다)
+            if (boxes[store.server(id)?.cloudId] == null) freshWaypoints(id)
+            push(id)
+        }
         for (id in plan.gone) store.server(id)?.let(::orphan)
         for (web in plan.delete) deleteOnWeb(web)
     }
 
     /** 웹의 설정을 얹은 것. 이 폰에서만 뜻이 있는 것(잠수할 곳·이어서 잠수·그림 글자)은 그대로 */
     private fun merged(s: ServerEntry, b: Box): ServerEntry {
-        val e = b.entry
-        return s.copy(
-            name = e.name, address = e.address, fixedVersion = e.fixedVersion, joinCommands = e.joinCommands,
-            joinDelaySec = e.joinDelaySec, joinIntervalSec = e.joinIntervalSec, autoReconnect = e.autoReconnect,
-            reconnectOnKick = e.reconnectOnKick, autoClickRules = e.autoClickRules, walkOnJoin = e.walkOnJoin,
-            cloudId = e.id, cloudAccount = b.account,
-            // 웹에서 계정을 바꿨으면 폰도 그 계정으로 (이 폰에 없으면 비움). 처음 묶을 때는 폰의 것을 둔다
-            accountId = if (s.cloudAccount != null && s.cloudAccount != b.account) accountOf(b.account) else s.accountId,
+        val mine = uuidOf(s.accountId)
+        val next = ListSync.account(mine, s.cloudAccount, b.account)
+        return s.withShared(b.entry).copy(
+            cloudId = b.entry.id, cloudAccount = b.account,
+            // 웹에서 바꾼 계정이 이 폰에 없으면 비운다 (다른 계정으로 들어가지 않게)
+            accountId = if (next == mine) s.accountId else accountOf(next) ?: s.accountId.takeIf { mine == null },
         )
     }
 
+    /** 계정까지 웹의 것으로 (이 폰에 없는 계정이면 쓰던 것) */
+    private fun webs(s: ServerEntry, b: Box) = merged(s, b).copy(accountId = accountOf(b.account) ?: s.accountId)
+
     private fun follow(s: ServerEntry, b: Box) {
+        // 웹에서 계정을 새로 골랐다: 이 폰에서 고르고 못 알린 것보다 나중이다
+        if (s.cloudAccount != null && b.account != null && s.cloudAccount != b.account) mark(ACCOUNT, s.id, false)
         val next = merged(s, b)
         if (next != s) store.saveServer(next)
     }
 
     private fun alone(s: ServerEntry) = s.copy(cloudId = null, cloudAccount = null, cloud = false)
 
+    /** 웹과 맞출 것이 더 없는 서버의 표시를 치운다 */
+    private fun forget(id: String) {
+        for (key in listOf(DIRTY, UNDECIDED, ACCOUNT, OVER)) mark(key, id, false)
+    }
+
+    /** 이 폰에서 고른 계정이 웹에 없으면, 클라우드에서는 다른 계정으로 들어간다고 알린다 */
+    private fun tellAway(s: ServerEntry) {
+        val a = accounts.get(s.accountId) ?: return
+        if (webAccounts.isEmpty() || uuidOf(a) in webAccounts) return
+        Questions.tell(
+            tr("'${a.name}' 계정이 웹에 없습니다", "'${a.name}' isn't on the web"),
+            tr(
+                "'${s.displayName}' 을(를) 클라우드에서 잠수하면 웹에 있는 다른 계정으로 들어갑니다. 웹의 계정 창에서 '${a.name}' 을(를) 연결하면 그 계정으로 바뀝니다.",
+                "Cloud AFK on '${s.displayName}' uses another account from the web. Link '${a.name}' in the web's Account window and it switches to that account.",
+            ),
+        )
+    }
+
     /** 웹에서 지워진 서버: 이 폰에만 있는 서버로 남긴다 */
     private fun orphan(s: ServerEntry) {
         if (SessionHub.isRemote(s.id)) SessionHub.remoteEnd(s.id)
         store.saveServer(alone(s))
-        mark(DIRTY, s.id, false)
+        forget(s.id)
         say(tr("'${s.displayName}': 웹의 목록에서 지워져 이 폰에만 남겼습니다", "'${s.displayName}' was removed on the web, so it stays only on this phone"))
     }
 
     /** 이 폰에만 있던 서버를 웹과 함께 쓴다 */
-    fun share(serverId: String) {
+    fun share(serverId: String, tell: Boolean = true) {
         if (conn == null) return
         val s = store.server(serverId)?.takeIf { !it.demo && it.cloudId == null && it.address.isNotBlank() } ?: return
         freshWaypoints(serverId)
         store.saveServer(s.copy(cloudId = s.id.takeIf { it !in boxes } ?: UUID.randomUUID().toString()))
+        mark(ACCOUNT, serverId, s.accountId != null)
         mark(DIRTY, serverId, true)
         push(serverId)
+        if (tell) tellAway(s)
     }
 
     /** 웹의 목록에서 빼고 이 폰에만 둔다 */
@@ -613,21 +726,25 @@ object CloudHub {
         val web = s.cloudId ?: return
         if (SessionHub.isRemote(serverId)) SessionHub.remoteEnd(serverId)
         store.saveServer(alone(s))
-        mark(DIRTY, serverId, false)
+        forget(serverId)
         forgetOnWeb(web)
     }
 
-    /** 이 폰에서 서버를 저장했다: 함께 쓰는 서버의 설정이 달라졌으면 웹에도 올린다 */
+    /** 이 폰에서 서버를 저장했다: 함께 쓰는 서버의 설정이 달라졌으면 웹에도 올린다. 계정은 이 폰에서 바꿨을 때만 (웹에서 고른 계정을 말없이 바꾸지 않게) */
     fun entrySaved(old: ServerEntry?, new: ServerEntry) {
-        if (!shared(new) || (old != null && old.cloudEntry() == new.cloudEntry() && old.accountId == new.accountId)) return
+        val account = old?.accountId != new.accountId
+        if (!shared(new) || (old != null && old.cloudEntry() == new.cloudEntry() && !account)) return
+        if (new.id in ids(UNDECIDED)) return // 어느 쪽 설정을 쓸지 고를 때 함께 간다
+        if (account) mark(ACCOUNT, new.id, new.accountId != null)
         mark(DIRTY, new.id, true)
         push(new.id)
+        if (account) tellAway(new)
     }
 
     /** 이 폰에서 서버를 지웠다: 함께 쓰던 서버면 웹에서도 지운다 */
     fun entryDeleted(old: ServerEntry) {
         if (SessionHub.isRemote(old.id)) SessionHub.remoteEnd(old.id)
-        mark(DIRTY, old.id, false)
+        forget(old.id)
         if (shared(old)) old.cloudId?.let(::forgetOnWeb)
     }
 
@@ -656,7 +773,7 @@ object CloudHub {
         val s = store.server(id) ?: return
         val web = s.cloudId ?: return
         if (!pushing.add(id)) return
-        val account = uuidOf(s.accountId)?.let { webAccounts[it] }
+        val account = accountFor(s)
         io.execute {
             val failed = attempt { c.client.putEntry(s.cloudEntry(), account?.uuid) }
             main.post {
@@ -673,18 +790,34 @@ object CloudHub {
             // 웹이 곧 알려 올 모습을 미리 적어 둔다 (그보다 먼저 온 다른 소식이 옛 설정으로 되돌리지 않게)
             val b = boxes.getOrPut(web) { Box(sent.cloudEntry()) }
             b.entry = sent.cloudEntry()
-            if (account != null) b.account = account
+            if (account != null) {
+                b.account = account
+                if (now.accountId == sent.accountId) mark(ACCOUNT, sent.id, false)
+            }
             if (now.cloudEntry() != sent.cloudEntry() || now.accountId != sent.accountId) return push(sent.id) // 올리는 사이 또 고쳤다
             mark(DIRTY, sent.id, false)
-            if (account != null && now.cloudAccount != account) store.saveServer(now.copy(cloudAccount = account))
+            if (b.account != null && now.cloudAccount != b.account) store.saveServer(now.copy(cloudAccount = b.account))
             takeWaypoints(sent.id, b)
             return
         }
         if (lost(failed) || !refused(failed)) return
-        mark(DIRTY, sent.id, false)
-        say(tr("'${now.displayName}': 웹에 저장하지 못했습니다. ${why(failed)}", "'${now.displayName}' wasn't saved on the web. ${why(failed)}"))
         val b = boxes[web]
-        if (b == null) store.saveServer(alone(now)) else store.saveServer(merged(now, b).copy(accountId = accountOf(b.account) ?: now.accountId))
+        // 계정만 안 되는 것이면 계정만 빼고 나머지 설정은 다시 올린다
+        when ((failed as? CloudException)?.code.takeIf { account != null }) {
+            "bad_account" -> { // 그 사이 웹에서 뺀 계정
+                webAccounts = webAccounts - account!!
+                return push(sent.id)
+            }
+            "busy" -> { // 클라우드에서 잠수하는 동안에는 바꿀 수 없다
+                mark(ACCOUNT, sent.id, false)
+                accountOf(b?.account)?.let { store.saveServer(now.copy(accountId = it)) }
+                say(tr("'${now.displayName}': 클라우드에서 잠수 중이라 계정은 바꾸지 않았습니다. 끊은 뒤에 바꿔 주세요", "'${now.displayName}': the account wasn't changed because cloud AFK is running. Disconnect first, then change it"))
+                return push(sent.id)
+            }
+        }
+        forget(sent.id)
+        say(tr("'${now.displayName}': 웹에 저장하지 못했습니다. ${why(failed)}", "'${now.displayName}' wasn't saved on the web. ${why(failed)}"))
+        store.saveServer(if (b == null) alone(now) else webs(now, b))
     }
 
     // ------------------------------------------------------------ 클라우드 잠수 보기
@@ -753,6 +886,9 @@ object CloudHub {
 
     // ------------------------------------------------------------ 클라우드 잠수 조작
 
+    /** 클라우드에 시작을 시키고 답을 기다리는 서버 → 그 사이 [끊기] 를 눌렀는지 */
+    private val starting = HashMap<String, Boolean>()
+
     /** 클라우드에서 잠수를 시작한다. [take] = 들어가 있는 폰·게임을 내보내고, [force] = 다른 곳에서 접속 중일 수 있어도 */
     fun start(server: ServerEntry, force: Boolean = false, take: Boolean = false): Boolean {
         val c = conn
@@ -769,26 +905,51 @@ object CloudHub {
             Questions.tell(tr("이 폰에서 잠수 중입니다", "Already AFK on this phone"), tr("'${twin.displayName}' 에서 같은 계정으로 이 서버에 잠수하고 있습니다. 먼저 끊어 주세요.", "'${twin.displayName}' is already AFK on this server with the same account. Disconnect it first."))
             return false
         }
+        val account = accountFor(server)
+        // 이 폰에서 고른 계정이 웹에 없으면 클라우드는 웹의 계정으로 들어간다. 자동 명령어(로그인 등)도 그 계정으로 나가므로 먼저 묻는다
+        val mine = accounts.get(server.accountId)?.name
+        if (server.id in ids(ACCOUNT) && account == null && mine != null) {
+            val other = accountName(server) ?: tr("웹에 있는 다른 계정", "another account on the web")
+            Questions.ask("take:${server.id}") { a ->
+                AlertDialog.Builder(a)
+                    .setTitle(tr("다른 계정으로 들어갑니다", "A different account will join"))
+                    .setMessage(tr(
+                        "이 폰에서 고른 계정($mine)이 웹에 없어서, 클라우드는 '$other' 계정으로 '${server.displayName}' 에 들어갑니다. 자동 명령어도 그 계정으로 보냅니다. 그대로 시작할까요?",
+                        "The account chosen on this phone ($mine) isn't on the web, so the cloud joins '${server.displayName}' as '$other' and sends the auto commands as that account. Start anyway?",
+                    ))
+                    .setPositiveButton(tr("그대로 시작", "Start anyway")) { _, _ ->
+                        mark(ACCOUNT, server.id, false)
+                        start(store.server(server.id) ?: server, force, take)
+                    }
+                    .setNegativeButton(tr("취소", "Cancel"), null)
+                    .create()
+            }
+            return false
+        }
         begin(server.id, boxes[web])
         SessionHub.remoteStatus(server.id, SessionStatus(SessionState.PREPARING, tr("클라우드에 요청 중…", "Asking the cloud…")))
         c.stream?.retryNow()
         val dirty = server.id in ids(DIRTY)
-        val account = uuidOf(server.accountId)?.let { webAccounts[it] }
+        starting[server.id] = false
         // 이어받기는 그쪽이 나올 때까지 답이 오지 않으므로 다른 조작이 밀리지 않게 따로 보낸다
         background {
             val failed = attempt {
                 if (dirty) c.client.putEntry(server.cloudEntry(), account?.uuid)
                 c.client.start(web, force, take)
-            } ?: return@background
-            main.post { if (conn === c) startFailed(server, failed, force, take) }
+            }
+            main.post {
+                if (conn !== c) return@post
+                val stopped = starting.remove(server.id) == true
+                if (failed != null) startFailed(server, failed, force, take, stopped) else if (stopped) stop(server.id)
+            }
         }
         return true
     }
 
-    private fun startFailed(server: ServerEntry, e: Exception, force: Boolean, take: Boolean) {
+    private fun startFailed(server: ServerEntry, e: Exception, force: Boolean, take: Boolean, stopped: Boolean) {
         val id = server.id
         SessionHub.remoteStatus(id, boxes[server.cloudId]?.let { local(it.status) } ?: SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
-        if (lost(e)) return
+        if (lost(e) || stopped) return
         val data = (e as? CloudException)?.takeIf { it.code == "in_use" }?.data
         if (data?.bool("canTake") == true) {
             val holder = data.str("holder").orEmpty()
@@ -800,7 +961,7 @@ object CloudHub {
             Questions.ask("take:$id") { a ->
                 AlertDialog.Builder(a)
                     .setTitle(tr("다른 곳에서 접속 중일 수 있습니다", "May be connected elsewhere"))
-                    .setMessage(why(e))
+                    .setMessage("'${server.displayName}': ${why(e)}")
                     .setPositiveButton(tr("그래도 시작", "Start anyway")) { _, _ -> start(server, force = true, take = take) }
                     .setNegativeButton(tr("취소", "Cancel"), null)
                     .create()
@@ -825,7 +986,14 @@ object CloudHub {
         return true
     }
 
-    fun stop(serverId: String) = run(serverId, tr("끊지 못했습니다", "Couldn't disconnect")) { c, web -> c.stop(web) }
+    fun stop(serverId: String): Boolean {
+        // 자리에 있던 쪽이 나오기를 기다리는 동안(8초까지)에는 아직 끊을 것이 없다: 켜졌다는 답이 오면 그때 끊는다
+        if (serverId in starting) {
+            starting[serverId] = true
+            SessionHub.remoteStatus(serverId, SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
+        }
+        return run(serverId, tr("끊지 못했습니다", "Couldn't disconnect")) { c, web -> c.stop(web) }
+    }
 
     fun sendChat(serverId: String, text: String) = run(serverId, tr("보내지 못했습니다", "Not sent")) { c, web -> c.chat(web, text) }
 
@@ -926,8 +1094,15 @@ object CloudHub {
         val mine = store.waypoints(serverId).filter { w -> fromPhone(w) && web.none { it.copy(id = null) == webWaypoint(w, null) } }
         val next = web.map(::phoneWaypoint) + mine
         if (next != store.waypoints(serverId)) store.setWaypoints(serverId, next)
-        for (w in mine) if (w.id !in refused) upload(serverId, w)
+        val up = mine.filter { it.id !in refused }
+        val room = (WEB_WAYPOINTS - web.size).coerceAtLeast(0)
+        // 넘는 것은 이 폰에만 둔다 (그렇게 됐다고 한 번만 알린다)
+        if (up.size > room && serverId !in ids(OVER)) sayOver(up.size - room)
+        mark(OVER, serverId, up.size > room)
+        for (w in up.take(room)) upload(serverId, w)
     }
+
+    private fun sayOver(n: Int) = say(tr("웹에는 웨이포인트가 서버마다 ${WEB_WAYPOINTS}개까지라 ${n}개는 이 폰에만 있습니다", "The web keeps up to $WEB_WAYPOINTS waypoints per server, so $n stay only on this phone"))
 
     private fun upload(serverId: String, w: Waypoint) {
         val c = conn ?: return
@@ -964,6 +1139,10 @@ object CloudHub {
         if (!shared || fromPhone(w)) store.saveWaypoint(serverId, w)
         if (!shared) return
         refused -= w.id
+        if (fromPhone(w) && (boxOf(serverId)?.waypoints?.size ?: 0) >= WEB_WAYPOINTS) {
+            mark(OVER, serverId, true)
+            return sayOver(1)
+        }
         upload(serverId, w)
     }
 

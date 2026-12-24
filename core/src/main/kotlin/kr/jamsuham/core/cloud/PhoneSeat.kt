@@ -190,13 +190,17 @@ class PhoneSeat(private val auto: Boolean, private val noAsk: Boolean) {
         return if (was == At.FREE || was == At.DONE) emptyList() else listOf(SeatDo.Release)
     }
 
-    /** 웹 연결이 풀렸다: 잠수 중이면 그대로 두고, 쉬는 중이면 게임이 끝난 것을 알 수 없으니 끝낸다 */
+    /** 웹 연결이 풀렸다: 잠수 중이면 그대로 두고, 쉬는 중이면 게임이 끝난 것을 알 수 없으니 끝낸다. 아직 고르지 않은 것은 시작하지 않는다 (남의 자리를 말없이 뺏지 않게) */
     fun unlinked(): List<SeatDo> = when (at) {
         At.IN -> {
             at = At.FREE
             emptyList()
         }
-        At.ASKING, At.CHOOSING, At.TAKING -> enter(At.FREE)
+        At.ASKING, At.TAKING -> enter(At.FREE)
+        At.CHOOSING -> {
+            at = At.DONE
+            listOf(SeatDo.Leave(tr("웹 연결이 끊겨 시작하지 않았습니다. 다시 시작해 주세요", "The web link was removed, so AFK wasn't started. Start again")))
+        }
         At.RESTING, At.KICKED -> {
             at = At.DONE
             listOf(SeatDo.Leave(tr("웹 연결이 끊겨 게임이 끝나기를 기다릴 수 없습니다. 다시 시작해 주세요", "The web link was removed, so this phone can't wait for the game. Start again")))

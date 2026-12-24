@@ -65,9 +65,11 @@ class CloudSection(private val activity: Activity, private val ui: Ui) {
         val site = CloudHub.url.substringAfter("://")
         box.addView(ui.hint(tr(
             "웹($site)과 서버 목록을 함께 쓰고, 클라우드에서 도는 잠수를 이 앱에서도 보고 조작합니다. " +
-                "연결하면 함께 쓰는 서버의 이름·주소·자동 명령어·웨이포인트와 차단 목록이 웹에 저장되고, 이 폰이 그 서버에서 잠수 중인지도 웹이 알게 됩니다.",
+                "연결하면 함께 쓰는 서버의 이름·주소·자동 명령어·웨이포인트와 차단 목록이 웹에 저장되고, 이 폰이 그 서버에서 잠수 중인지도 웹이 알게 됩니다. " +
+                "양쪽에 있는 서버의 설정이 서로 다르면 어느 쪽 것을 쓸지 물어봅니다.",
             "Shares your server list with the web ($site) and lets you see and control cloud AFK in this app too. " +
-                "Once linked, the name, address, auto commands and waypoints of shared servers and your block list are saved on the web, and the web knows when this phone is AFK on them.",
+                "Once linked, the name, address, auto commands and waypoints of shared servers and your block list are saved on the web, and the web knows when this phone is AFK on them. " +
+                "If a server is on both sides with different settings, you're asked which ones to use.",
         )))
         box.addView(ui.label(tr("연결 코드", "Link code")))
         val code = ui.input(tr("예: K7PM-4XQD", "e.g. K7PM-4XQD")).apply {

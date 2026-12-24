@@ -32,6 +32,9 @@ object Questions {
         AlertDialog.Builder(a).setTitle(title).setMessage(message).setPositiveButton(tr("확인", "OK"), null).create()
     }
 
+    /** 아직 답을 듣지 못한 물음인지 */
+    fun waiting(key: String): Boolean = open.any { it.key == key }
+
     fun cancel(key: String) {
         val q = open.firstOrNull { it.key == key } ?: return
         open -= q
@@ -72,6 +75,8 @@ object Questions {
      * 게임을 끊는 것은 늘 묻고, 클라우드와 폰 사이는 '다음부터 묻지 않기' 를 고를 수 있다
      */
     fun askTake(serverId: String, holder: String, label: String, toCloud: Boolean, answer: (Boolean) -> Unit) = ask("take:$serverId") { a ->
+        // 여러 서버를 함께 켜면 어느 서버를 묻는 것인지 알 수 없다
+        val server = Store(a).server(serverId)?.displayName ?: "?"
         val phone = PhoneSeat.shortLabel(label).ifBlank { "?" }
         val message = when {
             holder == "game" -> tr("이 서버에서 게임을 하고 있습니다 ($phone). 게임을 끊고 잠수를 시작할까요?", "You are playing on this server ($phone). Disconnect the game and start AFK?")
@@ -81,7 +86,7 @@ object Questions {
         }
         val never = CheckBox(a).apply { text = tr("다음부터 묻지 않기", "Don't ask again") }
         AlertDialog.Builder(a)
-            .setTitle(if (holder == "game") tr("게임에서 플레이 중입니다", "Playing in the game") else tr("이미 잠수 중입니다", "Already AFK"))
+            .setTitle(if (holder == "game") tr("'$server' 에서 플레이 중입니다", "Playing on '$server'") else tr("'$server' 에 이미 잠수 중입니다", "Already AFK on '$server'"))
             .setMessage(message)
             .apply {
                 if (holder != "game") {

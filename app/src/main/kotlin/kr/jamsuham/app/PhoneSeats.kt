@@ -31,7 +31,8 @@ object PhoneSeats : SeatDesk.Host {
             override fun onStatus(serverId: String, status: SessionStatus) {
                 // 사람이 끊었거나 잠수가 스스로 멈췄다: 자리를 비운다
                 if (status.state.isActive()) return
-                Questions.cancelTake(serverId)
+                // 클라우드 잠수의 '꺼짐' 은 웹에 다시 붙을 때마다 온다: 클라우드에서 켤지 묻고 있던 창은 그대로 둔다
+                if (!SessionHub.isRemote(serverId)) Questions.cancelTake(serverId)
                 desk?.close(serverId)
             }
         })

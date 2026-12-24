@@ -28,7 +28,7 @@ import java.util.concurrent.Executors
 private fun listSync(c: Checks) {
     val steve = "u-steve"
     val alex = "u-alex"
-    fun p(id: String, web: String?, address: String, account: String? = steve, dirty: Boolean = false) = ListSync.Phone(id, web, address, account, dirty)
+    fun p(id: String, web: String?, address: String, account: String? = steve, dirty: Boolean = false, undecided: Boolean = false) = ListSync.Phone(id, web, address, account, dirty, undecided)
     fun w(id: String, address: String, account: String? = steve) = ListSync.Web(id, address, account)
 
     val first = ListSync.first(
@@ -45,6 +45,23 @@ private fun listSync(c: Checks) {
     c.check("그 뒤: 웹에서 없어진 것은 폰에만 남김, 폰 전용은 건드리지 않음", plan.gone == listOf("c"))
     val wiped = ListSync.plan(phone, emptyList())
     c.check("웹 목록이 비어 와도 지우는 것은 없음 (모두 폰에 남음)", wiped.gone == listOf("a", "c") && wiped.add.isEmpty() && wiped.update.isEmpty() && wiped.delete.isEmpty())
+    val unsure = listOf(p("a", "w1", "a.org", undecided = true), p("b", "w2", "b.org", dirty = true, undecided = true), p("c", "w3", "c.org", undecided = true))
+    val held = ListSync.plan(unsure, listOf(w("w1", "a.org"), w("w2", "b.org")))
+    c.check("어느 쪽 설정을 쓸지 고르기 전에는 폰도 웹도 고치지 않고, 두 줄로 만들지도 않음", held.update.isEmpty() && held.upload.isEmpty() && held.add.isEmpty() && held.gone == listOf("c"))
+
+    val mine = CloudEntry("shot-1", "바다마을", "Play.Example.org:25565", joinCommands = listOf("/login 1234", "/잠수"), autoClickRules = listOf("메뉴 > 적용"))
+    val same = mine.copy(id = "w1", address = "play.example.org")
+    fun diff(f: CloudEntry.() -> CloudEntry) = ListSync.differences(mine, same.f())
+    c.check("설정 견주기: id 와 주소를 적은 모양은 보지 않음", diff { this }.isEmpty())
+    c.check("설정 견주기: 다른 것의 이름", diff { copy(name = "") } == listOf("이름") && diff { copy(fixedVersion = "1.20.1") } == listOf("버전") && diff { copy(joinCommands = emptyList()) } == listOf("자동 명령어") &&
+        diff { copy(joinIntervalSec = 5) } == listOf("자동 명령어") && diff { copy(autoClickRules = emptyList()) } == listOf("메뉴 자동 클릭") && diff { copy(reconnectOnKick = false) } == listOf("재접속") && diff { copy(walkOnJoin = false, name = "x") } == listOf("이름", "들어가면 걷기"))
+
+    c.check("계정: 웹에서 바꾸면 따라가되, 폰이 다른 계정을 쓰고 있었으면 그대로", ListSync.account(steve, steve, alex) == alex && ListSync.account("u-zoe", steve, alex) == "u-zoe" && ListSync.account(steve, null, alex) == steve)
+    c.check("계정: 웹에서 빠져도 폰의 것은 그대로, 폰이 비어 있으면 웹의 것", ListSync.account(steve, steve, null) == steve && ListSync.account(null, steve, steve) == steve && ListSync.account(null, null, null) == null)
+
+    val now = mine.copy(name = "웹에서 고침", joinCommands = listOf("/afk"), autoReconnect = false)
+    c.check("고치던 화면의 저장: 손댄 칸만 바뀌고 그 사이 웹에서 고친 것은 남음", ListSync.rebase(mine, mine.copy(joinDelaySec = 9, joinCommands = listOf("/new")), now) == now.copy(joinDelaySec = 9, joinCommands = listOf("/new")))
+    c.check("고치던 화면의 저장: 손댄 것이 없으면 지금 것 그대로", ListSync.rebase(mine, mine, now) == now)
     c.check("같은 자리: 함께 쓰고 계정이 같을 때만", ListSync.sameSeat(true, steve, steve) && !ListSync.sameSeat(true, steve, alex) && !ListSync.sameSeat(false, steve, steve) && !ListSync.sameSeat(true, null, null))
 }
 
@@ -109,6 +126,7 @@ private fun seatRules(c: Checks) {
         kicked().reply(ok).said() == "rest |  | report |  | leave, release" && kicked().reply(null).said().endsWith("leave, release"))
     c.check("그냥 들어갔던 것이 튕기면 이어받지 않음", Run().start().reply(null).let { it.put(it.seat.kicked(0)).at(3000).said() } == "report | enter | rest | report")
     c.check("연결이 풀림: 잠수 중이면 그대로, 쉬는 중이면 끝, 묻는 중이면 그냥 시작", inside().let { say(it.seat.unlinked()) == "" && it.seat.done } && resting().let { say(it.seat.unlinked()) == "leave" } && Run().start().let { say(it.seat.unlinked()) == "enter" })
+    c.check("사람이 고르는 중에 연결이 풀리면 시작하지 않음", Run().start().reply(held("cloud")).let { say(it.seat.unlinked()) == "leave" && it.seat.done })
 }
 
 /** 앱처럼 시키는 대로 하고 적어 두는 폰 */

@@ -61,8 +61,15 @@ data class ServerEntry(
         joinIntervalSec = joinIntervalSec.coerceIn(0, 120),
         autoReconnect = autoReconnect,
         reconnectOnKick = reconnectOnKick,
-        autoClickRules = (autoClickRules ?: emptyList()).take(20),
+        autoClickRules = (autoClickRules ?: emptyList()).take(MAX_RULES),
         walkOnJoin = walkOnJoin,
+    )
+
+    /** [cloudEntry] 의 반대: 함께 쓰는 설정만 [e] 의 것으로 바꾼다 */
+    fun withShared(e: kr.jamsuham.core.cloud.CloudEntry) = copy(
+        name = e.name, address = e.address, fixedVersion = e.fixedVersion, joinCommands = e.joinCommands,
+        joinDelaySec = e.joinDelaySec, joinIntervalSec = e.joinIntervalSec, autoReconnect = e.autoReconnect,
+        reconnectOnKick = e.reconnectOnKick, autoClickRules = e.autoClickRules, walkOnJoin = e.walkOnJoin,
     )
 
     fun sessionConfig() = SessionConfig(
@@ -76,6 +83,11 @@ data class ServerEntry(
         autoClickRules = (autoClickRules ?: emptyList()).mapNotNull { kr.jamsuham.core.AutoClickRule.parse(it) },
         walkOnJoin = walkOnJoin,
     )
+
+    companion object {
+        /** 메뉴 자동 클릭 규칙은 서버마다 이만큼 */
+        const val MAX_RULES = 20
+    }
 }
 
 /** 미니맵 위치 표식. world = 서버가 알려 준 월드 이름 (멀티버스 등 여러 월드 구분) */
