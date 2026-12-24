@@ -4,6 +4,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * 모드의 머리. 마인크래프트를 모른다: 게임이 켜질 때 하나 만들고 꺼질 때 {@link #close()} 한다.
@@ -25,8 +26,8 @@ public final class Jamsu implements AutoCloseable {
         }
     }
 
-    /** @param account 지금 게임에 로그인한 계정 */
-    public Jamsu(Config config, UUID account, GameHooks hooks) {
+    /** @param account 지금 게임에 로그인한 계정 (게임 안에서 계정을 바꾸는 모드가 있어서 쓸 때마다 묻는다. 아무 스레드에서나 부른다) */
+    public Jamsu(Config config, Supplier<UUID> account, GameHooks hooks) {
         throw new UnsupportedOperationException("Task 2");
     }
 
