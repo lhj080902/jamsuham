@@ -430,6 +430,7 @@ fun main(args: Array<String>) {
         "nodeunit" -> ok = nodeUnitTest()
         "members" -> ok = membersTest()
         "webapi" -> ok = webApiTest()
+        "gamelink" -> ok = gameLinkTest()
         "chatlog" -> ok = chatLogTest()
         "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()

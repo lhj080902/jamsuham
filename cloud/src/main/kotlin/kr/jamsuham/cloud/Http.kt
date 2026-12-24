@@ -46,6 +46,7 @@ class HttpApi(app: CloudApp) {
     internal val license = app.license
     internal val deposits = app.deposits
     private val packs = app.packs
+    internal val linkCodes = LinkCodes()
     private lateinit var server: HttpServer
     private val limiter = RateLimiter()
     /** 열려 있는 실시간 연결들 (연결 → 그 연결을 강제로 닫는 방법) */
@@ -102,7 +103,7 @@ class HttpApi(app: CloudApp) {
                 set("Referrer-Policy", "no-referrer")
                 set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://textures.minecraft.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             }
-            if (path.startsWith("/api/")) api(ex, path.removePrefix("/api/").trim('/').split('/')) else static(ex, path)
+            if (path.startsWith("/api/")) api(ex, segments(ex)) else static(ex, path)
         } catch (e: ApiError) {
             val o = jsonOf("error" to e.code, "message" to e.message)
             e.extra?.entrySet()?.forEach { (k, v) -> o.add(k, v) }
@@ -266,7 +267,10 @@ class HttpApi(app: CloudApp) {
         ex.responseHeaders.add("Set-Cookie", "$v; Path=/; HttpOnly; SameSite=Strict$secure")
     }
 
-    /** 로그인한 요청인지 확인한다. 아니면 401 */
+    /** 주소의 /api/ 뒤를 / 로 나눈 것 */
+    private fun segments(ex: HttpExchange): List<String> = (ex.requestURI.path ?: "/").removePrefix("/api/").trim('/').split('/')
+
+    /** 로그인한 요청인지 확인한다. 아니면 401. 게임(모드)의 토큰이면 적어 둔 경로만([gameMay]), 아니면 403 */
     internal fun who(ex: HttpExchange): Who {
         val bearer = ex.requestHeaders.getFirst("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7)?.trim()
         val raw = bearer ?: cookie(ex, COOKIE) ?: throw ApiError(401, "login_required", "로그인이 필요합니다")
@@ -275,6 +279,9 @@ class HttpApi(app: CloudApp) {
         val acc = store.account(token.uuid)
         // 시험용(닉네임) 계정으로 로그인한 기기는 시험 모드로 켰을 때만 쓸 수 있다
         if (acc?.dev == true && !config.devLogin) throw ApiError(401, "login_required", "쓸 수 없는 계정입니다")
+        if (token.kind == "game" && !gameMay(ex.requestMethod, segments(ex), queryOf(ex), sessions.opsOf(token.hash, member))) {
+            throw ApiError(403, "not_allowed", "게임에서는 쓸 수 없는 기능입니다")
+        }
         return Who(token, member, acc?.takeIf { it.memberId == member.id } ?: store.accountsOf(member.id).firstOrNull(), viaCookie = bearer == null)
     }
 
@@ -303,6 +310,7 @@ class HttpApi(app: CloudApp) {
     private fun deviceLabel(ex: HttpExchange, kind: String, given: String?): String {
         val name = given?.replace(Regex("[\\p{Cntrl}]"), "")?.trim()?.take(40)
         if (kind == "app") return "앱 · " + (name?.ifEmpty { null } ?: "휴대폰")
+        if (kind == "game") return "게임 · " + (name?.ifEmpty { null } ?: "마인크래프트")
         val ua = ex.requestHeaders.getFirst("User-Agent") ?: ""
         val browser = when {
             ua.contains("Edg/") -> "Edge"
@@ -343,6 +351,9 @@ class HttpApi(app: CloudApp) {
 
             // 누구나: 요금제·사업자 정보·공지 (계좌 안내는 뺀 것)
             a == "site" && b == null && method == "GET" -> send(ex, 200, site.publicJson())
+
+            // ---- 게임(모드) 연결 (HttpLink.kt): 웹에서 코드 만들기, 게임에서 쓰기
+            a == "link" -> linkRoute(ex, ip, b, c, method)
 
             // ---- 로그인 (웹: 돌아오는 방식, HttpLogin.kt). 브라우저가 주소를 옮겨 오는 요청이라 GET, 답은 JSON 이 아니라 페이지
             a == "login" && b == "start" && c == null && method == "GET" -> loginStart(ex, ip)
@@ -465,7 +476,7 @@ class HttpApi(app: CloudApp) {
                 val w = who(ex)
                 val devices = JsonArray()
                 for (t in store.tokensOf(w.member.id).sortedByDescending { it.lastSeenAt }) {
-                    devices.add(jsonOf("id" to t.hash.take(12), "label" to t.label, "kind" to t.kind, "lastSeenAt" to t.lastSeenAt, "current" to (t.hash == w.token.hash)))
+                    devices.add(jsonOf("id" to t.hash.take(12), "label" to t.label, "kind" to t.kind, "lastSeenAt" to t.lastSeenAt, "current" to (t.hash == w.token.hash), "ops" to t.ops))
                 }
                 ok(ex, "member" to sessions.memberJson(w.member),
                     "license" to allowanceJson(license.allowance(w.member)),
@@ -485,12 +496,16 @@ class HttpApi(app: CloudApp) {
                 ok(ex)
             }
 
+            // 게임 기기 하나에서 운영 기능을 쓰게 할지 (HttpLink.kt)
+            a == "devices" && b != null && c == "ops" && method == "POST" -> deviceOps(ex, b)
+
             // 약관에 동의하지 않았으면 스트림을 열기 전에 403
             a == "events" && method == "GET" -> events(ex, whoAgreed(ex))
 
             // ---- 앱이 폰에서 직접 잠수 중인 서버를 알림 (1분마다) + 클라우드 쪽 상태를 받아 감
             a == "presence" && method == "POST" -> {
                 val w = whoAgreed(ex)
+                if (w.token.kind == "game") return gamePresence(ex, w)
                 val o = body(ex)
                 val list = o.arr("sessions").mapNotNull { el ->
                     val j = el as? JsonObject ?: return@mapNotNull null
@@ -645,17 +660,21 @@ class HttpApi(app: CloudApp) {
         if (!Wire.ID_REGEX.matches(id)) throw ApiError(400, "bad_request", "서버 id 가 올바르지 않습니다")
         when {
             action == null && method == "PUT" -> {
-                val o = body(ex)
+                // 게임에서는 새 서버를 이름·주소·계정만으로 넣는다 — 자동 명령어를 받으면 토큰을 훔친 사람이 /pay 같은 것을 시킬 수 있다
+                val game = w.token.kind == "game"
+                val o = body(ex).let { if (game) jsonOf("name" to it.str("name"), "address" to it.str("address"), "account" to it.str("account")) else it }
                 o.addProperty("id", id)
                 val entry = Wire.parseEntry(o) ?: throw ApiError(400, "bad_request", "서버 설정이 올바르지 않습니다")
                 if (entry.address.isBlank()) throw ApiError(400, "bad_request", "서버 주소를 입력해 주세요")
                 // 이 서버에서 쓸 마인크래프트 계정 (없으면 있던 값, 새 서버면 회원의 첫 계정)
-                when (val r = sessions.putEntry(memberId, entry, o.str("account"))) {
+                when (val r = sessions.putEntry(memberId, entry, o.str("account"), onlyNew = game)) {
                     PutResult.Ok -> {
-                        // 리소스팩 그림 글자 (3.5.0): 본문에 있을 때만 바꾼다
-                        o.bool("packGlyphs")?.let { sessions.setPackGlyphs(memberId, id, it) }
+                        // 리소스팩 그림 글자 (3.5.0): 본문에 있을 때만 바꾼다. 게임에서 넣은 서버는 회원의 "새 서버 기본값" 으로 (웹의 서버 추가 창과 같게)
+                        val glyphs = if (game) WebSettings.clean(w.member.settings).bool("newPackGlyphs") else o.bool("packGlyphs")
+                        glyphs?.let { sessions.setPackGlyphs(memberId, id, it) }
                         ok(ex)
                     }
+                    PutResult.Exists -> throw ApiError(403, "not_allowed", "게임에서는 저장된 서버를 고칠 수 없습니다. 웹에서 고쳐 주세요")
                     is PutResult.Limit -> throw ApiError(409, "limit", r.message)
                     PutResult.Busy -> throw ApiError(409, "busy", "잠수 중에는 계정을 바꿀 수 없습니다. 먼저 끊어 주세요")
                     PutResult.BadAccount -> throw ApiError(400, "bad_account", "이 회원에 연결된 계정이 아닙니다")
@@ -666,8 +685,11 @@ class HttpApi(app: CloudApp) {
                 ok(ex)
             }
             action == "start" && method == "POST" -> {
-                val force = body(ex).bool("force") == true
-                when (val r = sessions.start(w.member, id, force)) {
+                val o = body(ex)
+                val take = o.bool("take") == true
+                // 이어받기는 게임이 나올 때까지 이 요청을 붙잡는다
+                if (take) limit("take:$memberId", 20, 60)
+                when (val r = sessions.start(w.member, id, o.bool("force") == true, take = take)) {
                     is StartResult.Ok -> ok(ex)
                     is StartResult.NotFound -> throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                     is StartResult.NotLicensed -> throw ApiError(
@@ -682,14 +704,20 @@ class HttpApi(app: CloudApp) {
                     is StartResult.Bad -> throw ApiError(400, "bad_request", r.message)
                     is StartResult.InUse -> throw ApiError(
                         409, "in_use",
-                        if (r.kind == "other") "${r.label}에서 이 서버에 접속 중일 수 있습니다. 지금 시작하면 그쪽 접속이 끊깁니다"
-                        else "이미 ${r.label}에서 실행 중입니다. 그쪽 연결을 해제하고 다시 시도해 주세요",
-                        jsonOf("holder" to r.kind, "label" to r.label, "canForce" to r.canForce),
+                        when (r.kind) {
+                            "other" -> "${r.label}에서 이 서버에 접속 중일 수 있습니다. 지금 시작하면 그쪽 접속이 끊깁니다"
+                            "game" -> "지금 게임에서 이 서버에 접속해 있습니다 (${r.label})"
+                            else -> "이미 ${r.label}에서 실행 중입니다. 그쪽 연결을 해제하고 다시 시도해 주세요"
+                        },
+                        jsonOf("holder" to r.kind, "label" to r.label, "canForce" to r.canForce, "canTake" to r.canTake),
                     )
                 }
             }
             action == "stop" && method == "POST" -> {
-                if (!sessions.stop(memberId, id)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                // take = 그 게임(run)이 이 서버에 들어가려고 끊는 것
+                val o = body(ex)
+                val takeBy = if (o.bool("take") == true) runOf(o.str("run")) else null
+                if (!sessions.stop(memberId, id, takeBy)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                 ok(ex)
             }
             action == "chat" && method == "POST" -> {
@@ -834,8 +862,11 @@ class HttpApi(app: CloudApp) {
 
     // ------------------------------------------------------------ 실시간 이벤트 (SSE)
 
+    /** only=control 이면 게임의 가벼운 소식 (3.10.0): 켜고 끄는 데 필요한 것만, 채팅·위치 없이 */
     private fun events(ex: HttpExchange, w: Who) {
         val query = ex.requestURI.rawQuery ?: ""
+        val params = queryOf(ex)
+        val run = if (params["only"] == "control") runOf(params["run"]) else null
         // 끊겼다 다시 붙는 브라우저는 마지막으로 받은 줄 순번을 Last-Event-ID 로 알려 준다
         val since = ex.requestHeaders.getFirst("Last-Event-ID")?.toLongOrNull()
             ?: Regex("(?:^|&)since=(\\d+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
@@ -846,14 +877,18 @@ class HttpApi(app: CloudApp) {
         }
         // 실시간 연결 하나가 스레드 하나를 쓰므로 전체 수에 한도를 둔다 (API 요청이 쓸 스레드를 남겨 둔다)
         if (streams.size >= MAX_STREAMS) throw ApiError(503, "busy", "지금 연결이 너무 많습니다. 잠시 뒤 다시 시도해 주세요")
-        ex.sendResponseHeaders(200, 0)
-        val out = ex.responseBody
-        val sub = Subscriber(w.token.hash, w.account?.uuid)
+        val sub = Subscriber(w.token.hash, w.account?.uuid, run)
+        // 가벼운 소식은 답을 보내기 전에 붙인다 (자리가 없으면 429 로 거절하려고)
+        if (run != null && !sessions.attachControl(w.member, sub) { deposits.list("pending", Int.MAX_VALUE).size }) {
+            throw ApiError(429, "too_many", "연결된 게임이 너무 많습니다. 쓰지 않는 게임을 끄고 다시 해 주세요")
+        }
         streams[sub] = ex
         try {
+            ex.sendResponseHeaders(200, 0)
+            val out = ex.responseBody
             out.write("retry: 3000\n\n".toByteArray())
             out.flush()
-            sessions.attach(w.member, sub, since)
+            if (run == null) sessions.attach(w.member, sub, since)
             while (!sub.closed) {
                 val e = sub.queue.poll(15, TimeUnit.SECONDS)
                 if (e == null) {
@@ -967,6 +1002,7 @@ private val ROUTE_WORDS = setOf(
     "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
+    "link", "code", "claim", "ops",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

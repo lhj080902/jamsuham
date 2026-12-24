@@ -181,7 +181,8 @@ private fun parseSite(o: JsonObject): SiteRec {
 internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: String) {
     val op = admin(ex)
     val by = op.by
-    val who = op.who.member.name
+    // 기록에 적을 이름 — 게임에서 한 일은 표시한다
+    val who = op.who.member.name + if (op.who.token.kind == "game") " (게임)" else ""
     val a = seg.getOrNull(0)
     val b = seg.getOrNull(1)
     val c = seg.getOrNull(2)
@@ -391,6 +392,7 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
                 Grant.NO_ACCOUNT -> throw ApiError(409, "no_account", "연결된 마인크래프트 계정이 없는 회원입니다")
             }
             Log.i("[운영] $who: 관리자 추가 — ${m.name}")
+            store.clearOps(m.id) // 예전에 관리자였을 때 허용한 게임이 저절로 되살아나지 않게
             sessions.roleChanged(m.id)
             ok(ex)
         }

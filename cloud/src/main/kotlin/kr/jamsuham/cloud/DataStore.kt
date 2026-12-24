@@ -58,13 +58,15 @@ data class MemberRec(
 data class TokenRec(
     val hash: String,
     val uuid: String,
-    /** web / app */
+    /** web / app / game (마인크래프트 모드, 3.10.0 — 할 수 있는 것은 HttpLink.kt 의 gameMay) */
     val kind: String,
-    /** "웹 · Chrome", "앱 · SM-S911N" 같은 표시 이름 */
+    /** "웹 · Chrome", "앱 · SM-S911N", "게임 · 26.4.1 (Windows)" 같은 표시 이름 */
     val label: String,
     val createdAt: Long,
     @Volatile var lastSeenAt: Long,
     val memberId: String? = null,
+    /** 이 게임 기기에서 운영 기능을 쓰게 했는지 (3.10.0, 웹에서만 켠다). 실제로 쓸 수 있는지는 권한([Roles])도 함께 본다 */
+    val ops: Boolean = false,
 )
 
 /** 한 회원(v2 에서는 계정)의 서버 목록과 "잠수 중이어야 하는 서버" (서버 컴퓨터가 다시 켜지면 이어서 접속). [accounts] = 서버 id → 마인크래프트 uuid */
@@ -295,12 +297,31 @@ class DataStore(private val dir: File) {
     /** 이 기기(토큰 해시)가 아직 로그인돼 있는지 */
     fun tokenAlive(hash: String): Boolean = tokens.containsKey(hash)
 
+    /** 토큰 해시로 지금 저장된 기기를 찾는다 */
+    fun tokenOf(hash: String): TokenRec? = tokens[hash]
+
+    /** 회원의 기기 하나 ([id] = 해시 앞 12자) */
+    private fun device(memberId: String, id: String): TokenRec? =
+        if (id.length < 12) null else tokens.values.firstOrNull { it.memberId == memberId && it.hash.startsWith(id) }
+
     /** 회원의 기기 하나를 로그아웃시킨다 ([id] = 해시 앞 12자). 로그아웃시킨 해시, 없으면 null */
     fun revokeDevice(memberId: String, id: String): String? {
-        if (id.length < 12) return null
-        val t = tokens.values.firstOrNull { it.memberId == memberId && it.hash.startsWith(id) } ?: return null
+        val t = device(memberId, id) ?: return null
         revokeToken(t.hash)
         return t.hash
+    }
+
+    /** 게임 기기 하나에서 운영 기능을 쓰게 할지 ([id] = 해시 앞 12자). 게임 기기가 아니거나 없으면 null */
+    fun setOps(memberId: String, id: String, on: Boolean): TokenRec? {
+        val t = device(memberId, id)?.takeIf { it.kind == "game" } ?: return null
+        val saved = tokens.computeIfPresent(t.hash) { _, cur -> cur.copy(ops = on) } ?: return null
+        saveTokensNow()
+        return saved
+    }
+
+    /** 이 회원의 모든 기기에서 운영 허용을 끈다 (관리자에서 빠졌을 때) */
+    fun clearOps(memberId: String) {
+        if (tokens.values.any { it.memberId == memberId && it.ops }) rewriteTokens { if (it.memberId == memberId && it.ops) it.copy(ops = false) else it }
     }
 
     fun findToken(token: String): TokenRec? {

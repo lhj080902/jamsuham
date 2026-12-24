@@ -7,7 +7,8 @@ import com.google.gson.JsonPrimitive
 /**
  * 회원별 화면 설정 (3.6.0). 회원이 바꾼 키만 [MemberRec.settings] 에 두고, 없는 키는 웹이 기본값을 쓴다.
  * 뜻은 앱 AppSettings 와 같다: theme(디자인)·night(밝기)·lang(언어)·textScale(글자 크기)·chatSize(채팅 글자 px)·timestamps(채팅 시간)·newPackGlyphs(새 서버의 그림 글자).
- * seenNotes 는 마지막으로 본 패치노트의 버전 (3.8.0 — 한 기기에서 본 것이 다른 기기에서 또 뜨지 않게)
+ * seenNotes 는 마지막으로 본 패치노트의 버전 (3.8.0 — 한 기기에서 본 것이 다른 기기에서 또 뜨지 않게),
+ * takeNoAsk 는 게임 중인 서버의 잠수를 켤 때 묻지 않고 이어받기 (3.10.0)
  */
 object WebSettings {
     private val CHOICES = mapOf(
@@ -16,7 +17,7 @@ object WebSettings {
         "lang" to setOf("system", "ko", "en"),
         "textScale" to setOf("small", "normal", "large", "huge"),
     )
-    private val FLAGS = setOf("timestamps", "newPackGlyphs", "motion")
+    private val FLAGS = setOf("timestamps", "newPackGlyphs", "motion", "takeNoAsk")
     private val VERSION = Regex("""\d{1,4}(\.\d{1,4}){2}""")
     const val CHAT_MIN = 10
     const val CHAT_MAX = 24

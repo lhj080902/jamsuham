@@ -44,7 +44,7 @@ import kotlin.math.abs
 // 실행: harness webapi
 
 /** 브라우저처럼 요청한다: 받은 쿠키(Set-Cookie)를 모아 다음 요청에 싣고, 리디렉션은 따라가지 않는다 */
-private class WebBrowser(private val base: String) {
+internal class WebBrowser(val base: String) {
     private val http: HttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
     val cookies = LinkedHashMap<String, String>()
     /** 있으면 모든 요청에 X-Forwarded-For 로 싣는다 (127.0.0.1 에서 온 요청은 이 헤더를 믿는다 → 횟수 제한을 브라우저마다·묶음마다 따로) */
