@@ -43,6 +43,15 @@ see() {
   done
   note "실패: 보여야 하는 글자가 없음 '$1'"
 }
+# find_see <글자>: 긴 창을 내려 가며 그 글자가 보일 때까지 찾는다
+find_see() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if $UI texts | grep -qF -- "$1"; then note "있음 확인: $1"; return 0; fi
+    adb shell input swipe 540 1250 540 850 300; sleep 1
+  done
+  note "실패: 보여야 하는 글자가 없음 '$1'"
+}
 unseen() {
   if $UI texts | grep -q -- "$1"; then note "실패: 보이면 안 되는 글자가 보임 '$1'"; else note "없음 확인: $1"; fi
 }
@@ -92,6 +101,14 @@ sleep 8
 see "바다마을 야생"
 unseen "클라우드"
 shot "01-before"
+# 패치노트의 연결·쓰는 법 (GitHub 판에만 있다 — Play 판의 패치노트는 smoke.sh 가 본다)
+tap "📜"; sleep 2
+find_see "웹과 연결하기 (한 번만)"
+find_see "1. 웹(jamsucraft.com)에 로그인해"
+shot "01b-notes"
+find_see "게임과 함께 쓰기"
+shot "01c-notes"
+tap "닫기"; sleep 1
 tap "⚙ 설정"; sleep 2
 find_tap "예: K7PM-4XQD"; sleep 1
 adb shell input text "WRONGCODE"; sleep 1
