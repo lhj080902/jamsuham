@@ -706,7 +706,7 @@ export function editServer(sid) {
         d.append(el('p', 'hint', t('잠수 중에는 계정을 바꿀 수 없습니다. 먼저 끊어 주세요', "You can't change the account during AFK. Disconnect first")));
       }
     }
-    const version = field(t('버전 (비워 두면 자동 감지)', 'Version (blank = auto-detect)'), input(e.fixedVersion, '1.21.4'));
+    const version = field(t('버전 (비워 두면 자동 감지)', 'Version (blank = auto-detect)'), input(e.fixedVersion, t('자동', 'Auto')));
     const cmds = field(t('접속 후 자동 실행 (한 줄에 하나)', 'Run after joining (one per line)'), area(e.joinCommands, '/잠수'));
     d.append(el('p', 'hint', t('접속 중에 서버가 로비로 옮겨도 알아채고 다시 보냅니다 (/ 로 시작하는 것만)', "If the server moves you to the lobby while you're connected, the ones starting with / are sent again")));
     const delay = field(t('첫 명령어까지 기다릴 시간(초)', 'Delay before the first command (s)'), input(String(e.joinDelaySec)));

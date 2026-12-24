@@ -2,6 +2,12 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.11.1', d: '2026-12-24',
+    fix: [
+      ['여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다. 서버 설정의 버전 칸은 비워 두면 됩니다', 'Servers that accept several versions were always detected as 1.21.4 and could refuse you — AFK now switches to a version the server accepts. Just leave the version field in the server settings empty'],
+    ],
+  },
+  {
     v: '3.11.0', d: '2026-12-24',
     add: [
       ["잠수크래프트 앱(2.9.0부터)도 연결할 수 있습니다 — 계정 창의 '게임·앱 연결'에서 만든 코드를 앱의 설정 → '웹과 연결'에 적으면 서버 목록·웨이포인트·차단 목록을 웹과 앱이 함께 쓰고, 앱에서 클라우드 잠수를 켜고 끌 수 있습니다", "The Jamsucraft app (2.9.0 and later) can be linked too — create a code under 'Link the game or app' in the Account window and enter it in the app under Settings → 'Link with the web'. The web and the app then share your server list, waypoints and block list, and you can start and stop cloud AFK from the app"],

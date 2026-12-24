@@ -9,6 +9,9 @@
     ],
     "better": [
       ["지도를 보는 동안 화면을 필요한 만큼만 다시 그려 배터리를 덜 씁니다", "The map redraws only as often as it needs to, using less battery"]
+    ],
+    "fix": [
+      ["여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다", "Servers that accept several versions were always detected as 1.21.4 and could refuse you — the app now switches to a version the server accepts"]
     ]
   },
   {

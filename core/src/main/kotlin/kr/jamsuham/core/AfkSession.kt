@@ -6,6 +6,7 @@ import kr.jamsuham.core.net.ConnectionEvents
 import kr.jamsuham.core.net.McConnection
 import kr.jamsuham.core.net.MojangStatus
 import kr.jamsuham.core.net.RawDnsQuery
+import kr.jamsuham.core.net.ServerPing
 import kr.jamsuham.core.net.StatusPinger
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.text.CommandPrivacy
@@ -82,6 +83,10 @@ class AfkSession(
     private var onlineSince: Long? = null
     private var totalOnlineMs = 0L
     private var detectedVersion: ProtocolVersion? = null
+    /** 버전을 알아낸 서버와 그 핑 (설정에 버전을 적었으면 null — 그때는 다른 버전으로 바꾸지 않는다) */
+    private var detectedAt: Pair<ResolvedTarget, ServerPing>? = null
+    /** 들어가기 전에 버전이 안 맞는다고 거절당한 버전들 ([switchVersion]) */
+    private val refusedVersions = HashSet<ProtocolVersion>()
     private var transferTo: Pair<String, Int>? = null
     private var authRetried = false
 
@@ -383,7 +388,8 @@ class AfkSession(
             offlineChecks = 0
         }
         if (fixed != null) return fixed
-        val v = ViaSetup.versionForProtocol(ping.protocol)
+        detectedAt = target to ping
+        val v = VersionKick.remembered(target, ping.protocol) ?: ViaSetup.versionForProtocol(ping.protocol)
         if (v == null) {
             stopWithError(
                 tr(
@@ -421,6 +427,7 @@ class AfkSession(
             onlineSinceShared = onlineSince
             authRetried = false
             rateLimitHits = 0
+            refusedVersions.clear()
             if (connection?.usedSessionServer == true) serverRequiresAuth = true
             line(LogLine.Kind.SYSTEM, tr("서버에 들어갔습니다", "Joined the server"))
             setStatus(SessionState.ONLINE, tr("접속 중", "Online"), detectedVersion?.name ?: config.fixedVersion)
@@ -715,6 +722,7 @@ class AfkSession(
                     schedule(wait)
                     return
                 }
+                if (reason.duringLogin && switchVersion(plain)) return
                 if (isPermanentKick(plain)) {
                     stopWithError(tr("다시 접속하지 않습니다 (차단·화이트리스트로 보이는 킥): $plain", "Not reconnecting (kick looks like a ban/whitelist): $plain"))
                     return
@@ -733,6 +741,24 @@ class AfkSession(
         failures++
         reconnectCount++
         schedule(backoffSeconds(reason, failures))
+    }
+
+    /** 버전이 안 맞는다고 거절당했으면 맞는 버전을 골라 곧바로 다시 접속한다 ([VersionKick]). 고를 것이 없으면 false → 여느 킥처럼 */
+    private fun switchVersion(kick: String): Boolean {
+        val (target, ping) = detectedAt ?: return false
+        val old = detectedVersion ?: return false
+        if (!VersionKick.matches(kick)) return false
+        refusedVersions += old
+        val next = if (refusedVersions.size <= VERSION_SWITCH_LIMIT) VersionKick.next(kick, ping.versionName, refusedVersions) else null
+        if (next == null) {
+            refusedVersions.clear()
+            VersionKick.forget(target)
+            return false
+        }
+        VersionKick.remember(target, ping.protocol, next)
+        line(LogLine.Kind.SYSTEM, tr("이 서버는 ${old.name} 버전을 받지 않습니다. ${next.name} 버전으로 다시 접속합니다", "This server doesn't accept ${old.name}. Reconnecting as ${next.name}"))
+        schedule(1)
+        return true
     }
 
     private fun schedule(delaySec: Long, message: String = tr("${delaySec}초 뒤 다시 접속합니다", "Reconnecting in ${delaySec}s")) {
@@ -790,6 +816,8 @@ class AfkSession(
     companion object {
         /** 연속 인증 킥이 이 횟수가 되면 멈춘다 */
         private const val AUTH_KICK_LIMIT = 3
+        /** 버전이 안 맞는다고 거절당할 때 이어서 바꿔 보는 횟수 */
+        private const val VERSION_SWITCH_LIMIT = 3
         private val RATE_LIMIT_WAIT = longArrayOf(60, 120, 300, 600)
 
         /**
