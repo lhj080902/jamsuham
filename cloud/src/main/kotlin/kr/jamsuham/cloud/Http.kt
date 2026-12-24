@@ -272,7 +272,7 @@ class HttpApi(app: CloudApp) {
     /** 주소의 /api/ 뒤를 / 로 나눈 것 */
     private fun segments(ex: HttpExchange): List<String> = (ex.requestURI.path ?: "/").removePrefix("/api/").trim('/').split('/')
 
-    /** 로그인한 요청인지 확인한다. 아니면 401. 게임(모드)의 토큰이면 적어 둔 경로만([gameMay]), 아니면 403 */
+    /** 로그인한 요청인지 확인한다. 아니면 401. 게임(모드)·앱의 토큰이면 적어 둔 경로만([gameMay]·[appMay]), 아니면 403 */
     internal fun who(ex: HttpExchange): Who {
         val bearer = ex.requestHeaders.getFirst("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7)?.trim()
         val raw = bearer ?: cookie(ex, COOKIE) ?: throw ApiError(401, "login_required", "로그인이 필요합니다")
@@ -284,6 +284,7 @@ class HttpApi(app: CloudApp) {
         if (token.kind == "game" && !gameMay(ex.requestMethod, segments(ex), queryOf(ex), sessions.opsOf(token.hash, member))) {
             throw ApiError(403, "not_allowed", "게임에서는 쓸 수 없는 기능입니다")
         }
+        if (token.kind == "app" && !appMay(ex.requestMethod, segments(ex))) throw ApiError(403, "not_allowed", "앱에서는 쓸 수 없는 기능입니다. 웹에서 해 주세요")
         return Who(token, member, acc?.takeIf { it.memberId == member.id } ?: store.accountsOf(member.id).firstOrNull(), viaCookie = bearer == null)
     }
 
@@ -354,7 +355,7 @@ class HttpApi(app: CloudApp) {
             // 누구나: 요금제·사업자 정보·공지 (계좌 안내는 뺀 것)
             a == "site" && b == null && method == "GET" -> send(ex, 200, site.publicJson())
 
-            // ---- 게임(모드) 연결 (HttpLink.kt): 웹에서 코드 만들기, 게임에서 쓰기
+            // ---- 게임(모드)·앱 연결 (HttpLink.kt): 웹에서 코드 만들기, 게임·앱에서 쓰기
             a == "link" -> linkRoute(ex, ip, b, c, method)
 
             // ---- 로그인 (웹: 돌아오는 방식, HttpLogin.kt). 브라우저가 주소를 옮겨 오는 요청이라 GET, 답은 JSON 이 아니라 페이지
@@ -401,7 +402,7 @@ class HttpApi(app: CloudApp) {
                         }
                         auth.forgetDevice(id)
                         ex.responseHeaders.add("Set-Cookie", "$LOGIN_COOKIE=; Max-Age=0; Path=/api/login; HttpOnly; SameSite=Strict")
-                        finishLogin(ex, profile, auth.seal(manager), dev = false, "web", null)
+                        finishLogin(ex, profile, auth.seal(manager), dev = false)
                     }
                 }
             }
@@ -429,15 +430,14 @@ class HttpApi(app: CloudApp) {
                         LinkResult.TooMany -> throw ApiError(409, "limit_accounts", "마인크래프트 계정은 회원 한 명에 ${config.maxAccountsPerMember}개까지 연결할 수 있습니다")
                     }
                 } else {
-                    val kind = if (o.str("client") == "app") "app" else "web"
-                    finishLogin(ex, profile, null, dev = true, kind, o.str("device"))
+                    // client=app 이면 토큰 원문도 준다 (쿠키 없이 요청하는 시험 프로그램용. 권한은 웹과 같다)
+                    finishLogin(ex, profile, null, dev = true, showToken = o.str("client") == "app")
                 }
             }
 
             a == "logout" && method == "POST" -> {
                 val w = who(ex)
                 sessions.closeSubs(w.member.id, w.token.hash)
-                if (sessions.presence.forget(w.token.uuid, w.token.hash)) sessions.presenceChanged(w.member.id)
                 store.revokeToken(w.token.hash)
                 setCookie(ex, null)
                 ok(ex)
@@ -493,8 +493,6 @@ class HttpApi(app: CloudApp) {
                 val w = whoAgreed(ex)
                 val hash = store.revokeDevice(w.member.id, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
                 sessions.closeSubs(w.member.id, hash)
-                // 그 기기가 앱으로 알려 둔 직접 잠수 목록도 지운다 (기기가 로그인할 때 쓴 계정 아래에 있다)
-                if (store.accountsOf(w.member.id).map { sessions.presence.forget(it.uuid, hash) }.any { it }) sessions.presenceChanged(w.member.id)
                 ok(ex)
             }
 
@@ -504,17 +502,14 @@ class HttpApi(app: CloudApp) {
             // 약관에 동의하지 않았으면 스트림을 열기 전에 403
             a == "events" && method == "GET" -> events(ex, whoAgreed(ex))
 
-            // ---- 앱이 폰에서 직접 잠수 중인 서버를 알림 (1분마다) + 클라우드 쪽 상태를 받아 감
+            // ---- 게임·폰이 어느 서버에 들어가 있는지 알림 (1분마다, HttpLink.kt)
             a == "presence" && method == "POST" -> {
                 val w = whoAgreed(ex)
-                if (w.token.kind == "game") return gamePresence(ex, w)
-                val o = body(ex)
-                val list = o.arr("sessions").mapNotNull { el ->
-                    val j = el as? JsonObject ?: return@mapNotNull null
-                    (j.str("address") ?: return@mapNotNull null) to (j.str("state") ?: "ONLINE")
+                when (w.token.kind) {
+                    "game" -> gamePresence(ex, w)
+                    "app" -> phonePresence(ex, w)
+                    else -> throw ApiError(403, "not_allowed", "게임이나 앱에서만 쓰는 기능입니다")
                 }
-                if (sessions.presence.report(w.token.uuid, w.token.hash, w.token.label, list)) sessions.presenceChanged(w.member.id)
-                ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
             a == "presence" && method == "GET" -> {
                 val w = whoAgreed(ex)
@@ -632,18 +627,18 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    /** 기기 코드·시험 로그인의 마무리: [logIn] 한 뒤 JSON 으로 답한다 (토큰 원문은 앱에게만 — 웹은 쿠키로 받았다) */
-    private fun finishLogin(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, kind: String, device: String?) {
-        val (member, acc, token) = logIn(ex, profile, sealed, dev, kind, device)
-        send(ex, 200, jsonOf("state" to "done", "token" to token.takeIf { kind != "web" }, "account" to sessions.accountJson(acc, member)))
+    /** 기기 코드·시험 로그인의 마무리: [logIn] 한 뒤 JSON 으로 답한다. 토큰 원문은 싣지 않는다 (웹은 쿠키로 받았다) — [showToken] 은 시험 로그인에서만 */
+    private fun finishLogin(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, showToken: Boolean = false) {
+        val (member, acc, token) = logIn(ex, profile, sealed, dev)
+        send(ex, 200, jsonOf("state" to "done", "token" to token.takeIf { showToken }, "account" to sessions.accountJson(acc, member)))
     }
 
-    /** 로그인: 회원에 붙이고(없으면 새 회원) 이 기기에 토큰을 준다 (웹은 쿠키로). 이용 기간이 없어도 로그인은 된다. (회원, 계정, 토큰 원문) */
-    internal fun logIn(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean, kind: String, device: String?): Triple<MemberRec, AccountRec, String> {
+    /** 웹 로그인: 회원에 붙이고(없으면 새 회원) 이 브라우저에 토큰을 쿠키로 준다. 이용 기간이 없어도 로그인은 된다. (회원, 계정, 토큰 원문) */
+    internal fun logIn(ex: HttpExchange, profile: MsAuth.Profile, sealed: String?, dev: Boolean): Triple<MemberRec, AccountRec, String> {
         val member = members.signin(profile, sealed, dev)
         // 로그인하자마자 같은 회원이 탈퇴한 경우에만 없다
         val acc = store.account(profile.uuid) ?: throw ApiError(401, "login_required", "다시 로그인해 주세요")
-        return Triple(member, acc, issue(ex, member, acc, kind, device))
+        return Triple(member, acc, issue(ex, member, acc, "web", null))
     }
 
     /** 이 기기에 토큰을 준다. 웹은 토큰을 쿠키로만 준다 (화면의 자바스크립트가 읽을 수 없어 훔치기 어렵다). 토큰 원문 */
@@ -688,8 +683,10 @@ class HttpApi(app: CloudApp) {
             }
             action == "start" && method == "POST" -> {
                 val o = body(ex)
+                // 게임이 끝나 잠수를 다시 켜려는데 그 자리를 비켜 준 폰이 기다리고 있으면 폰이 이어 간다 (3.11.0)
+                if (w.token.kind == "game" && sessions.phoneBack(memberId, id)) return ok(ex)
                 val take = o.bool("take") == true
-                // 이어받기는 게임이 나올 때까지 이 요청을 붙잡는다
+                // 이어받기는 게임·폰이 나올 때까지 이 요청을 붙잡는다
                 if (take) limit("take:$memberId", 20, 60)
                 when (val r = sessions.start(w.member, id, o.bool("force") == true, take = take)) {
                     is StartResult.Ok -> ok(ex)
@@ -709,6 +706,7 @@ class HttpApi(app: CloudApp) {
                         when (r.kind) {
                             "other" -> "${r.label}에서 이 서버에 접속 중일 수 있습니다. 지금 시작하면 그쪽 접속이 끊깁니다"
                             "game" -> "지금 게임에서 이 서버에 접속해 있습니다 (${r.label})"
+                            "app" -> "지금 폰에서 이 서버에 잠수 중입니다 (${r.label})"
                             else -> "이미 ${r.label}에서 실행 중입니다. 그쪽 연결을 해제하고 다시 시도해 주세요"
                         },
                         jsonOf("holder" to r.kind, "label" to r.label, "canForce" to r.canForce, "canTake" to r.canTake),
@@ -719,7 +717,7 @@ class HttpApi(app: CloudApp) {
                 // take = 그 게임(run)이 이 서버에 들어가려고 끊는 것
                 val o = body(ex)
                 val takeBy = if (o.bool("take") == true) runOf(o.str("run")) else null
-                if (!sessions.stop(memberId, id, takeBy)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                if (!sessions.stop(memberId, id, w.token.hash, takeBy)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                 ok(ex)
             }
             action == "chat" && method == "POST" -> {
@@ -864,7 +862,7 @@ class HttpApi(app: CloudApp) {
 
     // ------------------------------------------------------------ 실시간 이벤트 (SSE)
 
-    /** only=control 이면 게임의 가벼운 소식 (3.10.0): 켜고 끄는 데 필요한 것만, 채팅·위치 없이 */
+    /** only=control 이면 게임(3.10.0)·폰 잠수(3.11.0)의 가벼운 소식: 켜고 끄는 데 필요한 것만, 채팅·위치 없이 */
     private fun events(ex: HttpExchange, w: Who) {
         val query = ex.requestURI.rawQuery ?: ""
         val params = queryOf(ex)
@@ -882,7 +880,7 @@ class HttpApi(app: CloudApp) {
         val sub = Subscriber(w.token.hash, w.account?.uuid, run)
         // 가벼운 소식은 답을 보내기 전에 붙인다 (자리가 없으면 429 로 거절하려고)
         if (run != null && !sessions.attachControl(w.member, sub) { deposits.list("pending", Int.MAX_VALUE).size }) {
-            throw ApiError(429, "too_many", "연결된 게임이 너무 많습니다. 쓰지 않는 게임을 끄고 다시 해 주세요")
+            throw ApiError(429, "too_many", "연결된 게임·폰이 너무 많습니다. 쓰지 않는 것을 끄고 다시 해 주세요")
         }
         streams[sub] = ex
         try {

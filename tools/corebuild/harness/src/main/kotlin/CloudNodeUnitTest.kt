@@ -16,7 +16,6 @@ import kr.jamsuham.cloud.Members
 import kr.jamsuham.cloud.MotionFeed
 import kr.jamsuham.cloud.MsAuth
 import kr.jamsuham.cloud.Premium
-import kr.jamsuham.cloud.Presence
 import kr.jamsuham.cloud.PutResult
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
@@ -233,7 +232,7 @@ class Rig(name: String, extra: String = "") {
         auth = MsAuth(config, store, Vault(config.dataDir))
         license = License(config, store, Premium(config), Ledger(File(config.dataDir, "ledger.jsonl")), Keys(File(config.dataDir, "keys.json")))
         chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
-        sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs)
+        sessions = SessionManager(config, store, license, auth, scheduler, chatLogs)
         members = Members(config, store, auth, sessions)
     }
 
@@ -242,7 +241,7 @@ class Rig(name: String, extra: String = "") {
         val store2 = DataStore(config.dataDir)
         val auth2 = MsAuth(config, store2, Vault(config.dataDir))
         val license2 = License(config, store2, Premium(config), Ledger(File(config.dataDir, "ledger.jsonl")), Keys(File(config.dataDir, "keys.json")))
-        return SessionManager(config, store2, license2, auth2, Presence(), Scheduler(), ChatLogs(File(config.dataDir, "chatlogs")))
+        return SessionManager(config, store2, license2, auth2, Scheduler(), ChatLogs(File(config.dataDir, "chatlogs")))
     }
 
     /** 시험 회원(시험 계정 하나)을 만들고 서버 항목 하나(h1)를 넣는다 */

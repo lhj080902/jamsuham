@@ -48,7 +48,7 @@ internal fun HttpApi.loginCallback(ex: HttpExchange, ip: String) {
         if (done.mode == "link") {
             linkAccount(done)
         } else {
-            logIn(ex, done.profile, done.sealed, done.dev, "web", null)
+            logIn(ex, done.profile, done.sealed, done.dev)
             "/"
         }
     } catch (e: LoginException) {

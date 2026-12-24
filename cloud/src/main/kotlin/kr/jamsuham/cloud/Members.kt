@@ -132,7 +132,6 @@ class Members(
             // 로그인 정보부터 지운다 (leave 와 같은 이유): 그 사이에 서버에 이 계정을 골라 시작해도 접속하지 못한다
             auth.deleteAccount(uuid)
             sessions.accountGone(member.id, uuid, "계정 연결을 해제해서 잠수를 멈췄습니다")
-            sessions.presence.forgetAccount(uuid)
             acc
         }
         sessions.roleChanged(member.id)
@@ -168,7 +167,6 @@ class Members(
             for (acc in accounts) auth.deleteAccount(acc.uuid)
             store.deleteMember(member.id)
             sessions.dropMember(member.id)
-            for (acc in accounts) sessions.presence.forgetAccount(acc.uuid)
         }
         Log.i("회원 탈퇴: ${member.name} (${member.id})")
     }

@@ -114,7 +114,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
     val chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
     /** 리소스팩 그림 글자 (3.5.0). 데이터 폴더 옆 pack-cache — 백업(data/)에 넣지 않는 캐시 */
     val packs = Packs(File(config.dataDir.absoluteFile.parentFile, "pack-cache"), config.allowPrivateTargets)
-    val sessions = SessionManager(config, store, license, auth, Presence(), scheduler, chatLogs, packs)
+    val sessions = SessionManager(config, store, license, auth, scheduler, chatLogs, packs)
     val members = Members(config, store, auth, sessions)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)

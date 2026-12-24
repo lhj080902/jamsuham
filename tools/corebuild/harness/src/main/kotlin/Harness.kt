@@ -431,6 +431,7 @@ fun main(args: Array<String>) {
         "members" -> ok = membersTest()
         "webapi" -> ok = webApiTest()
         "gamelink" -> ok = gameLinkTest()
+        "applink" -> ok = appLinkTest()
         "chatlog" -> ok = chatLogTest()
         "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()
@@ -529,17 +530,6 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     val entry = kr.jamsuham.core.cloud.CloudEntry(id = "h1", name = "하네스 서버", address = address, joinCommands = listOf("/잠수"))
     app.putEntry(entry)
     check("서버 올리기 → entry 이벤트", waitFor(3000) { seen.events.any { it.first == "entry" && W.parseEntry(it.second.getAsJsonObject("session").getAsJsonObject("entry")) == entry } })
-
-    // 폰 앱이 같은 서버에 직접 잠수 중이라고 알리면 클라우드 시작이 막혀야 한다
-    val held = app.reportPresence(listOf(address to "ONLINE"))
-    check("앱 잠수 알림 → 목록에 app", held.any { it.holder == "app" && it.key == W.addressKey(address) && it.label.contains("시험폰") })
-    var inUse: kr.jamsuham.core.cloud.CloudException? = null
-    try { app.start("h1") } catch (e: kr.jamsuham.core.cloud.CloudException) { inUse = e }
-    println("        → ${inUse?.message}")
-    check("앱에서 잠수 중이면 클라우드 시작 차단(in_use/app)", inUse?.code == "in_use" && inUse?.data?.get("holder")?.asString == "app" && inUse?.data?.get("canForce")?.asBoolean == false)
-    check("강제로도 시작 안 됨", codeOf { app.start("h1", force = true) } == "in_use")
-    app.reportPresence(emptyList())
-    check("앱 잠수 끝 알림 → 목록에서 빠짐", waitFor(3000) { seen.presence().none { it.holder == "app" } })
 
     app.start("h1")
     check("클라우드 시작 → ONLINE", waitFor(20000) { SessionState.ONLINE in seen.states("h1") })
