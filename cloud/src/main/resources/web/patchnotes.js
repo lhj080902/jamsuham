@@ -15,7 +15,7 @@ export const NOTES = [
     ],
     how: [
       { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
-        ["[모드 받기]를 누르고 마인크래프트 버전을 골라 파일을 받습니다 (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)", "Press [Get the mod], choose your Minecraft version and download the file (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)"],
+        ["계정 → '게임·앱 연결'의 [모드 받기]를 누르고(로그인 화면·이용권 화면에도 있습니다) 마인크래프트 버전을 골라 파일을 받습니다 (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)", "Press [Get the mod] under Account → 'Link the game or app' (it is on the sign-in and licence screens too), choose your Minecraft version and download the file (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)"],
         ["같은 버전의 Fabric Loader를 설치하고 Fabric API도 받습니다. 두 주소는 [모드 받기] 창에 있습니다", "Install Fabric Loader for the same version and download Fabric API too. Both links are in the [Get the mod] window"],
         ["받은 모드 파일과 Fabric API 파일을 마인크래프트 폴더 안의 mods 폴더에 넣습니다", "Put the mod file and the Fabric API file in the mods folder inside your Minecraft folder"],
         ["Fabric으로 게임을 켭니다. 멀티플레이 화면 오른쪽 위에 [잠수크래프트] 단추가 보이면 된 것입니다", "Start the game with Fabric. If you see the [Jamsucraft] button at the top right of the Multiplayer screen, it worked"],
