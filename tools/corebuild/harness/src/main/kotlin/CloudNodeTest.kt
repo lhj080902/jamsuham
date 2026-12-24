@@ -568,7 +568,7 @@ fun cloudNodeTest(install: String, stayPort: String, walkPort: String): Boolean 
         workers["w1"] = startWorker("w1")
         c.check("오래 자리가 없으면 보류, 노드가 붙으면 이어서", parked && waitFor(30000) { a3.seen.status("h1")?.state == SessionState.ONLINE })
 
-        a3.app.deleteAccount()
+        a3.app.request("DELETE", "account")
         c.check("계정을 지우면 원격 접속도 끊김", waitFor(8000) { online(stay) == 0 })
         a.close(); b.close(); third.close(); a2.close(); a3.close()
     } finally {

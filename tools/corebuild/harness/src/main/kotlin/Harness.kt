@@ -432,6 +432,7 @@ fun main(args: Array<String>) {
         "webapi" -> ok = webApiTest()
         "gamelink" -> ok = gameLinkTest()
         "applink" -> ok = appLinkTest()
+        "phonelink" -> ok = phoneLinkTest()
         "chatlog" -> ok = chatLogTest()
         "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()
@@ -566,7 +567,7 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     val cStart = codeOf { c.start("h1") }
     println("        → B: $bStart / C: $cStart")
     check("서버별 계정 수는 회원마다: 다른 회원은 둘째·셋째도 시작", bStart == null && cStart == null)
-    b.stop("h1"); c.stop("h1"); b.deleteAccount(); c.deleteAccount()
+    b.stop("h1"); c.stop("h1"); b.request("DELETE", "account"); c.request("DELETE", "account")
 
     // 다른 클라이언트(PC 게임)가 들어와 밀려난 경우 → 표시 + 다시 시작할 때 확인
     if (dupePort != null) {
@@ -705,7 +706,7 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
     check("끊은 뒤 목록에서 cloud 빠짐", waitFor(3000) { seen.presence().none { it.holder == "cloud" && it.sid == "h1" } })
     check("꺼진 서버에 채팅 → 거절", codeOf { app.chat("h1", "안 가야 함") } == "not_sent")
 
-    app.deleteAccount()
+    app.request("DELETE", "account")
     check("연결 해제 → bye 받고 로그인 풀림", waitFor(5000) { seen.events.any { it.first == "bye" } } && codeOf { app.me() } == "login_required")
     check("연결 해제 뒤 실시간 연결은 다시 붙지 않음", waitFor(20000) { seen.authLost })
     stream.stop()

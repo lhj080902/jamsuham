@@ -210,7 +210,7 @@ fun webApiTest(): Boolean {
         val meB = b.me()
         c.check("다른 닉네임 → 다른 회원", memberOf(meB).let { it != null && it != memberId })
 
-        val transfer = fail { a.loginTransfer(JsonObject(), "시험폰") }
+        val transfer = fail { a.request("POST", "login/transfer", JsonObject()) }
         println("        → ${transfer?.status} ${transfer?.code} ${transfer?.message}")
         c.check("login/transfer → 410 use_web", transfer?.status == 410 && transfer.code == "use_web")
 
@@ -231,7 +231,7 @@ fun webApiTest(): Boolean {
         val accountFile = File(data, "accounts/$uuidApiUser.json")
         val serversFile = File(data, "servers/$memberId.json")
         val before = memberFile.exists() && accountFile.exists() && serversFile.exists()
-        a.deleteAccount()
+        a.request("DELETE", "account")
         c.check(
             "회원 탈퇴 → 401, 회원·계정·서버 파일 없음, 다른 회원은 그대로",
             before && codeOf { a.me() } == "login_required" && web.call("GET", "me").status == 401 &&

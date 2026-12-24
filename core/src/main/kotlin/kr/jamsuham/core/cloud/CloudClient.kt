@@ -1,6 +1,7 @@
 package kr.jamsuham.core.cloud
 
-import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kr.jamsuham.core.net.CommandSuggestions
@@ -42,6 +43,8 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     @Throws(IOException::class, CloudException::class)
     fun request(method: String, path: String, body: JsonObject? = null, timeoutMs: Int = 20_000): JsonObject {
         val conn = open(method, path, timeoutMs)
+        // 답을 끝까지 읽었으면 연결을 남겨 다음 요청이 이어 쓴다 (걷는 동안에는 1초에 열 번 보낸다)
+        var whole = false
         try {
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
@@ -56,6 +59,7 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
             }
             val status = conn.responseCode
             val text = (if (status in 200..299) conn.inputStream else conn.errorStream)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
+            whole = true
             val json = try {
                 JsonParser.parseString(text) as? JsonObject
             } catch (_: Exception) {
@@ -66,9 +70,11 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
             }
             return json ?: throw IOException(tr("클라우드 서버의 답을 읽지 못했습니다 (주소가 맞는지 확인해 주세요)", "Couldn't read the cloud server's reply (check the address)"))
         } finally {
-            conn.disconnect()
+            if (!whole) conn.disconnect()
         }
     }
+
+    private fun post(path: String, vararg body: Pair<String, Any?>, timeoutMs: Int = 20_000): JsonObject = request("POST", path, jsonOf(*body), timeoutMs)
 
     // ------------------------------------------------------------ 계정
 
@@ -81,12 +87,11 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
 
     fun me(): JsonObject = request("GET", "me")
 
-    /** 앱이 가진 로그인 정보를 넘겨 계정을 클라우드에 연결한다. 받은 토큰은 [token] 에도 넣는다 */
-    fun loginTransfer(auth: JsonObject, device: String): Login {
-        val body = JsonObject()
-        body.add("auth", auth)
-        body.addProperty("device", device)
-        return login(request("POST", "login/transfer", body, 60_000))
+    /** 웹의 계정 창에서 만든 연결 코드로 이 폰을 회원에 연결한다. 받은 토큰은 [token] 에도 넣는다. 돌려주는 값은 회원 이름 */
+    fun claim(code: String, device: String): String {
+        val o = post("link/claim", "code" to code, "client" to "app", "device" to device)
+        token = o.str("token") ?: throw IOException(tr("클라우드 서버가 토큰을 주지 않았습니다", "The cloud server returned no token"))
+        return o.obj("member")?.str("name") ?: ""
     }
 
     /** 시험 전용 (서버를 -Djamsu.devLogin=true 로 켰을 때만) */
@@ -108,15 +113,16 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         request("POST", "logout")
     }
 
-    /** 연결 해제: 클라우드의 잠수를 모두 끊고 서버에 저장된 이 계정의 정보를 지운다 */
-    fun deleteAccount() {
-        request("DELETE", "account")
+    /** 회원의 화면 설정 가운데 이것만 바꾼다 */
+    fun setting(key: String, value: Any) {
+        post("settings", key to value)
     }
 
     // ------------------------------------------------------------ 서버·잠수
 
-    fun putEntry(e: CloudEntry) {
-        request("PUT", "servers/${e.id}", Wire.entry(e))
+    /** 서버 넣기·고치기. [account] = 이 서버에 쓸 마인크래프트 계정의 uuid (null 이면 있던 값, 새 서버면 회원의 첫 계정) */
+    fun putEntry(e: CloudEntry, account: String? = null) {
+        request("PUT", "servers/${e.id}", Wire.entry(e).also { if (account != null) it.addProperty("account", account) })
     }
 
     fun deleteEntry(id: String) {
@@ -125,12 +131,10 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
 
     /**
      * 클라우드에서 잠수 시작. 다른 매체에서 이미 접속 중이면 CloudException(code = "in_use") —
-     * data 의 holder(app/cloud/other)·label·canForce 를 보고 안내한다. [force] 는 canForce 일 때만 통한다.
+     * data 의 holder(app/game/cloud/other)·label·canForce·canTake 를 보고 묻는다. [force] 는 canForce, [take](그쪽을 내보내고 이어받기)는 canTake 일 때만 통한다.
      */
-    fun start(id: String, force: Boolean = false) {
-        val body = JsonObject()
-        body.addProperty("force", force)
-        request("POST", "servers/$id/start", body)
+    fun start(id: String, force: Boolean = false, take: Boolean = false) {
+        post("servers/$id/start", "force" to force, "take" to take)
     }
 
     fun stop(id: String) {
@@ -161,6 +165,63 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         request("POST", "servers/$id/move", body, 8000)
     }
 
+    /** 입력 녹음 한 조각 ([Pilot.out]) */
+    fun steer(id: String, piece: TapePiece) {
+        request("POST", "servers/$id/move", piece.json(), 8000)
+    }
+
+    /** 둘레의 지도. [known]·[nearKnown] = 이미 받은 격자·발 둘레 지형의 열쇠 (같으면 빼고 준다). 볼 것이 없으면(접속 중이 아님) null */
+    fun map(id: String, radius: Int, known: String?, nearKnown: String?): MapView? {
+        val o = post("servers/$id/map", "r" to radius, "k" to known, "nk" to nearKnown, timeoutMs = 10_000)
+        if (o.has("error")) throw IOException(tr("지도를 받지 못했습니다", "Couldn't get the map"))
+        return MapView.parse(o.obj("view") ?: return null)
+    }
+
+    /** 문 우클릭의 결과: [result] 는 엔진 DoorUse 의 이름(+ NOT_ONLINE·NO_ANSWER), [check] 는 눌렀는데 그대로일 때의 까닭, [iron] = 철문 */
+    class Door(val result: String, val check: String?, val iron: Boolean)
+
+    /** 손이 닿는 문을 누른다. [after] = 이 녹음의 이 틱까지 걸은 뒤에 */
+    fun door(id: String, after: TapeSpot?): Door {
+        val o = post("servers/$id/door", "run" to after?.run, "tick" to after?.tick)
+        return Door(o.str("result") ?: "NO_ANSWER", o.str("check"), o.bool("iron") == true)
+    }
+
+    /** 서버 메뉴(☰) 열기 */
+    fun openServerMenu(id: String) {
+        request("POST", "servers/$id/menu/open")
+    }
+
+    /** 인벤토리의 [slot] 칸 쓰기. [item] = 화면에서 본 아이템 id (지금 칸이 다르면 거절된다) */
+    fun useItem(id: String, slot: Int, item: String) {
+        post("servers/$id/inventory/use", "slot" to slot, "item" to item)
+    }
+
+    fun dropItem(id: String, slot: Int, item: String, all: Boolean) {
+        post("servers/$id/inventory/drop", "slot" to slot, "item" to item, "all" to all)
+    }
+
+    /** 버리기 잠금 켜고 끄기 (웹과 함께 쓰는 잠금) */
+    fun lockItem(id: String, slot: Int, item: String, on: Boolean) {
+        post("servers/$id/inventory/lock", "slot" to slot, "item" to item, "on" to on)
+    }
+
+    /** 웨이포인트. 폰·웹이 같은 모양을 쓴다 */
+    data class Spot(val id: String?, val name: String, val world: String, val x: Int, val y: Int, val z: Int, val color: Int)
+
+    /** 넣기([Spot.id] 가 null)·고치기 */
+    fun putWaypoint(id: String, w: Spot): List<Spot> =
+        parseWaypoints(post("servers/$id/waypoints", "id" to w.id, "name" to w.name, "world" to w.world, "x" to w.x, "y" to w.y, "z" to w.z, "color" to w.color).get("waypoints"))
+
+    fun removeWaypoint(id: String, waypoint: String): List<Spot> = parseWaypoints(post("servers/$id/waypoints/remove", "id" to waypoint).get("waypoints"))
+
+    fun block(name: String, uuid: String?) {
+        post("blocks", "name" to name, "uuid" to uuid)
+    }
+
+    fun unblock(name: String) {
+        post("blocks/remove", "name" to name)
+    }
+
     fun menuClose(id: String) {
         request("POST", "servers/$id/menu/close")
     }
@@ -179,26 +240,29 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     }
 
     /**
-     * 이 기기가 폰에서 직접 잠수 중인 서버들(주소, 상태)을 알리고, 이 계정이 지금 어느 매체에서 돌고 있는지 목록을 받는다.
-     * 1분마다, 그리고 시작·끊을 때 부른다 (2분 30초 동안 소식이 없으면 서버는 끝난 것으로 본다).
+     * 폰 잠수 하나([run])가 [sid] 서버의 자리에 있다(들어가려 한다)고 알린다 ([PhoneSeat]). 있는 동안 1분마다 다시 (2분 30초 동안 소식이 없으면 끝난 것으로 본다).
+     * [take] = 그 자리의 클라우드·게임·다른 폰을 내보내고 (8초까지 기다렸다 답한다), [rest] = 쉬는 중.
      */
-    fun reportPresence(sessions: List<Pair<String, String>>): List<Holder> {
-        val arr = JsonArray()
-        for ((address, state) in sessions) {
-            val o = JsonObject()
-            o.addProperty("address", address)
-            o.addProperty("state", state)
-            arr.add(o)
+    fun seat(run: String, sid: String, take: Boolean, rest: Boolean): SeatAnswer {
+        val o = try {
+            post("presence", "run" to run, "playing" to sid, "take" to take, "rest" to rest, timeoutMs = if (take) 14_000 else 4_000)
+        } catch (e: CloudException) {
+            if (e.status == 404 || e.status == 401) return SeatAnswer(gone = true)
+            throw e
         }
-        val body = JsonObject()
-        body.add("sessions", arr)
-        return parseHolders(request("POST", "presence", body))
+        return SeatAnswer(o.bool("leave") == true, o.bool("rest") == true, o.str("holder"), o.str("label"))
     }
 
-    fun presence(timeoutMs: Int = 20_000): List<Holder> = parseHolders(request("GET", "presence", timeoutMs = timeoutMs))
+    /** 폰 잠수 [run] 이 끝났다 */
+    fun unseat(run: String) {
+        request("POST", "presence", jsonOf("run" to run).also { it.add("playing", JsonNull.INSTANCE) }, 8_000)
+    }
 
-    /** 어느 매체가 어느 서버에 접속 중인지. [holder] cloud / app / other(PC 게임 등) */
-    data class Holder(val key: String, val address: String, val holder: String, val label: String, val state: String?, val sinceMs: Long?, val sid: String?)
+    /** 어느 매체가 어느 서버에 접속 중인지. [holder] cloud / app / game / other(모르는 PC 등), [rest] = 게임에 비켜 주고 쉬는 폰 */
+    data class Holder(
+        val key: String, val address: String, val holder: String, val label: String, val state: String?, val sinceMs: Long?, val sid: String?,
+        val account: String? = null, val rest: Boolean = false,
+    )
 
     // ------------------------------------------------------------ 실시간 이벤트
 
@@ -207,11 +271,12 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     /**
      * 실시간 이벤트를 받는다 (끊길 때까지 돌아오지 않는다). 처음에 hello(현재 상태 전체)가 오고,
      * [since] 뒤의 채팅 줄이 이어서 온 다음 ready, 그 뒤로 실시간 이벤트가 온다.
+     * [control] = 이 번호로 가벼운 소식만 (켜고 끄는 데 필요한 것만, 채팅·위치 없이 — 폰 잠수가 비켜 달라는 말을 듣는다).
      * 서버가 15초마다 보내는 신호가 45초 동안 없으면 끊긴 것으로 본다.
      */
     @Throws(IOException::class, CloudException::class)
-    fun stream(since: Long?, onOpen: () -> Unit, alive: () -> Boolean = { true }, onEvent: (type: String, data: JsonObject, id: Long?) -> Unit) {
-        val conn = open("GET", "events" + (since?.let { "?since=$it" } ?: ""), 45_000)
+    fun stream(since: Long?, onOpen: () -> Unit, alive: () -> Boolean = { true }, control: String? = null, onEvent: (type: String, data: JsonObject, id: Long?) -> Unit) {
+        val conn = open("GET", "events" + (if (control != null) "?only=control&run=$control" else since?.let { "?since=$it" } ?: ""), 45_000)
         conn.setRequestProperty("Accept", "text/event-stream")
         streamConn = conn
         try {
@@ -272,8 +337,16 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     companion object {
         fun parseHolders(o: JsonObject): List<Holder> = o.arr("presence").mapNotNull { el ->
             val j = el as? JsonObject ?: return@mapNotNull null
-            Holder(j.str("key") ?: return@mapNotNull null, j.str("address") ?: "", j.str("holder") ?: "", j.str("label") ?: "", j.str("state"), j.long("since"), j.str("sid"))
+            Holder(
+                j.str("key") ?: return@mapNotNull null, j.str("address") ?: "", j.str("holder") ?: "", j.str("label") ?: "", j.str("state"), j.long("since"), j.str("sid"),
+                j.str("account"), j.bool("rest") == true,
+            )
         }
+
+        fun parseWaypoints(e: JsonElement?): List<Spot> = (e as? com.google.gson.JsonArray)?.mapNotNull { el ->
+            val j = el as? JsonObject ?: return@mapNotNull null
+            Spot(j.str("id") ?: return@mapNotNull null, j.str("name") ?: "", j.str("world") ?: "", j.int("x") ?: 0, j.int("y") ?: 0, j.int("z") ?: 0, j.int("color") ?: 0)
+        } ?: emptyList()
 
         /**
          * 사용자가 적은 주소를 정리한다. 로그인 토큰이 오가므로 https 만 받는다
@@ -307,12 +380,13 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
 
 /**
  * 실시간 연결을 계속 붙여 두는 일꾼. 끊기면 2 → 4 → 8 → 15 → 30초 간격으로 다시 붙고,
- * 붙을 때마다 [since] 가 알려 주는 "마지막으로 받은 줄 순번" 뒤부터 이어 받는다.
+ * 붙을 때마다 [since] 가 알려 주는 "마지막으로 받은 줄 순번" 뒤부터 이어 받는다. [control] 이 있으면 가벼운 소식만 ([CloudClient.stream]).
  */
 class CloudStream(
     private val client: CloudClient,
     private val since: () -> Long?,
     private val listener: Listener,
+    private val control: String? = null,
 ) {
     interface Listener {
         /** 붙었다(true) / 끊겼다(false, [error] 이유) */
@@ -357,7 +431,7 @@ class CloudStream(
                 client.stream(since(), {
                     opened = true
                     if (!stopped) listener.onConnection(true, null)
-                }, { !stopped }) { type, data, id ->
+                }, { !stopped }, control) { type, data, id ->
                     if (!stopped) listener.onEvent(type, data, id)
                 }
             } catch (e: CloudException) {
