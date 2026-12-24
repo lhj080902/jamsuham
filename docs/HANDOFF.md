@@ -18,7 +18,7 @@
 | 종류 | 이름 | 용도 |
 |---|---|---|
 | Variables | `MS_CLIENT_ID` = `9f60141c-29ac-4d71-8fa1-f89e32a085e7` | 마이크로소프트 로그인용 자체 ID (Mojang 승인 2026-11-23) |
-| Variables | `CLOUD_URL` (아직 없음) | 클라우드 서버 주소가 생기면 등록 → 앱에 기본값으로 들어감 |
+| Variables | `CLOUD_URL` (없음) | 앱의 "웹과 연결"이 붙을 주소. 없으면 `https://jamsucraft.com` 이라 등록할 필요 없음 |
 | Secrets | `UPLOAD_KEYSTORE_BASE64`, `UPLOAD_STORE_PASSWORD`, `UPLOAD_KEY_ALIAS`, `UPLOAD_KEY_PASSWORD` | Play 스토어용 업로드 서명 키 (원본 `upload.jks` 와 비밀번호는 본인 PC 에만 보관) |
 
 Azure 앱 이름 Jamsucraft, 테넌트 `befd22ca-7836-40d4-9a88-440c1d6ad0d4` (절차: `docs/MS_LOGIN.md`).

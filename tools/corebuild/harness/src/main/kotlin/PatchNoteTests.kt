@@ -28,6 +28,14 @@ fun patchNotesTest(): Boolean {
         Lang.english = true
         same("읽기: 영어", PatchNotes.parse(sample)[0].groups, listOf("New" to listOf("New 1", "New 2"), "Fixed" to listOf("Fixed thing")))
         Lang.english = false
+        val mixed = """[
+            {"v": "2.9.0", "d": "2026-12-26", "add": [["연결", "Link", "github"]], "fix": [["하나", "One"], ["둘", "Two", "github"]]},
+            {"v": "2.8.9", "d": "2026-12-25", "add": [["연결", "Link", "github"]]}
+        ]"""
+        same("GitHub 판에만 있는 것: GitHub 판에는 모두", PatchNotes.parse(mixed).map { it.groups }, listOf(
+            listOf("새로 생김" to listOf("연결"), "고침" to listOf("하나", "둘")), listOf("새로 생김" to listOf("연결"))))
+        same("Play 판에는 그 줄을 빼고, 남는 줄이 없는 버전도 뺌", PatchNotes.parse(mixed, play = true).map { it.version to it.groups }, listOf(
+            "2.9.0" to listOf("고침" to listOf("하나"))))
 
         fun show(seen: String?, updated: Boolean) = PatchNotes.unseen(ko, seen, updated).map { it.version }
         same("업데이트했는데 본 적이 없으면 맨 위 하나만", show(null, true), listOf("2.10.0"))
@@ -54,9 +62,11 @@ fun patchNotesTest(): Boolean {
         same("아는 칸만 (오타로 사라지는 글이 없게)", json.flatMap { it.keySet() }.toSet() - setOf("v", "d", "add", "better", "fix"), emptySet<String>())
         val lines = json.flatMap { n -> listOf("add", "better", "fix").flatMap { g -> n.getAsJsonArray(g)?.map { it.asJsonArray } ?: emptyList() } }
         val hangul = Regex("[가-힣]")
-        same("줄마다 한국어와 영어", lines.filter { it.size() != 2 || !hangul.containsMatchIn(it[0].asString) || it[1].asString.isBlank() || hangul.containsMatchIn(it[1].asString) }.map { it.toString() }, emptyList<String>())
-        // 앱에는 웹 서비스(유료) 이야기를 넣지 않는다 (Play 결제 정책 — 사용자 결정)
-        same("앱 글에 클라우드·웹·결제 이야기가 없음", lines.map { it.toString() }.filter { Regex("클라우드|웹|결제|이용권|cloud|website|payment", RegexOption.IGNORE_CASE).containsMatchIn(it) }, emptyList<String>())
+        same("줄마다 한국어와 영어", lines.filter { (it.size() != 2 && !(it.size() == 3 && it[2].asString == "github")) || !hangul.containsMatchIn(it[0].asString) || it[1].asString.isBlank() || hangul.containsMatchIn(it[1].asString) }.map { it.toString() }, emptyList<String>())
+        // 웹과 연결은 GitHub 판에만 있다 → Play 판에 나오는 글에는 넣지 않는다. 결제 이야기는 어느 판에도 (Play 결제 정책 — 사용자 결정)
+        fun about(words: String, only: List<com.google.gson.JsonArray>) = only.map { it.toString() }.filter { Regex(words, RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        same("Play 판의 글에 클라우드·웹 이야기가 없음", about("클라우드|웹|cloud|the web|website", lines.filter { it.size() == 2 }), emptyList<String>())
+        same("어느 판의 글에도 결제 이야기가 없음", about("결제|이용권|요금|payment|price|purchase", lines), emptyList<String>())
     } finally {
         Lang.english = was
     }

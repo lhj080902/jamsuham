@@ -26,8 +26,7 @@ jobs:
       HAS_UPLOAD_KEY: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' }}
       # 정품 로그인 자체 client ID (Mojang 승인 후 저장소 Variables 또는 Secrets 에 MS_CLIENT_ID 로 등록. 없으면 공식 런처 ID)
       JAMSUHAM_MS_CLIENT_ID: ${{ vars.MS_CLIENT_ID || secrets.MS_CLIENT_ID }}
-      # 클라우드 잠수 서버의 기본 주소 (저장소 Variables 에 CLOUD_URL 로 등록. 없으면 앱 설정에서 직접 입력. docs/CLOUD.md)
-      # (v3 의 웹 서비스는 앱이 연결하지 않는다 — 예전 v2 서버용 값. 서버 프로그램은 cloud.yml 이 따로 만든다)
+      # 설정 → '웹과 연결' 이 붙는 주소 (저장소 Variables 의 CLOUD_URL. 없으면 https://jamsucraft.com — 다른 곳에 띄운 사람만 등록한다)
       JAMSUHAM_CLOUD_URL: ${{ vars.CLOUD_URL }}
     steps:
       - uses: actions/checkout@v4

@@ -17,7 +17,7 @@ object Notes {
     /** 마지막으로 본 버전 (예: "2.8.0") */
     private const val KEY = "notes_seen"
 
-    private fun all(activity: Activity) = PatchNotes.parse(activity.assets.open("patchnotes.json").bufferedReader().use { it.readText() })
+    private fun all(activity: Activity) = PatchNotes.parse(activity.assets.open("patchnotes.json").bufferedReader().use { it.readText() }, Flavor.PLAY)
 
     /** 📜: 모든 버전 */
     fun show(activity: Activity, ui: Ui) = open(activity, ui, all(activity), null)

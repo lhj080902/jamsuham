@@ -537,8 +537,8 @@ object CloudHub {
             AlertDialog.Builder(a)
                 .setTitle(tr("웹에도 넣을까요?", "Add them to the web too?"))
                 .setMessage(tr(
-                    "이 폰에만 있는 서버 ${only.size}개를 웹에도 넣을까요? 넣으면 웹과 게임에서도 보이고 클라우드에서도 잠수할 수 있습니다.",
-                    "Add the ${only.size} server(s) that are only on this phone to the web too? They will show up on the web and in the game, and you can AFK on them in the cloud.",
+                    "이 폰에만 있는 서버 ${only.size}개를 웹에도 넣을까요? 넣으면 이름·주소·자동 명령어·웨이포인트가 웹에 저장되어 웹과 게임에서도 보이고, 클라우드에서도 잠수할 수 있습니다.",
+                    "Add the ${only.size} server(s) that are only on this phone to the web too? Their names, addresses, auto commands and waypoints are saved on the web, so they show up on the web and in the game, and you can AFK on them in the cloud.",
                 ))
                 .setPositiveButton(tr("넣기", "Add")) { _, _ -> only.forEach(::share) }
                 .setNegativeButton(tr("이 폰에만 두기", "Keep on this phone"), null)

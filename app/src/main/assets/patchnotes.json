@@ -1,5 +1,17 @@
 [
   {
+    "v": "2.9.0", "d": "",
+    "add": [
+      ["웹(jamsucraft.com)과 연결할 수 있습니다 — 웹의 계정 창 '게임·앱 연결'에서 만든 코드를 설정 → '웹과 연결'에 한 번 적으면 서버 목록·웨이포인트·차단 목록을 웹과 함께 쓰고, 어느 쪽에서 고쳐도 같이 바뀝니다", "You can link the app with the web (jamsucraft.com) — enter a code made under Account → 'Link the game or app' on the web once in Settings → 'Link with the web', and your server list, waypoints and block list are shared: change them on either side and both follow", "github"],
+      ["클라우드에서 도는 잠수를 폰 잠수와 똑같은 화면에서 보고 조작합니다 — 채팅·서버 메뉴·인벤토리·접속자는 물론 지도에서 걷기·웅크리기·문 열기까지", "See and control cloud AFK on the same screens as AFK on your phone — chat, server menus, inventory and players, plus walking, sneaking and doors on the map", "github"],
+      ["같은 계정이 이미 클라우드나 다른 폰, 게임에서 그 서버에 들어가 있으면 '끊고 시작할까요?' 하고 묻고 이어받습니다", "If the same account is already on that server in the cloud, on another phone or in the game, the app asks before taking over", "github"],
+      ["폰으로 잠수 중인 서버에 모드를 넣은 게임으로 들어가면 폰이 비켜 주고, 게임이 끝나면 다시 잠수합니다", "Join a server your phone is AFK on with the modded game and the phone steps aside, then goes AFK again when you stop playing", "github"]
+    ],
+    "better": [
+      ["지도를 보는 동안 화면을 필요한 만큼만 다시 그려 배터리를 덜 씁니다", "The map redraws only as often as it needs to, using less battery"]
+    ]
+  },
+  {
     "v": "2.8.3", "d": "2026-12-23",
     "add": [
       ["1.21.6 이상 서버의 서버 메뉴(게임에서 빠른 동작 키나 ESC 화면으로 여는 창)를 채팅 화면 위의 ☰ 단추로 엽니다 — 서버가 메뉴를 보냈을 때만 보입니다", "On 1.21.6+ servers, the ☰ button at the top of the chat screen opens the server menu (the window you open with the Quick Actions key or from the ESC screen in the game) — it only shows when the server has one"]
