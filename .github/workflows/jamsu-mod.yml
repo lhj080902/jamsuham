@@ -4,9 +4,10 @@ name: 잠수크래프트 모드
 # 다섯 버전의 jar 를 만들고, 버전마다 실제 게임에 넣어 한 번 돌린다 (mod/selftest: 진짜 jamsu-cloud + 바닐라 서버 + 가상 화면).
 # main 에서만 릴리스한다: mod-N 과, 늘 같은 주소로 받는 mod (웹의 [모드 받기]).
 # 둘 다 "최신(latest)" 으로 표시하지 않는다 — 앱의 업데이트 확인이 latest 를 보기 때문이다.
+# 릴리스하지 않고 시험만: mod-test 브랜치에 푸시 (또는 직접 실행)
 on:
   push:
-    branches: [main]
+    branches: [main, mod-test]
     paths:
       - 'mod/**'
       - '.github/workflows/jamsu-mod.yml'
