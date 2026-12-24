@@ -170,10 +170,15 @@ private fun gamesUnit(c: Checks) {
     c.check("2분 30초 소식이 없으면 끝난 것", g.live(209_999).size == 1 && g.live(210_000).isEmpty() && g.sweep(210_000) { true } && !g.sweep(210_000) { true })
     g.enter("d1", "r1", "s1", 0)
     g.enter("d1", "r2", "s2", 0)
-    g.markTook("s1", "r1")
+    g.markTook("s1", "d1", "r1", 0)
     val p1 = g.live(0).first { it.run == "r1" }
     c.check("다른 서버로 옮기면 앞의 표시는 나간 것", g.enter("d1", "r1", "s3", 5) && p1.gone.count == 0L && !g.took("s1", "r1") && g.live(5).map { it.sid }.toSet() == setOf("s2", "s3"))
     c.check("기기가 없어지면 그 기기의 표시 모두", g.dropDevice("d1") && g.live(5).isEmpty() && !g.dropDevice("d1"))
+    // 튕긴 게임이 끊은 잠수: 마지막 소식에서 10분 안에 같은 PC 에서 다시 들어오면 이어서 안다 (표시는 2분 30초 만에 사라졌어도)
+    fun crashed(): Games = Games().also { it.enter("d1", "r1", "s1", 0); it.markTook("s1", "d1", "r1", 0); it.enter("d1", "r1", "s1", 60_000); it.sweep(300_000) { true } }
+    c.check("튕긴 지 10분 안에 다시 켠 게임은 끊은 잠수를 이어서 앎", crashed().let { it.live(300_000).isEmpty() && !it.took("s1", "r2") && run { it.inherit(listOf("s1"), "d1", "r2", 659_999); it.took("s1", "r2") && !it.took("s1", "r1") } })
+    c.check("더 지났거나 다른 PC 면 아님", crashed().let { it.inherit(listOf("s1"), "d1", "r2", 660_000); !it.took("s1", "r2") } && crashed().let { it.inherit(listOf("s1"), "d2", "r2", 300_000); !it.took("s1", "r2") } &&
+        crashed().let { it.inherit(listOf("s2"), "d1", "r2", 300_000); !it.took("s1", "r2") })
     g.markYielded("r9", "s9", 1000)
     c.check("이어받은 뒤 1분: 그 게임·그 서버만", g.yielded("r9", "s9", 999) && !g.yielded("r9", "s8", 999) && !g.yielded("r8", "s9", 999) && !g.yielded("r9", "s9", 1000))
     g.markYielded("r9", "s9", 1000)

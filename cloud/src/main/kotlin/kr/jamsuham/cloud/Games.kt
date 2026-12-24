@@ -122,8 +122,12 @@ class SeatReply(val leave: Boolean, val rest: Boolean, val holder: String? = nul
 class Games {
     // 기기(토큰 해시) + 실행 번호 → 표시
     private val holds = LinkedHashMap<String, Playing>()
-    /** 서버 id → 그 잠수를 끊게 한 게임의 실행 번호. 답을 못 받은 게임이 다시 물어도 같은 답을 주려고 둔다 */
-    private val tookBy = HashMap<String, String>()
+    /** 서버 id → 그 잠수를 끊게 한 게임. 답을 못 받은 게임이 다시 물어도 같은 답을 주고, 튕긴 뒤 다시 켠 게임이 이어서 알게([inherit]) 둔다 */
+    private val tookBy = HashMap<String, Took>()
+
+    /** [seenAt] = 그 게임이 들어가 있다고 알려 온 마지막 때 */
+    private class Took(val device: String, val run: String, var seenAt: Long)
+
     /** 나가라고 한 게임·폰: 실행 번호 + 서버 id → 이때까지는 그쪽이 들어가 있다고 해도 듣지 않는다 (답을 못 받은 쪽도 다음 알림에서 알게) */
     private val yielded = HashMap<String, Long>()
 
@@ -135,6 +139,7 @@ class Games {
     fun enter(device: String, run: String, label: String, sid: String, account: String?, address: String, now: Long, phone: Boolean = false): Boolean {
         val key = "$device/$run"
         val old = holds[key]
+        for (t in tookBy.values) if (t.run == run) t.seenAt = now
         if (old != null && old.sid == sid && now - old.seenAt < TTL_MS) {
             old.seenAt = now
             return false
@@ -144,7 +149,7 @@ class Games {
         // 앱이 다시 켜져 새 번호로 알려 왔으면 앞의 것을 대신한다 (한 폰은 한 서버에 하나만 들어간다)
         if (phone) dropIf { it.phone && it.device == device && it.sid == sid }
         // 다른 서버로 옮겼으면 앞 서버의 일은 끝났다
-        tookBy.entries.removeIf { it.value == run && it.key != sid }
+        tookBy.entries.removeIf { it.value.run == run && it.key != sid }
         holds.remove(key)
         // 번호만 바꿔 가며 끝없이 알려 와도 쌓이지 않게 (먼저 들어온 것부터 뺀다)
         while (holds.size >= MAX_GAMES) drop(holds.values.first())
@@ -154,7 +159,7 @@ class Games {
 
     /** 그 게임(폰)이 서버에서 나왔다. 표시가 있었으면 true */
     fun leave(device: String, run: String, now: Long = System.currentTimeMillis()): Boolean {
-        tookBy.values.removeIf { it == run }
+        tookBy.values.removeIf { it.run == run }
         yielded.keys.removeIf { it.startsWith("$run/") }
         gameLeft(device, run, now)
         return holds.remove("$device/$run")?.also { it.gone.countDown() } != null
@@ -168,7 +173,10 @@ class Games {
     fun drop(p: Playing): Boolean = holds.remove("${p.device}/${p.run}", p).also { p.gone.countDown() }
 
     /** 로그아웃한 기기의 것 */
-    fun dropDevice(device: String): Boolean = dropIf { it.device == device }
+    fun dropDevice(device: String): Boolean {
+        tookBy.values.removeIf { it.device == device }
+        return dropIf { it.device == device }
+    }
 
     /** 지운 서버의 것 */
     fun dropServer(sid: String): Boolean {
@@ -184,11 +192,16 @@ class Games {
 
     private fun dropIf(test: (Playing) -> Boolean): Boolean = holds.values.removeIf { p -> test(p).also { if (it) p.gone.countDown() } }
 
-    fun markTook(sid: String, run: String) {
-        tookBy[sid] = run
+    fun markTook(sid: String, device: String, run: String, now: Long = System.currentTimeMillis()) {
+        tookBy[sid] = Took(device, run, now)
     }
 
-    fun took(sid: String, run: String): Boolean = tookBy[sid] == run
+    fun took(sid: String, run: String): Boolean = tookBy[sid]?.run == run
+
+    /** 같은 PC 에서 튕긴 뒤 다시 켠 게임(새 번호)이 [sids] 에 들어왔다: 앞의 것이 끊은 잠수도 이번에 나올 때 되돌리게 넘겨받는다 (튕긴 지 [CRASH_MS] 안이면) */
+    fun inherit(sids: List<String>, device: String, run: String, now: Long) {
+        for (sid in sids) tookBy[sid]?.let { if (it.device == device && it.run != run && now - it.seenAt < CRASH_MS) markTook(sid, device, run, now) }
+    }
 
     /** 잠수가 다시 켜졌다 */
     fun started(sid: String) {
@@ -207,6 +220,7 @@ class Games {
 
     companion object {
         const val TTL_MS = 150_000L
+        private const val CRASH_MS = 600_000L
         private const val MAX_GAMES = 16
     }
 }

@@ -683,8 +683,12 @@ class HttpApi(app: CloudApp) {
             }
             action == "start" && method == "POST" -> {
                 val o = body(ex)
-                // 게임이 끝나 잠수를 다시 켜려는데 그 자리를 비켜 준 폰이 기다리고 있으면 폰이 이어 간다 (3.11.0)
-                if (w.token.kind == "game" && sessions.phoneBack(memberId, id)) return ok(ex)
+                if (w.token.kind == "game") {
+                    // 게임이 끝나 잠수를 다시 켜려는데 그 자리를 비켜 준 폰이 기다리고 있으면 폰이 이어 간다 (3.11.0)
+                    if (sessions.phoneBack(memberId, id)) return ok(ex)
+                    // restore = 사람이 누른 것이 아니라 게임에서 나와 저절로 되돌리는 것
+                    if (o.bool("restore") == true && sessions.turnedOff(memberId, id)) throw ApiError(409, "turned_off", "그 사이 잠수를 꺼서 다시 켜지 않았습니다")
+                }
                 val take = o.bool("take") == true
                 // 이어받기는 게임·폰이 나올 때까지 이 요청을 붙잡는다
                 if (take) limit("take:$memberId", 20, 60)

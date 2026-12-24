@@ -348,23 +348,27 @@
   - **자리** = 같은 마인크래프트 계정 + 같은 `Wire.addressKey(주소)`. 누가 있는지는 `Games.kt`(메모리에만): 게임·폰이 `POST presence {run, playing}` 을 1분마다 보내고 150초 소식이 없으면 끝난 것. `run` = 게임을 켤 때마다(폰은 잠수를 켤 때마다) 새 번호.
   - 가벼운 소식 `events?only=control&run=`: 채팅·좌표·자동 명령어 없이 서버마다 `on`·상태 글·`presence`·`takeover {sid, run?, by}`·`resume {sid, run}`. `MemberHub.controls` 에 있고 전체 소식(`subs`)과 따로다.
   - 이어받기: 게임은 `stop {take, run}` → `on` 이 꺼지면 들어감(최대 8초), 웹에서 [시작] 은 게임·폰이 있으면 409 `in_use`(`holder`·`label`·`canTake`) → 물어보고 `start {take}`. '다음부터 묻지 않기' = 회원 설정 `takeNoAsk`. 게임은 들어갈 때 묻지 않는다.
-    나오면 10초 뒤 모드가 `start` 를 보내 되돌린다(모드의 '다시 켜기' 스위치). **게임이나 PC 가 튕겨서 꺼졌으면 저절로 켜지 않는다**(설계에서 정함) — 다시 켠 게임이 같은 서버에 들어오면 앞의 것을 대신하고, 나올 때 되돌린다.
-  - 웹: `link.js`(코드 창·기기·[모드 받기]), 목록의 "게임에서 플레이 중". 시험: `gamelink` 83(CI)·`node tools/test-server/cloud/web-link-test.js` 62.
-- **마인크래프트 모드 (`mod/`, Fabric 1.20.1·1.21.4·26.3·26.4·26.4.1, 1.0.0)**: 읽을 것은 `mod/README.md`(폴더·빌드·지킬 것·새 버전 넣는 법). `mod/core` = 마인크래프트를 모르는 자바 17(통신·판단, 단위 시험 361), 나머지는 버전마다 얇은 층. 카페테리아의 화면·입력 방식을 가져와 썼다.
+    나오면 10초 뒤 모드가 `start` 를 보내 되돌린다(모드의 '다시 켜기' 스위치). 그 `start` 는 `{restore: true}` 이고, 그 사이 사람이 이 자리의 잠수를 껐으면(`SessionBox.turnedOff`, 메모리에만) 서버가 409 `turned_off` 로 거절한다 — 사람이 누른 시작(`{}`)은 그대로 켠다.
+    **게임이나 PC 가 튕겨서 꺼졌으면 저절로 켜지 않는다**(설계에서 정함) — 같은 PC 에서 다시 켠 게임이 10분 안에 들어오면 앞의 것이 끊은 잠수를 물려받아(`Games.inherit`), 나올 때 되돌린다.
+    누군가 나오기를 기다리는 동안(`start {take}`·폰의 `take`) 끊기를 눌렀거나 게임이 들어왔으면 켜지 않는다. 폰이 들어가면 같은 자리의 다른 폰은 모두 나온다.
+    운영 소식(입금)은 웹 화면과 '운영 허용' 을 켠 게임에만 간다. 이용 기간이 끝나고 7일 뒤 정리에서, 게임·앱을 그 안에 쓴 회원의 서버 목록은 남긴다(로그인 정보는 지움).
+  - 웹: `link.js`(코드 창·기기·[모드 받기]), 목록의 "게임에서 플레이 중". 시험: `gamelink` 85(CI)·`node tools/test-server/cloud/web-link-test.js` 62.
+- **마인크래프트 모드 (`mod/`, Fabric 1.20.1·1.21.4·26.3·26.4·26.4.1, 1.0.0)**: 읽을 것은 `mod/README.md`(폴더·빌드·지킬 것·새 버전 넣는 법). `mod/core` = 마인크래프트를 모르는 자바 17(통신·판단, 단위 시험 390), 나머지는 버전마다 얇은 층. 카페테리아의 화면·입력 방식을 가져와 썼다.
   - CI `jamsu-mod.yml`: core 시험 → 버전마다 xvfb 로 진짜 게임 + 바닐라 서버 + 진짜 jamsu-cloud 에서 23항목 → main 에서만 릴리스(`mod-N` 과 늘 같은 주소의 `mod` — 웹의 [모드 받기] 가 이것을 가리킨다, 없으면 404). 시험만 하려면 `mod/**` 를 고친 새 커밋을 `mod-test` 브랜치에 푸시. **게임은 이 PC 에서 띄우지 않는다.**
   - 26.x 바닐라 서버는 화이트리스트가 기본으로 켜져 있다 → 시험 서버에 `white-list=false`·`enforce-whitelist=false`.
   - **모드는 나온 자리에 켜진 잠수나 다른 표시(`presence` 의 app·game·other)가 보이면 되돌리지 않는다** (`Play.turnBackOn`) → 서버는 그 게임을 기다리는 폰을 가벼운 소식의 `presence` 에서 뺀다(`presenceJson(control = true)`). 이미 나간 모드 1.0.0 이 읽는 소식이므로 뜻을 바꾸지 말 것.
+  - 나온 까닭은 글로도 가린다(`LeaveReason` — 서버 종료·재시작·점검·연결 끊김이면 되돌리고, 나머지는 킥으로 봐서 되돌리지 않는다). 새 문구가 보이면 여기와 `LeaveReasonTest` 에 더한다. 켜 달라고 보낸 직후 같은 서버에 다시 들어가면 먼저 끊는다(`Jamsu.on`).
   - 못 본 것: 0.5초(끊긴 것을 본 뒤 들어가기까지)로 모자란 서버가 있는지, 루나·Feather. Modrinth 는 나중에.
 - **앱 연동 (3.11.0, 앱 2.9.0 GitHub 판만 — 설계 `docs/superpowers/specs/2026-12-24-app-linking-design.md`, 계획 `…/plans/2026-12-24-app-linking.md`)**: 사용자가 고른 방식 A = 클라우드 잠수를 앱의 원래 화면에서 폰 잠수와 똑같이(채팅·지도·걷기·문·아이템·메뉴).
   - 연결: 설정 → "웹과 연결" 카드에 웹의 코드. 회원 하나에 하나, 토큰은 Keystore(`TokenCrypto`). [연결 끊기] 는 이 폰만 — 서버는 폰에 남는다. 예전 연결 기록은 처음 켤 때 지운다. `Flavor.PLAY` 는 카드가 없다(`CloudHub` 도 안 돈다) — 켤 때 함께 바꿀 것은 설계 9장. **연결하지 않으면 화면이 예전과 똑같아야 한다.**
-  - 서버 목록은 하나: `ServerEntry.cloudId`(웹의 id)·`cloudAccount`, `cloud` = **[시작] 을 누르면 어디서 잠수할지** (바꿔도 웹의 서버를 지우지 않고, 도는 폰 잠수를 끊지 않는다). 처음 연결할 때 같은 계정·주소는 묶고(폰의 id 유지, 설정은 웹의 것), 폰에만 있는 것은 "웹에도 넣을까요?" 를 한 번 묻는다. 웹에서 지운 서버는 폰에 남고, 함께 쓰는 서버를 폰에서 지우면 웹에서도 지운다. 판단은 core `ListSync`.
+  - 서버 목록은 하나: `ServerEntry.cloudId`(웹의 id)·`cloudAccount`, `cloud` = **[시작] 을 누르면 어디서 잠수할지** (바꿔도 웹의 서버를 지우지 않고, 도는 폰 잠수를 끊지 않는다). 처음 연결할 때 같은 계정·주소는 묶고(폰의 id 유지, 웨이포인트는 합침), 설정이 다르면 "어느 쪽 설정을 쓸까요?"(답할 때까지 둘 다 안 고침, `undecided`), 폰에만 있는 것은 "웹에도 넣을까요?" 를 한 번 묻는다. 서버 설정을 고치는 사이 웹에서 바뀐 칸은 손대지 않았으면 웹의 것을 따른다(`ListSync.rebase`). 웹에서 지운 서버는 폰에 남고, 함께 쓰는 서버를 폰에서 지우면 웹에서도 지운다. 판단은 core `ListSync`.
     함께 쓰는 것: 서버 설정·자동 명령어·웨이포인트·차단 목록·`takeNoAsk`. 따로 두는 것: 버리기 잠금·화면 설정·그림 글자 스위치·채팅 기록 파일.
   - **폰 자리** (core `PhoneSeat` 판단 + `SeatDesk` 통신, 앱 `PhoneSeats`): 함께 쓰는 서버에서 폰 잠수를 켜기 전에 `presence {run, playing}` 으로 묻는다 → 비었으면 들어감, 누가 있으면 물어보고 `take: true`. 우리 서버에 닿지 않으면 예전처럼 그냥 시작. 나중에 켠 쪽이 이기고, **게임에게는 늘 비켜 주고 쉬다가**(`rest`) 돌아온다.
     언제 돌아갈지는 서버가 정한다(`Games.kt` `Rest`): 모드가 `start` 를 보내면 클라우드를 켜지 않고 폰에 `resume`, 게임이 꺼졌으면(소식 연결 끊김) 1분 뒤 `resume`, 나왔는데 30초 안에 `start` 가 없으면 `takeover by end`(폰 잠수 끝). 게임이 들어와 있으면 답이 없는 폰(인터넷 끊김)도 나온 것으로 본다. 이용 기간이 없어도 폰 자리는 된다.
     폰 잠수가 있는 동안에만 앱이 뒤에 있어도 가벼운 소식 연결 하나를 유지한다.
   - 걷기: 웹과 같은 입력 녹음(3.7.0). core `Pilot`(= `steer.js`)·`Follow`(= `follow.js`)·`CloudWalk`(= `move.js`·`map.js` 의 판단)가 엔진의 `Body` 를 `Terrain`(= `World` 또는 받은 `NearShapes`) 위에서 돌린다. **한쪽을 고치면 다른 쪽도** — `harness pilot`(30)이 웹 시험의 호출을 그대로 되풀이해 견준다. 앱의 `CloudMap` 은 지도 요청·움직임 소식을 `MapPanel` 에 잇는다.
   - 앱에는 결제·가격·구매 안내를 넣지 않는다: 이용 기간이 없으면 "이용 기간이 없어 클라우드에서 잠수할 수 없습니다" 까지만.
-  - 시험: `applink` 73·`phonelink` 51(둘 다 CI)·`pilot` 30·`harness cloud` 62(앱의 통신 코드 그대로)·`patchnotes` 22, 에뮬레이터는 `smoke.yml` 의 `link` 작업(`gh workflow run smoke.yml --ref <브랜치> -f only=link`): 시험 클라우드(`JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787`)에 코드로 연결 → 클라우드 잠수의 채팅·지도·문·걷기 → 폰 ↔ 웹 ↔ 게임 자리 바꾸기. PC 쪽은 `tools/screenshots/link-host.sh`·`link-web.js`, 앱 쪽은 `link.sh`, 아티팩트 `link-shots`.
+  - 시험: `applink` 88·`phonelink` 59(둘 다 CI)·`pilot` 30·`harness cloud` 62(앱의 통신 코드 그대로)·`patchnotes` 22, 에뮬레이터는 `smoke.yml` 의 `link` 작업(`gh workflow run smoke.yml --ref <브랜치> -f only=link`): 시험 클라우드(`JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787`)에 코드로 연결 → 클라우드 잠수의 채팅·지도·문·걷기 → 폰 ↔ 웹 ↔ 게임 자리 바꾸기. PC 쪽은 `tools/screenshots/link-host.sh`·`link-web.js`, 앱 쪽은 `link.sh`, 아티팩트 `link-shots`.
   - 못 본 것 → 사용자가 한 번씩: 실제 폰에서 연결·클라우드 잠수 걷기, 폰 잠수 중 게임으로 들어갔다 나오기, 제조사 절전이 쉬는 폰을 죽이는지. 심사용 연결 방법(Play)·서버 20개 한도는 안 정함.
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).

@@ -123,6 +123,8 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     @Volatile var chatLog = false
     /** 다른 곳(PC 게임 등)에서 같은 계정으로 들어와 밀려난 시각 (0 = 없음) */
     @Volatile var duplicateAt = 0L
+    /** 사람이 이 자리의 잠수를 껐다 (3.11.0). 다시 켤 때까지는 게임에서 나와도 저절로 되돌리지 않는다 */
+    var turnedOff = false
     /** 최근 채팅 보낸 시각들 (도배 방지) */
     val sentAt = ArrayDeque<Long>()
     /** 잠수 중으로 세어 둔 주소 키 (세고 있지 않으면 null) */
@@ -384,8 +386,9 @@ class SessionManager(
             val m = store.member(id) ?: continue
             if (roles.of(m) == Role.NONE) continue
             synchronized(h) {
-                publish(h, type, data)
                 val e = Event(type, data.toString())
+                // 앱의 화면에는 보내지 않는다: 앱으로는 운영 화면을 볼 수 없다 (입금자 이름·금액이 들어 있다)
+                for (s in h.subs) if (store.tokenOf(s.tokenHash)?.kind == "web") s.offer(e)
                 for (s in h.controls) if (opsOf(s.tokenHash, m)) s.offer(e)
             }
         }
@@ -828,9 +831,11 @@ class SessionManager(
      * 잠수를 시작한다. [take] = 이 서버에 게임(3.10.0)이나 폰(3.11.0)이 들어가 있으면 나가게 하고 이어받는다: 먼저 켤 수 있는지부터 보고
      * (안 되면 그 이유로 거절하고 그쪽은 그대로 둔다), 나가라고 알린 뒤 나왔다는 답을 [TAKE_WAIT_MS] 까지 기다렸다가 켠다.
      * 답이 없으면 그냥 켠다 — 그러면 마인크래프트 서버가 그쪽을 내보낸다. 기다리는 동안 회원 잠금은 쥐지 않는다.
+     * 그 사이 사람이 끊기를 눌렀거나 게임이 들어왔으면 켜지 않는다.
      */
     fun start(member: MemberRec, id: String, force: Boolean, note: String? = null, take: Boolean = false): StartResult {
         val h = hub(member.id)
+        val before: List<Playing>
         val told = synchronized(h) {
             val holds = when (val r = prepare(h, member, id, force, take)) {
                 is Prepared.Answer -> return r.result
@@ -840,6 +845,8 @@ class SessionManager(
             if (holds.isEmpty()) return begin(h, box, note)
             // 맡길 실행기가 없으면 내보내지 않는다
             if (!box.stopping() && scheduler.pick(Wire.addressKey(box.entry.address)) == null) return StartResult.Limit(FULL_TEXT)
+            box.turnedOff = false
+            before = holds
             holds.filter { askLeave(h, it) }
         }
         val until = System.nanoTime() + TAKE_WAIT_MS * 1_000_000
@@ -851,8 +858,11 @@ class SessionManager(
                 is Prepared.Answer -> return r.result
                 is Prepared.Go -> r.holds
             }
+            val box = h.boxes.getValue(id)
+            if (box.turnedOff) return StartResult.Bad("그 사이 끊기를 눌러 시작하지 않았습니다")
+            holds.firstOrNull { !it.phone && it !in before }?.let { return inUse(it) }
             holds.forEach { dropHold(h, it) }
-            return begin(h, h.boxes.getValue(id), note)
+            return begin(h, box, note)
         }
     }
 
@@ -873,6 +883,8 @@ class SessionManager(
         startBlock(h, member, box, force, take)?.let { return Prepared.Answer(it.result) }
         return Prepared.Go(onSeat(h, box).filter { it.inside })
     }
+
+    private fun inUse(p: Playing) = StartResult.InUse(if (p.phone) "app" else "game", p.label, canForce = false, canTake = true)
 
     /** hub 잠금 안에서 부른다. 바로 켜거나, 아직 끊는 중이면 다 끊긴 뒤에 켜게 해 둔다 ([restartStopped]) */
     private fun begin(h: MemberHub, box: SessionBox, note: String?): StartResult {
@@ -907,11 +919,26 @@ class SessionManager(
     private fun onSeat(h: MemberHub, account: String?, key: String): List<Playing> =
         h.games.live(System.currentTimeMillis()).filter { it.account == account && it.key == key }
 
-    private fun onSeat(h: MemberHub, box: SessionBox): List<Playing> = onSeat(h, box.account, Wire.addressKey(box.entry.address))
+    /** 이 서버의 자리에 있는 것들. 들어간 뒤에 그 서버의 주소나 계정을 고쳤어도 그 서버의 것이다 */
+    private fun onSeat(h: MemberHub, box: SessionBox): List<Playing> {
+        val key = Wire.addressKey(box.entry.address)
+        return h.games.live(System.currentTimeMillis()).filter { it.sid == box.entry.id || it.account == box.account && it.key == key }
+    }
 
     /** hub 잠금 안에서 부른다. 이 자리를 쓰는 서버 항목들 (같은 서버를 두 번 넣어 두었을 수 있다) */
     private fun seatBoxes(h: MemberHub, account: String?, key: String): List<SessionBox> =
         h.boxes.values.filter { it.account == account && Wire.addressKey(it.entry.address) == key }
+
+    /** hub 잠금 안에서 부른다. 이 자리의 잠수를 사람이 껐는지 적어 둔다 ([turnedOff]) */
+    private fun turned(h: MemberHub, account: String?, key: String, off: Boolean) {
+        for (b in seatBoxes(h, account, key)) b.turnedOff = off
+    }
+
+    /** 게임에서 나와 저절로 되돌리려는 잠수를 그 사이 사람이 껐는지 */
+    fun turnedOff(memberId: String, id: String): Boolean {
+        val h = hub(memberId)
+        return synchronized(h) { h.boxes[id]?.turnedOff == true }
+    }
 
     /** 그 게임(폰)에 이 서버에서 나가라고 알린다. 소식 연결이 없으면 false */
     private fun askLeave(h: MemberHub, p: Playing): Boolean = if (p.phone) tellPhone(h, p, "start") else askGame(h, p.device, p.run, p.sid)
@@ -958,22 +985,20 @@ class SessionManager(
                 askGame(h, token.hash, run, sid)
                 return PlayReply(took = false, leave = true)
             }
-            // 같은 PC 에서 튕긴 뒤 다시 켠 게임(새 번호): 소식 연결이 끊긴 앞의 것을 대신한다. 그것이 끊은 잠수도 이번에 나올 때 되돌린다
-            for (p in onSeat(h, box)) {
-                if (p.phone || p.device != token.hash || p.run == run || h.controls.any { it.tokenHash == p.device && it.run == p.run && !it.closed }) continue
-                if (h.games.took(sid, p.run)) h.games.markTook(sid, run)
-                h.games.drop(p)
-            }
+            // 같은 PC 에서 튕긴 뒤 다시 켠 게임(새 번호)은 앞의 것을 대신한다 (한 계정은 한 서버에 둘이 들어갈 수 없다)
+            for (p in onSeat(h, box)) if (!p.phone && p.device == token.hash && p.run != run) h.games.drop(p)
             val changed = h.games.enter(token.hash, run, token.label, sid, box.account, box.entry.address, now)
             val me = h.games.find(token.hash, run, now)!!
             val seat = onSeat(h, me.account, me.key)
+            val boxes = seatBoxes(h, me.account, me.key)
+            h.games.inherit(boxes.map { it.entry.id }, token.hash, run, now)
             val rested = restPhones(h, seat, token.hash, run)
-            if (rested) h.games.markTook(sid, run)
+            if (rested) h.games.markTook(sid, token.hash, run)
             // 게임이 들어와 있으면 폰은 답이 없어도(인터넷이 끊김) 나온 것이다
             for (p in seat) p.rest?.out = true
             var took = rested
-            for (b in seatBoxes(h, me.account, me.key)) {
-                giveWay(h, b, run)
+            for (b in boxes) {
+                giveWay(h, b, token.hash, run)
                 took = took || h.games.took(b.entry.id, run)
             }
             if (changed || rested) seatsChanged(h)
@@ -984,15 +1009,19 @@ class SessionManager(
     /** 게임이나 폰이 서버에서 나왔다 */
     fun notPlaying(memberId: String, token: TokenRec, run: String) {
         val h = hub(memberId)
-        synchronized(h) { if (h.games.leave(token.hash, run)) seatsChanged(h) }
+        synchronized(h) {
+            // 게임이 끝나기를 기다리던 폰을 사람이 껐다
+            h.games.find(token.hash, run, System.currentTimeMillis())?.let { if (it.rest != null) turned(h, it.account, it.key, off = true) }
+            if (h.games.leave(token.hash, run)) seatsChanged(h)
+        }
     }
 
     /**
-     * hub 잠금 안에서 부른다. 게임([run])이 들어왔거나 들어가려고 해서 이 잠수를 끊는다. 켜 둔 것이었으면 "이 게임이 이어받았다"고 적어 둔다.
+     * hub 잠금 안에서 부른다. 게임([device]·[run])이 들어왔거나 들어가려고 해서 이 잠수를 끊는다. 켜 둔 것이었으면 "이 게임이 이어받았다"고 적어 둔다.
      * 게임이 알리기 전에 마인크래프트 서버가 먼저 잠수를 튕겨 냈어도 마찬가지다 — 그 표시(duplicateAt)는 내 게임 때문이라 지운다.
      * [run] 이 없으면 폰이 이어받는 것이다
      */
-    private fun giveWay(h: MemberHub, box: SessionBox, run: String?) {
+    private fun giveWay(h: MemberHub, box: SessionBox, device: String, run: String?) {
         val kicked = System.currentTimeMillis() - box.duplicateAt < KICKED_MS
         box.duplicateAt = 0
         val on = holding(h, box)
@@ -1000,7 +1029,7 @@ class SessionManager(
             addLine(h, box, LogLine(System.currentTimeMillis(), LogLine.Kind.SYSTEM, ChatText.of("${if (run != null) "게임" else "폰"}에서 이어받아 잠수를 끊었습니다")))
             stopBox(h, box)
         }
-        if (run != null && (on || kicked)) h.games.markTook(box.entry.id, run)
+        if (run != null && (on || kicked)) h.games.markTook(box.entry.id, device, run)
     }
 
     /** 클라우드가 이 자리를 쓰고 있는지 (사용자가 이미 끊는 중이던 것은 아니다) */
@@ -1025,33 +1054,47 @@ class SessionManager(
     /**
      * 폰이 [sid] 서버에 들어가려 하거나, 들어가 있다고(1분마다) 알려 왔다 (3.11.0). 없는 서버면 null.
      * [take] = 그 자리의 클라우드·게임·다른 폰을 내보내고 들어간다 — 나왔다는 답을 [TAKE_WAIT_MS] 까지 (회원 잠금 밖에서) 기다린다.
+     * 그 사이 사람이 끊기를 눌렀거나 게임이 들어왔으면 들어가지 않는다.
      * [resting] = 게임에 자리를 비켜 주고 쉬는 중이다
      */
     fun phone(memberId: String, token: TokenRec, run: String, sid: String, take: Boolean, resting: Boolean): SeatReply? {
         val h = hub(memberId)
         fun mine(p: Playing) = p.phone && p.device == token.hash && p.sid == sid
+        val before: List<Playing>
         val (boxes, told) = synchronized(h) {
             val box = h.boxes[sid] ?: return null
             if (!take) return phoneReport(h, box, token, run, resting)
+            box.turnedOff = false
             val boxes = seatBoxes(h, box.account, Wire.addressKey(box.entry.address))
-            boxes.forEach { giveWay(h, it, null) }
-            boxes to onSeat(h, box).filter { it.inside && !mine(it) && askLeave(h, it) }
+            boxes.forEach { giveWay(h, it, token.hash, null) }
+            before = onSeat(h, box)
+            boxes to before.filter { it.inside && !mine(it) && askLeave(h, it) }
         }
         val until = System.nanoTime() + TAKE_WAIT_MS * 1_000_000
         for (p in told) p.gone.await(until - System.nanoTime(), TimeUnit.NANOSECONDS)
         while (boxes.any { it.status.state.isActive() } && System.nanoTime() < until) Thread.sleep(50)
         synchronized(h) {
             val box = h.boxes[sid] ?: return null
+            if (box.turnedOff) return SeatReply(leave = true, rest = false)
+            onSeat(h, box).firstOrNull { !it.phone && it !in before }?.let { return SeatReply(leave = true, rest = false, holder = "game", label = it.label) }
             // 기다리는 사이 다른 화면이 켠 것이 있어도 내보낸다
-            for (b in seatBoxes(h, box.account, Wire.addressKey(box.entry.address))) giveWay(h, b, null)
-            for (p in onSeat(h, box)) if (!mine(p)) if (p.phone) sendOut(h, p, "start") else dropHold(h, p)
-            val now = System.currentTimeMillis()
+            for (b in seatBoxes(h, box.account, Wire.addressKey(box.entry.address))) giveWay(h, b, token.hash, null)
+            for (p in onSeat(h, box)) if (!mine(p) && !p.phone) dropHold(h, p)
             h.games.forgetYielded(run, sid)
-            h.games.enter(token.hash, run, token.label, sid, box.account, box.entry.address, now, phone = true)
-            h.games.find(token.hash, run, now)?.rest = null
+            enterPhone(h, box, token, run).rest = null
             seatsChanged(h)
             return SeatReply(leave = false, rest = false)
         }
+    }
+
+    /** hub 잠금 안에서 부른다. 이 폰이 자리에 들어간다. 그 자리의 다른 폰은(게임이 끝나기를 기다리던 것도) 이 폰이 대신한다 */
+    private fun enterPhone(h: MemberHub, box: SessionBox, token: TokenRec, run: String): Playing {
+        val now = System.currentTimeMillis()
+        val sid = box.entry.id
+        for (p in onSeat(h, box)) if (p.phone && !(p.device == token.hash && p.sid == sid)) sendOut(h, p, "start")
+        h.games.enter(token.hash, run, token.label, sid, box.account, box.entry.address, now, phone = true)
+        turned(h, box.account, Wire.addressKey(box.entry.address), off = false)
+        return h.games.find(token.hash, run, now)!!
     }
 
     /** hub 잠금 안에서 부른다. [phone] 의 이어받지 않는 쪽: 자리가 비어 있으면 들어가도(있어도) 된다고, 아니면 누가 있는지 답한다 */
@@ -1080,9 +1123,9 @@ class SessionManager(
             return SeatReply(leave = true, rest = false, holder = holder?.first, label = holder?.second)
         }
         if (mine == null) {
-            h.games.enter(token.hash, run, token.label, sid, account, box.entry.address, now, phone = true)
+            val p = enterPhone(h, box, token, run)
             // 쉬는 중이라는데 모르는 번호: 우리 서버를 다시 켰다. 게임이 다시 알려 올 때까지 잠깐 기다리게 한다 (Rest.next)
-            if (resting) h.games.find(token.hash, run, now)?.rest = Rest(game?.device, game?.run, now).also { it.out = true }
+            if (resting) p.rest = Rest(game?.device, game?.run, now).also { it.out = true }
             seatsChanged(h)
             return SeatReply(leave = false, rest = resting)
         }
@@ -1178,9 +1221,7 @@ class SessionManager(
             return StartBlock(StartResult.Limit(fullSeatsText(total)), noRoom = true)
         }
         // 게임·폰이 들어가 있는지는 맨 끝에: 켤 수 없는 다른 이유가 있으면 "그쪽을 끊을까요" 를 묻지 않게 (쉬는 폰은 막지 않는다)
-        if (!take) onSeat(h, box).filter { it.inside }.minByOrNull { it.phone }?.let {
-            return StartBlock(StartResult.InUse(if (it.phone) "app" else "game", it.label, canForce = false, canTake = true))
-        }
+        if (!take) onSeat(h, box).filter { it.inside }.minByOrNull { it.phone }?.let { return StartBlock(inUse(it)) }
         return null
     }
 
@@ -1279,6 +1320,7 @@ class SessionManager(
         box.queueNote = null
         box.stopAsked = false
         h.games.started(id)
+        turned(h, box.account, Wire.addressKey(box.entry.address), off = false)
         // 이 자리에서 게임이 끝나기를 기다리던 폰은 더 기다릴 것이 없다 (들어가 있던 폰은 켜기 전에 내보냈다)
         for (p in onSeat(h, box)) if (p.phone) sendOut(h, p, "start")
         lastLaunchAt = System.currentTimeMillis()
@@ -1356,6 +1398,7 @@ class SessionManager(
         synchronized(h) {
             val box = h.boxes[id] ?: return false
             if (device == null || takeBy == null) {
+                turned(h, box.account, Wire.addressKey(box.entry.address), off = true)
                 stopBox(h, box)
                 val phones = onSeat(h, box).filter { it.phone }
                 phones.forEach { sendOut(h, it, "stop") }
@@ -1363,8 +1406,8 @@ class SessionManager(
             } else {
                 // 이제 사람이 들어가려는 것이므로, 앞서 잠수가 이어받은 일로 내보내지 않는다
                 h.games.forgetYielded(takeBy, id)
-                giveWay(h, box, takeBy)
-                if (restPhones(h, onSeat(h, box), device, takeBy)) h.games.markTook(id, takeBy)
+                giveWay(h, box, device, takeBy)
+                if (restPhones(h, onSeat(h, box), device, takeBy)) h.games.markTook(id, device, takeBy)
             }
             return true
         }
@@ -2175,7 +2218,9 @@ class SessionManager(
                 }
             }
             val sf = store.servers(m.id)
-            if (synchronized(sf) { sf.entries.isNotEmpty() }) {
+            // 게임이나 앱을 연결해 쓰고 있으면 이용 기간이 없어도 서버 목록을 쓰는 중이다 (3.11.0)
+            val linked = store.tokensOf(m.id).any { it.kind != "web" && now - it.lastSeenAt <= lapseKeepMs() }
+            if (!linked && synchronized(sf) { sf.entries.isNotEmpty() }) {
                 val h = hub(m.id)
                 // 서버 넣기와 같은 잠금 안에서 한 번 더 본다
                 synchronized(h) {
