@@ -148,6 +148,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: game
     runs-on: ubuntu-24.04
+    # 둘이 겹쳐 돌면 예전 것이 mod 를 덮을 수 있다
+    concurrency: jamsu-mod-release
     permissions:
       contents: write
     steps:
@@ -170,7 +172,11 @@ jobs:
           grep -q '[^[:space:]]' notes.md || { echo "::error::mod/CHANGES.md 에 '## $V' 의 글이 있어야 합니다"; exit 1; }
           mkdir fixed
           for MC in 1.20.1 1.21.4 26.3 26.4 26.4.1; do cp "jars/jamsucraft-$MC-$V.jar" "fixed/jamsucraft-$MC.jar"; done
-          gh release create "$TAG" jars/*.jar --latest=false --target "$GITHUB_SHA" --title "잠수크래프트 모드 v$V ($TAG)" --notes-file notes.md
+          # 도중에 실패해 다시 돌리면 앞에서 만든 것이 있을 수 있다
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --latest=false --target "$GITHUB_SHA" --title "잠수크래프트 모드 v$V ($TAG)" --notes-file notes.md
+          gh release upload "$TAG" jars/*.jar --clobber
+          NEWEST=$(gh release list --limit 200 --json tagName -q '[.[].tagName | select(test("^mod-[0-9]+$")) | ltrimstr("mod-") | tonumber] | max')
+          if [ "$NEWEST" -gt "${{ github.run_number }}" ]; then echo "더 새 모드(mod-$NEWEST)가 이미 나가 있어 mod 는 그대로 둡니다"; exit 0; fi
           printf '늘 가장 새 모드입니다 (지금: v%s = %s). 마인크래프트 버전에 맞는 파일 하나와 Fabric API 를 mods 폴더에 넣으세요.\n\n' "$V" "$TAG" | cat - notes.md > fixed.md
           gh release view mod > /dev/null 2>&1 || gh release create mod --latest=false --target "$GITHUB_SHA" --title "잠수크래프트 모드" --notes "준비 중"
           gh release upload mod fixed/*.jar --clobber

@@ -9,6 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,6 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -108,6 +112,14 @@ class ApiTest {
     private FakeSite site;
     private Path file;
     private Jamsu jamsu;
+
+    /** 자바가 HTTP 를 처음 쓸 때 드는 1초쯤을 미리 치른다. 시험이 한꺼번에 시작해서, 안 그러면 10배 빠른 10초 제한에 걸린다 */
+    @BeforeAll
+    static void warmUp() throws Exception {
+        try (FakeSite site = new FakeSite()) {
+            HttpClient.newHttpClient().send(HttpRequest.newBuilder(site.uri()).build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
 
     @BeforeEach
     void open() throws IOException {

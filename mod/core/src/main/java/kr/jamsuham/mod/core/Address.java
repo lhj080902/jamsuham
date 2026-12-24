@@ -23,6 +23,13 @@ final class Address {
 
     private Address() {}
 
+    /** 26.4 부터 서버 목록에 "이름@주소?값" 으로도 적는다. 이름과 값은 서버가 읽는 것이라 들어가는 곳만 남긴다 (게임의 ServerAddress.parseString 과 같은 차례) */
+    static String place(String typed) {
+        int query = typed.lastIndexOf('?');
+        String a = query < 0 ? typed : typed.substring(0, query);
+        return a.substring(a.indexOf('@') + 1);
+    }
+
     /** 비교용 주소. 웹 서버의 {@code Wire.addressKey} 와 같은 규칙이다 — 바꾸면 함께 바꾼다 */
     static String key(String address) {
         String a = address.strip().toLowerCase(Locale.ROOT);

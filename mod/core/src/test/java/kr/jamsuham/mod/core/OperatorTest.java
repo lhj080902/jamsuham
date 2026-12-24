@@ -31,14 +31,14 @@ class OperatorTest {
         w.net.nothing();
         w.run();
         w.net.take("GET admin/deposits?status=pending", null).ok("{ok:true,deposits:["
-                + "{id:D1,depositor:'김철수',plan:m1,planName:'한 달',amount:5000,days:30,sessions:2,createdAt:1800000000000,status:pending,member:mem1,memberName:'홍길동',"
+                + "{id:D1,depositor:'김§0철수',plan:m1,planName:'한 달',amount:5000,days:30,sessions:2,createdAt:1800000000000,status:pending,member:mem1,memberName:'홍길동',"
                 + "current:{until:1805000000000,forever:false,sessions:2,suspended:false}},"
                 + "{id:D2,depositor:'이영희',plan:m1,planName:'한 달',amount:12000,days:90,sessions:2,createdAt:1800000000001,status:pending,member:mem2,memberName:'관리자',"
                 + "current:{forever:true,sessions:3,suspended:true,role:staff}},"
                 + "{id:D3,depositor:'박영수',plan:m1,planName:'한 달',amount:5000,days:30,sessions:2,createdAt:1800000000002,status:pending,member:mem3}]}");
         w.run();
         assertEquals(List.of(Reply.of(List.of(
-                new Operator.Deposit("D1", "홍길동", "김철수", 5000, 30, 2, 1_800_000_000_000L, 1_805_000_000_000L, false, false, null),
+                new Operator.Deposit("D1", "홍길동", "김0철수", 5000, 30, 2, 1_800_000_000_000L, 1_805_000_000_000L, false, false, null),
                 new Operator.Deposit("D2", "관리자", "이영희", 12000, 90, 2, 1_800_000_000_001L, 0, true, true, "staff"),
                 new Operator.Deposit("D3", "mem3", "박영수", 5000, 30, 2, 1_800_000_000_002L, 0, false, false, null)))), replies, "탈퇴한 회원은 번호로 보인다");
     }

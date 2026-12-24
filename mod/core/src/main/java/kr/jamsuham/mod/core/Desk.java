@@ -22,9 +22,14 @@ final class Desk implements Operator {
     private static Deposit deposit(JsonObject o) {
         String member = Json.str(o, "memberName");
         JsonObject now = Json.obj(o, "current");
-        return new Deposit(Json.str(o, "id"), member == null ? Json.text(o, "member") : member, Json.text(o, "depositor"), Json.num(o, "amount"),
+        return new Deposit(Json.str(o, "id"), member == null ? Json.text(o, "member") : member, depositor(o), Json.num(o, "amount"),
                 (int) Json.num(o, "days"), (int) Json.num(o, "sessions"), Json.num(o, "createdAt"),
                 Json.num(now, "until"), Json.flag(now, "forever"), Json.flag(now, "suspended"), Json.str(now, "role"));
+    }
+
+    /** 입금자 이름. 회원이 적는 글이라, 뒤의 금액까지 꾸밀 수 있는 § 를 뺀다 */
+    static String depositor(JsonObject o) {
+        return Json.text(o, "depositor").replace("§", "");
     }
 
     @Override

@@ -41,13 +41,16 @@ final class Play {
         final boolean always;
         long at;
         final long until;
+        /** 끊으라고 한 것이 꺼지기를 아직 기다린다 (들어가기 전에 그만두었다). 꺼진 것을 봤으면 null */
+        Trip.Cut cut;
         boolean sending;
         /** 보냈는데 답을 받지 못했다 — 켜졌을 수도 있다 */
         boolean unsure;
 
-        Back(boolean always, long at) {
+        Back(boolean always, long at, Trip.Cut cut) {
             this.always = always;
             this.at = at;
+            this.cut = cut;
             until = at + GIVE_UP_MS;
         }
     }
@@ -64,8 +67,8 @@ final class Play {
     /** 우리 서버가 모른다고 한 서버. 목록이 바뀔 때까지 묻지 않는다 */
     private final Set<String> gone = new HashSet<>();
 
-    /** 우리 서버가 이 게임이 들어가 있다고 알고 있을 수 있는 서버 */
-    private String held;
+    /** 우리 서버가 이 게임이 들어가 있다고 알고 있을 수 있는 서버. 답을 받지 못하면 둘 이상일 수 있다 */
+    private Set<String> held = Set.of();
     /** 마지막으로 알리고 답까지 받은 것 */
     private String told;
     /** 바뀐 것이 없어도 한 번 더 알린다 */
@@ -102,7 +105,7 @@ final class Play {
 
     /** 이 서버에 적힌 "게임" 표시가 이 게임의 것인지. 나온 뒤에도 우리 서버가 알 때까지는 그렇다 */
     boolean ours(String sid) {
-        return here(sid) || sid.equals(held);
+        return here(sid) || held.contains(sid);
     }
 
     // ------------------------------------------------------------ 게임에서 일어난 일
@@ -239,7 +242,7 @@ final class Play {
 
     private void finishClosing() {
         long now = worker.now();
-        boolean left = telling == null && (held == null || now < tellAfter) || now >= closeAt + CLOSE_TELL_MS;
+        boolean left = telling == null && (held.isEmpty() || now < tellAfter) || now >= closeAt + CLOSE_TELL_MS;
         if (left) turnBackOn();
         if (left && backs.isEmpty() || now >= closeAt + CLOSE_MS) closing.run();
     }
@@ -260,7 +263,7 @@ final class Play {
 
         boolean looking = false;
         for (Model.Entry e : jamsu.model.entries()) {
-            if (!e.on() || trip.cuts.containsKey(e.id())) continue;
+            if (!jamsu.on(e) || trip.cuts.containsKey(e.id())) continue;
             Same same = same(trip, e);
             if (same == Same.YES) cut(trip, e);
             else if (same == Same.LOOKING && now < trip.lookUntil) looking = true;
@@ -270,7 +273,7 @@ final class Play {
         for (Map.Entry<String, Trip.Cut> x : trip.cuts.entrySet()) {
             Trip.Cut cut = x.getValue();
             Model.Entry e = jamsu.model.entry(x.getKey());
-            if (cut.offAt == 0 && (e == null || !e.on())) {
+            if (cut.offAt == 0 && !cut.early && (e == null || !e.on())) {
                 cut.offAt = now;
                 jamsu.wake(OFF_MS);
             }
@@ -287,13 +290,16 @@ final class Play {
             trip.cutAt = worker.now();
             jamsu.wake(STOP_MS);
         }
-        Trip.Cut cut = new Trip.Cut(e.title());
+        Trip.Cut cut = new Trip.Cut(e.title(), !e.on());
         trip.cuts.put(e.id(), cut);
         trip.took.add(e.id());
         JsonObject body = new JsonObject();
         body.addProperty("take", true);
         body.addProperty("run", jamsu.run);
-        jamsu.act(e.id(), false, body, Jamsu.REQUEST_MS, r -> cut.failed = !r.ok());
+        jamsu.act(e.id(), false, body, Jamsu.REQUEST_MS, r -> {
+            cut.failed = !r.ok();
+            cut.early = false;
+        });
     }
 
     // ------------------------------------------------------------ 같은 서버인지
@@ -351,13 +357,16 @@ final class Play {
         if (inside != null && inside.taken != null) return;
         Trip trip = inside;
         String sid = trip == null ? null : trip.sid;
-        if (!again && (sid == null ? held == null : sid.equals(told) && now < beatAt)) return;
+        if (!again && (sid == null ? held.isEmpty() : sid.equals(told) && now < beatAt)) return;
 
-        String before = held;
+        Set<String> before = held;
         Object mine = new Object();
         telling = mine;
         again = false;
-        if (sid != null) held = sid;
+        if (sid != null) {
+            held = new HashSet<>(before);
+            held.add(sid);
+        }
         JsonObject body = new JsonObject();
         body.addProperty("run", jamsu.run);
         body.addProperty("playing", sid);
@@ -365,14 +374,12 @@ final class Play {
             if (telling != mine) return; // 그 사이 연결이 풀렸다
             telling = null;
             if (r.ok()) {
-                held = sid;
+                held = sid == null ? Set.of() : Set.of(sid);
                 told = sid;
                 beatAt = worker.now() + BEAT_MS;
                 jamsu.wake(BEAT_MS);
-                if (sid == null) {
-                    jamsu.model.release(before);
-                    return;
-                }
+                for (String left : before) if (!left.equals(sid)) jamsu.model.release(left);
+                if (sid == null) return;
                 if (Json.flag(r.value(), "took")) {
                     if (trip.endedAt == 0) trip.took.add(sid);
                     else backLater(trip, sid);
@@ -393,7 +400,7 @@ final class Play {
     private void backLater(Trip trip, String sid) {
         if (trip.taken != null || trip.reason != null && !trip.reason.restores) return;
         long at = trip.endedAt + BACK_MS;
-        backs.put(sid, new Back(trip.reason == null, at));
+        backs.put(sid, new Back(trip.reason == null, at, trip.cuts.get(sid)));
         jamsu.wake(at - worker.now());
     }
 
@@ -403,8 +410,9 @@ final class Play {
             Model.Entry e = jamsu.model.entry(sid);
             for (Trip t : new Trip[] {going, inside}) {
                 if (e == null || t == null || same(t, e) != Same.YES) continue;
-                backs.remove(sid);
-                t.took.add(sid);
+                // 스위치를 꺼 두었으면 켜지 않을 것이었다. 이번에 못 들어가도 켜지 않는다
+                if (backs.remove(sid).always || jamsu.restore) t.took.add(sid);
+                break;
             }
         }
     }
@@ -413,21 +421,25 @@ final class Play {
         long now = worker.now();
         for (String sid : List.copyOf(backs.keySet())) {
             Back back = backs.get(sid);
-            if (back.sending || closing == null && now < back.at) continue;
             Model.Entry e = jamsu.model.entry(sid);
+            if (back.cut != null && (back.cut.failed || e == null || !e.on())) back.cut = null;
+            if (back.sending || closing == null && now < back.at) continue;
             if (now > back.until) {
                 backs.remove(sid);
                 continue;
             }
+            if (back.cut != null) continue;
             // 목록이 지금 것이고, 우리 서버가 이 게임이 나온 것을 알고, 그 서버에 다시 들어가는 중이 아니어야 한다
-            if (closing == null && (jamsu.link != State.Link.ONLINE || sid.equals(held) || e != null && looking(e))) continue;
+            if (closing == null && (jamsu.link != State.Link.ONLINE || held.contains(sid) || e != null && looking(e))) continue;
             if (e == null || e.on() || !back.always && !jamsu.restore || jamsu.model.hold(e, ours(sid), "app", "game", "other") != null) {
                 backs.remove(sid);
                 if (e != null && e.on() && back.unsure) jamsu.notice(Notice.RESTORED, e.title());
                 continue;
             }
             back.sending = true;
-            jamsu.act(sid, true, new JsonObject(), Jamsu.REQUEST_MS, r -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("restore", true); // 그 사이 사람이 이 잠수를 껐으면 우리 서버가 켜지 않는다 (turned_off)
+            jamsu.act(sid, true, body, Jamsu.REQUEST_MS, r -> {
                 if (backs.get(sid) != back) return; // 그 사이 직접 눌렀거나, 다시 들어갔거나, 연결이 풀렸다
                 back.sending = false;
                 if (Reply.NO_ANSWER.equals(r.code()) && closing == null) {
@@ -438,7 +450,7 @@ final class Play {
                 }
                 backs.remove(sid);
                 if (r.ok()) jamsu.notice(Notice.RESTORED, e.title());
-                else jamsu.notice(Notice.RESTORE_FAILED, e.title(), Jamsu.why(r));
+                else if (!"turned_off".equals(r.code())) jamsu.notice(Notice.RESTORE_FAILED, e.title(), Jamsu.why(r));
             });
         }
     }

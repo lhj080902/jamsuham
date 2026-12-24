@@ -275,7 +275,8 @@ class StateTest {
     void newDepositIsNoticed() {
         World w = new World(dir, "tok");
         w.helloWith(",owner:true,ops:true,pendingDeposits:0");
-        w.event("deposit", "{pending:1,deposit:{id:D1,status:pending,depositor:'김철수',amount:5000}}");
+        // 입금자 이름은 회원이 적는다. § 는 뒤의 글을 숨기거나 꾸밀 수 있어 뺀다
+        w.event("deposit", "{pending:1,deposit:{id:D1,status:pending,depositor:'§김철수',amount:5000}}");
         assertEquals(1, w.jamsu.state().pendingDeposits());
         assertEquals(List.of("DEPOSIT 김철수 / 5000"), w.notices);
 

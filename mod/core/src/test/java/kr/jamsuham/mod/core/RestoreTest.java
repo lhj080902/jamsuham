@@ -23,6 +23,9 @@ class RestoreTest {
     private static final String IN = "{run:RUN,playing:a}";
     private static final String OUT = "{run:RUN,playing:null}";
 
+    /** 저절로 되돌리는 것 (사람이 누른 시작은 빈 몸통) */
+    private static final String RESTORE = "{restore:true}";
+
     @TempDir
     Path dir;
 
@@ -73,7 +76,7 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), reason);
         startsAfter(w, 10_000);
-        FakeNet.Sent start = w.net.take("POST servers/a/start", "{}");
+        FakeNet.Sent start = w.net.take("POST servers/a/start", RESTORE);
         assertTrue(w.row("a").busy());
         w.presence(); // 답을 기다리는 사이에 다른 소식이 왔다고 또 보내지 않는다
         w.net.nothing();
@@ -115,7 +118,7 @@ class RestoreTest {
         w.net.take("POST presence", IN).ok("{ok:true,took:true,leave:false}");
         leave(w, j, LeaveReason.BY_HAND);
         startsAfter(w, 10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 들어가자마자 나와서, 끊어 주었다는 답이 나온 뒤에 왔다 */
@@ -130,7 +133,7 @@ class RestoreTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         startsAfter(w, 9_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
         assertEquals(List.of(), w.notices);
     }
 
@@ -184,7 +187,7 @@ class RestoreTest {
             default -> j.left(LeaveReason.KICKED); // 들어갔다는 말 없이
         }
         startsAfter(w, 10_000);
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(List.of("RESTORED 바다마을"), w.notices);
     }
@@ -200,7 +203,7 @@ class RestoreTest {
         w.net.take("POST servers/a/stop", "{take:true,run:RUN}").ok();
         w.status("a", "STOPPED", false);
         startsAfter(w, 9_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 끊지 못했으면 켜져 있는 그대로 둔다 */
@@ -226,7 +229,7 @@ class RestoreTest {
         w.pass(3_000);
         w.enter("mc.stranger.com");
         startsAfter(w, 7_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 같은 서버에 다시 들어갔다가 이번에는 쫓겨났다 */
@@ -270,25 +273,116 @@ class RestoreTest {
         w.worker.hold = true;
         w.join("play.example.kr");
         startsAfter(w, 1_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
-    /** 다시 켜 달라고 보내자마자 같은 서버에 다시 들어갔다: 켜졌든 아니든 나중에 나올 때 되돌린다 */
-    @Test
-    void backWhileTheStartIsOnItsWay() {
+    /**
+     * 다시 켜 달라고 보내자마자 같은 서버에 다시 들어간다: 목록에는 아직 꺼져 있어도 곧 켜져서 게임을 튕겨 낸다 → 먼저 끊는다.
+     * 켜졌든 아니든 나중에 나올 때 되돌린다
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void backWhileTheStartIsOnItsWay(boolean started) {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        FakeNet.Sent start = w.net.take("POST servers/a/start", "{}");
-        Joining again = w.enter("sea.example.kr");
-        start.refuse(409, "{error:limit,message:'동시에 잠수할 수 있는 서버는 2개입니다'}");
+        FakeNet.Sent start = w.net.take("POST servers/a/start", RESTORE);
+        Joining again = w.join("sea.example.kr");
+        assertEquals(Joining.Step.STOPPING, again.step());
+        w.run();
+        FakeNet.Sent stop = w.net.take("POST servers/a/stop", "{take:true,run:RUN}");
+        if (started) {
+            w.status("a", "CONNECTING", true);
+            start.ok();
+        } else {
+            start.refuse(409, "{error:limit,message:'동시에 잠수할 수 있는 서버는 2개입니다'}");
+        }
+        w.pass(1_000);
+        assertEquals(Joining.Step.STOPPING, again.step(), "끊었다는 답이 오기 전에는 들어가지 않는다");
+        if (started) w.status("a", "STOPPED", false);
+        stop.ok();
+        w.run();
+        w.pass(500);
+        assertEquals(Joining.Step.GO, again.step());
+        again.entered();
         w.run();
         w.net.take("POST presence", IN).ok("{ok:true,took:false,leave:false}");
         w.run();
         assertEquals(List.of("TOOK 바다마을"), w.notices);
         leave(w, again, LeaveReason.BY_HAND);
         startsAfter(w, 10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
+    }
+
+    /** 켰다는 답은 왔는데 목록에는 아직 보이지 않을 때 들어가도 같다. 2초 넘게 보이지 않으면 꺼진 것이다 */
+    @ParameterizedTest
+    @ValueSource(longs = {1_999, 2_000})
+    void backBeforeTheListShowsIt(long after) {
+        World w = World.online(dir, sea(true));
+        leave(w, inside(w), LeaveReason.BY_HAND);
+        w.pass(10_000);
+        w.net.take("POST servers/a/start", RESTORE).ok();
+        w.pass(after);
+        assertEquals(after < 2_000 ? Joining.Step.STOPPING : Joining.Step.GO, w.join("sea.example.kr").step());
+        w.run();
+        if (after < 2_000) w.net.take("POST servers/a/stop", "{take:true,run:RUN}");
+        w.net.nothing();
+    }
+
+    /** 나왔다는 말을 우리 서버가 듣지 못한 채 목록의 다른 서버에 들어갔다 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void movedWhileTheSiteWasAway(boolean outage) {
+        String wood = server("b", "숲마을", "wood.example.com", STEVE, "STOPPED", false);
+        World w = World.online(dir, sea(true), wood);
+        Joining j = inside(w);
+        w.presence(hold("game", "이 컴퓨터", "a", "sea.example.kr", STEVE));
+        if (outage) w.net.stream().drop();
+        j.left(LeaveReason.BY_HAND);
+        w.run();
+        if (outage) w.net.nothing();
+        else w.net.take("POST presence", OUT).noAnswer();
+        Joining next = w.join("wood.example.com");
+        w.pass(2_000);
+        assertEquals(Joining.Step.GO, next.step());
+        next.entered();
+        w.run();
+        w.pass(outage ? 15_000 : 3_000);
+        // 우리 서버는 아직 이 게임이 앞의 서버에 있는 줄 안다
+        if (outage) w.helloWith(",presence:[" + hold("game", "이 컴퓨터", "a", "sea.example.kr", STEVE) + "]", sea(false), wood);
+        assertFalse(w.row("a").playingHere());
+        assertNull(w.row("a").elsewhere(), "앞의 서버에 남은 표시는 이 게임의 것이다");
+        w.net.take("POST presence", "{run:RUN,playing:b}").ok("{ok:true,took:false,leave:false}");
+        w.pass(10_000);
+        w.net.take("POST servers/a/start", RESTORE);
+    }
+
+    /** 스위치를 꺼 두었으면, 나온 서버에 금방 다시 들어가려다 못 들어가도 켜지 않는다 */
+    @Test
+    void failedReturnWithTheSwitchOff() {
+        World w = World.online(dir, sea(true));
+        w.jamsu.setRestore(false);
+        leave(w, inside(w), LeaveReason.BY_HAND);
+        w.pass(3_000);
+        Joining again = w.join("sea.example.kr");
+        w.run();
+        again.failed();
+        w.pass(60_000);
+        w.net.nothing();
+        assertEquals(List.of(), w.notices);
+    }
+
+    /** 플레이하는 동안 다른 화면에서 그 잠수를 껐다: 우리 서버가 거절하고, 알림은 띄우지 않는다 */
+    @Test
+    void turnedOffMeanwhile() {
+        World w = World.online(dir, sea(true));
+        leave(w, inside(w), LeaveReason.BY_HAND);
+        w.pass(10_000);
+        w.net.take("POST servers/a/start", RESTORE).refuse(409, "{error:turned_off,message:'그 사이 잠수를 꺼서 다시 켜지 않았습니다'}");
+        w.pass(60_000);
+        w.net.nothing();
+        assertEquals(List.of(), w.notices);
+        assertEquals("그 사이 잠수를 꺼서 다시 켜지 않았습니다", w.row("a").problem());
     }
 
     /** 게임은 틱마다 나온 것을 알아채서, 자동 재접속이면 "나왔다" 가 다음 "들어간다" 보다 늦게 온다 */
@@ -310,7 +404,7 @@ class RestoreTest {
         w.net.nothing();
         leave(w, second, LeaveReason.BY_HAND);
         startsAfter(w, 10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 앞의 서버에서 나왔다는 말 없이 다음 서버에 들어갔다: 직접 나온 것으로 본다 */
@@ -328,7 +422,7 @@ class RestoreTest {
         assertEquals("mc.stranger.com", w.jamsu.state().current());
         first.left(LeaveReason.KICKED);
         startsAfter(w, 10_000);
-        if (restore) w.net.take("POST servers/a/start", "{}");
+        if (restore) w.net.take("POST servers/a/start", RESTORE);
         w.net.nothing();
     }
 
@@ -397,7 +491,7 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}").refuse(402, "{error:no_license,message:'이용 기간이 끝났습니다'}");
+        w.net.take("POST servers/a/start", RESTORE).refuse(402, "{error:no_license,message:'이용 기간이 끝났습니다'}");
         w.run();
         assertEquals(List.of("RESTORE_FAILED 바다마을 / no_license"), w.notices);
         assertEquals("no_license", w.row("a").problem());
@@ -411,7 +505,7 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}").refuse(409, "{error:limit,message:'동시에 잠수할 수 있는 서버는 2개입니다'}");
+        w.net.take("POST servers/a/start", RESTORE).refuse(409, "{error:limit,message:'동시에 잠수할 수 있는 서버는 2개입니다'}");
         w.run();
         assertEquals(List.of("RESTORE_FAILED 바다마을 / 동시에 잠수할 수 있는 서버는 2개입니다"), w.notices);
     }
@@ -428,7 +522,7 @@ class RestoreTest {
         w.net.nothing();
         out.ok();
         w.run();
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     // ------------------------------------------------------------ 우리 서버에 닿지 못할 때
@@ -447,7 +541,7 @@ class RestoreTest {
         w.hello(sea(false));
         w.net.take("POST presence", OUT).ok();
         w.run();
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(List.of("RESTORED 바다마을"), w.notices);
     }
@@ -461,7 +555,7 @@ class RestoreTest {
         w.pass(60_000);
         w.net.nothing();
         w.hello(sea(false));
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     @ParameterizedTest
@@ -486,9 +580,9 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}").noAnswer();
+        w.net.take("POST servers/a/start", RESTORE).noAnswer();
         startsAfter(w, 5_000);
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(List.of("RESTORED 바다마을"), w.notices);
     }
@@ -499,7 +593,7 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}").noAnswer();
+        w.net.take("POST servers/a/start", RESTORE).noAnswer();
         w.status("a", "CONNECTING", true);
         w.pass(60_000);
         w.net.nothing();
@@ -525,7 +619,7 @@ class RestoreTest {
         World w = World.online(dir, sea(true));
         leave(w, inside(w), LeaveReason.BY_HAND);
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}").refuse(401, "{error:login_required,message:'다시 로그인해 주세요'}");
+        w.net.take("POST servers/a/start", RESTORE).refuse(401, "{error:login_required,message:'다시 로그인해 주세요'}");
         w.run();
         assertEquals(List.of("UNLINKED"), w.notices);
     }
@@ -546,7 +640,7 @@ class RestoreTest {
         w.net.take("POST presence", IN).ok("{ok:true,took:false,leave:false}");
         leave(w, j, LeaveReason.BY_HAND);
         startsAfter(w, 10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     // ------------------------------------------------------------ 게임을 끌 때
@@ -568,7 +662,7 @@ class RestoreTest {
         assertEquals(1, w.net.streams.size());
         w.net.nothing();
         w.run();
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         assertEquals(Set.of(), done);
         w.run();
         assertEquals(Set.of("끝"), done);
@@ -598,7 +692,7 @@ class RestoreTest {
         w.net.nothing();
         out.ok();
         w.run();
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(Set.of("끝"), done);
     }
@@ -614,7 +708,7 @@ class RestoreTest {
         Set<String> done = closing(w);
         if (entered) w.net.take("POST presence", OUT).ok();
         w.run();
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.net.nothing();
         w.run();
         assertEquals(Set.of("끝"), done);
@@ -629,7 +723,7 @@ class RestoreTest {
         w.jamsu.setRestore(false);
         stopped(w);
         Set<String> done = closing(w);
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(Set.of("끝"), done);
     }
@@ -683,7 +777,7 @@ class RestoreTest {
         Set<String> done = closing(w);
         w.pass(1_500);
         w.net.take("POST presence", OUT);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
         w.pass(1_499);
         assertEquals(Set.of(), done);
         w.pass(1);
@@ -700,7 +794,7 @@ class RestoreTest {
         Set<String> done = closing(w);
         w.net.take("POST presence", OUT).noAnswer();
         w.run();
-        w.net.take("POST servers/a/start", "{}").noAnswer();
+        w.net.take("POST servers/a/start", RESTORE).noAnswer();
         w.run();
         assertEquals(Set.of("끝"), done);
         assertEquals(1, w.net.streams.size(), "꺼지는 중에는 다시 붙지 않는다");
@@ -718,9 +812,56 @@ class RestoreTest {
         w.net.take("POST presence", OUT).ok();
         w.net.nothing();
         w.run();
-        w.net.take("POST servers/a/start", "{}").ok();
+        w.net.take("POST servers/a/start", RESTORE).ok();
         w.run();
         assertEquals(Set.of("끝"), done);
+    }
+
+    /** 잠수가 꺼지기를 기다리는 화면에서 게임을 껐다: 꺼진 것을 보고 다시 켠다 */
+    @Test
+    void closeOnTheWaitScreen() {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join("sea.example.kr");
+        w.run();
+        FakeNet.Sent stop = w.net.take("POST servers/a/stop", "{take:true,run:RUN}");
+        j.cancel();
+        Set<String> done = closing(w);
+        assertEquals(Set.of(), done);
+        stop.ok();
+        w.status("a", "STOPPED", false);
+        w.net.take("POST servers/a/start", RESTORE).ok();
+        w.run();
+        assertEquals(Set.of("끝"), done);
+    }
+
+    /** 기다리다 취소했는데 잠수가 늦게 꺼졌다 */
+    @Test
+    void cancelledBeforeASlowStop() {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join("sea.example.kr");
+        w.run();
+        w.net.take("POST servers/a/stop", "{take:true,run:RUN}").ok();
+        j.cancel();
+        w.pass(11_000);
+        w.net.nothing();
+        w.status("a", "STOPPED", false);
+        w.net.take("POST servers/a/start", RESTORE);
+    }
+
+    /** 끝내 꺼지지 않으면 3초만 기다린다 */
+    @Test
+    void closeOnTheWaitScreenWithoutNews() {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join("sea.example.kr");
+        w.run();
+        w.net.take("POST servers/a/stop", "{take:true,run:RUN}");
+        j.cancel();
+        Set<String> done = closing(w);
+        w.pass(2_999);
+        assertEquals(Set.of(), done);
+        w.pass(1);
+        assertEquals(Set.of("끝"), done);
+        w.net.nothing();
     }
 
     /** 게임을 켠 채로 웹에서 넘겨받았는데 나오기 전에 껐다 */

@@ -45,11 +45,14 @@ public enum LeaveReason {
         }
         if (k.equals("multiplayer.status.quitting") || k.equals("disconnect.quitting")) return BY_HAND;
         if (k.equals("multiplayer.disconnect.server_shutdown")
-                || has(t, "server closed", "restart", "shutting down", "재시작", "재부팅", "리붓", "리부팅", "점검", "서버가 닫", "서버 종료")) {
+                || has(t, "server closed", "server stop", "server is stopping", "restart", "reboot", "shutting down", "maintenance",
+                        "재시작", "다시 시작", "재부팅", "리붓", "리부트", "리부팅", "점검",
+                        "서버가 닫", "서버를 닫", "서버 닫", "서버가 꺼", "서버 종료", "서버가 종료", "서버를 종료")) {
             return CLOSED;
         }
         if (LOST_KEYS.contains(k)
-                || has(t, "timed out", "connection reset", "connection lost", "ioexception", "socketexception", "시간 초과", "연결이 끊")) {
+                || has(t, "timed out", "timeoutexception", "connection reset", "connection lost", "lost connection", "connection error", "encountered a problem",
+                        "ioexception", "socketexception", "시간 초과", "연결이 끊")) {
             return LOST;
         }
         return key == null && t.isBlank() ? LOST : KICKED;

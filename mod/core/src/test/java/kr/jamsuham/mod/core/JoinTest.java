@@ -25,6 +25,9 @@ class JoinTest {
     private static final String STOP = "{take:true,run:RUN}";
     private static final String OUT = "{run:RUN,playing:null}";
 
+    /** 저절로 되돌리는 것 (사람이 누른 시작은 빈 몸통) */
+    private static final String RESTORE = "{restore:true}";
+
     @TempDir
     Path dir;
 
@@ -241,7 +244,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/p/start", "{}");
+        w.net.take("POST servers/p/start", RESTORE);
         w.net.nothing();
     }
 
@@ -825,7 +828,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 앞의 것이 못 들어갔다는 말 없이 다시 눌렀다 */
@@ -843,7 +846,7 @@ class JoinTest {
         w.pass(9_999);
         w.net.nothing();
         w.pass(1);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
         assertEquals("mc.stranger.com", w.jamsu.state().current(), "끝난 것을 불러도 아무 일도 없다");
     }
 
@@ -1036,7 +1039,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 로비를 거쳐 두 번 옮겨졌다. 가운데 것에는 들어갔다는 말이 없다 */
@@ -1055,7 +1058,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 이미 나온 것에서 옮겨 왔다고 하면 새로 들어가는 것이다 */
@@ -1114,7 +1117,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 옮겨 간 곳이 목록의 다른 서버다 */
@@ -1142,7 +1145,7 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/b/start", "{}");
+        w.net.take("POST servers/b/start", RESTORE);
         w.net.nothing();
     }
 
@@ -1160,7 +1163,7 @@ class JoinTest {
         assertNull(w.jamsu.state().current());
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        if (restore) w.net.take("POST servers/a/start", "{}");
+        if (restore) w.net.take("POST servers/a/start", RESTORE);
         w.net.nothing();
     }
 
@@ -1178,7 +1181,7 @@ class JoinTest {
         w.run();
         second.cancel();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
     }
 
     /** 들어가기 전에(접속 화면에서) 옮겨졌다 */
@@ -1202,7 +1205,42 @@ class JoinTest {
         w.run();
         w.net.take("POST presence", OUT).ok();
         w.pass(10_000);
-        w.net.take("POST servers/a/start", "{}");
+        w.net.take("POST servers/a/start", RESTORE);
+    }
+
+    /** 26.4 부터 서버 목록의 주소에 "이름@" 과 "?값" 을 붙일 수 있다. 들어가는 곳은 같다 */
+    @ParameterizedTest
+    @ValueSource(strings = {"sea.example.kr?ref=abc", "steve@sea.example.kr", "steve@sea.example.kr:25565?ref=a@b"})
+    void addressWithExtras(String typed) {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join(typed);
+        assertEquals(STOPPING, j.step());
+        w.run();
+        w.net.take("POST servers/a/stop", STOP).ok();
+        w.status("a", "STOPPED", false);
+        w.pass(500);
+        j.entered();
+        w.run();
+        assertFalse(w.jamsu.state().current().contains("@") || w.jamsu.state().current().contains("?"), "넣기 창에 채울 주소");
+    }
+
+    /** 화면에서 켜 달라고 누르자마자 들어가도 먼저 끊는다 */
+    @Test
+    void rightAfterPressingStart() {
+        World w = World.online(dir, sea(false));
+        w.jamsu.start("a", false, false, null);
+        w.run();
+        FakeNet.Sent start = w.net.take("POST servers/a/start", "{}");
+        Joining j = w.join("sea.example.kr");
+        assertEquals(STOPPING, j.step());
+        w.run();
+        FakeNet.Sent stop = w.net.take("POST servers/a/stop", STOP);
+        w.status("a", "PREPARING", true);
+        start.ok();
+        w.status("a", "STOPPED", false);
+        stop.ok();
+        w.pass(500);
+        assertEquals(GO, j.step());
     }
 
     /** 옮기는 사이에 넘겨 달라고 했다: 옮겨 간 뒤에 나간다 */

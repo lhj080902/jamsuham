@@ -19,11 +19,14 @@ final class Trip implements Joining {
     static final class Cut {
         final String name;
         boolean failed;
+        /** 켜 달라고 한 것이 아직 목록에 보이지 않을 때 끊었다: 답이 와야 목록의 꺼짐을 믿는다 */
+        boolean early;
         /** 꺼진 것을 본 때 (아직이면 0) */
         long offAt;
 
-        Cut(String name) {
+        Cut(String name, boolean early) {
             this.name = name;
+            this.early = early;
         }
     }
 

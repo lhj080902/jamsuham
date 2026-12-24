@@ -62,8 +62,8 @@ public final class Jamsu implements AutoCloseable {
         }
     }
 
-    /** 게임 스레드가 읽는 한 순간의 모습. [account] = 이것을 만들 때의 게임 계정, [known] = 목록과 계정을 한 번이라도 받았다 */
-    private record View(State state, UUID account, boolean known, List<Model.Entry> entries) {}
+    /** 게임 스레드가 읽는 한 순간의 모습. [account] = 이것을 만들 때의 게임 계정, [known] = 목록과 계정을 한 번이라도 받았다, [on] = {@link #on} 인 서버 */
+    private record View(State state, UUID account, boolean known, List<Model.Entry> on) {}
 
     /** 누른 시작·끊기 하나. 답이 오고 목록에도 보일 때까지 단추를 잠근다 */
     private static final class Action {
@@ -342,7 +342,7 @@ public final class Jamsu implements AutoCloseable {
         model.pendingDeposits = (int) Json.num(o, "pending");
         JsonObject d = Json.obj(o, "deposit");
         if ("pending".equals(Json.str(d, "status"))) {
-            notice(Notice.DEPOSIT, Json.str(d, "depositor"), Long.toString(Json.num(d, "amount")));
+            notice(Notice.DEPOSIT, Desk.depositor(d), Long.toString(Json.num(d, "amount")));
         }
     }
 
@@ -386,6 +386,12 @@ public final class Jamsu implements AutoCloseable {
         });
     }
 
+    /** 켜져 있다. 켜 달라고 한 것이 아직 목록에 보이지 않을 때도 그렇다 — 곧 켜져서 게임을 튕겨 낸다 */
+    boolean on(Model.Entry e) {
+        Action a = actions.get(e.id());
+        return e.on() || a != null && a.on && (!a.answered || worker.now() < a.until);
+    }
+
     /** 거절된 까닭: 화면이 아는 것이면 그 이름, 아니면 서버가 적은 글. 됐으면 null */
     static String why(Reply<?> r) {
         return r.message() == null || TOLD_BY_SCREEN.contains(r.code()) ? r.code() : r.message();
@@ -419,11 +425,12 @@ public final class Jamsu implements AutoCloseable {
     /**
      * 서버에 들어가려고 한다. 아직 들어가지 못한 앞의 {@link Joining} 은 못 들어간 것으로 친다.
      *
-     * @param address 서버 목록에 적는 모양 그대로
+     * @param typed   서버 목록에 적는 모양 그대로
      * @param from    서버가 다른 주소로 옮기는 것이면 지금까지의 것, 아니면 null
      */
-    public Joining join(String address, Joining from) {
+    public Joining join(String typed, Joining from) {
         View v = view;
+        String address = Address.place(typed);
         String key = Address.key(address);
         String me = Model.uuid(account.get());
         Joining.Step step = Joining.Step.GO;
@@ -432,8 +439,8 @@ public final class Jamsu implements AutoCloseable {
         boolean possible = !closed && me != null && (link == State.Link.ONLINE || link == State.Link.CONNECTING) && !(v.known && !linked(v.state, me));
         if (possible && link == State.Link.CONNECTING) step = Joining.Step.CHECKING;
         if (possible && link == State.Link.ONLINE) {
-            for (Model.Entry e : v.entries) {
-                if (!e.on() || !me.equals(e.account())) continue;
+            for (Model.Entry e : v.on) {
+                if (!me.equals(e.account())) continue;
                 if (e.key().equals(key)) {
                     step = Joining.Step.STOPPING;
                     name = e.title();
@@ -573,7 +580,7 @@ public final class Jamsu implements AutoCloseable {
         UUID me = account.get();
         State s = build(Model.uuid(me));
         boolean same = s.equals(view.state);
-        view = new View(same ? view.state : s, me, model.known, model.entries());
+        view = new View(same ? view.state : s, me, model.known, model.entries().stream().filter(this::on).toList());
         if (!same && telling.compareAndSet(false, true)) {
             tell(() -> {
                 telling.set(false);
