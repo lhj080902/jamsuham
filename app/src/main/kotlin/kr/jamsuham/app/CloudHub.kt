@@ -40,7 +40,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * 웹(잠수크래프트 클라우드)과의 연결. 웹의 계정 창에서 만든 코드로 이 폰을 회원 하나에 잇고(설정 → 웹과 연결),
+ * 웹(잠수크래프트 클라우드)과의 연결. 웹의 계정 창에서 만든 코드로 이 폰을 회원 하나에 잇고(설정 → 웹·게임 연결),
  * 서버 목록·웨이포인트·차단 목록을 함께 쓰며, 클라우드에서 도는 잠수를 이 앱의 화면으로 보고 조작한다.
  *
  * 클라우드에서 온 내용은 [SessionHub] 의 remote* 함수로 넣어서 채팅 화면이 폰 잠수와 똑같이 그린다. 이 폰의 잠수가 웹·게임과 자리를 맞추는 것은 [PhoneSeats].
@@ -137,7 +137,6 @@ object CloudHub {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
-        if (Flavor.PLAY) return // Play 판에는 웹 연결이 없다
         if (sp.getInt("v", 1) < FORMAT) {
             for (s in store.servers()) if (s.cloud) store.saveServer(s.copy(cloud = false))
             sp.edit().clear().putInt("v", FORMAT).apply()
@@ -216,6 +215,30 @@ object CloudHub {
         }
     }
 
+    /** 게임 연결 코드 창([GameCode])이 떠 있는 동안: 이어진 게임의 이름을 듣는다 */
+    var onGame: ((String) -> Unit)? = null
+
+    /** 게임에 적을 연결 코드를 만든다. [done] = 코드와 끝나는 때(이 폰의 시계) 또는 안 된 까닭 (둘 다 없으면 그 사이 연결이 풀린 것). 메인 스레드에서 */
+    fun gameCode(done: (made: Pair<String, Long>?, problem: String?) -> Unit) {
+        val c = conn ?: return done(null, null)
+        background {
+            var made: Pair<String, Long>? = null
+            val failed = attempt { made = c.client.linkCode() }
+            main.post {
+                when {
+                    conn !== c || failed != null && lost(failed) -> done(null, null)
+                    // 3.11.2 보다 예전 서버
+                    (failed as? CloudException)?.code == "not_allowed" -> done(null, tr(
+                        "웹이 아직 앱에서 코드 만들기를 지원하지 않습니다. 웹의 계정 → '게임·앱 연결' → [연결 코드 만들기]에서 만들어 주세요.",
+                        "The web can't create codes for the app yet. Create one on the web under Account → 'Link the game or app' → [Create a link code].",
+                    ))
+                    failed != null -> done(null, why(failed))
+                    else -> done(made?.let { (code, until) -> code to until + c.skew }, null)
+                }
+            }
+        }
+    }
+
     /** 이 폰의 연결만 끊는다. 웹에 있는 서버와 클라우드 잠수는 그대로다 */
     fun unlink() {
         val c = conn ?: return
@@ -227,7 +250,7 @@ object CloudHub {
     fun authLost() {
         if (conn == null) return
         drop()
-        say(tr("웹과의 연결이 풀렸습니다. 다시 쓰려면 설정 → 웹과 연결에서 코드를 적어 주세요", "The link with the web was removed. To use it again, enter a code in Settings → Link with the web"))
+        say(tr("웹과의 연결이 풀렸습니다. 다시 쓰려면 설정 → 웹·게임 연결에서 코드를 적어 주세요", "The link with the web was removed. To use it again, enter a code in Settings → Link the web and game"))
     }
 
     private fun drop() {
@@ -321,7 +344,7 @@ object CloudHub {
             }
             "settings" -> return settings(d.obj("settings"))
             "blocks" -> return takeBlocks(d)
-            "newDevice" -> return say(tr("웹에 새 기기가 연결되었습니다: ${d.str("label") ?: "?"} (본인이 아니면 웹의 계정 창에서 로그아웃시키세요)", "A new device was linked on the web: ${d.str("label") ?: "?"} (if this wasn't you, sign it out in the web's Account window)"))
+            "newDevice" -> return onGame?.takeIf { d.str("kind") == "game" }?.invoke(d.str("label") ?: "?") ?: say(tr("웹에 새 기기가 연결되었습니다: ${d.str("label") ?: "?"} (본인이 아니면 웹의 계정 창에서 로그아웃시키세요)", "A new device was linked on the web: ${d.str("label") ?: "?"} (if this wasn't you, sign it out in the web's Account window)"))
             "entry" -> {
                 val b = d.obj("session")?.let(::box) ?: return
                 boxes.put(b.entry.id, b)?.let { b.spare.addAll(it.spare) }
@@ -894,7 +917,7 @@ object CloudHub {
         val c = conn
         val web = server.cloudId
         if (c == null || web == null) {
-            Questions.tell(tr("웹과 연결이 필요합니다", "Link with the web first"), tr("클라우드에서 잠수하려면 설정 → 웹과 연결에서 이 폰을 연결하고, 서버 설정에서 '웹과 함께 쓰기' 를 켜 주세요.", "To AFK in the cloud, link this phone in Settings → Link with the web, then turn on 'Share with the web' in the server settings."))
+            Questions.tell(tr("웹과 연결이 필요합니다", "Link with the web first"), tr("클라우드에서 잠수하려면 설정 → 웹·게임 연결에서 이 폰을 연결하고, 서버 설정에서 '웹과 함께 쓰기' 를 켜 주세요.", "To AFK in the cloud, link this phone in Settings → Link the web and game, then turn on 'Share with the web' in the server settings."))
             return false
         }
         // 이 폰의 다른 줄이 같은 계정으로 같은 서버에 들어가 있으면 서로 튕겨 낸다

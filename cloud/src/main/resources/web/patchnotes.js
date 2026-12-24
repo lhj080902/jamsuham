@@ -3,15 +3,14 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.11.1', d: '2026-12-24',
+    v: '3.11.2', d: '2026-12-24',
     add: [
-      ["마인크래프트 모드를 로그인하지 않아도, 이용권이 없어도 받을 수 있습니다 — 로그인 화면과 이용권 화면에도 [모드 받기]가 생겼습니다", "You can download the Minecraft mod without signing in and without a licence — the sign-in screen and the licence screen now have a button for it"],
+      ["Google Play에서 받은 앱도 연결할 수 있습니다 (2.10.0부터) — 이제 웹·앱·게임 어디서나 서로의 잠수를 보고 이어받습니다", "The Google Play app can be linked too (2.10.0 and later) — the web, the app and the game can now all see and take over each other's AFK"],
+      ["연결한 앱에서도 게임 연결 코드를 만들 수 있습니다 — 앱의 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "You can create the game's link code in a linked app too — in the app, Settings → 'Link the web and game' → [Create a game link code]"],
     ],
     better: [
-      ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 됩니다 — 같은 IP로 여러 명이 들어가는 것을 허락받은 서버만 열어 두었습니다. 다른 서버는 잠수크래프트 앱으로 폰에서 잠수해 주세요", "For now, cloud AFK works only on dose.kr — only servers that allow several players from one IP are open. For other servers, AFK from your phone with the Jamsucraft app"],
-    ],
-    fix: [
-      ['여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다. 서버 설정의 버전 칸은 비워 두면 됩니다', 'Servers that accept several versions were always detected as 1.21.4 and could refuse you — AFK now switches to a version the server accepts. Just leave the version field in the server settings empty'],
+      ["처음 로그인할 때 나이를 고르던 동의 창을 한 문장과 단추 하나로 줄였습니다", "The consent window on your first sign-in is now one sentence and one button instead of a list of ages"],
+      ["폰이 하고 있는 잠수는 게임에서 '폰에서 잠수 중'으로 보입니다 (모드 1.0.1)", "AFK running on your phone now shows as 'AFK on your phone' in the game (mod 1.0.1)"],
     ],
     how: [
       { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
@@ -21,7 +20,7 @@ export const NOTES = [
         ["Fabric으로 게임을 켭니다. 멀티플레이 화면 오른쪽 위에 [잠수크래프트] 단추가 보이면 된 것입니다", "Start the game with Fabric. If you see the [Jamsucraft] button at the top right of the Multiplayer screen, it worked"],
       ] },
       { t: ["게임 연결하기 (한 번만)", "Link the game (once)"], steps: [
-        ["이 사이트에서 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "On this site, open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes"],
+        ["이 사이트에서 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 연결한 폰 앱의 설정 → '웹·게임 연결'에서도 만들 수 있습니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "On this site, open Account → 'Link the game or app' → [Create a link code]. You can also create it in a linked phone app under Settings → 'Link the web and game'. A code works once, within 5 minutes"],
         ["게임의 멀티플레이 화면에서 [잠수크래프트] 단추를 누르고, 코드를 적은 뒤 [연결]을 누릅니다", "In the game, press [Jamsucraft] on the Multiplayer screen, enter the code and press [Link]"],
         ["게임에서 쓰는 마인크래프트 계정이 이 사이트에도 연결돼 있어야 합니다 (계정 → [계정 추가])", "The Minecraft account you play with must be linked on this site too (Account → [Add account])"],
       ] },
@@ -32,8 +31,8 @@ export const NOTES = [
         ["나온 뒤에 잠수가 다시 켜지지 않게 하려면 '계정'에서 '이어받은 서버에서 나오면 잠수 다시 켜기'를 끕니다", "If you don't want AFK to come back when you leave, turn off 'Turn AFK back on when I leave' under 'Account'"],
       ] },
       { t: ["폰 앱 연결하기 (한 번만)", "Link the phone app (once)"], steps: [
-        ["잠수크래프트 앱을 2.9.0 이상으로 업데이트합니다. Google Play에서 받은 앱에는 아직 이 기능이 없습니다", "Update the Jamsucraft app to 2.9.0 or later. The Google Play version doesn't have this yet"],
-        ["이 사이트에서 [연결 코드 만들기]를 누르고, 앱의 설정 → '웹과 연결'에 코드를 적은 뒤 [연결]을 누릅니다", "Press [Create a link code] on this site, then enter the code in the app under Settings → 'Link with the web' and press [Link]"],
+        ["잠수크래프트 앱을 2.10.0 이상으로 업데이트합니다", "Update the Jamsucraft app to 2.10.0 or later"],
+        ["이 사이트에서 [연결 코드 만들기]를 누르고, 앱의 설정 → '웹·게임 연결'에 코드를 적은 뒤 [연결]을 누릅니다", "Press [Create a link code] on this site, then enter the code in the app under Settings → 'Link the web and game' and press [Link]"],
         ["같은 서버의 설정이 서로 다르면 어느 쪽 것을 쓸지, 폰에만 있는 서버를 웹에도 넣을지 앱이 물어봅니다", "If a server has different settings on each side, the app asks which ones to use, and whether to add servers that are only on the phone"],
       ] },
       { t: ["폰 앱에서 쓰기", "Use it in the phone app"], steps: [
@@ -41,6 +40,18 @@ export const NOTES = [
         ["앱의 서버 설정에서 '클라우드에서 잠수'를 켜고 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 끄면 폰으로 잠수합니다", "Turn on 'AFK in the cloud' in the app's server settings and press [Start] to AFK in the cloud — it keeps going with your phone off. Turn it off to AFK from the phone"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.11.1', d: '2026-12-24',
+    add: [
+      ["마인크래프트 모드를 로그인하지 않아도, 이용권이 없어도 받을 수 있습니다 — 로그인 화면과 이용권 화면에도 [모드 받기]가 생겼습니다", "You can download the Minecraft mod without signing in and without a licence — the sign-in screen and the licence screen now have a button for it"],
+    ],
+    better: [
+      ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 됩니다 — 같은 IP로 여러 명이 들어가는 것을 허락받은 서버만 열어 두었습니다. 다른 서버는 잠수크래프트 앱으로 폰에서 잠수해 주세요", "For now, cloud AFK works only on dose.kr — only servers that allow several players from one IP are open. For other servers, AFK from your phone with the Jamsucraft app"],
+    ],
+    fix: [
+      ['여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다. 서버 설정의 버전 칸은 비워 두면 됩니다', 'Servers that accept several versions were always detected as 1.21.4 and could refuse you — AFK now switches to a version the server accepts. Just leave the version field in the server settings empty'],
     ],
   },
   {

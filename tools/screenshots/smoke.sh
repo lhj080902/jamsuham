@@ -72,7 +72,7 @@ adb logcat -c
 adb install -r "$OLD_APK"
 adb shell am start -W -n $PKG/.MainActivity > /dev/null
 sleep 6
-tap "Agree and start"
+tap "Get started"
 sleep 3
 maybe "Allow"
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2> /dev/null
@@ -97,11 +97,12 @@ sleep 6
 # 업데이트하고 처음 열면 바뀐 것을 한 번만 띄운다. 뒤로 가기로 닫아도, 앱을 껐다 켜도 다시 안 뜬다
 shot "00-notes-popup"
 present "Updated to v"
+present "Link the web and game"
 present "Earlier notes"
 adb shell input keyevent KEYCODE_BACK; sleep 2
 shot "00-after-update"
 absent "Updated to v"
-absent "Agree and start"
+absent "Get started"
 present "Demo server"
 adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.MainActivity > /dev/null
@@ -117,18 +118,26 @@ shot "00b-settings-after-update"
 adb uninstall $PKG > /dev/null
 adb install -r "$APK"
 
-# ---------------------------------------------------------------- 1. 첫 실행: 이용 약관
+# ---------------------------------------------------------------- 1. 첫 실행: 단추 하나로 약관에 동의하고 시작
 adb shell am start -W -n $PKG/.MainActivity > /dev/null
 sleep 6
-shot "01-terms"
-tap "Decline"
-sleep 3
-note "동의하지 않음 뒤의 화면: $(focus)"
+shot "01-start"
+# 두 문서를 읽을 수 있다
+tap "Terms of Use"; sleep 2
+shot "01a-terms"
+tap "Close"; sleep 1
+tap "Privacy policy"; sleep 2
+present "Close"
+tap "Close"; sleep 1
+# 시작하지 않고 뒤로 가면 앱이 닫힌다. 다시 켜면 또 첫 화면
+adb shell input keyevent KEYCODE_BACK; sleep 3
+case "$(focus)" in *$PKG*) note "실패: 첫 화면에서 뒤로 갔는데 앱이 닫히지 않음 ($(focus))";; *) note "뒤로 가기로 닫힘 확인: $(focus)";; esac
 adb shell am start -W -n $PKG/.MainActivity > /dev/null
 sleep 4
-shot "01b-terms-again"
-tap "Agree and start"
+present "Get started"
+tap "Get started"
 sleep 3
+absent "Get started"
 # 약관에 동의한 뒤에 알림 권한을 묻는다 (안드로이드 13+)
 shot "01c-notification-permission"
 maybe "Allow"

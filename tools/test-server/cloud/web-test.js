@@ -36,20 +36,25 @@ const PACK_PORT = process.argv[4];
   await page.screenshot({ path: S + '/shots/00-login.png' });
   await page.fill('#dev-name', 'WebTester');
   await page.click('#btn-dev');
-  // 약관 동의 창: 닫을 수 없고, 나이를 골라야 [동의합니다] 가 켜진다
-  await page.waitForSelector('.dialog input[type=radio]');
+  // 약관 동의 창 (3.11.2): 닫을 수 없고, 두 문서의 링크와 단추 하나. 나이는 고르지 않는다
+  await page.waitForSelector('#btn-agree');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400); // 창이 뜬 바로 뒤의 바깥 누름은 어느 창에서나 받지 않는다 (3.9.0, 두 번 누르기)
   await page.mouse.click(5, 5);
-  const stillOpen = await page.isVisible('.dialog input[type=radio]');
-  const disabledFirst = await page.isDisabled('.dialog .actions .primary');
+  const stillOpen = await page.isVisible('#btn-agree');
+  const consent = await page.evaluate(() => { const d = document.getElementById('dialog'); return { text: d.textContent, links: [...d.querySelectorAll('a')].map((a) => a.getAttribute('href') + ' ' + a.target), inputs: d.querySelectorAll('input').length }; });
   await page.screenshot({ path: S + '/shots/00-terms.png' });
-  await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-  await page.click('.dialog .actions .primary');
+  // 만 14세 미만이라고 하면 지운다고 알리고, 돌아올 수 있다
+  await page.locator('.dialog .actions button', { hasText: '만 14세 미만' }).click();
+  const under14 = (await page.textContent('#dialog')).includes('받은 정보를 모두 지웁니다');
+  await page.locator('.dialog .actions button', { hasText: '돌아가기' }).click();
+  await page.click('#btn-agree');
   await page.waitForSelector('#main:not([hidden])');
   const verMain = await verIn('#main .foot .foot-ver');
   check('본 화면 바닥글 오른쪽 끝에 서버 버전', !!verMain && verMain.text === 'v' + info.version && verMain.end);
-  check('약관 동의 창 → 동의하면 본 화면', stillOpen && disabledFirst && (await page.isVisible('#btn-add')) && (await page.isVisible('#main .foot')));
+  check('약관 동의 창 → [시작하기] 하나로 본 화면', stillOpen && (await page.isVisible('#btn-add')) && (await page.isVisible('#main .foot')));
+  check('동의 창: 고르는 칸 없이 한 문장(나이 확인까지)과 두 문서, 만 14세 미만은 따로', under14 && consent.inputs === 0 && consent.text.includes('만 14세 이상') && consent.text.includes('보호자의 동의') &&
+    consent.links.join() === 'terms-ko.html _blank,privacy-ko.html _blank');
   // 패치노트 (3.8.0): 방금 가입한 사람에게는 바뀐 것이 없으므로 팝업이 없다 (다음 버전부터 뜨게 지금 버전을 본 것으로 적어 둔다)
   await page.waitForTimeout(700);
   const newcomer = await papi(page, 'GET', 'me').then((r) => r.json && r.json.member.settings.seenNotes);
@@ -537,7 +542,7 @@ const PACK_PORT = process.argv[4];
   await page2.fill('#dev-name', 'WebTester');
   await page2.click('#btn-dev');
   await page2.waitForSelector('#main:not([hidden])');
-  check('같은 회원의 다른 기기는 다시 묻지 않음', !(await page2.isVisible('.dialog input[type=radio]')));
+  check('같은 회원의 다른 기기는 다시 묻지 않음', !(await page2.isVisible('#btn-agree')));
   await page.waitForFunction(() => !document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes('새 기기가 로그인'), null, { timeout: 8000 });
   check('다른 브라우저가 로그인하면 알림', true);
   await page.click('#btn-account');
@@ -1481,7 +1486,7 @@ const PACK_PORT = process.argv[4];
     await route.fulfill({ response: resp, json: j });
   });
   await page.evaluate(async () => (await import('/session.js')).startStream());
-  const termsAsked = await page.waitForFunction(() => { const d = document.getElementById('dialog'); return !!d && d.textContent.includes('이용 약관 동의'); }, null, { timeout: 8000 })
+  const termsAsked = await page.waitForFunction(() => { const d = document.getElementById('dialog'); return !!d && !!d.querySelector('#btn-agree'); }, null, { timeout: 8000 })
     .then(() => true, () => false);
   await page.waitForTimeout(3500);
   const evAfter = evReqs;
@@ -1830,10 +1835,9 @@ const PACK_PORT = process.argv[4];
     await pg.waitForSelector('#btn-dev');
     await pg.fill('#dev-name', 'NoteTester');
     await pg.click('#btn-dev');
-    await pg.waitForSelector('#main:not([hidden]), .dialog input[type=radio]');
-    if (await pg.isVisible('.dialog input[type=radio]')) { // 처음 한 번: 약관 동의
-      await pg.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-      await pg.click('.dialog .actions .primary');
+    await pg.waitForSelector('#main:not([hidden]), #btn-agree');
+    if (await pg.isVisible('#btn-agree')) { // 처음 한 번: 약관 동의
+      await pg.click('#btn-agree');
       await pg.waitForSelector('#main:not([hidden])');
     }
     return { c, pg };

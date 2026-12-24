@@ -34,7 +34,7 @@ data class MemberRec(
     val name: String,
     val termsVersion: Int = 0,
     val termsAt: Long? = null,
-    /** "adult" | "minor_consent" */
+    /** "over14" (3.11.2~, 나이를 고르지 않는다) | "adult" | "minor_consent" */
     val ageGroup: String? = null,
     val ageAt: Long? = null,
     val licenseUntil: Long? = null,

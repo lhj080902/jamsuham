@@ -147,6 +147,7 @@ public final class SelfTest implements ClientModInitializer {
         check("웹에서 운영을 허용하면 게임에 바로 전해짐", this::allowOps);
         check("화면 사진 (영어)", () -> pictures("en_us"));
         check("화면 사진 (한국어)", () -> pictures("ko_kr"));
+        check("폰이 하고 있는 잠수는 '폰에서 잠수 중' 으로 보임", this::phone);
         check("접속을 붙잡고 기다리는 화면을 띄움 (걸이)", this::connect);
         check("잠수가 끊긴 뒤에 접속을 시작함", this::connectsAfterAfk);
         needed("서버에 들어감", () -> driver.until("월드", 60, this::inWorld));
@@ -280,6 +281,21 @@ public final class SelfTest implements ClientModInitializer {
             return null;
         });
         driver.picture(prefix + "wait");
+    }
+
+    /** 폰 앱이 클라우드에게서 잠수를 이어받았다가, 뒤의 차례를 위해 다시 클라우드로 */
+    private void phone() throws Exception {
+        String token = web.phone(SERVER_ID);
+        secret(token);
+        driver.until("목록의 폰 잠수", 15, () -> server() != null && server().onPhone());
+        driver.game(() -> {
+            MainScreen.open(new TitleScreen());
+            return null;
+        });
+        driver.untilScreen("ServersScreen");
+        driver.picture("ko-phone");
+        web.post("servers/" + SERVER_ID + "/start", "{\"take\":true}");
+        driver.until("다시 클라우드 잠수", 60, () -> web.cloudOnline() && seesAfk() && !server().onPhone());
     }
 
     /** 잠수가 끝내 끊기지 않는 접속 (사진용) */

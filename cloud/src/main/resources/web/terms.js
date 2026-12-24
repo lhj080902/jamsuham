@@ -3,19 +3,12 @@ import { el, t, dialog, actions, lockDialog, legalHref, toast } from './ui.js';
 import { api } from './api.js';
 import { state } from './state.js';
 
-// 나이 선택지 (글자는 설계 6.5 그대로)
-const AGES = [
-  ['adult', '만 19세 이상', 'Age 19 or older'],
-  ['minor_consent', '만 14~18세 — 보호자(법정대리인)의 동의를 받았습니다', 'Age 14 to 18 — I have the consent of my parent or legal guardian'],
-  ['under14', '만 14세 미만', 'Under 14'],
-];
-
 /**
  * 약관 동의 창을 띄운다 ([version] = 서버가 알려 준 약관 버전). 끝나면 'agreed' (동의함) 또는 'deleted' (만 14세 미만 → 서버가 회원을 지움) 로 답한다.
- * 동의하기 전에는 닫을 수 없다.
+ * 동의하기 전에는 닫을 수 없다. 나이는 고르게 하지 않고 단추 하나로 함께 확인한다 (3.11.2 — 약관 8번이 "이용자가 동의 화면에서 확인한다" 고 한다).
  */
 export function askTerms(version) {
-  return new Promise((resolve) => consentWindow(version, resolve, null));
+  return new Promise((resolve) => consentWindow(version, resolve));
 }
 
 /** 서버에 동의를 보낸다. 되면 창을 닫고([close]) 결과로 답한다 */
@@ -25,55 +18,35 @@ async function send(version, age, resolve, close) {
     close();
     resolve(r.deleted ? 'deleted' : 'agreed');
   } catch (e) {
-    // (창은 열어 둔 채 다시 고르게 한다)
-    if (e.code === 'terms_outdated') { toast(e.message); setTimeout(() => location.reload(), 1200); return; }
     toast(e.message);
-    consentWindow(version, resolve, age);
+    if (e.code === 'terms_outdated') { setTimeout(() => location.reload(), 1200); return; }
+    consentWindow(version, resolve); // 다시 누를 수 있게
   }
 }
 
-function consentWindow(version, resolve, chosen) {
+function consentWindow(version, resolve) {
   dialog((d, close) => {
     lockDialog();
-    d.append(el('h2', null, t('이용 약관 동의', 'Agree to the terms')));
-    const links = el('p', 'hint');
-    for (const [kind, ko, en] of [['terms', '이용 약관', 'Terms of Service'], ['privacy', '개인정보처리방침', 'Privacy Policy']]) {
+    const doc = (kind, ko, en) => {
       const a = el('a', null, t(ko, en));
       a.href = legalHref(kind);
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
-      links.append(a, ' ');
-    }
-    d.append(el('p', null, t('서비스를 쓰려면 이용 약관과 개인정보처리방침에 동의해 주세요.', 'Please agree to the Terms of Service and the Privacy Policy to use the service.')), links);
-    d.append(el('p', null, t('나이를 골라 주세요.', 'Choose your age.')));
-    const group = el('div', 'ages');
-    const ok = el('button', 'primary', t('동의합니다', 'I agree'));
-    ok.type = 'button';
-    let age = chosen;
-    for (const [value, ko, en] of AGES) {
-      const label = el('label', 'check');
-      const radio = el('input');
-      radio.type = 'radio';
-      radio.name = 'age';
-      radio.value = value;
-      radio.checked = value === chosen;
-      radio.onchange = () => { age = value; ok.disabled = false; };
-      label.append(radio, el('span', null, t(ko, en)));
-      group.append(label);
-    }
-    ok.disabled = !chosen;
-    ok.onclick = () => {
-      if (!age) return;
-      ok.disabled = true;
-      if (age === 'under14') under14Window(version, resolve);
-      else send(version, age, resolve, close);
+      return a;
     };
-    d.append(group);
-    actions(d).append(ok);
+    const say = el('p');
+    say.append(t('[시작하기]를 누르면 ', 'By pressing [Get started], you agree to the '), doc('terms', '이용 약관', 'Terms of Service'), t('과 ', ' and the '),
+      doc('privacy', '개인정보처리방침', 'Privacy Policy'), t('에 동의하고, 만 14세 이상(미성년자는 보호자의 동의를 받음)임을 확인하는 것으로 봅니다.', ', and confirm that you are 14 or older (with the consent of your parent or guardian if you are a minor).'));
+    d.append(el('h2', null, t('잠수크래프트 시작하기', 'Get started with Jamsucraft')), say);
+    const row = actions(d,
+      [t('만 14세 미만입니다', "I'm under 14"), 'ghost small apart', () => under14Window(version, resolve)],
+      [t('시작하기', 'Get started'), 'primary', () => { ok.disabled = true; send(version, 'over14', resolve, close); }]);
+    const ok = row.lastChild;
+    ok.id = 'btn-agree';
   });
 }
 
-/** 만 14세 미만을 골랐을 때의 확인 창: 확인하면 받은 정보를 모두 지운다 */
+/** 만 14세 미만이라고 했을 때의 확인 창: 확인하면 받은 정보를 모두 지운다 */
 function under14Window(version, resolve) {
   dialog((d, close) => {
     lockDialog();
@@ -82,7 +55,7 @@ function under14Window(version, resolve) {
       el('p', null, t('가입할 수 없습니다. 받은 정보를 모두 지웁니다.', 'You cannot sign up. All the information received so far will be deleted.')),
     );
     actions(d,
-      [t('돌아가기', 'Go back'), 'ghost', () => consentWindow(version, resolve, 'under14')],
+      [t('돌아가기', 'Go back'), 'ghost', () => consentWindow(version, resolve)],
       [t('확인', 'OK'), 'danger', () => send(version, 'under14', resolve, close)]);
   });
 }

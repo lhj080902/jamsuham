@@ -117,6 +117,9 @@ public final class Texts {
     static Component status(State.Server server) {
         if (server.playingHere()) return of("status.playing");
         if (!server.on() && server.elsewhere() != null) return of("status.elsewhere", server.elsewhere());
+        if (server.onPhone()) {
+            return server.onlineSince() > 0 ? of("status.phone_for", duration(System.currentTimeMillis() - server.onlineSince())) : of("status.phone");
+        }
         return phase(server.on() && server.phase() == State.Phase.OFF ? State.Phase.WAITING : server.phase(), server.onlineSince(), server.nextAttemptAt());
     }
 

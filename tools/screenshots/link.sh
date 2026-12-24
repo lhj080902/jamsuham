@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# 웹과 연결 눌러 보기 (앱 2.9.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) →
-# 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결. GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
-# 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 GitHub 판 debug APK
+# 웹·게임 연결 눌러 보기 (앱 2.10.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 앱에서 만든 코드로 게임 잇기 →
+# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
+# GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
+# 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 Play 판 release APK (R8 을 거친 것)
 #                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
 # 결과: shots/link/*.png, log.txt, crash.txt. 끝에 smoke-verdict.sh 가 판정한다 (smoke.sh 와 같은 규칙)
 set -u
 OUT=shots/link
 PKG=kr.jamsuham.app
-APK=app/build/outputs/apk/github/debug/app-github-debug.apk
+APK=app/build/outputs/apk/play/release/app-play-release.apk
 # 에뮬레이터가 답하지 않아도 스크립트가 끝나서 그림과 기록이 올라가게, 밖을 부르는 것은 모두 시간을 정해 둔다
 UI="timeout 120 python3 tools/screenshots/ui.py"
 WEB="timeout 60 node tools/screenshots/link-web.js"
@@ -73,6 +74,7 @@ row() {
   done
   note "찾지 못함: $1 줄의 $2"
 }
+focus() { adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | tr -d '\r'; }
 service() { adb shell dumpsys activity services $PKG 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground" | head -4; }
 # stick <옆> <아래> <ms>: 조이스틱 가운데에서 그만큼 끈다. 글자가 없는 그림이라 자리는 [웅크리기] 단추를 기준으로 (1080 폭 폰)
 stick() {
@@ -101,12 +103,13 @@ sleep 8
 see "바다마을 야생"
 unseen "클라우드"
 shot "01-before"
-# 패치노트의 연결·쓰는 법 (GitHub 판에만 있다 — Play 판의 패치노트는 smoke.sh 가 본다)
+# 패치노트의 연결·쓰는 법
 tap "📜"; sleep 2
 find_see "웹과 연결하기 (한 번만)"
 find_see "1. 웹(jamsucraft.com)에 로그인해"
 shot "01b-notes"
-find_see "게임과 함께 쓰기"
+find_see "게임과 연결하기 (한 번만)"
+find_see "[게임 연결 코드 만들기]를 누릅니다"
 shot "01c-notes"
 tap "닫기"; sleep 1
 tap "⚙ 설정"; sleep 2
@@ -128,6 +131,20 @@ tap "넣기"
 see "Jamsu_Diver 님의 웹과 연결됨"
 shot "04-card"
 web has pair "바다마을 야생" /잠수
+# 게임을 잇는 코드를 앱에서 만든다 → 게임이 그 코드로 이어지면 창이 저절로 닫힌다
+find_tap "게임 연결 코드 만들기"
+see "이 코드를 다른 사람에게 알려 주지 마세요"
+CODE=$($UI texts | grep -oE '[A-Z2-9]{4}-[A-Z2-9]{4}' | head -1)
+shot "04b-game-code"
+if [ -n "$CODE" ]; then note "게임 연결 코드가 보임"; else note "실패: 화면에 게임 연결 코드가 없음"; fi
+if $WEB join "$CODE" > "$OUT/join.txt" 2>&1; then note "게임이 그 코드로 이어짐"; else note "실패: 게임 잇기: $(cat "$OUT/join.txt")"; fi
+sleep 2
+unseen "이 코드를 다른 사람에게 알려 주지 마세요"
+shot "04c-game-linked"
+# 회원 탈퇴 안내는 브라우저로 열린다
+find_tap "회원 탈퇴 · 정보 지우기"; sleep 5
+case "$(focus)" in *$PKG*) note "실패: 회원 탈퇴 안내가 열리지 않음 ($(focus))";; *) note "회원 탈퇴 안내를 엶: $(focus)";; esac
+shot "04d-delete-page"
 list
 see "바다마을 야생"
 unseen "웹에서 고친 이름"

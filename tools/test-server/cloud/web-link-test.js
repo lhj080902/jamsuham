@@ -259,7 +259,7 @@ class Phone extends Game {
     check('연결 코드 창: 코드 8자와 남은 시간 (5분에서 줄어듦)', /^[A-HJKMNP-TV-Z2-9]{4}-[A-HJKMNP-TV-Z2-9]{4}$/.test(c1.code) && seconds(c1.left) >= 295 && seconds(c1.left) <= 300 && seconds(c2.left) <= seconds(c1.left) - 2 && c2.code === c1.code);
     const ways = await pc.evaluate(() => [...document.querySelectorAll('#dialog .steps li')].map((x) => x.textContent));
     note('적는 곳', ways);
-    check('연결 코드 창: 적는 곳 두 줄 (게임, 앱)', ways.length === 2 && ways[0].startsWith('게임: ') && ways[0].includes('[잠수크래프트]') && ways[1].startsWith('앱: ') && ways[1].includes('설정') && ways[1].includes("'웹과 연결'"));
+    check('연결 코드 창: 적는 곳 두 줄 (게임, 앱)', ways.length === 2 && ways[0].startsWith('게임: ') && ways[0].includes('[잠수크래프트]') && ways[1].startsWith('앱: ') && ways[1].includes('설정') && ways[1].includes("'웹·게임 연결'"));
     check('연결 코드 창: 알게 되는 것·알려 주지 말라는 글', ['연결하면 내 서버 목록과 상태가 게임이나 앱에 보이고, 목록에 있는 서버에 게임이나 폰으로 들어가 있는지를 잠수크래프트가 알게 됩니다.', '이 코드를 다른 사람에게 알려 주지 마세요.'].every((x) => codeText.includes(x)));
     check('연결 코드 창: [복사] 는 코드 바로 옆', await copyBeside(pc));
     await btn(pc, '복사').click();
@@ -661,6 +661,17 @@ class Phone extends Game {
     note('방침: 앱', koApp, enApp);
     check('개인정보처리방침(한·영): 폰 앱이 알려 오는 것과 회원 정보로 저장되는 것', koApp.length === 1 && enApp.length === 1 && ['기기 이름', '잠수 중인지', '메모리', '서버 목록', '웨이포인트', '차단 목록', '회원 정보'].every((x) => koApp[0].includes(x)) && ['device name', 'AFK', 'memory', 'server list', 'waypoints', 'block list', 'membership data'].every((x) => enApp[0].includes(x)));
     check('개인정보처리방침(한·영): 모드가 보내는 것과 보내지 않는 것', ko.length === 2 && en.length === 2 && /운영체제/.test(ko[0]) && /채팅, 좌표, 게임 접근 토큰, 컴퓨터 이름/.test(ko[1]) && /operating system/.test(en[0]) && /chat, coordinates, the game access token/.test(en[1]));
+
+    // ------------------------------------------------------------ 회원 탈퇴 안내 (앱과 Play 에서 여는 쪽, 폰 360px)
+    const leave = await (await browser.newContext({ ...PHONE, locale: 'ko-KR' })).newPage();
+    await leave.goto(BASE + 'delete-account.html');
+    const leaveFits = await leave.evaluate(() => document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('.legal-card')).maxWidth === '720px');
+    await leave.screenshot({ path: `${S}/shots/link-delete-account.png` });
+    await leave.click('.legal-lang a');
+    const leaveEn = await leave.evaluate(() => { const r = document.querySelector('#en h1').getBoundingClientRect(); return document.querySelector('#en h1').textContent + ' ' + (r.top >= 0 && r.bottom <= innerHeight); });
+    await leave.screenshot({ path: `${S}/shots/link-delete-account-en.png` });
+    check('회원 탈퇴 안내: 폰 화면에 맞고, English 를 누르면 영어로 내려감', leaveFits && leaveEn === 'Delete your account and data true');
+    await leave.close();
 
     // ------------------------------------------------------------ 관리자가 아닌 회원 (폰 360px)
     const guest = 'Link' + Date.now().toString(36).slice(-7);

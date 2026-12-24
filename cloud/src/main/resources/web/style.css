@@ -115,7 +115,6 @@ label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--a
 .login-card .foot { margin-top: 18px; }
 #main > .foot { flex: none; padding: 6px 14px; border-top: 1px solid var(--divider); background: var(--card); }
 .foot a { color: inherit; }
-.ages label.check { margin: 8px 0; }
 .dialog a { color: var(--info); }
 #login-start, #login-code, #login-dev, #btn-mod { margin-top: 16px; }
 

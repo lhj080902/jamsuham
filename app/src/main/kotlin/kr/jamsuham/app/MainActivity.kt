@@ -56,6 +56,7 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isFinishing) return // 약관에 아직 동의하지 않았다 → 첫 화면으로
         ui = Ui(this)
         store = Store(this)
         accounts = AccountStore(this)
@@ -65,11 +66,6 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         setupWindow(root, ui.p)
         arrange()
         setContentView(root)
-        // 알림 권한과 패치노트는 이용 약관에 동의한 뒤에 (첫 실행 때 권한 창이 약관 창을 덮지 않게)
-        if (Terms.accepted(this)) onTermsAccepted()
-    }
-
-    override fun onTermsAccepted() {
         askNotificationPermission()
         if (!Screenshots.on) Notes.showNew(this, ui)
     }
@@ -97,8 +93,8 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
         refreshInfos()
         main.post(ticker)
         checkUpdate(manual = false)
-        // Play 판: Google Play 에 새 버전이 있는지 묻는다 (약관 동의 창이 떠 있을 때와 스크린샷 모드에서는 묻지 않는다)
-        if (Flavor.PLAY && Terms.accepted(this) && !Screenshots.on) PlayUpdate.attach(this, ::onPlayUpdate)
+        // Play 판: Google Play 에 새 버전이 있는지 묻는다 (스크린샷 모드에서는 묻지 않는다)
+        if (Flavor.PLAY && !Screenshots.on) PlayUpdate.attach(this, ::onPlayUpdate)
     }
 
     override fun onStop() {

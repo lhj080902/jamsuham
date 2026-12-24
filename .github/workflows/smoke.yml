@@ -1,10 +1,10 @@
 name: Smoke test (emulator)
 
 # Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드)를 에뮬레이터에 깔고 눌러 본다. 릴리스와 무관.
-#   smoke    : 업데이트(예전 빌드가 저장한 것 읽기) → 첫 실행 약관 → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 (tools/screenshots/smoke.sh). 아티팩트 smoke-shots
+#   smoke    : 업데이트(예전 빌드가 저장한 것 읽기) → 첫 화면(약관 동의) → 체험 서버 → 잠금·차단·신고 → 화면을 꺼도 유지 (tools/screenshots/smoke.sh). 아티팩트 smoke-shots
 #   versions : 다른 버전 시험 서버(1.8.8·26.1)에 접속 — 버전 변환이 R8 뒤에도 되는지 (tools/screenshots/smoke-versions.sh). 아티팩트 smoke-versions
 #   insets   : 화면 끝까지 그리기(v2.8.2) — API 26~36 에뮬레이터에서 상태바·내비게이션바·키보드 만큼 띄우는지, 바 아이콘이 보이는지 (tools/screenshots/insets.sh). 아티팩트 insets-apk, insets-<API>
-#   link     : 웹과 연결(v2.9.0) — 시험용 클라우드에 코드로 연결해 클라우드 잠수를 앱에서 걷고, 폰·웹·게임이 자리를 주고받는지. GitHub 판 (tools/screenshots/link.sh). 아티팩트 link-shots
+#   link     : 웹·게임 연결(v2.10.0) — 시험용 클라우드에 코드로 연결하고, 앱에서 만든 코드로 게임을 잇고, 클라우드 잠수를 앱에서 걷고, 폰·웹·게임이 자리를 주고받는지 (tools/screenshots/link.sh). 아티팩트 link-shots
 # R8 규칙(app/proguard-rules.pro)이나 라이브러리 버전을 바꾸면 돌려 볼 것. 하나만 돌리기: gh workflow run smoke.yml --ref <브랜치> -f only=link
 on:
   workflow_dispatch:
@@ -146,14 +146,14 @@ jobs:
         with:
           node-version: 20
 
-      # 웹과 연결은 GitHub 판에만 있다. 스크린샷 모드 = 시험 계정과 시험 서버가 든 빌드 (versions 와 같음)
-      - name: Build APK (GitHub 판 debug, 스크린샷 모드, 시험용 클라우드 주소)
+      # R8 을 거친 Play 판 release. 스크린샷 모드 = 시험 계정과 시험 서버가 든 빌드 (versions 와 같음)
+      - name: Build APK (Play 판 release, 스크린샷 모드, 시험용 클라우드 주소)
         env:
           JAMSUHAM_SCREENSHOTS: "true"
           JAMSUHAM_CLOUD_URL: http://10.0.2.2:18787
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :app:assembleGithubDebug
+          ./gradlew --no-daemon --stacktrace :app:assemblePlayRelease
 
       - name: Build cloud
         run: ./gradlew --no-daemon -p tools/corebuild :cloud:installDist

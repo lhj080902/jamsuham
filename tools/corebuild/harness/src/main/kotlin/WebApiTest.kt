@@ -297,6 +297,10 @@ fun webApiTest(): Boolean {
         val br2 = WebBrowser(base).also { devLogin(it, "TermsMinor") }
         br2.call("POST", "terms", JsonObject().apply { addProperty("version", TERMS_VERSION); addProperty("age", "minor_consent") })
         c.check("보호자 동의 → minor_consent", ageOf(br2.call("GET", "me")) == "minor_consent")
+        // 3.11.2 부터 웹은 나이를 고르게 하지 않는다: 단추 하나가 "만 14세 이상 (미성년자면 보호자 동의)" 까지 확인한다
+        val brOver = WebBrowser(base).also { devLogin(it, "TermsOver") }
+        val over = brOver.call("POST", "terms", JsonObject().apply { addProperty("version", TERMS_VERSION); addProperty("age", "over14") })
+        c.check("나이를 고르지 않고 동의 → over14, 관문 풀림", over.status == 200 && ageOf(brOver.call("GET", "me")) == "over14" && brOver.call("GET", "presence").status == 200)
         val br3 = WebBrowser(base).also { devLogin(it, "TermsKid") }
         val kidId = memberOf(br3.call("GET", "me").json) ?: ""
         val kidFile = File(data, "members/$kidId.json")
@@ -317,6 +321,7 @@ fun webApiTest(): Boolean {
             Triple(r.statusCode(), r.headers().firstValue("Content-Type").orElse(""), r.body())
         }
         c.check("약관·방침 페이지 4개 200 text/html", pages.all { it.first == 200 && it.second.startsWith("text/html") && it.third.contains("data-biz") })
+        leavePage(c, base)
 
         // ---- 채팅 (3.3.0): 차단 목록·채팅 기록·보낸 채팅의 sensitive. 접속은 가짜 실행기로 (이 서버는 내장 실행기를 끈다)
         val (chatApp, chatBase) = launch("chat33", extra = { "localWorker=false\n" })
@@ -1824,4 +1829,16 @@ fun webApiTest(): Boolean {
         System.clearProperty("jamsu.msTokenUrl")
     }
     return c.done()
+}
+
+/** ([webApiTest] 는 이미 자바 메서드 한도(64KB)에 가깝다) */
+private fun leavePage(c: Checks, base: String) {
+    // Play 의 계정 삭제 주소이고 앱에서도 여는 쪽: 앱에서 결제로 이어지지 않게 사이트의 다른 화면으로 가는 링크가 없어야 한다
+    val leave = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("$base/delete-account.html")).GET().build(), HttpResponse.BodyHandlers.ofString())
+    val leaveLinks = Regex("""<a\s[^>]*href="([^"]*)"""").findAll(leave.body()).map { it.groupValues[1] }.toList()
+    c.check(
+        "회원 탈퇴 안내: 로그인 없이, 한국어·영어, 지우는 법·지워지는 것·남는 것, 사이트로 가는 링크 없음 ($leaveLinks)",
+        leave.statusCode() == 200 && listOf("잠수크래프트", "[회원 탈퇴]", "지워지는 것", "남는 것", "5년", "Jamsucraft", "[Delete membership]", "What is deleted", "What is kept", "5 years", "jamsucraft@naver.com").all { it in leave.body() } &&
+            leaveLinks == listOf("#en") && !leave.body().contains("legal.js"),
+    )
 }

@@ -28,16 +28,14 @@ const BASE = 'http://127.0.0.1:18788/';
   const textOf = (page, sel) => page.evaluate((x) => (document.querySelector(x) || { textContent: '' }).textContent, sel);
   const until = (page, fn, arg, ms = 6000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   const memberOf = async (name) => (await papi(admin, 'GET', 'admin/members?q=' + name)).json.members.find((m) => m.name === name);
-  // 시험 로그인 → 약관 동의 (만 19세 이상 → 동의합니다) → 본 화면. [again] = 이미 동의한 회원
+  // 시험 로그인 → 약관 동의 (시작하기) → 본 화면. [again] = 이미 동의한 회원
   const login = async (page, name, again) => {
     await page.goto(BASE);
     await page.waitForSelector('#login:not([hidden])');
     await page.fill('#dev-name', name);
     await page.click('#btn-dev');
     if (!again) {
-      await page.waitForSelector('.dialog input[type=radio]');
-      await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-      await page.click('.dialog .actions .primary');
+      await page.click('#btn-agree');
     }
     await page.waitForSelector('#main:not([hidden])');
   };

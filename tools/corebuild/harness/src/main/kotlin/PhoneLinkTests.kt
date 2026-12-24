@@ -205,6 +205,8 @@ private fun LinkRig.clientScenario(c: Checks) {
     fun code(f: () -> Unit): String? = try { f(); null } catch (e: CloudException) { e.code }
     val e = CloudEntry(id = "s1", name = "폰에서", address = "play.example.org", joinCommands = listOf("/잠수"))
     app.putEntry(e, offlineId("Alex"))
+    val (gameCode, until) = app.linkCode()
+    c.check("게임 연결 코드 만들기 → 그 코드로 게임이 이어짐", gameCode.matches(Regex("[A-Z0-9]{4}-[A-Z0-9]{4}")) && until - System.currentTimeMillis() in 280_000..300_000 && claim(base, gameCode).status == 200)
     val hellos = CopyOnWriteArrayList<JsonObject>()
     val stream = CloudStream(CloudClient(base, app.token), { null }, object : CloudStream.Listener {
         override fun onEvent(type: String, data: JsonObject, id: Long?) { if (type == "hello") hellos += data }

@@ -89,7 +89,7 @@ private fun LinkRig.linkScenario(c: Checks) {
 
     val id = devices(web).first { it.get("kind").asString == "app" }.get("id").asString
     val denied = listOf(
-        "GET" to "me", "DELETE" to "account", "DELETE" to "accounts/${offlineId("Steve")}", "POST" to "terms", "POST" to "login/dev", "POST" to "link/code",
+        "GET" to "me", "DELETE" to "account", "DELETE" to "accounts/${offlineId("Steve")}", "POST" to "terms", "POST" to "login/dev",
         "GET" to "license", "POST" to "license/redeem", "POST" to "license/deposit", "DELETE" to "license/deposit", "GET" to "presence",
         "POST" to "devices/$id/revoke", "POST" to "devices/$id/ops",
         "GET" to "servers/s1/chatlogs", "POST" to "servers/s1/chatlogs", "DELETE" to "servers/s1/chatlogs", "GET" to "servers/s1/chatlogs/2026-12-24",
@@ -111,6 +111,18 @@ private fun LinkRig.linkScenario(c: Checks) {
     c.check("웹 토큰은 자리를 알리지 않는다", errorOf(web.call("POST", "presence", jsonOf("run" to newRun(), "playing" to "s1"))) == "not_allowed")
 
     val full = FakeDevice(base, phone.token)
+    // 앱에서 만드는 코드 (3.11.2): 게임만 이을 수 있다 — 게임이 할 수 있는 것은 모두 앱도 할 수 있어서, 훔친 앱 토큰으로 더 얻는 것이 없다
+    fun made() = phone.call("POST", "link/code").json?.get("code")?.asString.orEmpty()
+    val forGame = made()
+    val asApp = claim(base, forGame, who = jsonOf("client" to "app", "device" to "남의 폰"))
+    c.check("앱이 만든 코드로는 다른 폰을 연결하지 못함", forGame.length == 9 && asApp.status == 400 && errorOf(asApp) == "bad_code" && devices(web).none { it.get("label").asString.contains("남의 폰") })
+    val ears = FakeDevice(base, phone.token).also { it.listen(all = true) }
+    val joined = claim(base, forGame)
+    c.check("같은 코드로 게임은 연결됨, 앱에 소식이 감 (코드 창을 닫게)", joined.status == 200 && joined.json!!.getAsJsonObject("member").get("name").asString == "Steve" &&
+        waitFor(2000) { ears.last("newDevice")?.let { it.get("kind").asString == "game" && it.get("label").asString == "게임 · 26.4.1 (Windows)" } == true })
+    c.check("그 게임으로 목록이 보이고, 코드는 한 번만", FakeGame(base, joined.json!!.get("token").asString).let { g -> g.listen() == 200 && g.on("s1") == false } && errorOf(claim(base, forGame)) == "bad_code")
+    c.check("새 코드를 만들면 앞의 것은 무효 (웹에서 만든 것도)", web.call("POST", "link/code").json!!.get("code").asString.let { old -> made(); errorOf(claim(base, old, who = jsonOf("client" to "app"))) == "bad_code" })
+    ears.hang()
     c.check("전체 소식: 이용 기간·서버(자동 명령어까지)·설정", full.listen(all = true) == 200 && full.last("hello")!!.let { h ->
         h.getAsJsonObject("license").get("active").asBoolean && h.getAsJsonObject("member").getAsJsonObject("settings").get("takeNoAsk").asBoolean &&
             h.getAsJsonArray("sessions").single().asJsonObject.getAsJsonObject("entry").toString().contains("secret123")

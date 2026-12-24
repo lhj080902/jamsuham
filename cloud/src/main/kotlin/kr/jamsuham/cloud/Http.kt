@@ -449,7 +449,7 @@ class HttpApi(app: CloudApp) {
                 val w = who(ex)
                 val o = body(ex)
                 val version = o.int("version") ?: throw ApiError(400, "bad_request", "약관 버전이 없습니다")
-                val age = o.str("age")?.takeIf { it == "adult" || it == "minor_consent" || it == "under14" }
+                val age = o.str("age")?.takeIf { it in AGES }
                     ?: throw ApiError(400, "bad_request", "나이를 골라 주세요")
                 when (members.agree(w.member, version, age)) {
                     Agree.Saved -> ok(ex)

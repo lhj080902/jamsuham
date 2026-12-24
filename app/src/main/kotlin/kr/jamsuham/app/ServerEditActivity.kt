@@ -193,7 +193,7 @@ class ServerEditActivity : BaseActivity() {
             "If you see \"already connected to this proxy\", it waits until the server clears the old connection and then tries again.")))
         form.addView(optCard, ui.gap(10))
 
-        // 웹과 함께 쓰기 (설정 → 웹과 연결에서 이 폰을 연결했을 때만)
+        // 웹과 함께 쓰기 (설정 → 웹·게임 연결에서 이 폰을 연결했을 때만)
         if (CloudHub.linked) {
             val share = ui.switch(tr("웹과 함께 쓰기", "Share with the web")).apply { isChecked = original == null || s.cloudId != null }
             val cloud = ui.switch(tr("클라우드에서 잠수 (폰을 꺼도 유지)", "AFK in the cloud (stays on when the phone is off)")).apply { isChecked = s.cloud }

@@ -35,10 +35,11 @@ Jamsucraft keeps you connected to Minecraft: Java Edition servers from your Andr
 · Demo server you can try without signing in (a practice server inside the app)
 · Block and report other players, hide chat lines
 · Per-item drop lock so you don't throw things away by mistake
+· Optional link with the web and the Minecraft game: one shared server list, see where you're AFK and take over from each other
 
 ■ Notes
 · Rules about AFK and third-party clients differ between servers. Please check each server's rules before using.
-· Your login, server list and chat logs are stored only on your device and are never sent to the developer.
+· Your login, server list and chat logs are stored only on your device. Only if you turn on "Link the web and game" yourself are the servers you share saved on the web (jamsucraft.com) — your login is not sent even then.
 · Chat is written by other players on the server you join. You can block or report a player from the Players tab or by long-pressing a chat line.
 · Open source (GPL-3.0): https://github.com/lhj080902/jamsuham
 

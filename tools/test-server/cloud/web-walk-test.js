@@ -73,9 +73,7 @@ const f3 = (p) => p.map((v) => v.toFixed(3)).join(' ');
     await boss.waitForSelector('#plans .plan');
     await boss.fill('#dev-name', 'Walker');
     await boss.click('#btn-dev');
-    await boss.waitForSelector('.dialog input[type=radio]');
-    await boss.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-    await boss.click('.dialog .actions .primary');
+    await boss.click('#btn-agree');
     await boss.waitForSelector('#main:not([hidden])');
     problems.length = 0; // 로그인 전의 401 은 원래 있는 것
     const sids = {};

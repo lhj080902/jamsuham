@@ -43,6 +43,18 @@ final class Web {
         send("PUT", path, json);
     }
 
+    /** 폰 앱 노릇: 코드로 연결하고 그 서버의 자리를 이어받는다 (실제 폰은 그다음에 접속한다). 앱의 토큰을 돌려준다 */
+    String phone(String server) throws IOException, InterruptedException {
+        String code = post("link/code", "{}").get("code").getAsString();
+        String token = post("link/claim", "{\"client\":\"app\",\"device\":\"Galaxy S24\",\"code\":\"" + code + "\"}").get("token").getAsString();
+        HttpRequest seat = HttpRequest.newBuilder(URI.create(api + "presence")).timeout(Duration.ofSeconds(20))
+                .header("X-Jamsu", "1").header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"run\":\"selftest-phone\",\"take\":true,\"playing\":\"" + server + "\"}")).build();
+        HttpResponse<String> answer = http.send(seat, HttpResponse.BodyHandlers.ofString());
+        if (answer.statusCode() != 200 || body(answer).get("leave").getAsBoolean()) throw new IOException("폰의 자리 → " + answer.statusCode() + " " + answer.body());
+        return token;
+    }
+
     /** 지금 그 매체(cloud · game)가 서버에 들어가 있다는 표시. 없으면 null */
     JsonObject hold(String holder) throws IOException, InterruptedException {
         for (JsonElement hold : get("presence").getAsJsonArray("presence")) {

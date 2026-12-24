@@ -22,11 +22,11 @@ async function run(browser, label, device, results, wide = false) {
   // 시험 로그인 닉네임은 영문·숫자만 된다
   await page.fill('#dev-name', 'Touch_' + results.length);
   await page.tap('#btn-dev');
-  // 약관 동의 창 (폰·태블릿 화면 안에 들어가고 손가락으로 고를 수 있음)
-  await page.waitForSelector('.dialog input[type=radio]');
+  // 약관 동의 창 (폰·태블릿 화면 안에 들어가고 손가락으로 누를 수 있음)
+  await page.waitForSelector('#btn-agree');
   const termsFits = await page.evaluate(() => { const r = document.getElementById('dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1; });
-  await page.locator('.dialog label', { hasText: '만 19세 이상' }).tap();
-  await page.locator('.dialog .actions .primary').tap();
+  await page.screenshot({ path: `${process.argv[2]}/terms-${results.length}.png` });
+  await page.tap('#btn-agree');
   await page.waitForSelector('#main:not([hidden])');
   check('약관 동의 창이 화면 안에 들어가고 눌러서 동의', termsFits);
 

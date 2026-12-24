@@ -1,5 +1,39 @@
 [
   {
+    "v": "2.10.0", "d": "2026-12-24",
+    "add": [
+      ["웹(jamsucraft.com)·마인크래프트 게임과 연결할 수 있습니다 — 설정 → '웹·게임 연결'에 웹에서 만든 코드를 한 번 적으면 이 폰·웹·게임이 같은 서버 목록을 쓰고, 어디서 잠수 중인지 서로 보고 이어받습니다", "Link the app with the web (jamsucraft.com) and the Minecraft game — enter a code from the web once under Settings → 'Link the web and game'. Your phone, the web and the game then share one server list, see where you are AFK and take over from each other", "play"],
+      ["클라우드에서 도는 잠수를 폰 잠수와 똑같은 화면에서 보고 조작합니다 — 채팅·서버 메뉴·인벤토리·접속자는 물론 지도에서 걷기·웅크리기·문 열기까지", "See and control cloud AFK on the same screens as AFK on your phone — chat, server menus, inventory and players, plus walking, sneaking and doors on the map", "play"],
+      ["게임을 잇는 코드를 앱에서 바로 만들 수 있습니다 — 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "Create the game's link code right in the app — Settings → 'Link the web and game' → [Create a game link code]"],
+      ["폰으로 잠수 중인 서버에 모드를 넣은 게임으로 들어가면 폰이 비켜 주고, 게임이 끝나면 다시 잠수합니다", "Join a server your phone is AFK on with the modded game and the phone steps aside, then goes AFK again when you stop playing", "play"]
+    ],
+    "better": [
+      ["처음 켤 때 뜨던 긴 약관 동의 창을 단추 하나짜리 첫 화면으로 바꿨습니다", "The long consent window on first launch is now a simple start screen with one button"]
+    ],
+    "how": [
+      {"t": ["웹과 연결하기 (한 번만)", "Link with the web (once)"], "steps": [
+        ["웹(jamsucraft.com)에 로그인해 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "Sign in on the web (jamsucraft.com) and open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes"],
+        ["이 앱의 설정 → '웹·게임 연결'에 코드를 적고 [연결]을 누릅니다", "In this app, enter the code under Settings → 'Link the web and game' and press [Link]"],
+        ["같은 서버의 설정이 서로 다르면 [이 폰의 설정]과 [웹의 설정] 가운데 고릅니다. 폰에만 있는 서버는 웹에도 넣을지 물어봅니다", "If a server has different settings on each side, choose [This phone's] or [The web's]. For servers that are only on the phone, the app asks whether to add them to the web"]
+      ]},
+      {"t": ["게임과 연결하기 (한 번만)", "Link the game (once)"], "steps": [
+        ["컴퓨터에서 jamsucraft.com 첫 화면의 [모드 받기]를 눌러 잠수크래프트 모드를 받고, 안내대로 마인크래프트(자바 에디션, Fabric)에 넣습니다", "On your computer, press [Get the mod] on the first page of jamsucraft.com to download the Jamsucraft mod, and follow the steps there to install it in Minecraft (Java Edition, Fabric)"],
+        ["먼저 웹과 연결한 뒤, 이 앱의 설정 → '웹·게임 연결'에서 [게임 연결 코드 만들기]를 누릅니다", "Link with the web first, then press [Create a game link code] under Settings → 'Link the web and game' in this app"],
+        ["게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 누르고 그 코드를 적습니다", "Press the [Jamsucraft] button at the top right of the game's Multiplayer screen and enter that code"]
+      ]},
+      {"t": ["함께 쓰기", "Use them together"], "steps": [
+        ["잠수 중인 서버에 게임으로 들어가면 폰이든 클라우드든 저절로 비켜 주고, 나오면 다시 잠수합니다", "Join a server you are AFK on with the game and AFK steps aside, on the phone or in the cloud. It comes back when you leave"],
+        ["게임의 [잠수크래프트] → '내 잠수'에서도 폰 잠수가 보이고 끊을 수 있습니다", "Your phone's AFK also shows up in the game under [Jamsucraft] → 'My AFK', and you can stop it there"],
+        ["앱이나 웹에서 [시작]을 눌렀는데 다른 곳에서 이미 들어가 있으면 끊고 이어받을지 물어봅니다", "When you press [Start] in the app or on the web and you are already on that server somewhere else, you're asked before it is taken over"]
+      ]},
+      {"t": ["클라우드에서 잠수하기", "AFK in the cloud"], "steps": [
+        ["서버 설정의 '웹 · 클라우드'에서 '클라우드에서 잠수'를 켜고 저장합니다", "In the server settings, turn on 'AFK in the cloud' under 'Web and cloud' and save"],
+        ["목록에서 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 스위치를 끄면 다시 폰으로 잠수합니다", "Press [Start] in the list to AFK in the cloud — it keeps going with your phone off. Turn the switch off to AFK from the phone again"],
+        ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 되고, 이용 기간이 있는 회원만 쓸 수 있습니다. 폰으로 하는 잠수는 지금처럼 어느 서버에서나 됩니다", "For now, cloud AFK works only on dose.kr and only for members with an active access period. AFK from the phone works on any server, as before"]
+      ]}
+    ]
+  },
+  {
     "v": "2.9.0", "d": "2026-12-24",
     "add": [
       ["웹(jamsucraft.com)과 연결할 수 있습니다 — 웹의 계정 창 '게임·앱 연결'에서 만든 코드를 설정 → '웹과 연결'에 한 번 적으면 서버 목록·웨이포인트·차단 목록을 웹과 함께 쓰고, 어느 쪽에서 고쳐도 같이 바뀝니다", "You can link the app with the web (jamsucraft.com) — enter a code made under Account → 'Link the game or app' on the web once in Settings → 'Link with the web', and your server list, waypoints and block list are shared: change them on either side and both follow", "github"],
@@ -12,23 +46,6 @@
     ],
     "fix": [
       ["여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다", "Servers that accept several versions were always detected as 1.21.4 and could refuse you — the app now switches to a version the server accepts"]
-    ],
-    "how": [
-      {"t": ["웹과 연결하기 (한 번만)", "Link with the web (once)", "github"], "steps": [
-        ["웹(jamsucraft.com)에 로그인해 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "Sign in on the web (jamsucraft.com) and open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes"],
-        ["이 앱의 설정 → '웹과 연결'에 코드를 적고 [연결]을 누릅니다", "In this app, enter the code under Settings → 'Link with the web' and press [Link]"],
-        ["같은 서버의 설정이 서로 다르면 [이 폰의 설정]과 [웹의 설정] 가운데 고릅니다. 폰에만 있는 서버는 웹에도 넣을지 물어봅니다", "If a server has different settings on each side, choose [This phone's] or [The web's]. For servers that are only on the phone, the app asks whether to add them to the web"]
-      ]},
-      {"t": ["클라우드에서 잠수하기", "AFK in the cloud", "github"], "steps": [
-        ["서버 설정의 '웹 · 클라우드'에서 '클라우드에서 잠수'를 켜고 저장합니다", "In the server settings, turn on 'AFK in the cloud' under 'Web and cloud' and save"],
-        ["목록에서 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 스위치를 끄면 다시 폰으로 잠수합니다", "Press [Start] in the list to AFK in the cloud — it keeps going with your phone off. Turn the switch off to AFK from the phone again"],
-        ["채팅·지도·걷기·문·인벤토리·서버 메뉴는 폰으로 잠수할 때와 똑같이 씁니다", "Chat, map, walking, doors, inventory and server menus work just like AFK on the phone"],
-        ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 됩니다. 폰으로 하는 잠수는 지금처럼 어느 서버에서나 됩니다", "For now, cloud AFK works only on dose.kr. AFK from the phone works on any server, as before"]
-      ]},
-      {"t": ["게임과 함께 쓰기", "Use it with the game", "github"], "steps": [
-        ["마인크래프트 모드는 웹의 [모드 받기]에서 받고, 같은 방법으로 코드를 만들어 게임에 적습니다", "Download the Minecraft mod from [Get the mod] on the web, then create another code the same way and enter it in the game"],
-        ["그 게임으로 잠수 중인 서버에 들어가면 폰이든 클라우드든 저절로 비켜 주고, 나오면 다시 잠수합니다", "Join a server you are AFK on with that game and AFK steps aside, on the phone or in the cloud. It comes back when you leave"]
-      ]}
     ]
   },
   {

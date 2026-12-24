@@ -92,6 +92,11 @@ public record State(
         public String title() {
             return name == null || name.isBlank() ? address : name;
         }
+
+        /** 클라우드가 아니라 폰이 하고 있는 잠수인지 (켜진 것으로 오는 것은 같다) */
+        public boolean onPhone() {
+            return on && elsewhere != null && !elsewhereGame;
+        }
     }
 
     /** 켜 둔 잠수 수 */

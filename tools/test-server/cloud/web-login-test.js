@@ -87,12 +87,9 @@ const fakeMs = http.createServer((req, res) => {
   check('로그인 화면: 마이크로소프트 버튼이 보임', await page.isVisible('#btn-ms'));
   ms.next = 'WebUser1';
   await page.click('#btn-ms');
-  // 처음 로그인한 회원은 약관 동의 창부터 (만 19세 이상 → 동의합니다)
-  const terms = await page.waitForSelector('.dialog input[type=radio]', { timeout: 15000 }).catch(() => null);
-  if (terms) {
-    await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-    await page.click('.dialog .actions .primary');
-  }
+  // 처음 로그인한 회원은 약관 동의 창부터
+  const terms = await page.waitForSelector('#btn-agree', { timeout: 15000 }).catch(() => null);
+  if (terms) await page.click('#btn-agree');
   await page.waitForSelector('#main:not([hidden])', { timeout: 15000 }).catch(() => null);
   check('버튼 → 마이크로소프트 → 돌아와서 약관 동의 → 본 화면 (Strict 세션 쿠키가 meta refresh 뒤에 실림)', !!terms && await page.isVisible('#main'));
   check('주소에 # 이 남지 않음', page.url() === BASE + '/');

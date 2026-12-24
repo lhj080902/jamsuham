@@ -135,7 +135,7 @@ object AppInfo {
         return sb
     }
 
-    private fun open(activity: Activity, url: String) {
+    internal fun open(activity: Activity, url: String) {
         try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Throwable) {

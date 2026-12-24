@@ -15,16 +15,18 @@ object PatchNotes {
     /**
      * [json] = `[{"v": "2.8.0", "d": "2026-12-20", "add": [["한국어", "English"]], "better": …, "fix": …}, …]`, 최신이 위.
      * 쓰는 법은 `"how": [{"t": [제목], "steps": [줄, …]}, …]`.
-     * 셋째 칸이 "github" 인 줄(쓰는 법은 제목)은 GitHub 판에만 있는 기능의 것 — [play] 면 빼고, 남는 줄이 없는 버전도 뺀다 (2.9.0)
+     * 셋째 칸이 있는 줄(쓰는 법은 제목)은 그 판에서만 나온다: "github" (2.9.0) · "play" (2.10.0 — Play 판에는 늦게 들어간 것). [play] = 지금이 Play 판인지. 남는 줄이 없는 버전도 뺀다
      */
-    fun parse(json: String, play: Boolean = false): List<PatchNote> = JsonParser.parseString(json).asJsonArray.map { it.asJsonObject }.map { n ->
-        val groups = listOf("add" to tr("새로 생김", "New"), "better" to tr("좋아짐", "Improved"), "fix" to tr("고침", "Fixed"))
-        PatchNote(n["v"].asString, n["d"].asString, groups.mapNotNull { (key, title) ->
-            n.getAsJsonArray(key)?.map { it.asJsonArray }?.filter { !play || it.size() < 3 }?.takeIf { it.isNotEmpty() }
-                ?.let { lines -> title to lines.map(::text) }
-        }, n.getAsJsonArray("how")?.map { it.asJsonObject }?.filter { !play || it.getAsJsonArray("t").size() < 3 }
-            ?.map { h -> text(h.getAsJsonArray("t")) to h.getAsJsonArray("steps").map { text(it.asJsonArray) } }.orEmpty())
-    }.filter { !play || it.groups.isNotEmpty() }
+    fun parse(json: String, play: Boolean = false): List<PatchNote> {
+        fun here(line: JsonArray) = line.size() < 3 || line[2].asString == if (play) "play" else "github"
+        return JsonParser.parseString(json).asJsonArray.map { it.asJsonObject }.map { n ->
+            val groups = listOf("add" to tr("새로 생김", "New"), "better" to tr("좋아짐", "Improved"), "fix" to tr("고침", "Fixed"))
+            PatchNote(n["v"].asString, n["d"].asString, groups.mapNotNull { (key, title) ->
+                n.getAsJsonArray(key)?.map { it.asJsonArray }?.filter(::here)?.takeIf { it.isNotEmpty() }?.let { lines -> title to lines.map(::text) }
+            }, n.getAsJsonArray("how")?.map { it.asJsonObject }?.filter { here(it.getAsJsonArray("t")) }
+                ?.map { h -> text(h.getAsJsonArray("t")) to h.getAsJsonArray("steps").map { text(it.asJsonArray) } }.orEmpty())
+        }.filter { it.groups.isNotEmpty() }
+    }
 
     private fun text(line: JsonArray) = tr(line[0].asString, line[1].asString)
 

@@ -6,31 +6,33 @@ import java.util.concurrent.CountDownLatch
 
 // 게임(마인크래프트 모드, 3.10.0)·폰 앱(3.11.0) 연결: 한 번 쓰는 연결 코드와 "게임에서 플레이 중"·"폰에서 잠수 중" 표시. 통신은 HttpLink.kt, 잠수를 켜고 끄는 판단은 Sessions.kt
 
-/** 웹에서 만들어 게임이나 앱에 한 번 적는 코드. 메모리에만 둔다 — 서버를 다시 켜면 모두 무효 */
+/** 웹이나 앱에서 만들어 게임이나 앱에 한 번 적는 코드. 메모리에만 둔다 — 서버를 다시 켜면 모두 무효 */
 class LinkCodes(private val clock: () -> Long = System::currentTimeMillis) {
-    /** [account] = 코드를 만든 웹 화면이 로그인한 마인크래프트 계정 */
-    class Code(val memberId: String, val account: String, val expiresAt: Long)
+    /** [account] = 코드를 만든 화면이 로그인한 마인크래프트 계정, [gameOnly] = 앱이 만들었다: 게임만 이을 수 있다 */
+    class Code(val memberId: String, val account: String, val expiresAt: Long, val gameOnly: Boolean = false)
 
     private val random = SecureRandom()
     private val codes = HashMap<String, Code>()
 
     /** 새 코드(`K7PM-4XQD`)와 끝나는 때. 회원마다 하나라 앞의 것은 무효가 된다 */
     @Synchronized
-    fun create(memberId: String, account: String): Pair<String, Long> {
+    fun create(memberId: String, account: String, gameOnly: Boolean = false): Pair<String, Long> {
         val now = clock()
         codes.values.removeIf { it.memberId == memberId || it.expiresAt <= now }
         val until = now + CODE_MS
         while (true) {
             val code = String(CharArray(8) { LETTERS[random.nextInt(LETTERS.length)] })
-            if (codes.putIfAbsent(code, Code(memberId, account, until)) == null) return code.take(4) + "-" + code.drop(4) to until
+            if (codes.putIfAbsent(code, Code(memberId, account, until, gameOnly)) == null) return code.take(4) + "-" + code.drop(4) to until
         }
     }
 
-    /** 사람이 적은 코드를 쓴다 (빈칸·`-`·소문자는 정리한다). 맞고 5분 안이면 돌려주고 지운다 */
+    /** 사람이 [kind] (game·app) 에 적은 코드를 쓴다 (빈칸·`-`·소문자는 정리한다). 맞고 5분 안이면 돌려주고 지운다 */
     @Synchronized
-    fun claim(input: String): Code? {
+    fun claim(input: String, kind: String = "game"): Code? {
         if (input.length > 40) return null
         val code = input.filterNot { it.isWhitespace() || it == '-' }.uppercase()
+        // 게임에 적을 코드를 다른 폰에 잘못 적은 것 — 지우지 않는다 (게임에 적으면 된다)
+        if (kind != "game" && codes[code]?.gameOnly == true) return null
         return codes.remove(code)?.takeIf { it.expiresAt > clock() }
     }
 

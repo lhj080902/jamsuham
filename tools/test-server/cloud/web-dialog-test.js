@@ -17,11 +17,10 @@ const check = (name, ok, extra = '') => { if (ok) pass++; else fail++; console.l
   await page.waitForSelector('#login:not([hidden])');
   await page.fill('#dev-name', process.env.NICK || 'DlgWeb');
   await page.click('#btn-dev');
-  await page.waitForSelector('.dialog input[type=radio], #main:not([hidden])');
-  if (await page.isVisible('.dialog input[type=radio]')) {
+  await page.waitForSelector('#btn-agree, #main:not([hidden])');
+  if (await page.isVisible('#btn-agree')) {
     await page.waitForTimeout(400);
-    await page.locator('.dialog label', { hasText: '만 19세 이상' }).click();
-    await page.click('.dialog .actions .primary');
+    await page.click('#btn-agree');
   }
   await page.waitForSelector('#main:not([hidden])');
   await page.waitForTimeout(700);

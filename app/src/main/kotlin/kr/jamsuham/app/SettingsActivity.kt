@@ -50,8 +50,8 @@ class SettingsActivity : BaseActivity() {
         body.addView(accounts.listCard, ui.lp())
         body.addView(accounts.addCard, ui.gap(10))
 
-        // ---------------------------------------------------------------- 웹과 연결 (Play 판에는 없다)
-        if (!Flavor.PLAY) body.addView(CloudSection(this, ui).card, ui.gap(10))
+        // ---------------------------------------------------------------- 웹·게임 연결
+        body.addView(CloudSection(this, ui).card, ui.gap(10))
 
         // ---------------------------------------------------------------- 화면
         val look = ui.card()

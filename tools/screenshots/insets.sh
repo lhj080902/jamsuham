@@ -370,11 +370,12 @@ note "자동 회전(accelerometer_rotation, 방금 0 으로): $(adb shell settin
 adb logcat -c
 adb install -r "$APK" 2>&1 | tee -a "$LOG"
 
-# ---------------------------------------------------------------- 1. 첫 화면 (기기 밝게, 앱 = 폰 설정 따라)
+# ---------------------------------------------------------------- 1. 처음 켰을 때의 화면과 목록 (기기 밝게, 앱 = 폰 설정 따라)
 timeout 60 adb shell am start -W -n $PKG/.MainActivity > /dev/null || note "(am start -W 가 60초 안에 끝나지 않아 넘어감)"
 sleep 6
-shot "00-terms"
-tap "Agree and start"
+shot "00-start"
+measure "00-start"
+tap "Get started"
 sleep 3
 # 약관에 동의한 뒤에 알림 권한을 묻는다 (안드로이드 13+)
 maybe "Allow"

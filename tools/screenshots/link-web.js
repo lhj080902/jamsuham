@@ -1,6 +1,7 @@
 // 눌러 보기(link.sh)의 웹 쪽: 시험용 클라우드(127.0.0.1:18787, -Djamsu.devLogin=true)에 앱의 시험 계정(Jamsu_Diver)으로 로그인해 웹·모드가 하는 일을 대신한다.
 //   node link-web.js setup              로그인, 약관 동의, 서버 두 개 (pair = 폰의 첫 서버와 같은 주소, web = 웹에만 있는 서버). 토큰은 $LINK_STATE 파일에만 둔다
 //   node link-web.js code               연결 코드 하나를 만들어 찍는다
+//   node link-web.js join <코드>         모드를 넣은 게임이 그 코드(앱에서 만든 것)로 이어진다. 그 뒤의 game 은 이 게임이 한다
 //   node link-web.js servers            한 줄에 하나: <id> <상태> <누가 들어가 있나: cloud|app|app(rest)|game|-> <이름>
 //   node link-web.js has <id> <이름> [명령어]  웹의 그 서버가 이 이름과 자동 명령어 하나를 가질 때까지 30초 기다린다
 //   node link-web.js rename <id> <이름>  웹에서 이름을 고친다 (나머지 설정은 그대로)
@@ -48,9 +49,10 @@ async function list() {
   });
 }
 
+const claim = async (code) => (await call('POST', 'link/claim', { code, client: 'game', version: '1.21.4', os: 'Linux' })).token;
+
 async function game(sid, seconds, back) {
-  const { code } = await web('POST', 'link/code', {});
-  const { token } = await call('POST', 'link/claim', { code, client: 'game', version: '1.21.4', os: 'Linux' });
+  const token = saved().game || await claim((await web('POST', 'link/code', {})).code);
   const run = 'run-' + Math.random().toString(36).slice(2, 12).padEnd(10, '0');
   const stream = new AbortController();
   fetch(BASE + `events?only=control&run=${run}`, { headers: { Authorization: 'Bearer ' + token }, signal: stream.signal })
@@ -82,6 +84,7 @@ async function game(sid, seconds, back) {
       break;
     }
     case 'code': console.log((await web('POST', 'link/code', {})).code); break;
+    case 'join': fs.writeFileSync(STATE, JSON.stringify({ ...saved(), game: await claim(id) })); break;
     case 'servers': for (const s of await list()) console.log(`${s.id} ${s.state} ${s.who} ${s.name}`); break;
     case 'wait': {
       let last;

@@ -204,6 +204,19 @@ class StateTest {
         assertNull(w.row("b").elsewhere());
     }
 
+    /** 폰이 하고 있는 잠수도 서버는 켜진 잠수로 알려 준다 → 화면에는 "폰에서 잠수 중" 으로 */
+    @Test
+    void phoneAfkIsToldApart() {
+        World w = World.online(dir,
+                server("a", "바다마을", "sea.example.kr", STEVE, "ONLINE", true), server("b", "숲마을", "forest.example.kr", ALEX, "IDLE", false));
+        assertFalse(w.row("a").onPhone(), "클라우드 잠수");
+        w.presence(hold("app", "앱 · SM-S911N", "a", "sea.example.kr", STEVE), hold("app", "앱 · SM-S911N", "b", "forest.example.kr", ALEX));
+        assertTrue(w.row("a").onPhone());
+        assertFalse(w.row("b").onPhone(), "켜졌다는 소식이 아직이면 '접속 중' 까지만");
+        w.presence(hold("game", "게임 · 26.4.1 (Windows)", "a", "sea.example.kr", STEVE));
+        assertFalse(w.row("a").onPhone(), "다른 컴퓨터의 게임");
+    }
+
     /** 게임을 켰을 때 이미 들어가 있는 것 */
     @Test
     void helloShowsElsewhere() {

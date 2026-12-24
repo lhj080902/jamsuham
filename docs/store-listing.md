@@ -39,10 +39,11 @@
 · 로그인 없이 써 보는 체험 서버 (앱 안의 연습용 서버)
 · 다른 사용자 차단·신고, 채팅 줄 숨기기
 · 실수로 버리지 않게 아이템별 버리기 잠금
+· 웹·마인크래프트 게임과 연결 (선택): 서버 목록을 함께 쓰고, 어디서 잠수 중인지 서로 보고 이어받기
 
 ■ 안내
 · 서버마다 잠수나 비공식 클라이언트에 대한 규칙이 다를 수 있습니다. 서버 규칙을 확인하고 사용해 주세요.
-· 로그인 정보·서버 목록·채팅 기록은 기기에만 저장되며 개발자에게 전송되지 않습니다.
+· 로그인 정보·서버 목록·채팅 기록은 기기에만 저장됩니다. 직접 '웹·게임 연결'을 켠 경우에만 함께 쓰는 서버의 정보가 웹(jamsucraft.com)에 저장되며, 로그인 정보는 그때도 보내지 않습니다.
 · 채팅은 접속한 서버의 다른 이용자가 쓴 글입니다. 불쾌한 이용자는 접속자 탭이나 채팅 줄을 길게 눌러 차단·신고할 수 있습니다.
 · 이 앱은 오픈소스(GPL-3.0)입니다: https://github.com/lhj080902/jamsuham
 
@@ -53,7 +54,7 @@ NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR 
 **카테고리**: 앱 → 도구 (또는 커뮤니케이션)
 **연락처 이메일**: jamsucraft@naver.com (문의·신고 전용. 앱의 신고 메일·개인정보처리방침·이용 약관과 같은 주소)
 **개인정보처리방침 URL**: `https://github.com/lhj080902/jamsuham/blob/main/app/src/main/assets/legal/privacy-policy.md`
-**이용 약관** (v2.3.0~, 앱 첫 실행 때 동의를 받음. 스토어에 따로 넣는 칸은 없고, 물어보면 이 주소): `https://github.com/lhj080902/jamsuham/blob/main/app/src/main/assets/legal/terms.md` (영어 `terms-en.md`)
+**이용 약관** (v2.3.0~, 앱을 처음 켰을 때의 화면에서 [시작하기]를 누르면 동의. 스토어에 따로 넣는 칸은 없고, 물어보면 이 주소): `https://github.com/lhj080902/jamsuham/blob/main/app/src/main/assets/legal/terms.md` (영어 `terms-en.md`)
 
 
 **그래픽**
@@ -76,12 +77,13 @@ NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR 
 This app is a chat/AFK client for Minecraft: Java Edition servers.
 
 A) Demo mode - no account needed (recommended for review)
-1. Open the app, read the Terms of Use and tap "Agree and start", then allow notifications.
+1. Open the app and tap "Get started" (the Terms of Use and Privacy policy are linked below the button), then allow notifications.
 2. On the empty server list tap "Try without signing in". A "Demo server" is added. It is a practice server that runs inside the app.
 3. Tap "Start". A persistent notification appears and the connection is kept while the screen is off.
 4. All screens work: Chat (send a message, tap "[Open menu]"), Map (joystick to walk, jump button, "Sneak" toggle), Inv (Use / Drop / Lock an item), Players (Block / Report next to each player), Status. Long-press a chat line to report or hide it or to block its sender.
 5. Tap "Disconnect" in the app or in the notification to stop.
 (If the server list is not empty: "Settings" > "Add demo server".)
+"Settings" > "Link the web and game" is optional: it links this phone to an account on our website with a one-time code. Every other feature works without it.
 
 B) Real server with the test account above
 1. "Settings" > "Add account" > "Sign in with Microsoft" > sign in with the test account. 2-step verification is OFF on this account.
@@ -90,15 +92,16 @@ B) Real server with the test account above
 
 Note: Microsoft may ask for an extra verification code when this account signs in from a new device. This is Microsoft's automatic protection and we cannot turn it off. If that happens, please use the demo mode (A): it shows the same screens and features without signing in. Demo video of the real sign-in flow: <YouTube link>
 ```
-**이 칸은 500자까지만 들어간다 (2026-12-02 사용자가 Play Console 에서 확인) → 위 긴 글은 들어가지 않으므로 아래 짧은 글(451자)을 넣는다.**
-짧은 글에는 서버 주소·영상 링크 자리가 없고, 넣지 않아도 된다(체험 서버만으로 모든 화면을 볼 수 있음). 영상이 생기면 끝에 ` Video: https://youtu.be/…` 를 붙여도 500자 안이다(487자).
+**이 칸은 500자까지만 들어간다 (2026-12-02 사용자가 Play Console 에서 확인) → 위 긴 글은 들어가지 않으므로 아래 짧은 글(494자)을 넣는다.**
+짧은 글에는 서버 주소·영상 링크 자리가 없고, 넣지 않아도 된다(체험 서버만으로 모든 화면을 볼 수 있음).
 위 긴 글은 참고용으로 남겨 둔다:
 ```
-No account needed: open the app > "Agree and start" (allow notifications) > "Try without signing in" > "Start". This demo server runs inside the app and shows every screen: Chat, Map (walk, jump, Sneak), Inv, Players (Block/Report), Status. "Disconnect" stops it. Real servers need the test account above ("Settings" > "Add account"); Microsoft may ask it for an email code on a new device, which we cannot turn off - please use the demo in that case.
+No account needed: open the app > "Get started" (allow notifications) > "Try without signing in" > "Start". This demo server runs inside the app and shows every screen: Chat, Map (walk, jump, Sneak), Inv, Players (Block/Report), Status. "Disconnect" stops it. Real servers need the test account above ("Settings" > "Add account"); if Microsoft asks for an email code, please use the demo. "Settings" > "Link the web and game" is optional: it links the phone to our website with a one-time code.
 ```
-(2026-12-02, v2.4.0 기준으로 갱신: 긴 글·짧은 글 둘 다 지도 설명에 걷기·점프·웅크리기를 넣음. 나머지 문장은 v2.3.0 때와 같다. 사용자 PC 의 `Downloads\플레이콘솔_입력안내.txt` 도 같은 글)
+(2026-12-24, v2.10.0 기준으로 갱신: 첫 화면의 단추가 "Get started" 로 바뀌었고, 선택 기능인 웹 연결을 한 문장 넣음. 사용자 PC 의 `Downloads\플레이콘솔_2.10.0_바꿀것.txt` 도 같은 글)
 
-맨 아래 "전체 액세스 권한을 제공합니다" 체크: Play 판에는 유료 기능도 클라우드 잠수·웹과 연결도 없으므로(v2.3.0 에서 숨김, v2.9.0 의 "웹과 연결"도 GitHub 판에만) 체크해도 사실과 맞습니다.
+맨 아래 "전체 액세스 권한을 제공합니다" 체크: 체험 서버로 앱의 모든 화면을 볼 수 있습니다. 웹·게임 연결(v2.10.0~)은 선택 기능이고 코드가 5분이면 끝나서 글로 적어 둘 수 없습니다 —
+심사자가 물어보면: 심사용 마이크로소프트 계정으로 jamsucraft.com 에 로그인 → 계정 → '게임·앱 연결' → [연결 코드 만들기] → 앱에 적기 (이용 기간이 없어도 연결·서버 목록 함께 쓰기·폰 잠수 표시는 됩니다). **그 계정으로 웹에 로그인되는지는 아직 확인하지 않았습니다.**
 
 **콘텐츠 등급(IARC)**: 앱 종류 "기타/유틸리티". 다른 사용자와 채팅할 수 있으므로 "사용자 간 상호작용(채팅)"에 **예**. 폭력·성적 콘텐츠·도박 등은 앱 자체에 없음.
 - v2.3.0 부터 답이 바뀌는 항목: "사용자가 다른 사용자를 **차단**할 수 있나요?" → **예** (접속자 탭 [차단], 채팅 줄 길게 누르기 → 쓴 사람 차단),
@@ -108,24 +111,29 @@ No account needed: open the app > "Agree and start" (allow notifications) > "Try
 
 **타깃 연령층**: 13~15세 이상부터 (아동 포함 안 함). 아동을 포함하면 가족 정책 요건이 붙습니다.
 
-**데이터 보안(Data safety)**
-- 데이터를 수집합니까? → **아니요** (개발자 서버로 전송하는 데이터 없음. 기기 안에만 저장하는 데이터는 "수집"이 아님)
+**데이터 보안(Data safety)** — v2.10.0(Play 판에서도 웹·게임 연결)부터 답이 "예"로 바뀝니다. 2.10.0 을 올릴 때 함께 바꿔 제출합니다
+- 데이터를 수집합니까? → **예**. 이용자가 직접 '웹·게임 연결'을 켰을 때만 우리 웹으로 갑니다 (Play 는 선택 기능이어도 기기 밖으로 보내면 "수집"으로 봅니다)
 - 데이터를 공유합니까? → **아니요**
-- 전송 중 암호화 → 예 (인증 서버 HTTPS). 서버 운영자가 정한 리소스팩 주소는 http 일 수 있으나 이용자 정보를 보내지 않음
-- 삭제 요청 방법 → 앱에서 계정·서버 삭제, 또는 앱 데이터 삭제
-- **Play 판에는 클라우드 잠수·웹과 연결이 없습니다 (v2.3.0 에서 숨김, v2.9.0 도 같음)** → 위 답("아니요") 그대로. 차단 목록·아이템 잠금·약관 동의 기록도 기기에만 저장합니다.
+- 전송 중 암호화 → **예** (웹·인증 서버 HTTPS). 서버 운영자가 정한 리소스팩 주소는 http 일 수 있으나 이용자 정보를 보내지 않음
+- 계정 만들기 방법 → 앱 안에서는 계정을 만들지 않습니다. 앱 밖(웹)에서 만든 계정을 이으므로, 화면에 "앱 외부에서 만든 계정으로 로그인" 같은 항목이 있으면 그것을 고릅니다
+- 삭제 요청 → **예**, 계정 삭제 URL = `https://jamsucraft.com/delete-account.html` (클라우드 3.11.2 부터 열림 — 노트북을 먼저 업데이트할 것)
+- 고를 데이터 (모두 **수집함·공유 안 함 / 선택 사항(사용자가 고름) / 목적 = 앱 기능**, 사용자 ID 만 **계정 관리**도):
+
+  | Play 의 분류 | 항목 | 우리가 보내는 것 |
+  |---|---|---|
+  | 개인 정보 | 사용자 ID | 함께 쓰는 서버에 쓰는 마인크래프트 계정의 UUID |
+  | 메시지 | 기타 인앱 메시지 | 클라우드 잠수에서 앱으로 보낸 채팅·명령어 |
+  | 앱 활동 | 기타 사용자 제작 콘텐츠 | 함께 쓰는 서버의 이름·주소·자동 명령어·웨이포인트, 차단한 사용자 목록 |
+
+  기기 모델명(기기 목록에 표시)은 Play 의 분류에 맞는 항목이 없습니다. 로그인 토큰은 보내지 않습니다. 아이템 잠금·채팅 기록·약관 동의 기록은 기기에만 저장합니다.
 - 신고: 앱이 스스로 보내는 것은 없고, 이용자가 자기 메일 앱에서 직접 보내는 메일입니다(받는 주소는 개인정보처리방침의 문의 주소). 앱이 기기 밖으로 보내는 데이터가 아니라서 "수집"으로 신고하지 않았습니다 —
   화면의 설명을 읽고 다르게 판단되면 "예 · 메시지(기타 인앱 메시지) · 선택 · 앱 기능(악용 방지)"로 답합니다. 개인정보처리방침에는 신고 메일의 내용·보관 기간(처리 후 삭제, 최대 1년)을 적어 두었습니다.
 - 오류 보내기(v2.5.0): 신고와 같습니다 — 앱이 스스로 보내는 것은 없고, 기기에 남겨 둔 오류 내용을 이용자가 화면에서 그대로 본 뒤 자기 메일 앱으로 직접 보냅니다(보내기 전에 메일 주소·토큰 모양의 글은 가림).
   그래서 "아니요" 그대로 두었습니다. 화면의 설명을 읽고 다르게 판단되면 "예 · 앱 정보 및 성능(비정상 종료 로그·진단) · 선택 · 앱 기능"으로 답합니다. 개인정보처리방침 "2-3. 오류 보내기"에 내용·보관 기간(확인 후 삭제, 길어도 1년)을 적어 두었습니다.
   자동으로 보내는 방식(Crashlytics 등)으로 바꾸면 답이 "예"로 바뀝니다.
 - Play 앱 안 업데이트(v2.5.0): Google Play 가 새 버전 확인·다운로드·설치를 처리합니다. 개발자가 받는 데이터는 없습니다. 권한도 늘지 않습니다.
-- **"웹과 연결"(v2.9.0, 지금은 GitHub 판에만)을 Play 판에 켜면 답이 바뀝니다** — 켜기 전에 아래를 함께 바꿉니다:
-  - 데이터 수집 → **예** (선택 기능, 목적 = 앱 기능, 전송 중 암호화 예): 사용자 ID(마인크래프트 UUID), 기기 모델명, 앱 활동(서버 이름·주소·자동 명령어·웨이포인트·차단 목록), 메시지(클라우드 잠수로 보내는 채팅). 로그인 토큰은 보내지 않습니다.
-  - 삭제 요청 → 예: 웹의 계정 창 → 회원 탈퇴. 계정 삭제 질문에는 "앱에서는 계정을 만들지 않음"과 지우는 웹 주소를 적습니다.
-  - 앱 액세스 → 심사자가 쓸 웹 회원이 필요합니다. 연결 코드는 5분이면 끝나서 글로 적어 둘 수 없으므로 심사용 방법을 따로 정해야 합니다.
-  - 앱에는 결제 화면·가격·웹에서 사라는 안내를 넣지 않습니다 (웹에서 산 것을 쓰기만 하는 앱은 되지만, 바깥 결제로 이끄는 글·링크는 안 됩니다).
-  - `patchnotes.json` 에서 "github" 표시를 빼고, 개인정보처리방침 2-1번의 "Google Play 에서 받은 앱에는 이 기능이 없습니다"를 지웁니다.
+- **결제 정책 (v2.10.0~)**: 웹에서 산 이용 기간을 앱에서 쓰기만 하는 것은 됩니다. 앱에는 결제 화면·가격·"웹에서 사라"는 말·결제로 이어질 수 있는 쪽을 여는 단추를 넣지 않습니다 —
+  앱에서 jamsucraft.com 은 글자로만 적고, 여는 단추는 회원 탈퇴 안내(`delete-account.html`, 사이트의 다른 화면으로 가는 링크 없음)와 개인정보처리방침뿐입니다.
 - 참고: 사용자가 입력한 마인크래프트 서버로 닉네임·채팅이 가는 것은 사용자가 직접 고른 서비스와의 통신이라 "공유"로 보지 않는 것이 일반적이지만, 화면의 설명을 읽고 판단하세요.
 
 **포그라운드 서비스 신고**

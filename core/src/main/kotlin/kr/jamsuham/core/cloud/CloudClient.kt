@@ -94,6 +94,12 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         return o.obj("member")?.str("name") ?: ""
     }
 
+    /** 게임(마인크래프트 모드)에 적을 연결 코드와 끝나는 때 (서버 시계, ms). 5분 안에 한 번. 3.11.2 보다 예전 서버면 not_allowed */
+    fun linkCode(): Pair<String, Long> {
+        val o = request("POST", "link/code")
+        return (o.str("code") ?: throw IOException(tr("클라우드 서버가 코드를 주지 않았습니다", "The cloud server returned no code"))) to (o.long("expiresAt") ?: 0L)
+    }
+
     /** 시험 전용 (서버를 -Djamsu.devLogin=true 로 켰을 때만) */
     fun loginDev(name: String, device: String): Login {
         val body = JsonObject()

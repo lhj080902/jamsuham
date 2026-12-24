@@ -4,7 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.str
 
-// 게임(마인크래프트 모드, 3.10.0)과 폰 앱(3.11.0)의 연결 경로: 웹에서 만든 코드를 한 번 적으면 그 기기의 토큰(kind "game"·"app")을 준다.
+// 게임(마인크래프트 모드, 3.10.0)과 폰 앱(3.11.0)의 연결 경로: 웹에서(게임 것은 연결한 앱에서도, 3.11.2) 만든 코드를 한 번 적으면 그 기기의 토큰(kind "game"·"app")을 준다.
 // 게임 토큰으로는 [gameMay], 앱 토큰으로는 [appMay] 에 적은 것만 된다 — 훔쳐 가도 계정·이용권에는 (게임이면 채팅·명령어에도) 손대지 못하게.
 
 /** 게임을 켤 때마다(폰은 잠수를 켤 때마다) 새로 만드는 번호 */
@@ -43,6 +43,8 @@ internal fun appMay(method: String, seg: List<String>): Boolean {
     return when (seg[0]) {
         "events" -> get && seg.size == 1
         "presence", "logout", "settings" -> post && seg.size == 1
+        // 게임에 적을 코드 (3.11.2). 게임이 할 수 있는 것은 앱도 다 할 수 있으므로, 앱이 만든 코드는 게임에만 쓸 수 있게 한다 ([LinkCodes.Code.gameOnly])
+        "link" -> post && seg.size == 2 && seg[1] == "code"
         "blocks" -> (get || post) && seg.size == 1 || post && seg.size == 2 && seg[1] == "remove"
         "servers" -> when (seg.size) {
             2 -> method == "PUT" || method == "DELETE"
@@ -66,13 +68,13 @@ private fun gameName(version: String?, os: String?): String {
 private fun HttpApi.webOnly(ex: HttpExchange): Who =
     whoAgreed(ex).also { if (it.token.kind != "web") throw ApiError(403, "not_allowed", "웹에서만 할 수 있습니다") }
 
-/** link/code (웹에서 만들기) · link/claim (게임·앱에서 쓰기, 로그인 없음) */
+/** link/code (웹과 앱에서 만들기) · link/claim (게임·앱에서 쓰기, 로그인 없음) */
 internal fun HttpApi.linkRoute(ex: HttpExchange, ip: String, b: String?, c: String?, method: String) {
     when {
         b == "code" && c == null && method == "POST" -> {
-            val w = webOnly(ex)
+            val w = whoAgreed(ex)
             limit("linkcode:${w.member.id}", 10, 600, "연결 코드를 너무 많이 만들었습니다. 10분 뒤 다시 시도해 주세요")
-            val (code, until) = linkCodes.create(w.member.id, w.token.uuid)
+            val (code, until) = linkCodes.create(w.member.id, w.token.uuid, gameOnly = w.token.kind != "web")
             ok(ex, "code" to code, "expiresAt" to until)
         }
 
@@ -83,13 +85,13 @@ internal fun HttpApi.linkRoute(ex: HttpExchange, ip: String, b: String?, c: Stri
             val o = body(ex)
             val kind = o.str("client")
             if (kind != "game" && kind != "app") throw ApiError(400, "bad_request", "연결할 프로그램이 올바르지 않습니다")
-            val found = linkCodes.claim(o.str("code").orEmpty())
+            val found = linkCodes.claim(o.str("code").orEmpty(), kind)
             // 코드를 만든 뒤 탈퇴했거나 약관이 바뀌었으면 쓸 수 없다
             val member = found?.let { store.member(it.memberId) }?.takeIf { it.termsVersion >= TERMS_VERSION }
             val acc = member?.let { m -> store.account(found.account)?.takeIf { it.memberId == m.id } ?: store.accountsOf(m.id).firstOrNull() }
             if (member == null || acc == null) {
                 countFailure(key, 10, 600)
-                throw ApiError(400, "bad_code", "코드가 맞지 않거나 시간이 지났습니다. 웹에서 새로 만들어 주세요")
+                throw ApiError(400, "bad_code", "코드가 맞지 않거나 시간이 지났습니다. ${if (kind == "game") "웹이나 폰 앱에서" else "웹에서"} 새로 만들어 주세요")
             }
             val token = issue(ex, member, acc, kind, if (kind == "game") gameName(o.str("version"), o.str("os")) else o.str("device"))
             Log.i("${if (kind == "game") "게임" else "앱"} 연결: ${member.name}")
