@@ -1,1 +1,2 @@
 cloud/guide/*.sh text eol=lf
+mod/selftest/*.sh text eol=lf
