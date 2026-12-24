@@ -122,6 +122,7 @@ label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--a
 body.legal { height: auto; }
 .legal-card { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
 .legal-card h1 { font-size: calc(24px * var(--ts)); margin: 8px 0; }
+.legal-card section { scroll-margin-top: 12px; } /* 탈퇴 안내의 [English] 로 내려갔을 때 제목이 화면 끝에 붙지 않게 */
 .legal-card h2 { font-size: calc(17px * var(--ts)); margin: 24px 0 6px; }
 .legal-card p, .legal-card li { margin: 6px 0; }
 .legal-card a { color: var(--accent); }
