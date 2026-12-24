@@ -2,6 +2,14 @@
 // 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
 export const NOTES = [
   {
+    v: '3.10.0', d: '2026-12-24',
+    add: [
+      ["마인크래프트 모드가 나왔습니다 — 게임 안에서 잠수를 시작하고 끊고, 지금 어디에 잠수 중인지 볼 수 있습니다. 계정 창의 '게임 연결'에서 받아 코드로 한 번만 연결하면 됩니다 (Fabric, 마인크래프트 1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)", "The Minecraft mod is here — start and stop AFK from inside the game and see where you are AFK. Get it under 'Link the game' in the Account window and link it once with a code (Fabric, for Minecraft 1.20.1, 1.21.4, 26.3, 26.4 and 26.4.1)"],
+      ['모드를 넣은 게임으로 잠수 중인 서버에 들어가면 잠수가 저절로 비켜 줍니다 — 먼저 끊지 않아도 됩니다', 'Join a server you are AFK on with the modded game and AFK steps aside by itself — no need to disconnect it first'],
+      ['게임에서 플레이 중인 서버가 목록에 표시되고, 웹에서 그 서버의 잠수를 시작하면 게임을 끊고 이어받습니다. 묻지 않고 바로 이어받게 하려면 ⚙ 설정에서 켜 주세요', 'The server you are playing on is marked in the list, and starting AFK there on the web takes over from the game. Turn on the option in ⚙ Settings to do it without being asked'],
+    ],
+  },
+  {
     v: '3.9.6', d: '2026-12-23',
     better: [
       ['서버 창(다이얼로그)을 그림으로 그리는 서버에서도 창 안의 누를 수 있는 것들이 이름과 설명이 붙은 버튼으로 나옵니다 — 상점의 상품은 상품 이름과 설명으로', 'On servers that draw their windows (dialogs) with pictures, the things you can press now show up as buttons with names and descriptions — shop items with their item names and descriptions'],

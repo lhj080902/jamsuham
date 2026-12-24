@@ -14,10 +14,11 @@ import { isWide, isFour } from './layout.js';
 import { checkVersion } from './version.js';
 import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
-import { adopt, isLight, current } from './settings.js';
+import { adopt, isLight, current, change } from './settings.js';
 import { syncBack, startBack, wasViewing } from './nav.js';
 import { onDeposit, onRole, catchUp } from './admin.js';
 import { folds } from './fold.js';
+import { gameLinked } from './link.js';
 
 let source = null;
 
@@ -87,7 +88,7 @@ export function startStream() {
   });
   on('entryRemoved', (d) => { state.sessions.delete(d.id); if (state.selected === d.id) select(null); renderList(); });
   on('presence', (d) => { state.presence = d.presence; renderList(); if (state.selected) renderSessionHead(); });
-  on('newDevice', (d) => { toast(t(`이 계정에 새 기기가 로그인했습니다: ${d.label} (본인이 아니면 계정 → 기기에서 로그아웃시키세요)`, `A new device signed in to this account: ${d.label} (if this wasn't you, sign it out under Account)`)); });
+  on('newDevice', (d) => { if (!gameLinked(d)) toast(t(`이 계정에 새 기기가 로그인했습니다: ${d.label} (본인이 아니면 계정 → 기기에서 로그아웃시키세요)`, `A new device signed in to this account: ${d.label} (if this wasn't you, sign it out under Account)`)); });
   on('bye', () => { leaveServer(); showLogin(t('로그아웃되었습니다', 'You have been signed out')); });
 }
 
@@ -123,6 +124,7 @@ glyphHooks.changed = () => {
 };
 
 export function onHello(d) {
+  state.clockAhead = d.serverTime - Date.now();
   adopt(d.member && d.member.settings); // 끊긴 동안 다른 기기에서 바꾼 화면 설정
   if (d.member) onRole(d.member); // 끊긴 동안 관리자에서 빠졌거나 추가됐을 수 있다
   if (!state.fresh) catchUp(); // 끊긴 동안 온 입금 요청
@@ -173,14 +175,18 @@ const dotClass = (s) => (s.status.state === 'ONLINE' ? 'online' : isActive(s) ? 
 
 /**
  * 이 서버를 클라우드 말고 어느 매체가 잡고 있는지 (클라우드는 점과 상태가 말해 준다). 같은 서버 주소라도 계정이 다르면 다른 잠수다 —
- * 이 줄의 것(sid)이거나, 주소가 같고 계정이 같은 것 (어느 한쪽이라도 계정을 모르면 예전처럼 주소만 본다)
+ * 이 줄의 것(sid)이거나, 주소가 같고 계정이 같은 것 (어느 한쪽이라도 계정을 모르면 예전처럼 주소만 본다).
+ * 게임은 하나만: 갑자기 꺼졌다 다시 들어오면 앞의 표시가 사라질 때까지(150초) 둘이 온다
  */
 function holders(s) {
   const key = addressKey(s.entry.address);
-  return state.presence.filter((p) => p.holder !== 'cloud' && (p.sid === s.entry.id || (p.key === key && (!p.account || !s.account || p.account === s.account))));
+  const found = state.presence.filter((p) => p.holder !== 'cloud' && (p.sid === s.entry.id || (p.key === key && (!p.account || !s.account || p.account === s.account))));
+  const game = found.find((p) => p.holder === 'game');
+  return found.filter((p) => p.holder !== 'game' || p === game);
 }
 function holderText(p) {
   if (p.holder === 'app') return t(`📱 ${p.label}에서 실행 중`, `📱 Running on ${p.label}`);
+  if (p.holder === 'game') return t('🖥 게임에서 플레이 중', '🖥 Playing in the game');
   return t('🖥 다른 클라이언트(PC 게임 등)에서 접속해 끊겼습니다', '🖥 Disconnected: joined from another client (e.g. PC)');
 }
 
@@ -268,7 +274,9 @@ export function renderSessionHead() {
   const b = $('btn-toggle');
   const w = busy.get(state.selected);
   const on = w ? !w.want : isActive(s);
-  const label = w ? (on ? t('끊는 중', 'Stopping') : t('시작하는 중', 'Starting')) : on ? t('끊기', 'Disconnect') : t('시작', 'Start');
+  // 게임을 끊고 시작할 때는 게임이 나올 때까지(8초쯤까지) 그렇게 적는다 — 나오면 presence 소식이 와서 다시 그린다
+  const leaving = w && w.take && holders(s).some((p) => p.holder === 'game');
+  const label = w ? (on ? t('끊는 중', 'Stopping') : leaving ? t('게임 끊는 중', 'Leaving game') : t('시작하는 중', 'Starting')) : on ? t('끊기', 'Disconnect') : t('시작', 'Start');
   if (b.textContent !== label) b.replaceChildren(...(w ? [bubbles()] : []), label);
   b.className = (on ? 'plain' : 'primary') + ' small';
   b.disabled = !!w;
@@ -580,13 +588,13 @@ export function addRule(sid, menu, item) {
 
 // ------------------------------------------------------------ 동작
 /**
- * 시작·끊기를 시켜 둔 서버 (3.9.0): sid → { want = 잠수 중이기를 바라는가, answered, timer }. 그동안 단추가 "시작하는 중"·"끊는 중" 으로 잠긴다.
+ * 시작·끊기를 시켜 둔 서버 (3.9.0): sid → { want = 잠수 중이기를 바라는가, take = 게임을 끊고 시작하는가, answered, timer }. 그동안 단추가 "시작하는 중"·"끊는 중" 으로 잠긴다.
  * 답이 왔고 상태도 바라던 쪽이면 풀고, 상태 소식이 늦어도 답이 온 지 2초 뒤에는 푼다. 거절되면 바로 푼다
  */
 const busy = new Map();
 
 async function order(sid, want, path, body) {
-  const b = { want, answered: false, timer: 0 };
+  const b = { want, take: !!body.take, answered: false, timer: 0 };
   busy.set(sid, b);
   renderSessionHead();
   try { await api('POST', `servers/${sid}/${path}`, body); } catch (e) { release(sid); throw e; }
@@ -615,22 +623,43 @@ export async function toggle() {
       () => act(() => order(sid, false, 'stop', {})));
     return;
   }
-  await start(sid, false);
+  await start(sid);
 }
 
-export async function start(sid, force) {
+/** [opts] = { take = 그 서버의 게임을 끊고, force = 다른 곳에서 접속 중일 수 있어도 }. 거절되면 묻고, 답한 것을 더해 다시 보낸다 */
+export async function start(sid, opts = {}) {
   try {
-    await order(sid, true, 'start', { force });
+    await order(sid, true, 'start', opts);
   } catch (e) {
     if (e.status === 401) { showLogin(); return; }
     if (e.code === 'in_use') {
       // 다른 매체에서 이미 이 서버에 접속 중
-      if (e.data.canForce) confirmBox(t('다른 곳에서 접속 중일 수 있습니다', 'May be connected elsewhere'), e.message + '\n' + t('계속할까요?', 'Continue?'), t('그래도 시작', 'Start anyway'), () => start(sid, true));
+      const take = () => start(sid, { ...opts, take: true });
+      if (e.data.canTake && current().takeNoAsk && !opts.take) take(); // 묻지 않는 것은 한 번만 — 그래도 게임 중이라고 하면 묻는다
+      else if (e.data.canTake) askTake(e.data.label, take);
+      else if (e.data.canForce) confirmBox(t('다른 곳에서 접속 중일 수 있습니다', 'May be connected elsewhere'), e.message + '\n' + t('계속할까요?', 'Continue?'), t('그래도 시작', 'Start anyway'), () => start(sid, { ...opts, force: true }));
       else messageBox(t('이미 실행 중입니다', 'Already running'), e.message);
     } else {
       messageBox(t('시작할 수 없습니다', "Couldn't start"), e.message);
     }
   }
+}
+
+/** 게임을 하고 있는 서버의 잠수를 켤 때 (3.10.0): 묻고 [take] */
+function askTake(label, take) {
+  dialog((d, close) => {
+    const l = el('label', 'check');
+    const never = el('input');
+    never.type = 'checkbox';
+    l.append(never, t('다음부터 묻지 않기', "Don't ask again"));
+    d.append(el('h2', null, t('게임에서 플레이 중입니다', 'Playing in the game')),
+      el('p', null, t(`이 서버에서 게임을 하고 있습니다 (${label}). 게임을 끊고 잠수를 시작할까요?`, `You are playing on this server (${label}). Disconnect the game and start AFK?`)), l);
+    actions(d, [t('취소', 'Cancel'), 'ghost', close], [t('끊고 시작', 'Disconnect and start'), 'primary', () => {
+      close();
+      if (never.checked) change({ takeNoAsk: true });
+      take();
+    }]);
+  });
 }
 
 export function editServer(sid) {
