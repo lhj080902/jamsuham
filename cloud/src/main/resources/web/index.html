@@ -134,6 +134,11 @@
           <button id="btn-toggle" class="primary small"></button>
         </div>
         <div id="s-presence" class="notice" hidden></div>
+        <!-- 폰에서 잠수 중·쉬는 중 (3.11.0). 여기 [끊기] 는 폰의 잠수를 끝내는 것, 위의 [시작] 은 클라우드에서 켜는 것 -->
+        <div id="s-phone" class="notice" hidden>
+          <span id="s-phone-text" class="grow"></span>
+          <button id="btn-phone-stop" class="plain small" data-t="끊기|Disconnect"></button>
+        </div>
         <div id="s-death" class="notice death" hidden>
           <span id="s-death-text" class="grow"></span>
           <button id="btn-death" class="ghost small">✕</button>

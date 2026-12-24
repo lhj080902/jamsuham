@@ -212,8 +212,8 @@ export function settingsDialog() {
       section(t('새 서버 기본값', 'Defaults for new servers'));
       check('newPackGlyphs', '리소스팩 그림 글자(칭호·아이콘) 표시', 'Show resource pack glyphs (titles, icons)');
       d.append(el('p', 'hint', t('서버를 새로 추가할 때 이 값으로 시작합니다. 서버마다 서버 설정에서 따로 바꿀 수 있습니다.', 'New servers start with these values. You can still change them per server.')));
-      section(t('게임 연결', 'Linked game'));
-      check('takeNoAsk', '게임 중인 서버의 잠수를 켤 때 묻지 않고 이어받기', 'Take over from the game without asking');
+      section(t('게임·앱 연결', 'Linked game and app'));
+      check('takeNoAsk', '게임이나 폰이 들어가 있는 서버의 잠수를 켤 때 묻지 않고 이어받기', 'Take over from the game or phone without asking');
       d.append(el('p', 'hint set-foot', t('설정은 이 회원으로 로그인한 모든 기기에 같이 적용됩니다.', 'Settings apply to every device signed in to this member.')));
       actions(d, [t('닫기', 'Close'), 'primary', close]);
       d.scrollTop = keepScroll;

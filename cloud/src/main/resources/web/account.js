@@ -85,7 +85,7 @@ export async function accountDialog(focus) {
       d.append(row);
     }
 
-    // 마인크래프트 모드 (3.10.0)
+    // 마인크래프트 모드 (3.10.0)·폰 앱 (3.11.0)
     d.append(linkSection());
 
     // 차단한 사용자 (회원 단위 — 모든 서버·모든 화면에 같이)

@@ -414,14 +414,15 @@ button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { tran
 .itemwrap .auto { font-size: calc(12px * var(--ts)); padding: 4px 6px; }
 .device, .acct-row, .block-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: calc(14px * var(--ts)); }
 .acct-add { margin-top: 8px; }
-/* 게임 연결 (3.10.0): 모드 받기·연결 코드 창, 기기 줄의 '운영 허용' */
+/* 게임·앱 연결 (3.10.0): 모드 받기·연결 코드 창, 기기 줄의 '운영 허용' */
 .dialog a.primary { color: var(--on-accent); }
 .dialog .choices + .button { margin-top: 12px; }
 .steps { margin: 12px 0 0; padding-left: calc(22px * var(--ts)); }
 .steps li { margin: 6px 0; }
-.dialog .code { margin-top: 12px; white-space: nowrap; }
+.dialog .code { font-size: min(calc(28px * var(--ts)), 7vw); white-space: nowrap; } /* 좁은 폰에서도 [복사] 와 한 줄에 */
 .dialog .code-left { text-align: center; color: var(--muted); }
 .device label.check { margin: 4px 0 0; font-size: calc(13px * var(--ts)); }
+.server .where, #s-phone-text, .dialog p, .device .grow { overflow-wrap: anywhere; } /* 띄어쓰기 없는 긴 기기 이름 (40자까지) */
 /* 바닥글 줄의 오른쪽 끝에 서버 버전 */
 .foot-ver { margin-left: auto; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: calc(99px * var(--rs)); z-index: 20; width: max-content; max-width: 90%; word-break: keep-all; overflow-wrap: anywhere; font-size: calc(14px * var(--ts)); }

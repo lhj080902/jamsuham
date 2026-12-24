@@ -12,7 +12,7 @@ import { accountDialog, showLinked } from './account.js';
 import { renderLicensePane } from './license.js';
 import { wireAdmin, refreshAdminCount, showAdminTab, closeAdmin } from './admin.js';
 import { tickMembers } from './members.js';
-import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, openServerMenu, toggle, editServer } from './session.js';
+import { startStream, renderAccount, renderList, renderSession, renderSessionHead, pick, showTab, SESSION_TABS, openMenu, openServerMenu, toggle, stopPhone, editServer } from './session.js';
 import { wireLayout } from './layout.js';
 import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
@@ -92,6 +92,7 @@ export function wire() {
   $('btn-back').onclick = () => pick(null);
   $('btn-edit').onclick = () => editServer(state.selected);
   $('btn-toggle').onclick = toggle;
+  $('btn-phone-stop').onclick = stopPhone;
   $('btn-menu').onclick = openMenu;
   $('btn-smenu').onclick = openServerMenu;
   $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
