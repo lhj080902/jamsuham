@@ -1,0 +1,29 @@
+# 바뀐 점
+
+`mod/version.properties` 의 버전과 같은 `## <버전>` 아래의 글이 그대로 릴리스 글이 된다 (`.github/workflows/jamsu-mod.yml`). 이용자가 읽는 글이다.
+
+## 1.0.0
+
+첫 버전입니다. 마인크래프트 안에서 jamsucraft.com 의 클라우드 잠수를 씁니다.
+
+- 서버 목록과 ESC 화면의 오른쪽 위에 **[잠수크래프트]** 단추가 생깁니다. 단추의 숫자는 켜 둔 잠수 수입니다.
+- 처음 한 번, 웹의 계정 → [게임·앱 연결] 에 나온 코드를 적으면 연결됩니다. 게임에서 비밀번호를 묻지 않습니다.
+- 내 서버들의 상태를 보고, 게임을 하면서 다른 서버의 잠수를 켜고 끌 수 있습니다.
+- **잠수 중인 서버에 들어가면 잠수가 저절로 비켜 줍니다.** 서버에서 나오면 잠수를 다시 켭니다 (계정 탭에서 끌 수 있습니다).
+- 지금 들어가 있는 서버를 바로 목록에 추가할 수 있습니다.
+- 조작 설정에서 여는 키를 정할 수 있습니다 (처음에는 비어 있습니다).
+
+필요한 것: Fabric Loader 와 Fabric API. 마인크래프트 버전과 같은 파일을 받아 주세요.
+
+### English
+
+First release. Use your jamsucraft.com cloud AFK from inside Minecraft.
+
+- A **[Jamsucraft]** button appears at the top right of the server list and the ESC menu. The number on it is how many AFK sessions are running.
+- Link once with the code shown on the website under Account → [Link the game or app]. The game never asks for a password.
+- See the status of your servers, and start or stop AFK on other servers while you play.
+- **When you join a server you are AFK on, the AFK session makes way for you.** When you leave, it starts again (you can turn this off in the Account tab).
+- Add the server you are on to your list.
+- You can set a key to open it in Controls (unbound at first).
+
+Requires Fabric Loader and Fabric API. Download the file for your Minecraft version.

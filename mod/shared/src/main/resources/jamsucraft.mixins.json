@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "kr.jamsuham.mod.mixin",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": [
+    "ConnectScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

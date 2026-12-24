@@ -1,0 +1,2 @@
+# 리눅스(CI)에서 바로 돌게
+gradlew text eol=lf

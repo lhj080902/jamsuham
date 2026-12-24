@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "jamsucraft",
+  "version": "${version}",
+  "name": "잠수크래프트",
+  "description": "jamsucraft.com 의 클라우드 잠수를 게임 안에서 보고 켜고 끕니다. 잠수 중인 서버에 들어가면 잠수가 저절로 자리를 비워 줍니다. / See, start and stop your jamsucraft.com cloud AFK from inside the game.",
+  "authors": [
+    "Jamsucraft"
+  ],
+  "contact": {
+    "homepage": "https://jamsucraft.com",
+    "sources": "https://github.com/lhj080902/jamsuham"
+  },
+  "license": "GPL-3.0-only",
+  "icon": "assets/jamsucraft/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "kr.jamsuham.mod.JamsucraftClient"
+    ]
+  },
+  "mixins": [
+    "jamsucraft.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}",
+    "fabric-api": "*"
+  }
+}

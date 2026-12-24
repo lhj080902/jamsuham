@@ -1,0 +1,16 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+}
+
+apply from: '../common.gradle'
+
+sourceSets.main.java.srcDir '../shared-1x/src/main/java'
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+}
+
+apply from: '../selftest/selftest.gradle'

@@ -1,0 +1,27 @@
+// 모드에서 마인크래프트를 모르는 부분만 따로 컴파일하고 시험한다. 저장소 맨 위에서: ./gradlew -p mod/core test
+// 모드를 만들 때는 이 빌드를 쓰지 않고 src/main/java 를 버전마다 함께 컴파일한다 (mod/mc-*).
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // 게임에 든 Gson 을 쓴다. 가장 오래된 1.20.1 의 것에 맞춰 둔다
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+test {
+    useJUnitPlatform()
+}
