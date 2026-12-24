@@ -91,8 +91,8 @@ class StatusPanel(activity: Activity, private val ui: Ui) : LinearLayout(activit
 
     val scrollView: ScrollView get() = scroll
 
-    /** [rate] 알림과 같은 1분마다 갱신되는 시간당 사용량, [packs] 서버 리소스팩별 그림 글자 상태 */
-    fun show(v: Vitals?, death: DeathInfo?, traffic: Traffic?, rate: Long?, packs: List<SessionHub.PackState>) {
+    /** [rate] 알림과 같은 1분마다 갱신되는 시간당 사용량, [packs] 서버 리소스팩별 그림 글자 상태, [cloud] 클라우드 잠수 (데이터를 클라우드가 쓴다) */
+    fun show(v: Vitals?, death: DeathInfo?, traffic: Traffic?, rate: Long?, packs: List<SessionHub.PackState>, cloud: Boolean) {
         showPacks(packs)
         if (traffic == null || traffic.total == 0L) {
             dataText.setTextIfChanged(tr("아직 없습니다", "None yet"))
@@ -100,7 +100,8 @@ class StatusPanel(activity: Activity, private val ui: Ui) : LinearLayout(activit
         } else {
             dataText.setTextIfChanged(tr("받음 ${bytes(traffic.received)} · 보냄 ${bytes(traffic.sent)}", "Received ${bytes(traffic.received)} · Sent ${bytes(traffic.sent)}"))
             dataSub.setTextIfChanged(
-                (if (rate != null) tr("시간당 약 ${bytes(rate)} (알림과 같은 값, 1분마다 갱신)", "About ${bytes(rate)}/h (same as the notification, updated every minute)") else tr("1분 넘게 접속하면 시간당 사용량이 보입니다", "Hourly usage appears after a minute online")) +
+                if (cloud) tr("클라우드에서 쓴 데이터입니다 (이번에 잠수를 시작한 뒤 합계)", "Used in the cloud, not by this phone (total since this AFK session started)")
+                else (if (rate != null) tr("시간당 약 ${bytes(rate)} (알림과 같은 값, 1분마다 갱신)", "About ${bytes(rate)}/h (same as the notification, updated every minute)") else tr("1분 넘게 접속하면 시간당 사용량이 보입니다", "Hourly usage appears after a minute online")) +
                     tr("\n이번에 잠수를 시작한 뒤 합계 · 마인크래프트 데이터 기준이라 통신사 집계는 조금 더 많을 수 있습니다", "\nTotal since this AFK session started · counts Minecraft data only, so your carrier may count a bit more"),
             )
         }

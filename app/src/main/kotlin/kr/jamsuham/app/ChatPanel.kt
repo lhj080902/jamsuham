@@ -746,7 +746,7 @@ class ChatPanel(
                 val updated = server.copy(autoClickRules = (server.autoClickRules.filter { it != rule } + rule))
                 store.saveServer(updated)
                 // 클라우드 잠수면 실제로 누르는 쪽은 클라우드이므로 규칙을 올려 준다
-                CloudHub.entrySaved(activity, server, updated)
+                CloudHub.entrySaved(server, updated)
                 Toast.makeText(activity, tr("추가했습니다. 다음 접속부터 적용됩니다", "Added. Applies from the next connection"), Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(tr("취소", "Cancel"), null)
@@ -821,7 +821,7 @@ class ChatPanel(
     private fun refreshStatus(vitals: kr.jamsuham.core.Vitals?) {
         statusPanel.show(
             vitals, SessionHub.lastDeath(serverId), SessionHub.traffic(serverId),
-            SessionHub.ratePerHour(serverId), SessionHub.packStates(serverId),
+            SessionHub.ratePerHour(serverId), SessionHub.packStates(serverId), SessionHub.isRemote(serverId),
         )
     }
 
@@ -846,7 +846,8 @@ class ChatPanel(
         parts.add(
             when (s.state) {
                 SessionState.ONLINE -> s.onlineSinceMs?.let { "$label · ${Formats.clock(now - it)}" } ?: label
-                SessionState.WAITING_RECONNECT -> tr("$label · ${(((s.nextAttemptAtMs ?: now) - now).coerceAtLeast(0) / 1000)}초 뒤", "$label · in ${(((s.nextAttemptAtMs ?: now) - now).coerceAtLeast(0) / 1000)}s")
+                // 다시 붙을 때가 정해지지 않은 것(게임에 비켜 주고 쉬는 중 등)은 까닭을 보여 준다
+                SessionState.WAITING_RECONNECT -> s.nextAttemptAtMs?.let { ((it - now).coerceAtLeast(0) / 1000).let { sec -> tr("$label · ${sec}초 뒤", "$label · in ${sec}s") } } ?: s.message.ifBlank { label }
                 else -> label
             },
         )

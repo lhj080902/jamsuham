@@ -21,6 +21,8 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
     private val box: LinearLayout
     val scrollView: ScrollView
     private var shown: Inventory? = null
+    /** 그려 둔 것 가운데 버리기를 잠근 칸 */
+    private var shownLocks: Set<Int> = emptySet()
     private val expanded = HashSet<Int>()
 
     init {
@@ -38,8 +40,10 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
     }
 
     fun show(inv: Inventory) {
-        if (inv == shown) return
+        val locks = inv.slots.filter { SessionHub.dropLocked(serverId, it) }.map { it.slot }.toSet()
+        if (inv == shown && locks == shownLocks) return
         shown = inv
+        shownLocks = locks
         val bySlot = inv.slots.associateBy { it.slot }
         countView.text = tr("인벤토리 · ${inv.slots.count { it.slot in 5..45 }}칸 사용 중", "Inventory · ${inv.slots.count { it.slot in 5..45 }} slots used")
         box.removeAllViews()
@@ -77,7 +81,7 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
         val head = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(ui.text(label, 12f, if (held) p.accent else p.muted, bold = held), ui.lp(ui.dp(44), Ui.WRAP))
         head.addView(ui.marquee(ui.text(spans(item.name), 15f, bold = true)), ui.lp(0, Ui.WRAP, 1f))
-        val locked = DropLocks.isLocked(serverId, item)
+        val locked = item.slot in shownLocks
         if (locked) head.addView(ui.text(tr("잠김", "Locked"), 11f, p.accent, bold = true).apply { setPadding(ui.dp(8), 0, 0, 0) })
         if (item.count > 1) head.addView(ui.text("x${item.count}", 13f, p.muted).apply { setPadding(ui.dp(8), 0, 0, 0) })
         row.addView(head)
@@ -89,10 +93,11 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
         details.addView(ui.text(item.itemId, 11f, p.muted))
         if (item.slot in 9..45) {
             details.addView(ui.button(tr("사용 (우클릭)", "Use (right-click)"), "primary") {
-                if (SessionHub.useItem(serverId, item.slot)) {
+                val sent = SessionHub.useItem(serverId, item.slot) {
                     SessionHub.note(serverId, tr("아이템 사용: ${item.name.plain}", "Used item: ${item.name.plain}"))
                     toast(tr("'${item.name.plain}' 사용", "Used '${item.name.plain}'"))
-                } else toast(unavailable())
+                }
+                if (!sent) toast(unavailable())
             }, ui.lp(Ui.WRAP, ui.dp(38)).apply { topMargin = ui.dp(6) })
         }
         // 폰 폭에서 넘치지 않게 사용 버튼과 줄을 나눈다
@@ -116,10 +121,8 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
         details.addView(buttons, ui.lp().apply { topMargin = ui.dp(6) })
         // 버리기 잠금: 같은 종류·같은 이름의 아이템을 이 서버에서 버리지 못하게 (실수 방지)
         details.addView(ui.button(if (locked) tr("잠금 해제", "Unlock") else tr("잠금", "Lock")) {
-            DropLocks.toggle(serverId, item)
-            val inv = shown
-            shown = null
-            if (inv != null) show(inv)
+            SessionHub.toggleDropLock(serverId, item)
+            shown?.let(::show)
         }.apply { background = ui.rounded(p.card, 12) }, ui.lp(Ui.WRAP, ui.dp(38)).apply { topMargin = ui.dp(6) })
         details.visibility = if (item.slot in expanded) VISIBLE else GONE
         row.addView(details)
@@ -132,20 +135,19 @@ class InventoryPanel(private val activity: Activity, private val ui: Ui, private
     }
 
     private fun drop(item: MenuItem, all: Boolean) {
-        if (SessionHub.dropItem(serverId, item.slot, all)) {
+        val sent = SessionHub.dropItem(serverId, item.slot, all) {
             val n = if (all) item.count else 1
             SessionHub.note(serverId, tr("아이템 버림: ${item.name.plain} x$n", "Dropped item: ${item.name.plain} x$n"))
             toast(tr("'${item.name.plain}' ${n}개 버림", "Dropped $n '${item.name.plain}'"))
-        } else toast(
-            if (DropLocks.isLocked(serverId, item)) tr("잠긴 아이템은 버릴 수 없습니다", "Locked items can't be dropped")
-            else if (!SessionHub.isRemote(serverId) && SessionHub.menuOpen(serverId)) tr("서버 메뉴가 열려 있으면 버릴 수 없습니다. 메뉴를 닫고 다시 해 주세요", "Can't drop while a server menu is open. Close it and try again")
+        }
+        if (!sent) toast(
+            if (SessionHub.dropLocked(serverId, item)) tr("잠긴 아이템은 버릴 수 없습니다", "Locked items can't be dropped")
+            else if (SessionHub.menuOpen(serverId)) tr("서버 메뉴가 열려 있으면 버릴 수 없습니다. 메뉴를 닫고 다시 해 주세요", "Can't drop while a server menu is open. Close it and try again")
             else unavailable()
         )
     }
 
-    private fun unavailable() =
-        if (SessionHub.isRemote(serverId)) tr("클라우드 잠수에서는 아직 아이템을 쓰거나 버릴 수 없습니다", "Using or dropping items isn't available for cloud AFK yet")
-        else tr("접속 중일 때만 쓸 수 있습니다", "Only available while connected")
+    private fun unavailable() = tr("접속 중일 때만 쓸 수 있습니다", "Only available while connected")
 
     private fun toast(msg: String) = android.widget.Toast.makeText(activity, msg, android.widget.Toast.LENGTH_SHORT).show()
 

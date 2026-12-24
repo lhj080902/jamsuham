@@ -33,10 +33,14 @@ data class ServerEntry(
     val packWifiOnly: Boolean = true,
     /** 들어가면 한두 걸음 걸었다가 돌아오기 (움직여야 채팅이 되는 서버용) */
     val walkOnJoin: Boolean = true,
-    /** 클라우드에서 잠수 (폰을 꺼도 클라우드 서버가 계속 접속해 있음. 프리미엄, 계정을 클라우드에 연결해야 함) */
+    /** [시작]을 누르면 클라우드에서 잠수 (폰을 꺼도 계속 접속해 있음). 웹과 함께 쓰는 서버([cloudId])만 켤 수 있다 */
     val cloud: Boolean = false,
     /** 앱 안 체험 서버 (로그인 없이 써 보기, [Demo]). 주소·계정이 없고 앱 안에서 켜지는 연습용 서버에 붙는다 */
     val demo: Boolean = false,
+    /** 웹 목록에서의 id. null = 이 폰에만 있는 서버 */
+    val cloudId: String? = null,
+    /** 웹에서 이 서버에 고른 마인크래프트 계정의 uuid (이 폰에 없는 계정일 수 있다) */
+    val cloudAccount: String? = null,
 ) {
     val displayName: String get() = name.ifBlank { if (demo) tr("체험 서버", "Demo server") else address.ifBlank { tr("이름 없는 서버", "Unnamed server") } }
 
@@ -48,7 +52,7 @@ data class ServerEntry(
 
     /** 클라우드에 올리는 모양 (잠수에 필요한 설정만) */
     fun cloudEntry() = kr.jamsuham.core.cloud.CloudEntry(
-        id = id,
+        id = cloudId ?: id,
         name = name,
         address = address,
         fixedVersion = fixedVersion,
@@ -140,16 +144,18 @@ class Store(context: Context) {
         }
     }
 
+    fun setWaypoints(serverId: String, list: List<Waypoint>) {
+        sp.edit().putString("waypoints_$serverId", gson.toJson(list)).apply()
+    }
+
     fun saveWaypoint(serverId: String, wp: Waypoint) {
         val list = waypoints(serverId).toMutableList()
         val i = list.indexOfFirst { it.id == wp.id }
         if (i >= 0) list[i] = wp else list.add(wp)
-        sp.edit().putString("waypoints_$serverId", gson.toJson(list)).apply()
+        setWaypoints(serverId, list)
     }
 
-    fun deleteWaypoint(serverId: String, id: String) {
-        sp.edit().putString("waypoints_$serverId", gson.toJson(waypoints(serverId).filter { it.id != id })).apply()
-    }
+    fun deleteWaypoint(serverId: String, id: String) = setWaypoints(serverId, waypoints(serverId).filter { it.id != id })
 
     private fun writeServers(list: List<ServerEntry>) {
         sp.edit().putString("servers", gson.toJson(list)).apply()

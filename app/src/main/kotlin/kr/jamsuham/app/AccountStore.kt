@@ -180,21 +180,6 @@ class AccountStore(context: Context) {
         }
     }
 
-    /**
-     * 클라우드 연결용: 이 계정의 저장된 로그인 정보(JSON). 사용자가 "클라우드에 연결"을 눌러 동의했을 때만 부른다.
-     * 클라우드 서버가 이 정보로 토큰을 새로 받아 계정을 확인한다.
-     */
-    @Throws(Exception::class)
-    fun exportAuth(accountId: String): com.google.gson.JsonObject {
-        val acc = get(accountId) ?: throw AuthException(tr("계정을 찾을 수 없습니다", "Account not found"))
-        synchronized(LOCK) {
-            val f = file(acc.id)
-            if (!f.exists()) throw AuthException(tr("${acc.name} 계정에 다시 로그인해 주세요", "Please sign in to ${acc.name} again"))
-            val text = TokenCrypto.open(f.readText()) { tokenKey() ?: throw IllegalStateException(tr("암호화 키를 찾을 수 없습니다", "Encryption key not found")) }
-            return JsonParser.parseString(text).asJsonObject
-        }
-    }
-
     fun provider(accountId: String): CredentialsProvider = CredentialsProvider { force -> credentials(accountId, force) }
 
     private fun save(id: String, manager: JavaAuthManager) {

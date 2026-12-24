@@ -40,10 +40,13 @@ class ServerEditActivity : BaseActivity() {
     private lateinit var resumeOnBoot: Switch
     private lateinit var walkOnJoin: Switch
     private lateinit var packWifiOnly: Switch
-    private lateinit var cloudSwitch: Switch
+    /** 웹과 연결했을 때만 있다 */
+    private var shareSwitch: Switch? = null
+    private var cloudSwitch: Switch? = null
 
     private val versionNames = ArrayList<String>()
-    private var accountList: List<Account> = emptyList()
+    /** 계정 칸의 줄마다 계정 id (이 폰에 없는 계정이나 "계정 없음" 줄은 null) */
+    private var accountIds: List<String?> = emptyList()
     private var pendingAccountId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,8 +64,7 @@ class ServerEditActivity : BaseActivity() {
             packWifiOnly = AppSettings.defaultPackWifiOnly,
             resumeOnBoot = AppSettings.defaultResumeOnBoot,
         ))
-        // 예전 비정품 닉네임처럼 지금 없는 계정이면 첫 번째 계정으로
-        pendingAccountId = s.accountId?.takeIf { accounts.get(it) != null } ?: accounts.list().firstOrNull()?.id
+        pendingAccountId = s.accountId?.takeIf { accounts.get(it) != null } ?: firstAccount()
 
         val root = ui.vertical()
         val header = ui.horizontal()
@@ -190,19 +192,27 @@ class ServerEditActivity : BaseActivity() {
             "If you see \"already connected to this proxy\", it waits until the server clears the old connection and then tries again.")))
         form.addView(optCard, ui.gap(10))
 
-        // 클라우드 잠수 (프리미엄)
-        val cloudCard = ui.card()
-        cloudCard.addView(ui.section(tr("클라우드 잠수 (프리미엄)", "Cloud AFK (premium)")))
-        cloudSwitch = ui.switch(tr("클라우드에서 잠수 (폰을 꺼도 유지)", "AFK in the cloud (stays on when the phone is off)")).apply { isChecked = s.cloud }
-        cloudCard.addView(cloudSwitch)
-        cloudCard.addView(ui.hint(tr(
-            "켜 두면 이 폰이 아니라 클라우드 서버가 대신 접속해 있습니다. 폰을 끄거나 앱을 지워도, 직접 끊거나 서버에서 내보내지 않는 한 계속 접속해 있고, 웹에서도 같은 화면을 볼 수 있습니다. " +
-                "이 계정을 먼저 설정 → 클라우드 잠수에서 연결해야 합니다. 클라우드 잠수에서는 아직 지도·이동·아이템 사용을 쓸 수 없습니다.",
-            "When on, the cloud server stays connected instead of this phone. It stays connected even if you turn off the phone or remove the app, until you disconnect or the server kicks you, and you can see the same screen on the web. " +
-                "Link this account first in Settings → Cloud AFK. Map, movement and item use aren't available for cloud AFK yet.",
-        )))
-        // Play 판에는 클라우드 잠수가 없다: 카드를 보이지 않고, 저장할 때 값은 원래대로 둔다
-        if (!Flavor.PLAY) form.addView(cloudCard, ui.gap(10))
+        // 웹과 함께 쓰기 (설정 → 웹과 연결에서 이 폰을 연결했을 때만)
+        if (CloudHub.linked) {
+            val share = ui.switch(tr("웹과 함께 쓰기", "Share with the web")).apply { isChecked = original == null || s.cloudId != null }
+            val cloud = ui.switch(tr("클라우드에서 잠수 (폰을 꺼도 유지)", "AFK in the cloud (stays on when the phone is off)")).apply { isChecked = s.cloud }
+            // 클라우드는 웹의 목록에 있는 서버에만 들어갈 수 있다
+            share.setOnCheckedChangeListener { _, on -> if (!on) cloud.isChecked = false }
+            cloud.setOnCheckedChangeListener { _, on -> if (on) share.isChecked = true }
+            shareSwitch = share
+            cloudSwitch = cloud
+            val cloudCard = ui.card()
+            cloudCard.addView(ui.section(tr("웹 · 클라우드", "Web and cloud")))
+            cloudCard.addView(share)
+            cloudCard.addView(cloud)
+            cloudCard.addView(ui.hint(tr(
+                "함께 쓰면 이 서버의 이름·주소·계정·자동 명령어 같은 설정과 웨이포인트가 웹에 저장되어 웹과 게임에서도 보입니다. " +
+                    "클라우드에서 잠수를 켜 두면 [시작]을 눌렀을 때 이 폰 대신 클라우드가 접속하고, 폰을 끄거나 앱을 지워도 직접 끊을 때까지 접속해 있습니다.",
+                "Sharing saves this server's name, address, account, auto commands and other settings plus its waypoints on the web, so they also show up on the web and in the game. " +
+                    "With cloud AFK on, [Start] connects from the cloud instead of this phone, and it stays connected until you disconnect it, even if you turn the phone off or remove the app.",
+            )))
+            form.addView(cloudCard, ui.gap(10))
+        }
 
         // 리소스팩 그림 글자
         val packCard = ui.card()
@@ -235,19 +245,25 @@ class ServerEditActivity : BaseActivity() {
         }
     }
 
+    /** 고른 계정이 없을 때 쓸 것. 웹에서 고른 계정이 이 폰에 없는 서버는 저절로 다른 계정으로 바꾸지 않는다 */
+    private fun firstAccount(): String? = if (original?.let(CloudHub::webOnlyAccount) != null) null else accounts.list().firstOrNull()?.id
+
     private fun loadAccounts() {
-        accountList = accounts.list()
-        val labels = if (accountList.isEmpty()) listOf(tr("계정 없음 - 아래 버튼으로 추가", "No account - add one with the button below")) else accountList.map { it.label }
-        accountSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        val lines = ArrayList<Pair<String?, String>>()
+        original?.let(CloudHub::webOnlyAccount)?.let { lines += null to tr("$it (웹에만 있는 계정)", "$it (only on the web)") }
+        accounts.list().mapTo(lines) { it.id to it.label }
+        if (lines.isEmpty()) lines += null to tr("계정 없음 - 아래 버튼으로 추가", "No account - add one with the button below")
+        accountIds = lines.map { it.first }
+        accountSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, lines.map { it.second })
         accountSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 (view as? TextView)?.setTextColor(ui.p.text)
-                pendingAccountId = accountList.getOrNull(position)?.id
+                pendingAccountId = accountIds.getOrNull(position)
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        val idx = accountList.indexOfFirst { it.id == pendingAccountId }
+        val idx = accountIds.indexOf(pendingAccountId)
         if (idx >= 0) accountSpinner.setSelection(idx)
     }
 
@@ -257,7 +273,7 @@ class ServerEditActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_ACCOUNTS) {
             data?.getStringExtra(AccountsActivity.EXTRA_SELECTED)?.let { pendingAccountId = it }
-            if (accounts.get(pendingAccountId) == null) pendingAccountId = accounts.list().firstOrNull()?.id
+            if (accounts.get(pendingAccountId) == null) pendingAccountId = firstAccount()
             loadAccounts()
         }
     }
@@ -268,17 +284,9 @@ class ServerEditActivity : BaseActivity() {
             toast(tr("서버 주소를 입력해 주세요", "Please enter the server address"))
             return
         }
-        // 클라우드 잠수는 클라우드에 연결한 계정만 켤 수 있다
-        if (!Flavor.PLAY && cloudSwitch.isChecked && !CloudHub.isLinked(pendingAccountId)) {
-            cloudSwitch.isChecked = false
-            AlertDialog.Builder(this)
-                .setTitle(tr("클라우드 연결이 필요합니다", "Cloud link required"))
-                .setMessage(tr("고른 계정이 클라우드에 연결되어 있지 않습니다. 설정 → 클라우드 잠수에서 계정을 연결한 뒤 다시 켜 주세요.", "The selected account isn't linked to the cloud. Link it in Settings → Cloud AFK, then turn this on again."))
-                .setPositiveButton(tr("확인", "OK"), null)
-                .show()
-            return
-        }
         val pos = versionSpinner.selectedItemPosition
+        // 웹과 함께 쓰는 표시는 이 화면을 연 뒤에 웹에서 바뀌었을 수 있다
+        val now = original?.let { store.server(it.id) }
         val entry = (original ?: ServerEntry(
             packGlyphs = AppSettings.defaultPackGlyphs,
             packWifiOnly = AppSettings.defaultPackWifiOnly,
@@ -298,12 +306,29 @@ class ServerEditActivity : BaseActivity() {
             resumeOnBoot = resumeOnBoot.isChecked,
             walkOnJoin = walkOnJoin.isChecked,
             packWifiOnly = packWifiOnly.isChecked,
-            cloud = cloudSwitch.isChecked,
+            cloud = cloudSwitch?.isChecked ?: now?.cloud ?: false,
+            cloudId = now?.cloudId,
+            cloudAccount = now?.cloudAccount,
         )
-        // 폰 잠수 ↔ 클라우드 잠수를 바꾸면 하던 잠수는 끊긴다 (두 곳에서 같이 들어가 있지 않게. CloudHub.entrySaved 가 정리)
-        val before = original
+        if (shareSwitch?.isChecked != false || !CloudHub.shared(entry)) return finishSave(now, entry)
+        AlertDialog.Builder(this)
+            .setTitle(tr("이 폰에만 둘까요?", "Keep it only on this phone?"))
+            .setMessage(tr(
+                "'${entry.displayName}' 을(를) 웹의 목록에서 빼고 이 폰에만 둡니다. 웹의 채팅 기록과 웨이포인트도 지워지고, 클라우드에서 잠수 중이면 끊깁니다.",
+                "'${entry.displayName}' will be removed from the web and stay only on this phone. Its chat logs and waypoints on the web are deleted too, and cloud AFK is disconnected if it is running.",
+            ))
+            .setPositiveButton(tr("이 폰에만 두기", "Keep on this phone")) { _, _ -> finishSave(now, entry) }
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .show()
+    }
+
+    private fun finishSave(before: ServerEntry?, entry: ServerEntry) {
         store.saveServer(entry)
-        CloudHub.entrySaved(this, before, entry)
+        when (shareSwitch?.isChecked) {
+            true -> if (entry.cloudId == null) CloudHub.share(entry.id) else CloudHub.entrySaved(before, entry)
+            false -> CloudHub.unshare(entry.id)
+            null -> CloudHub.entrySaved(before, entry)
+        }
         if (SessionHub.isActive(entry.id)) toast(tr("저장했습니다. 바뀐 설정은 다음 접속부터 적용됩니다", "Saved. Changes apply from the next connection")) else toast(tr("저장했습니다", "Saved"))
         finish()
     }
@@ -339,14 +364,17 @@ class ServerEditActivity : BaseActivity() {
     }
 
     private fun confirmDelete() {
-        val s = original ?: return
+        val s = original?.let { store.server(it.id) } ?: return
         AlertDialog.Builder(this)
             .setTitle(tr("서버 삭제", "Delete server"))
-            .setMessage(tr("'${s.displayName}' 을(를) 목록에서 지울까요?", "Remove '${s.displayName}' from the list?"))
+            .setMessage(
+                tr("'${s.displayName}' 을(를) 목록에서 지울까요?", "Remove '${s.displayName}' from the list?") +
+                    if (CloudHub.shared(s)) tr("\n웹의 목록에서도 지워지고, 클라우드에서 잠수 중이면 끊깁니다.", "\nIt is removed from the web too, and cloud AFK is disconnected if it is running.") else "",
+            )
             .setPositiveButton(tr("삭제", "Delete")) { _, _ ->
                 if (SessionHub.isActive(s.id)) AfkService.stop(this, s.id)
                 store.deleteServer(s.id)
-                CloudHub.entryDeleted(this, s)
+                CloudHub.entryDeleted(s)
                 ServerInfos.forget(this, s.id)
                 finish()
             }

@@ -46,8 +46,6 @@ class AfkService : Service() {
     private val observer = object : SessionHub.Observer {
         override fun onStatus(serverId: String, status: SessionStatus) {
             store.setActive(SessionHub.activeIds())
-            // 이 폰에서 잠수 중인 서버가 바뀌었으면 클라우드에 알린다 (연결한 계정이 있을 때만. 웹에 "앱에서 실행 중"으로 보임)
-            CloudHub.reportLocal(this@AfkService)
             // 아직 포그라운드로 올라가기 전(시작 명령을 처리하기 전)에 온 이벤트로는 끄지 않는다
             // (클라우드 잠수의 상태 이벤트가 그 사이에 올 수 있다. 그때 끄면 시스템이 앱을 강제 종료한다)
             if (!SessionHub.anyActive) {
@@ -64,7 +62,6 @@ class AfkService : Service() {
         override fun run() {
             SessionHub.refreshRates()
             updateNotification()
-            CloudHub.reportLocal(this@AfkService)
             main.postDelayed(this, 60_000)
         }
     }
@@ -121,7 +118,7 @@ class AfkService : Service() {
                 if (!goForeground()) return START_NOT_STICKY
                 for (id in resume.take(Plan.maxConcurrent(this))) {
                     // 접속을 시작하면 채팅 기록을 비우므로 안내는 시작한 뒤에 남긴다
-                    if (begin(id)) SessionHub.note(id, intent?.getStringExtra(EXTRA_REASON) ?: tr("앱이 시스템에 의해 종료됐다가 다시 실행되어 이어서 접속합니다", "The app was stopped by the system and restarted, so reconnecting"))
+                    if (begin(id, auto = true)) SessionHub.note(id, intent?.getStringExtra(EXTRA_REASON) ?: tr("앱이 시스템에 의해 종료됐다가 다시 실행되어 이어서 접속합니다", "The app was stopped by the system and restarted, so reconnecting"))
                 }
                 // 그 사이 지워진 서버뿐이라 아무것도 시작하지 못했으면 "준비 중" 알림만 남기지 말고 정리한다
                 if (!SessionHub.anyActive) {
@@ -134,36 +131,17 @@ class AfkService : Service() {
     }
 
     /**
-     * 잠수 하나를 시작한다. 시작하지 못했으면(지워진 서버·계정 없음) false.
+     * 잠수 하나를 시작한다. 시작하지 못했으면(지워진 서버·계정 없음) false. [auto] = 앱·폰이 다시 켜져 저절로 잇는 것.
      * 서비스 정리는 부르는 쪽에서 한 번만 한다 (여러 개를 이어서 시작하는 도중에 서비스를 닫지 않도록)
      */
-    private fun begin(serverId: String): Boolean {
-        val server = store.server(serverId) ?: return false
-        // 클라우드에서 잠수하는 서버는 이 폰에서 접속하지 않는다 (예전 "이어서 잠수" 기록에 남아 있던 경우 등)
-        if (server.cloud) return false
-        val credentials: CredentialsProvider
-        val config: SessionConfig
-        if (server.demo) {
-            // 체험 서버: 계정 없이 지어낸 이름으로 앱 안 연습용 서버에 붙는다. 비정품 이름은 여기서만 만든다 (실제 서버에는 쓰지 않는다)
-            credentials = CredentialsProvider { JoinCredentials.offline(DemoServer.NAME) }
-            config = try {
-                server.sessionConfig()
-            } catch (t: Throwable) {
-                SessionHub.note(serverId, tr("체험 서버를 켜지 못했습니다: ${t.message}", "Couldn't start the demo server: ${t.message}"), LogLine.Kind.ERROR)
-                return false
-            }
-        } else {
-            val accountId = server.accountId
-            if (accountId == null || accounts.get(accountId) == null) {
-                SessionHub.note(serverId, tr("이 서버에 사용할 계정이 없습니다. 서버 설정에서 계정을 골라 주세요", "No account set for this server. Please choose one in the server settings"), LogLine.Kind.ERROR)
-                return false
-            }
-            credentials = accounts.provider(accountId)
-            config = server.sessionConfig()
-        }
+    private fun begin(serverId: String, auto: Boolean = false): Boolean {
+        val ready = prepare(this, serverId) ?: return false
         acquireLocks()
         registerNetwork()
-        SessionHub.start(this, serverId, config, credentials)
+        // 웹과 함께 쓰는 서버: 클라우드나 게임이 같은 계정으로 들어가 있는지 먼저 확인한다 (들어가도 되면 PhoneSeats 가 시작)
+        val web = store.server(serverId)?.let(CloudHub::seatOf)
+        if (web != null) SessionHub.hold(this, serverId)
+        if (web == null || !PhoneSeats.open(serverId, web, auto)) SessionHub.start(this, serverId, ready.config, ready.credentials)
         store.setActive(SessionHub.activeIds())
         main.removeCallbacks(ticker)
         main.post(ticker)
@@ -265,6 +243,7 @@ class AfkService : Service() {
                 main.post {
                     SessionHub.onNetworkAvailable()
                     CloudHub.onNetworkAvailable()
+                    PhoneSeats.retryNow()
                 }
             }
         }
@@ -311,7 +290,7 @@ class AfkService : Service() {
         val online = active.count { it.second.state == SessionState.ONLINE }
         val title = when {
             active.isEmpty() -> tr("잠수크래프트", "Jamsucraft")
-            active.size == 1 -> "${active[0].first.displayName} · ${stateText(active[0].second)}"
+            active.size == 1 -> "${active[0].first.displayName} · ${stateText(active[0].first, active[0].second)}"
             else -> tr("잠수 중 ${online}/${active.size}개 서버", "AFK on ${online}/${active.size} servers")
         }
         val lines = active.flatMap { (server, st) ->
@@ -320,8 +299,8 @@ class AfkService : Service() {
             // 아랫줄: 접속해 있던 시간 기준 시간당 데이터 사용량 (1분 미만이면 측정 중)
             val perHour = SessionHub.ratePerHour(server.id)
             val data = tr("데이터 사용량 ", "Data usage ") + (perHour?.let { StatusPanel.bytes(it) + "/h" } ?: tr("측정 중", "measuring"))
-            if (AppSettings.notifyDataUsage) listOf("${server.displayName}: ${stateText(st)}$time$rc", data)
-            else listOf("${server.displayName}: ${stateText(st)}$time$rc")
+            if (AppSettings.notifyDataUsage && !PhoneSeats.resting(server.id)) listOf("${server.displayName}: ${stateText(server, st)}$time$rc", data)
+            else listOf("${server.displayName}: ${stateText(server, st)}$time$rc")
         }
         val open = PendingIntent.getActivity(
             this, 0,
@@ -364,9 +343,9 @@ class AfkService : Service() {
         return builder.build()
     }
 
-    private fun stateText(s: SessionStatus) = when (s.state) {
+    private fun stateText(server: ServerEntry, s: SessionStatus) = when (s.state) {
         SessionState.ONLINE -> tr("잠수 중", "AFK")
-        SessionState.WAITING_RECONNECT -> tr("재접속 대기", "Waiting to reconnect")
+        SessionState.WAITING_RECONNECT -> if (PhoneSeats.resting(server.id)) s.message else tr("재접속 대기", "Waiting to reconnect")
         SessionState.CONNECTING, SessionState.PREPARING -> tr("접속 중", "Connecting")
         else -> tr("꺼짐", "Off")
     }
@@ -381,6 +360,30 @@ class AfkService : Service() {
         const val EXTRA_REASON = "reason"
         private const val CHANNEL_ID = "afk"
         private const val NOTIFICATION_ID = 7
+
+        /** 접속하는 데 필요한 것 */
+        class Ready(val config: SessionConfig, val credentials: CredentialsProvider)
+
+        /** 그 서버에 접속할 준비. 할 수 없으면(지워진 서버·계정 없음) 까닭을 채팅에 적고 null */
+        fun prepare(context: Context, serverId: String): Ready? {
+            val server = Store(context).server(serverId) ?: return null
+            if (server.demo) {
+                // 체험 서버: 계정 없이 지어낸 이름으로 앱 안 연습용 서버에 붙는다. 비정품 이름은 여기서만 만든다 (실제 서버에는 쓰지 않는다)
+                return try {
+                    Ready(server.sessionConfig(), CredentialsProvider { JoinCredentials.offline(DemoServer.NAME) })
+                } catch (t: Throwable) {
+                    SessionHub.note(serverId, tr("체험 서버를 켜지 못했습니다: ${t.message}", "Couldn't start the demo server: ${t.message}"), LogLine.Kind.ERROR)
+                    null
+                }
+            }
+            val accounts = AccountStore(context)
+            val account = accounts.get(server.accountId)
+            if (account == null) {
+                SessionHub.note(serverId, tr("이 서버에 사용할 계정이 없습니다. 서버 설정에서 계정을 골라 주세요", "No account set for this server. Please choose one in the server settings"), LogLine.Kind.ERROR)
+                return null
+            }
+            return Ready(server.sessionConfig(), accounts.provider(account.id))
+        }
 
         fun start(context: Context, serverId: String) {
             context.startForegroundService(Intent(context, AfkService::class.java).setAction(ACTION_START).putExtra(EXTRA_SERVER, serverId))

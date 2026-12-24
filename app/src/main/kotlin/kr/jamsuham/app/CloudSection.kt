@@ -3,145 +3,131 @@ package kr.jamsuham.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.text.InputType
-import android.widget.EditText
+import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * 설정 화면의 "클라우드 잠수 (프리미엄)" 카드: 클라우드 서버 주소와, 계정별 연결·해제.
- * 연결하면 그 계정의 로그인 정보가 클라우드 서버에 저장되므로, 누르기 전에 무엇이 넘어가는지 알리고 동의를 받는다.
+ * 설정 화면의 "웹과 연결" 카드: 웹의 계정 창에서 만든 코드로 이 폰을 연결하고, 연결한 뒤에는 상태를 보여 주고 끊는다 ([CloudHub]).
+ * 연결하지 않으면 앱은 이 카드가 없는 것과 똑같이 돈다.
  */
 class CloudSection(private val activity: Activity, private val ui: Ui) {
-    private val accounts = AccountStore(activity)
-    private val rows: LinearLayout = ui.vertical()
-    /** 연결·해제 요청을 보내고 답을 기다리는 계정들 (그동안 버튼을 막는다) */
-    private val busy = HashSet<String>()
-    private lateinit var urlInput: EditText
-    private lateinit var urlState: TextView
+    private val box: LinearLayout = ui.vertical()
+    private lateinit var who: TextView
+    private lateinit var state: TextView
+    private lateinit var noAsk: Switch
+    /** 그려 둔 것이 연결된 모습인지 (아직 안 그렸으면 null) */
+    private var drawn: Boolean? = null
 
     val card: LinearLayout = ui.card().apply {
-        addView(ui.section(tr("클라우드 잠수 (프리미엄)", "Cloud AFK (premium)")))
-        addView(ui.hint(tr(
-            "클라우드 서버가 대신 접속해 있어서 폰을 꺼도 잠수가 유지되고, 웹에서도 같은 화면을 볼 수 있습니다. 계정을 연결한 뒤 서버 설정에서 '클라우드에서 잠수'를 켜세요.",
-            "A cloud server stays connected for you, so AFK continues with your phone off and you can see the same screen on the web. Link an account, then turn on 'AFK in the cloud' in a server's settings.",
-        )))
-        addView(ui.label(tr("클라우드 서버 주소", "Cloud server address")))
-        val urlRow = ui.horizontal()
-        urlInput = ui.input("https://").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setText(CloudHub.url)
+        addView(ui.section(tr("웹과 연결", "Link with the web")))
+        addView(box)
+    }
+
+    /** 카드가 보이는 동안 1초마다 (연결 상태·이용 기간은 웹의 소식으로 바뀐다) */
+    private val watch = object : Runnable {
+        override fun run() {
+            refresh()
+            card.postDelayed(this, 1000)
         }
-        urlRow.addView(urlInput, ui.lp(0, Ui.WRAP, 1f))
-        urlRow.addView(ui.button(tr("확인", "Check"), "plain") { saveUrl() }, ui.lp(Ui.WRAP, ui.dp(44)).apply { leftMargin = ui.dp(8) })
-        addView(urlRow, ui.lp())
-        urlState = ui.hint("")
-        addView(urlState)
-        addView(ui.label(tr("계정", "Accounts")))
-        addView(rows)
     }
 
     init {
-        CloudHub.init(activity)
         refresh()
-    }
-
-    private fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_LONG).show()
-
-    private fun saveUrl() {
-        val value = urlInput.text.toString().trim()
-        // 연결한 계정이 있는데 주소를 바꾸면 그 연결은 예전 서버의 것이라 헷갈린다 → 먼저 해제하게 한다
-        if (CloudHub.links().isNotEmpty() && value != CloudHub.url) {
-            urlInput.setText(CloudHub.url)
-            toast(tr("주소를 바꾸려면 먼저 연결한 계정을 모두 해제해 주세요", "Unlink all accounts before changing the address"))
-            return
-        }
-        urlState.text = tr("확인하는 중…", "Checking…")
-        CloudHub.checkUrl(activity, value) { ok, error ->
-            if (activity.isFinishing || activity.isDestroyed) return@checkUrl
-            if (ok != null) {
-                CloudHub.setUrl(value)
-                urlState.text = ok
-            } else {
-                urlState.text = error ?: ""
+        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                card.postDelayed(watch, 1000)
             }
-        }
-    }
 
-    fun refresh() {
-        rows.removeAllViews()
-        val list = accounts.list()
-        if (list.isEmpty()) {
-            rows.addView(ui.text(tr("먼저 위에서 마이크로소프트 계정을 추가해 주세요", "Add a Microsoft account above first"), 14f, ui.p.muted))
-            return
-        }
-        for (acc in list) {
-            val linked = CloudHub.isLinked(acc.id)
-            val row = ui.horizontal().apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) }
-            val texts = ui.vertical()
-            texts.addView(ui.text(acc.name, 16f, bold = true))
-            texts.addView(ui.text(CloudHub.describe(acc.id), 12f, ui.p.muted))
-            row.addView(texts, ui.lp(0, Ui.WRAP, 1f))
-            when {
-                acc.id in busy -> row.addView(ui.text(tr("처리 중…", "Working…"), 13f, ui.p.muted))
-                linked -> row.addView(ui.button(tr("해제", "Unlink"), "ghost") { confirmUnlink(acc) }, ui.lp(Ui.WRAP, ui.dp(40)))
-                else -> row.addView(ui.button(tr("연결", "Link"), "plain") { confirmLink(acc) }, ui.lp(Ui.WRAP, ui.dp(40)))
+            override fun onViewDetachedFromWindow(v: View) {
+                card.removeCallbacks(watch)
             }
-            rows.addView(row, ui.lp())
-        }
+        })
     }
 
-    private fun confirmLink(acc: Account) {
-        val url = CloudHub.url
-        if (url.isBlank()) {
-            toast(tr("먼저 클라우드 서버 주소를 입력하고 '확인'을 눌러 주세요", "Enter the cloud server address and tap 'Check' first"))
-            return
+    private fun refresh() {
+        val linked = CloudHub.linked
+        if (drawn != linked) {
+            drawn = linked
+            box.removeAllViews()
+            if (linked) drawLinked() else drawUnlinked()
         }
-        AlertDialog.Builder(activity)
-            .setTitle(tr("${acc.name} 계정을 클라우드에 연결", "Link ${acc.name} to the cloud"))
-            .setMessage(tr(
-                "이 계정의 마이크로소프트 로그인 정보를 아래 클라우드 서버로 보내 저장합니다. 클라우드 서버는 이 정보로 이 계정 대신 마인크래프트 서버에 접속하고, 주고받은 채팅을 앱·웹에 보여 줍니다.\n\n" +
-                    "$url\n\n믿을 수 있는 서버에만 연결하세요. '해제'를 누르면 언제든 클라우드에 저장된 정보를 지울 수 있습니다.",
-                "This account's Microsoft sign-in data will be sent to and stored on the cloud server below. The cloud server uses it to join Minecraft servers as this account and shows the chat in the app and on the web.\n\n" +
-                    "$url\n\nOnly link to a server you trust. You can delete the data stored in the cloud at any time with 'Unlink'.",
-            ))
-            .setPositiveButton(tr("동의하고 연결", "Agree and link")) { _, _ ->
-                busy.add(acc.id)
-                refresh()
-                CloudHub.linkAccount(activity, acc.id) { error ->
-                    busy.remove(acc.id)
-                    if (activity.isFinishing || activity.isDestroyed) return@linkAccount
-                    if (error == null) toast(tr("${acc.name} 계정을 클라우드에 연결했습니다", "Linked ${acc.name} to the cloud"))
-                    else AlertDialog.Builder(activity).setTitle(tr("연결하지 못했습니다", "Couldn't link")).setMessage(error).setPositiveButton(tr("확인", "OK"), null).show()
-                    refresh()
+        if (!linked) return
+        who.setTextIfChanged(tr("${CloudHub.member} 님의 웹과 연결됨", "Linked to ${CloudHub.member}'s web account"))
+        state.setTextIfChanged(CloudHub.describe())
+        if (noAsk.isChecked != CloudHub.noAsk) noAsk.isChecked = CloudHub.noAsk
+    }
+
+    private fun drawUnlinked() {
+        val site = CloudHub.url.substringAfter("://")
+        box.addView(ui.hint(tr(
+            "웹($site)과 서버 목록을 함께 쓰고, 클라우드에서 도는 잠수를 이 앱에서도 보고 조작합니다. " +
+                "연결하면 함께 쓰는 서버의 이름·주소·자동 명령어·웨이포인트와 차단 목록이 웹에 저장되고, 이 폰이 그 서버에서 잠수 중인지도 웹이 알게 됩니다.",
+            "Shares your server list with the web ($site) and lets you see and control cloud AFK in this app too. " +
+                "Once linked, the name, address, auto commands and waypoints of shared servers and your block list are saved on the web, and the web knows when this phone is AFK on them.",
+        )))
+        box.addView(ui.label(tr("연결 코드", "Link code")))
+        val code = ui.input(tr("예: K7PM-4XQD", "e.g. K7PM-4XQD")).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val problem = ui.text("", 13f, ui.p.err).apply { visibility = View.GONE }
+        lateinit var go: Button
+        go = ui.button(tr("연결", "Link"), "primary") {
+            val text = code.text.toString().trim()
+            if (text.isEmpty()) return@button
+            go.isEnabled = false
+            problem.visibility = View.GONE
+            CloudHub.link(text) { error ->
+                go.isEnabled = true
+                if (error == null) toast(tr("웹과 연결했습니다", "Linked with the web"))
+                else {
+                    problem.text = error
+                    problem.visibility = View.VISIBLE
                 }
+                refresh()
+            }
+        }
+        val row = ui.horizontal()
+        row.addView(code, ui.lp(0, Ui.WRAP, 1f))
+        row.addView(go, ui.lp(Ui.WRAP, ui.dp(44)).apply { leftMargin = ui.dp(8) })
+        box.addView(row, ui.lp())
+        box.addView(problem, ui.gap(6))
+        box.addView(ui.hint(tr(
+            "웹에 로그인한 뒤 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누르면 나옵니다. 코드는 5분 안에 한 번만 쓸 수 있습니다.",
+            "Sign in on the web, then open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes.",
+        )), ui.gap(6))
+    }
+
+    private fun drawLinked() {
+        who = ui.text("", 15f, ui.p.text, bold = true)
+        state = ui.hint("")
+        noAsk = ui.switch(tr("폰과 클라우드 사이에서 이어받을 때 묻지 않기", "Don't ask when taking over between the phone and the cloud")).apply {
+            isChecked = CloudHub.noAsk
+            setOnCheckedChangeListener { _, on -> if (on != CloudHub.noAsk) CloudHub.setNoAsk(on) }
+        }
+        box.addView(who)
+        box.addView(state)
+        box.addView(noAsk)
+        box.addView(ui.button(tr("연결 끊기", "Unlink"), "danger") { confirmUnlink() }, ui.gap(8))
+    }
+
+    private fun confirmUnlink() {
+        AlertDialog.Builder(activity)
+            .setTitle(tr("웹과 연결 끊기", "Unlink from the web"))
+            .setMessage(tr(
+                "이 폰의 연결만 끊습니다. 웹에 있는 서버와 클라우드에서 도는 잠수는 그대로이고, 이 폰의 서버 목록도 남습니다.",
+                "Only this phone is unlinked. The servers on the web and cloud AFK stay as they are, and this phone keeps its server list.",
+            ))
+            .setPositiveButton(tr("연결 끊기", "Unlink")) { _, _ ->
+                CloudHub.unlink()
+                refresh()
             }
             .setNegativeButton(tr("취소", "Cancel"), null)
             .show()
     }
 
-    private fun confirmUnlink(acc: Account) {
-        val done = { error: String? ->
-            busy.remove(acc.id)
-            if (!activity.isFinishing && !activity.isDestroyed) {
-                toast(error ?: tr("해제했습니다", "Unlinked"))
-                refresh()
-            }
-        }
-        val go = { deleteOnServer: Boolean ->
-            busy.add(acc.id)
-            refresh()
-            CloudHub.unlinkAccount(acc.id, deleteOnServer, done)
-        }
-        AlertDialog.Builder(activity)
-            .setTitle(tr("${acc.name} 클라우드 연결 해제", "Unlink ${acc.name} from the cloud"))
-            .setMessage(tr(
-                "'모두 지우기'는 클라우드의 잠수를 모두 끊고, 클라우드 서버에 저장된 이 계정의 로그인 정보와 서버 목록을 지웁니다.\n'이 폰만'은 이 폰에서만 로그아웃하고 클라우드의 잠수는 그대로 둡니다.",
-                "'Delete everything' stops all cloud AFK sessions and deletes this account's sign-in data and server list from the cloud server.\n'This phone only' signs out on this phone and leaves cloud AFK running.",
-            ))
-            .setPositiveButton(tr("모두 지우기", "Delete everything")) { _, _ -> go(true) }
-            .setNeutralButton(tr("이 폰만", "This phone only")) { _, _ -> go(false) }
-            .setNegativeButton(tr("취소", "Cancel"), null)
-            .show()
-    }
+    private fun toast(s: String) = Toast.makeText(activity.applicationContext, s, Toast.LENGTH_LONG).show()
 }

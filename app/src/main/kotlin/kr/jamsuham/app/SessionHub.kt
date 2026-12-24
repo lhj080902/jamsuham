@@ -11,6 +11,7 @@ import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.Inventory
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
+import kr.jamsuham.core.MenuItem
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionConfig
 import kr.jamsuham.core.SessionListener
@@ -127,37 +128,49 @@ object SessionHub {
         return e.session?.clickMenu(slot) ?: false
     }
 
-    /** 인벤토리 아이템 사용 (클라우드 잠수에서는 아직 지원하지 않는다) */
-    fun useItem(serverId: String, slot: Int): Boolean {
+    /** 인벤토리 아이템 사용. 보냈으면 true, 되면 [done] (클라우드 잠수는 웹의 답이 온 뒤) */
+    fun useItem(serverId: String, slot: Int, done: () -> Unit): Boolean {
         val e = entries[serverId] ?: return false
-        if (e.remote) return false
-        return e.session?.useItem(slot) ?: false
+        if (e.remote) return itemAt(e, slot)?.let { CloudHub.useItem(serverId, slot, it.itemId, done) } ?: false
+        if (e.session?.useItem(slot) != true) return false
+        done()
+        return true
     }
 
-    /** 인벤토리 아이템 버리기 (클라우드 잠수에서는 아직 지원하지 않는다) */
-    fun dropItem(serverId: String, slot: Int, all: Boolean): Boolean {
+    /** 인벤토리 아이템 버리기. 돌려주는 값과 [done] 은 [useItem] 과 같다 */
+    fun dropItem(serverId: String, slot: Int, all: Boolean, done: () -> Unit): Boolean {
         val e = entries[serverId] ?: return false
-        if (e.remote) return false
+        val item = itemAt(e, slot)
         // 잠근 아이템은 어디서 부르든 버리지 않는다 (화면도 버튼을 감추지만 여기서 한 번 더 막는다)
-        if (e.inventory.slots.any { it.slot == slot && DropLocks.isLocked(serverId, it) }) return false
-        return e.session?.dropItem(slot, all) ?: false
+        if (item != null && dropLocked(serverId, item)) return false
+        if (e.remote) return item != null && CloudHub.dropItem(serverId, slot, item.itemId, all, done)
+        if (e.session?.dropItem(slot, all) != true) return false
+        done()
+        return true
     }
 
-    /**
-     * 서버 메뉴 열기 — 1.21.6+ 서버의 빠른 동작 키·일시 정지 화면 버튼으로 여는 다이얼로그 (v2.8.3). 메뉴 창으로 열린다.
-     * 클라우드 잠수에서는 아직 지원하지 않는다
-     */
+    /** 클라우드 잠수가 접속 중일 때 그 칸의 아이템 (폰 잠수면 상태와 상관없이) */
+    private fun itemAt(e: Entry, slot: Int): MenuItem? =
+        if (e.remote && e.status.state != SessionState.ONLINE) null else e.inventory.slots.firstOrNull { it.slot == slot }
+
+    /** 버리지 못하게 잠근 아이템인지: 폰 잠수는 이 폰의 잠금, 클라우드 잠수는 웹의 잠금 */
+    fun dropLocked(serverId: String, item: MenuItem): Boolean =
+        if (isRemote(serverId)) item.slot in CloudHub.lockedSlots(serverId) else DropLocks.isLocked(serverId, item)
+
+    /** 버리기 잠금을 뒤집는다 (클라우드 잠수는 웹이 받으면 인벤토리 소식으로 바뀐다) */
+    fun toggleDropLock(serverId: String, item: MenuItem) {
+        if (isRemote(serverId)) CloudHub.lockItem(serverId, item.slot, item.itemId, !dropLocked(serverId, item))
+        else DropLocks.toggle(serverId, item)
+    }
+
+    /** 서버 메뉴 열기 — 1.21.6+ 서버의 빠른 동작 키·일시 정지 화면 버튼으로 여는 다이얼로그 (v2.8.3). 메뉴 창으로 열린다 */
     fun openServerMenu(serverId: String): Boolean {
         val e = entries[serverId] ?: return false
-        if (e.remote) return false
-        return e.session?.openServerMenu() ?: false
+        return if (e.remote) hasServerMenu(serverId) && CloudHub.openServerMenu(serverId) else e.session?.openServerMenu() ?: false
     }
 
-    /** 이 서버 화면에 [서버 메뉴] 버튼을 보일지 (폰 잠수가 접속 중이고 서버가 서버 메뉴를 보냈을 때) */
-    fun hasServerMenu(serverId: String): Boolean {
-        val e = entries[serverId] ?: return false
-        return !e.remote && e.status.state == SessionState.ONLINE && e.status.serverMenu
-    }
+    /** 이 서버 화면에 [서버 메뉴] 버튼을 보일지 (접속 중이고 서버가 서버 메뉴를 보냈을 때) */
+    fun hasServerMenu(serverId: String): Boolean = status(serverId).let { it.state == SessionState.ONLINE && it.serverMenu }
 
     /** 서버 메뉴(상자 창 등)가 열려 있는지 */
     fun menuOpen(serverId: String): Boolean = entries[serverId]?.menu != null
@@ -296,16 +309,16 @@ object SessionHub {
 
     val anyActive: Boolean get() = activeIds().isNotEmpty()
 
-    /** 서비스에서만 부른다 */
-    fun start(context: Context, serverId: String, config: SessionConfig, credentials: CredentialsProvider) {
+    /** 앞의 잠수를 치우고 새로 시작할 자리를 만든다. [keep] 이면 화면의 채팅은 그대로 */
+    private fun clear(context: Context, serverId: String, keep: Boolean): Entry {
         appContext = context.applicationContext
         val e = entry(serverId)
-        val myToken = Any()
-        e.token = myToken
+        e.token = Any()
         e.session?.shutdown()
+        e.session = null
         e.remote = false
         e.remoteTraffic = null
-        e.lines.clear()
+        if (!keep) e.lines.clear()
         // 새 접속에서 서버가 리소스팩을 다시 보내면 그 순서대로 다시 겹친다 (그림 글자는 받기 전까지 이전 것을 그대로 씀)
         e.packUrls.clear()
         e.packHashes.clear()
@@ -313,6 +326,11 @@ object SessionHub {
         rates.remove(serverId)
         // 이전 세션의 체력·메뉴·인벤·접속자가 새 접속에 남아 보이지 않게 비운다
         // (토큰을 먼저 바꿔서 이전 세션의 "비움" 알림은 무시되므로 여기서 직접 비움)
+        empty(serverId, e)
+        return e
+    }
+
+    private fun empty(serverId: String, e: Entry) {
         e.vitals = null
         e.menu = null
         e.inventory = Inventory.EMPTY
@@ -323,7 +341,49 @@ object SessionHub {
             o.onInventory(serverId, Inventory.EMPTY)
             o.onPlayers(serverId, PlayerList.EMPTY)
         }
+    }
+
+    /** 웹과 함께 쓰는 서버의 폰 잠수: 자리를 확인하는 동안([PhoneSeats]) 아직 접속하지 않고 "준비 중" 으로 둔다. 다음은 [start]·[rest]·[leave] */
+    fun hold(context: Context, serverId: String) {
+        clear(context, serverId, keep = false)
+        publishStatus(serverId, SessionStatus(SessionState.PREPARING, tr("다른 곳에서 잠수 중인지 확인하는 중…", "Checking whether you're AFK elsewhere…")))
+    }
+
+    /** 게임에 비켜 주고 쉰다: 접속은 끝내되 잠수는 켜 둔 것으로 남긴다 (서비스·알림이 살아 있어야 돌아갈 수 있다) */
+    fun rest(serverId: String, message: String) {
+        val e = entries[serverId]?.takeIf { !it.remote } ?: return
+        end(serverId, e)
+        note(serverId, message)
+        publishStatus(serverId, SessionStatus(SessionState.WAITING_RECONNECT, message))
+    }
+
+    /** 이 폰의 잠수를 그만둔다. [message] = 까닭 (비었으면 사람이 그만둔 것) */
+    fun leave(serverId: String, message: String) {
+        val e = entries[serverId]?.takeIf { !it.remote } ?: return
+        end(serverId, e)
+        if (message.isNotEmpty()) note(serverId, message)
+        publishStatus(serverId, SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
+    }
+
+    private fun end(serverId: String, e: Entry) {
+        e.token = Any()
+        e.session?.shutdown()
+        e.session = null
+        empty(serverId, e)
+        if (::appContext.isInitialized) MenuNotifier.cancel(appContext, serverId)
+    }
+
+    /** 서비스와 [PhoneSeats] 만 부른다. [keep] = 앞의 채팅을 지우지 않는다 */
+    fun start(context: Context, serverId: String, config: SessionConfig, credentials: CredentialsProvider, keep: Boolean = false) {
+        val e = clear(context, serverId, keep)
+        val myToken = Any()
+        e.token = myToken
         val listener = object : SessionListener {
+            override fun onDuplicateLogin() {
+                // 웹과 자리를 맞추는 잠수면 게임인지 확인하고 쉰다. 아니면 이어서 오는 "멈춤" 소식대로 멈춘다
+                main.post { if (e.token === myToken) PhoneSeats.kicked(serverId) }
+            }
+
             override fun onStatus(status: SessionStatus) {
                 main.post { if (e.token === myToken) publishStatus(serverId, status) }
             }
@@ -494,26 +554,26 @@ object SessionHub {
     // ------------------------------------------------------------ 클라우드 잠수 (CloudHub 가 메인 스레드에서 부른다)
 
     /**
-     * 이 서버를 클라우드 잠수로 표시한다 (이 폰의 세션이 있었으면 정리). 처음 표시할 때는 화면의 예전 내용을 비운다.
+     * 이 서버를 클라우드 잠수로 표시한다 (이 폰의 세션이 있었으면 정리). 화면에 있던 채팅은 그대로 두고 그 뒤에 잇는다.
+     * 돌려주는 값 = 방금 바뀌었는지 (이미 클라우드 화면이면 false)
      */
-    fun remoteBegin(context: Context, serverId: String) {
+    fun remoteBegin(context: Context, serverId: String): Boolean {
         appContext = context.applicationContext
         val e = entry(serverId)
-        if (e.remote) return
+        if (e.remote) return false
         val hadLocal = e.session != null || e.status.state.isActive()
         e.token = Any()
         e.session?.shutdown()
         e.session = null
         e.remote = true
         e.remoteTraffic = null
-        e.lines.clear()
         e.packUrls.clear()
         e.packHashes.clear()
         e.packStates.clear()
         rates.remove(serverId)
         if (hadLocal) {
             // 이 폰에서 잠수하던 서버를 클라우드로 바꿨다: 예전 접속의 체력·메뉴·접속자를 치우고 "꺼짐"으로 알린다
-            // → 잠수 서비스가 알림·이어서 잠수 목록을 정리하고, 클라우드에 "폰에서 실행 중" 표시를 내린다
+            // → 잠수 서비스가 알림·이어서 잠수 목록을 정리한다
             e.players = PlayerList.EMPTY
             e.vitals = null
             e.menu = null
@@ -529,9 +589,10 @@ object SessionHub {
             MenuNotifier.cancel(appContext, serverId)
             publishStatus(serverId, SessionStatus(SessionState.IDLE, tr("꺼짐", "Off")))
         }
+        return true
     }
 
-    /** 클라우드 잠수 표시를 내린다 (이 폰에서 잠수하도록 바꿨거나 클라우드 연결을 해제했을 때) */
+    /** 클라우드 잠수 표시를 내린다 (웹과 연결을 끊었거나 이 폰에만 두기로 한 서버) */
     fun remoteEnd(serverId: String, message: String = tr("꺼짐", "Off")) {
         val e = entries[serverId] ?: return
         if (!e.remote) return
@@ -599,6 +660,10 @@ object SessionHub {
         if (!e.remote) return
         e.inventory = inventory
         for (o in observers.toList()) o.onInventory(serverId, inventory)
+    }
+
+    fun remoteDialogAction(serverId: String, action: String, value: String) {
+        if (entries[serverId]?.remote == true) for (o in observers.toList()) o.onDialogAction(serverId, action, value)
     }
 
     fun remoteDeath(serverId: String, death: DeathInfo?) {

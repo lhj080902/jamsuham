@@ -15,13 +15,12 @@
 -keep class net.raphimc.minecraftauth.** { *; }
 -keep class net.lenni0451.commons.** { *; }
 
-# Gson 이 필드 이름 그대로 저장하는 것들. 이름이 바뀌면 예전 버전에서 저장한 서버 목록·계정·웨이포인트·차단 목록·클라우드 연결·
+# Gson 이 필드 이름 그대로 저장하는 것들. 이름이 바뀌면 예전 버전에서 저장한 서버 목록·계정·웨이포인트·차단 목록·
 # 그림 글자 캐시를 못 읽는다. Gson 으로 저장하는 클래스를 새로 만들면 여기에 추가할 것
 -keep class kr.jamsuham.app.ServerEntry { <fields>; <init>(...); }
 -keep class kr.jamsuham.app.Waypoint { <fields>; <init>(...); }
 -keep class kr.jamsuham.app.Account { <fields>; <init>(...); }
 -keep class kr.jamsuham.app.Blocked { <fields>; <init>(...); }
--keep class kr.jamsuham.app.CloudLink { <fields>; <init>(...); }
 -keep class kr.jamsuham.core.pack.PackFonts$CacheIndex { <fields>; <init>(...); }
 -keep class kr.jamsuham.core.pack.PackFonts$Glyph { <fields>; <init>(...); }
 

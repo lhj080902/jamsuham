@@ -276,7 +276,7 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
             val st = SessionHub.status(s.id)
             val (label, color) = when (st.state) {
                 SessionState.ONLINE -> tr("잠수 중", "AFK") to ui.p.ok
-                SessionState.WAITING_RECONNECT -> tr("재접속 대기", "Waiting to reconnect") to ui.p.warn
+                SessionState.WAITING_RECONNECT -> (if (PhoneSeats.resting(s.id)) st.message else tr("재접속 대기", "Waiting to reconnect")) to ui.p.warn
                 SessionState.PREPARING, SessionState.CONNECTING -> tr("접속 중", "Connecting") to ui.p.warn
                 else -> tr("꺼짐", "Off") to ui.p.muted
             }
@@ -285,12 +285,14 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
             if (st.state == SessionState.ONLINE) st.onlineSinceMs?.let { parts.add(Formats.minutes(now - it)) }
             if (st.state == SessionState.WAITING_RECONNECT) st.nextAttemptAtMs?.let { parts.add(tr("${((it - now).coerceAtLeast(0)) / 1000}초 뒤", "in ${((it - now).coerceAtLeast(0)) / 1000}s")) }
             if (st.reconnectCount > 0 && st.state.isActive()) parts.add(tr("재접속 ${st.reconnectCount}회", "${st.reconnectCount} reconnects"))
+            // 클라우드에서 잠수 중이거나 [시작]을 누르면 클라우드에서 도는 서버
+            val cloud = SessionHub.isRemote(s.id) || (s.cloud && !st.state.isActive())
             if (s.demo) parts.add(tr("체험 · 로그인 필요 없음", "Demo · no sign-in needed"))
-            else accounts.get(s.accountId)?.let { parts.add(it.name) } ?: parts.add(tr("계정 없음", "No account"))
-            // 클라우드 잠수용 서버 표시, 그리고 같은 서버가 다른 매체에서 돌고 있으면 알려 준다
-            // (클라우드와 연결이 끊겨 있으면 보이는 상태가 마지막으로 받은 것이므로 그렇다고 표시)
-            if (s.cloud) parts.add(0, tr("☁ 클라우드", "☁ Cloud") + (CloudHub.linkProblem(s.accountId)?.let { " ($it)" } ?: ""))
-            CloudHub.elsewhereLabel(s)?.let { parts.add(it) }
+            else parts.add((if (cloud) CloudHub.accountName(s) else accounts.get(s.accountId)?.name) ?: tr("계정 없음", "No account"))
+            // 웹과 연결이 끊겨 있으면 보이는 상태가 마지막으로 받은 것이므로 그렇다고 표시
+            if (cloud) parts.add(0, tr("☁ 클라우드", "☁ Cloud") + (CloudHub.linkProblem()?.let { " ($it)" } ?: ""))
+            // 같은 서버에 다른 곳에서 들어가 있으면 알려 준다 (쉬는 중이면 위의 글이 이미 그 말이다)
+            if (!PhoneSeats.resting(s.id)) CloudHub.elsewhereLabel(s)?.let { parts.add(it) }
             detail.setTextIfChanged(parts.joinToString(" · "))
             val active = st.state.isActive()
             val label2 = if (active) tr("끊기", "Disconnect") else tr("시작", "Start")

@@ -12,7 +12,7 @@ import java.util.UUID
 data class Blocked(val name: String = "", val uuid: String? = null, val addedAtMs: Long = 0)
 
 /**
- * 차단한 사용자 목록 (앱 전체에서 하나, 이 기기에만 저장 — prefs `jamsuham_blocks`).
+ * 차단한 사용자 목록 (앱 전체에서 하나 — prefs `jamsuham_blocks`). 웹과 연결했으면 웹의 목록과 함께 쓴다 ([CloudHub]).
  * 차단한 사람의 채팅 줄은 화면에도 채팅 기록 파일에도 남기지 않는다 ([SessionHub] 가 줄이 들어올 때 거른다).
  * 누가 쓴 줄인지는 글자로 판단한다 ([ChatAuthor]). 상대방은 그 서버에 그대로 있고, 이 기기의 화면에서만 숨는다.
  */
@@ -62,11 +62,21 @@ object BlockList {
         if (wanted.isEmpty() || isBlocked(wanted)) return
         write(items + Blocked(wanted, uuid?.toString(), System.currentTimeMillis()))
         SessionHub.purgeBlocked()
+        CloudHub.blockChanged(wanted, uuid?.toString(), true)
     }
 
     fun remove(name: String) {
         val wanted = name.trim()
+        if (!isBlocked(wanted)) return
         write(items.filter { !it.name.equals(wanted, ignoreCase = true) })
+        CloudHub.blockChanged(wanted, null, false)
+    }
+
+    /** 웹의 목록으로 맞춘다 ([CloudHub] 만 부른다) */
+    fun replace(list: List<Blocked>) {
+        if (list == items) return
+        write(list)
+        SessionHub.purgeBlocked()
     }
 
     private fun write(list: List<Blocked>) {

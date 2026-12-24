@@ -23,6 +23,8 @@ class JamsuApp : Application() {
         AppSettings.init(this)
         BlockList.init(this)
         DropLocks.init(this)
+        // PhoneSeats 먼저: 폰 잠수가 끝나면 자리를 비운 뒤에 클라우드 화면으로 바꾼다
+        PhoneSeats.init(this)
         CloudHub.init(this)
         // 화면이 하나라도 보이는지 (메뉴 알림을 띄울지 판단용)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -31,8 +33,8 @@ class JamsuApp : Application() {
                     // 앱을 다시 열었다: 내려 둔 리소스팩 그림 글자를 다시 읽는다
                     main.removeCallbacks(release)
                     SessionHub.restoreGlyphs()
-                    // 클라우드 잠수의 상태·채팅을 다시 받기 시작한다 (Play 판에는 클라우드 잠수가 없다)
-                    if (!Flavor.PLAY) CloudHub.onForeground()
+                    // 웹과 연결했으면 서버 목록과 클라우드 잠수의 상태·채팅을 다시 받기 시작한다
+                    CloudHub.onForeground()
                 }
             }
             override fun onActivityStopped(a: Activity) {
