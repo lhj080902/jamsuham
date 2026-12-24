@@ -1,5 +1,8 @@
 package kr.jamsuham.mod.core;
 
+import java.util.Locale;
+import java.util.Set;
+
 /** 게임이 서버에서 나온 까닭. 이어받은 잠수를 되돌릴지 정한다 (설계 4.5) */
 public enum LeaveReason {
     /** 직접 나감, 게임 창 닫기 */
@@ -15,6 +18,11 @@ public enum LeaveReason {
     /** 잠수를 켜려고 나옴 (서버가 이미 켰다) */
     TAKEN(false);
 
+    private static final Set<String> LOST_KEYS = Set.of(
+            "disconnect.timeout", "disconnect.endofstream", "disconnect.lost", "disconnect.genericreason", "disconnect.overflow",
+            // 게임이 까닭을 받지 못하고 끊겼을 때
+            "multiplayer.disconnect.generic");
+
     /** 잠수를 다시 켜는 까닭인지 */
     public final boolean restores;
 
@@ -29,6 +37,26 @@ public enum LeaveReason {
      * @param text 화면에 보이는 글 (색 없이). 없으면 null
      */
     public static LeaveReason classify(String key, String text) {
-        throw new UnsupportedOperationException("Task 2");
+        String k = key == null ? "" : key.toLowerCase(Locale.ROOT);
+        String t = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        if (k.equals("multiplayer.disconnect.duplicate_login")
+                || has(t, "logged in from another location", "다른 곳에서 로그인", "다른 위치에서", "already connected", "이미 접속", "이미 서버에")) {
+            return DUPLICATE;
+        }
+        if (k.equals("multiplayer.status.quitting") || k.equals("disconnect.quitting")) return BY_HAND;
+        if (k.equals("multiplayer.disconnect.server_shutdown")
+                || has(t, "server closed", "restart", "shutting down", "재시작", "재부팅", "리붓", "리부팅", "점검", "서버가 닫", "서버 종료")) {
+            return CLOSED;
+        }
+        if (LOST_KEYS.contains(k)
+                || has(t, "timed out", "connection reset", "connection lost", "ioexception", "socketexception", "시간 초과", "연결이 끊")) {
+            return LOST;
+        }
+        return key == null && t.isBlank() ? LOST : KICKED;
+    }
+
+    private static boolean has(String text, String... parts) {
+        for (String p : parts) if (text.contains(p)) return true;
+        return false;
     }
 }

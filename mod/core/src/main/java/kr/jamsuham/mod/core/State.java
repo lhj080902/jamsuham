@@ -44,11 +44,13 @@ public record State(
     public record Account(String uuid, String name) {}
 
     /**
-     * @param until 끝나는 때(ms), 없거나 무기한이면 0
-     * @param limit 동시에 잠수할 수 있는 수
+     * @param until     끝나는 때(ms), 없거나 무기한이면 0
+     * @param reason    정지된 까닭 (적지 않았으면 null)
+     * @param limit     동시에 잠수할 수 있는 수
+     * @param suspended 정지됐다 (이용권이 없는 것과 다르다)
      */
-    public record License(boolean active, long until, boolean forever, String reason, int limit) {
-        public static final License NONE = new License(false, 0, false, null, 0);
+    public record License(boolean active, long until, boolean forever, String reason, int limit, boolean suspended) {
+        public static final License NONE = new License(false, 0, false, null, 0, false);
     }
 
     public enum Phase { OFF, CONNECTING, ONLINE, WAITING }
@@ -66,7 +68,8 @@ public record State(
      * @param elsewhere     앱이나 다른 컴퓨터의 게임이 들어가 있으면 그 이름, 아니면 null
      * @param elsewhereGame {@link #elsewhere} 가 다른 컴퓨터의 게임이다 (끊고 이어갈 수 있다)
      * @param busy          시작·끊기를 보내고 답을 기다리는 중 (단추를 잠근다)
-     * @param problem       마지막으로 거절된 까닭 (다음 동작이나 상태 소식이 오면 지워진다)
+     * @param problem       마지막으로 거절된 까닭: 화면이 글을 가진 것이면 그 이름({@code no_license} 등), 아니면 서버가 적은 글.
+     *                      다음 동작이나 상태 소식이 오면 지워진다
      */
     public record Server(
             String id,
