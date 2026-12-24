@@ -84,38 +84,38 @@ HOLD   = {key, address, holder: cloud|app|other|game, label, state?, since, sid?
 
 **Files:** Create `cloud/…/HttpLink.kt`, `cloud/…/Games.kt`, `tools/corebuild/harness/…/GameLinkTests.kt`. Modify `DataStore.kt`(`TokenRec.ops`), `Http.kt`(`who` 의 문, `events` 의 가벼운 소식, `presence`, `start`/`stop`/`PUT`, `devices/{id}/ops`, `me`, `ROUTE_WORDS`), `Sessions.kt`(가벼운 구독자, 플레이 중 표시, 이어받기, 끊는 중 켜기, 40초), `HttpAdmin.kt`("(게임)"), `HttpLicense.kt`(가벼운 `deposit`), `WebSettings.kt`(`takeNoAsk`), `Harness.kt`, `.github/workflows/cloud.yml`, `cloud/version.properties`.
 
-- [ ] `harness gamelink` 를 먼저 쓴다. 항목: 코드(맞음·틀림·지남·두 번·새로 만들면 앞의 것 무효·횟수), `game` 토큰으로 모든 경로 → 적어 둔 것만, 가벼운 소식에 채팅·자동 명령어 없음, 플레이 중 → 잠수가 물러남(접속 중·재접속 대기·자리 대기·이어 가려던 것)과 `duplicateAt` 지움, `took` 되풀이, 이어받기(답함·답 없음 → 8초·연결 없음 → 바로)와 1분 `leave`, 기간·한도·계정·실행기에 걸리면 `takeover` 없음, 로그인한 계정과 다른 계정, 끊는 중 켜기, 40초, 로그아웃·기기 정리·밀려난 기기, `ops` 켜기·끄기·관리자에서 빠짐, 넣기는 이름·주소·계정만, `nowOf` 에 안 셈, 8개 제한.
-- [ ] 구현 → `harness gamelink` 와 있던 `webapi nodeunit members license wire sched` 가 모두 통과.
+- [x] `harness gamelink` 를 먼저 쓴다. 항목: 코드(맞음·틀림·지남·두 번·새로 만들면 앞의 것 무효·횟수), `game` 토큰으로 모든 경로 → 적어 둔 것만, 가벼운 소식에 채팅·자동 명령어 없음, 플레이 중 → 잠수가 물러남(접속 중·재접속 대기·자리 대기·이어 가려던 것)과 `duplicateAt` 지움, `took` 되풀이, 이어받기(답함·답 없음 → 8초·연결 없음 → 바로)와 1분 `leave`, 기간·한도·계정·실행기에 걸리면 `takeover` 없음, 로그인한 계정과 다른 계정, 끊는 중 켜기, 40초, 로그아웃·기기 정리·밀려난 기기, `ops` 켜기·끄기·관리자에서 빠짐, 넣기는 이름·주소·계정만, `nowOf` 에 안 셈, 8개 제한.
+- [x] 구현 → `harness gamelink` 와 있던 `webapi nodeunit members license wire sched` 가 모두 통과.
 
 ### Task 2: `mod/core` (자바 17, 마인크래프트 없음)
 
 **Files:** Create `mod/core/**` (Gradle 빌드 하나 — `java` + Gson 2.10.1 `compileOnly`/`testImplementation` + JUnit 5.13.4), `mod/gradlew`·`mod/gradle/wrapper` 는 Task 3 이 만든 것을 같이 쓴다(없으면 저장소 맨 위 `gradlew` 로).
 
-- [ ] JUnit 을 먼저: `AddressTest`(열쇠·기본 도메인·숫자 IP·`co.kr`/`kro.kr`·`sameIpOtherDomain`), `JoinTest`(가짜 시계: 연결 전·다른 계정·잠수 없음은 바로, `offlineGoesAfterTwoSeconds`, 끊김 보고 0.5초, 8초, 건너뛰기·취소, `retryKeepsTook`, 옮겨 가기), `RestoreTest`(까닭마다, 스위치, 10초 안 다시 들어감, 창 닫기), `LeaveReasonTest`, `SseTest`(나뉘어 온 줄·한글·주석·여러 data), `TokenFileTest`, `StateTest`(소식마다 바뀌는 값, 시계 차이), `ApiTest`(가짜 HTTP 서버: 연결·401 이면 토큰 지움·403 약관·429 1분·재연결 1·2·5·10·30초·40초 무소식·`presence` 다시 보내기·운영 요청).
-- [ ] 구현 → `gradlew -p mod/core test` 통과.
+- [x] JUnit 을 먼저: `AddressTest`(열쇠·기본 도메인·숫자 IP·`co.kr`/`kro.kr`·`sameIpOtherDomain`), `JoinTest`(가짜 시계: 연결 전·다른 계정·잠수 없음은 바로, `offlineGoesAfterTwoSeconds`, 끊김 보고 0.5초, 8초, 건너뛰기·취소, `retryKeepsTook`, 옮겨 가기), `RestoreTest`(까닭마다, 스위치, 10초 안 다시 들어감, 창 닫기), `LeaveReasonTest`, `SseTest`(나뉘어 온 줄·한글·주석·여러 data), `TokenFileTest`, `StateTest`(소식마다 바뀌는 값, 시계 차이), `ApiTest`(가짜 HTTP 서버: 연결·401 이면 토큰 지움·403 약관·429 1분·재연결 1·2·5·10·30초·40초 무소식·`presence` 다시 보내기·운영 요청).
+- [x] 구현 → `gradlew -p mod/core test` 통과.
 
 ### Task 3: 게임 쪽 (다섯 버전)
 
 **Files:** Create `mod/gradlew*`, `mod/gradle/wrapper/*`(9.8.2), `mod/.gitignore`, `mod/CHANGES.md`, `mod/README.md`, `mod/shared/**`, `mod/shared-1x/**`, `mod/shared-26/**`, `mod/mc-1.20.1/**`, `mod/mc-1.21.4/**`, `mod/mc-26.3/**`, `mod/mc-26.4/**`(26.4.1 은 `-Pminecraft_version=26.4.1`).
 
-- [ ] 빌드 뼈대 → 다섯 jar 가 `jamsucraft-<마인크래프트>-1.0.0.jar` 로 나온다 (core 소스는 `../core/src/main/java` 를 srcDir 로).
-- [ ] 붙잡기: `ConnectScreen.startConnecting` HEAD(취소 가능, 되돌아 부를 때 지나가는 표시), 기다리는 화면, 들어감·나옴은 클라이언트 틱에서 `Connection` 객체로 본다, 게임 끝낼 때 `Jamsu.close()`.
-- [ ] 화면: 연결 전 코드 화면, [내 잠수] [계정] [운영] 탭, 서버 추가, 묻는 창. 여는 단추(멀티플레이·ESC 오른쪽 위, 자리가 차 있으면 아래로), 비워 둔 단축키, 알림.
-- [ ] `ko_kr.json`·`en_us.json` (두 파일의 열쇠가 같은지 빌드에서 확인).
+- [x] 빌드 뼈대 → 다섯 jar 가 `jamsucraft-<마인크래프트>-1.0.0.jar` 로 나온다 (core 소스는 `../core/src/main/java` 를 srcDir 로).
+- [x] 붙잡기: `ConnectScreen.startConnecting` HEAD(취소 가능, 되돌아 부를 때 지나가는 표시), 기다리는 화면, 들어감·나옴은 클라이언트 틱에서 `Connection` 객체로 본다, 게임 끝낼 때 `Jamsu.close()`.
+- [x] 화면: 연결 전 코드 화면, [내 잠수] [계정] [운영] 탭, 서버 추가, 묻는 창. 여는 단추(멀티플레이·ESC 오른쪽 위, 자리가 차 있으면 아래로), 비워 둔 단축키, 알림.
+- [x] `ko_kr.json`·`en_us.json` (두 파일의 열쇠가 같은지 빌드에서 확인).
 
 ### Task 4: 웹 화면
 
 **Files:** Modify `cloud/src/main/resources/web/`: `account.js`, `session.js`, `settings.js`, `state.js`, `main.js`, `style.css`, `patchnotes.js`, `privacy-ko.html`, `privacy-en.html`. Create `link.js`, `tools/test-server/cloud/web-link-test.js`.
 
-- [ ] 계정 창의 [게임 연결] 칸과 코드 창(남은 시간, `newDevice` 의 `kind: "game"` 이 오면 닫힘), [모드 받기](마인크래프트 버전 고르기 + 넣는 법), 기기 줄의 '운영 허용'(주인·관리자에게만, 켤 때 묻기), 목록의 "🖥 게임에서 플레이 중", 이어받기 묻는 창 + 다음부터 묻지 않기(`takeNoAsk`), ⚙ 설정의 스위치, 방침 두 줄, 패치노트 3.10.0.
-- [ ] `web-link-test.js`: 가짜 게임(node)이 코드로 연결 → 창 닫힘 → 플레이 중 표시 → 묻는 창 → 이어받기 → 묻지 않기 → 운영 허용. 있던 `web-test.js`·`web-ui-test.js`·`web-admin-test.js` 통과.
+- [x] 계정 창의 [게임 연결] 칸과 코드 창(남은 시간, `newDevice` 의 `kind: "game"` 이 오면 닫힘), [모드 받기](마인크래프트 버전 고르기 + 넣는 법), 기기 줄의 '운영 허용'(주인·관리자에게만, 켤 때 묻기), 목록의 "게임에서 플레이 중", 이어받기 묻는 창 + 다음부터 묻지 않기(`takeNoAsk`), ⚙ 설정의 스위치, 방침 두 줄, 패치노트 3.10.0.
+- [x] `web-link-test.js`: 가짜 게임(node)이 코드로 연결 → 창 닫힘 → 플레이 중 표시 → 묻는 창 → 이어받기 → 묻지 않기 → 운영 허용. 있던 `web-test.js`·`web-ui-test.js`·`web-admin-test.js` 통과.
 
 ### Task 5: CI 와 게임 안 시험
 
 **Files:** Create `mod/selftest/**`(배포하지 않는 시험용 모드 `jamsucraft-selftest`), `.github/workflows/jamsu-mod.yml`. Modify `.github/workflows/build.yml`(`paths-ignore` += `mod/**`, `.github/workflows/**`).
 
-- [ ] 버전마다 xvfb 로 한 번: 코드로 연결 → 화면 사진 → 잠수 중인 바닐라 서버에 들어가기(잠수가 먼저 꺼지고 들어감) → 웹 쪽에서 `start {take:true}` → 게임이 나옴 → 다시 들어가 직접 나옴 → 10초 뒤 잠수가 켜짐.
-- [ ] `mod-N` 릴리스(`--latest=false`)와 늘 같은 `mod` 릴리스의 다섯 파일(`jamsucraft-<마인크래프트>.jar`)은 `main` 에서만.
+- [x] 버전마다 xvfb 로 한 번: 코드로 연결 → 화면 사진 → 잠수 중인 바닐라 서버에 들어가기(잠수가 먼저 꺼지고 들어감) → 웹 쪽에서 `start {take:true}` → 게임이 나옴 → 다시 들어가 직접 나옴 → 10초 뒤 잠수가 켜짐.
+- [x] `mod-N` 릴리스(`--latest=false`)와 늘 같은 `mod` 릴리스의 다섯 파일(`jamsucraft-<마인크래프트>.jar`)은 `main` 에서만.
 
 ### Task 6: 문서 · 마지막 검토
 

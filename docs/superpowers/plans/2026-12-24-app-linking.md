@@ -99,42 +99,42 @@ interface MapSource {
 
 **Files:** Modify `cloud/…/Games.kt`(종류·쉬는 중), `HttpLink.kt`(`appMay`, `link/claim` 의 app, `phonePresence`), `Http.kt`(문, `presence`, `login/dev`, 옛 `presence` 지우기), `Sessions.kt`(`Presence` 지우기, 자리 비우기, `resume`, 쉬는 폰 풀기, 가벼운 소식의 `on`, `hello.license`), `Members.kt`·`CloudApp.kt`(옛 `Presence`), `cloud/version.properties`. Create `tools/corebuild/harness/…/AppLinkTests.kt`. Modify `Harness.kt`(`cloud` 의 앱 표시 항목), `GameLinkTests.kt`, `CloudNodeUnitTest.kt`, `cloud.yml`.
 
-- [ ] `harness applink` 를 먼저: 코드로 연결(이름표 "앱 · Galaxy S24"), `app` 토큰으로 모든 경로 → 적어 둔 것만, 전체 소식의 `license`, 폰 자리(빈 자리·클라우드 있음·다른 폰·게임 × 묻기·`take`), 답이 없는 쪽 → 8초 뒤 진행하고 다음 알림에 `leave`, 웹 `start {take}` → `takeover by start`, `stop` → `by stop`, 게임의 `stop {take}` 와 `presence` → `by game`·`took`, `on` 이 꺼짐, 게임이 나가고 `start` → `resume`(클라우드는 안 켜짐), 30초 `end`, 소식 연결이 끊긴 뒤 1분 `resume`, 들어가는 중에는 기다림, 모르는 번호의 `rest`, 앱이 다시 켜진 경우(새 번호), 로그아웃·기기 정리·서버 지우기, 폰 자리는 이용 기간 없이도 됨.
-- [ ] 구현 → `applink gamelink webapi nodeunit members license wire` 통과, 서버를 띄워 `cloud` 의 앱 항목 통과.
+- [x] `harness applink` 를 먼저: 코드로 연결(이름표 "앱 · Galaxy S24"), `app` 토큰으로 모든 경로 → 적어 둔 것만, 전체 소식의 `license`, 폰 자리(빈 자리·클라우드 있음·다른 폰·게임 × 묻기·`take`), 답이 없는 쪽 → 8초 뒤 진행하고 다음 알림에 `leave`, 웹 `start {take}` → `takeover by start`, `stop` → `by stop`, 게임의 `stop {take}` 와 `presence` → `by game`·`took`, `on` 이 꺼짐, 게임이 나가고 `start` → `resume`(클라우드는 안 켜짐), 30초 `end`, 소식 연결이 끊긴 뒤 1분 `resume`, 들어가는 중에는 기다림, 모르는 번호의 `rest`, 앱이 다시 켜진 경우(새 번호), 로그아웃·기기 정리·서버 지우기, 폰 자리는 이용 기간 없이도 됨.
+- [x] 구현 → `applink gamelink webapi nodeunit members license wire` 통과, 서버를 띄워 `cloud` 의 앱 항목 통과.
 
 ### Task 2: 엔진 (`core/cloud`)
 
 **Files:** Modify `CloudClient.kt`(`claim`·`seat`·`tape`·`map`·`door`·`waypoint…`·`item…`·`block…`·`openMenu`, `CloudStream(control)`; `loginTransfer`·`deleteAccount`·`reportPresence` 지우기). Create `PhoneSeat.kt`, `ListSync.kt`, `tools/corebuild/harness/…/PhoneLinkTests.kt` (`harness phonelink`, CI).
 
-- [ ] `ListSync`: 같은 계정·같은 주소는 묶기(한 웹 서버는 한 줄에만), 웹에만 있는 것 더하기, 폰에만 있는 것, 웹에서 없어진 것은 폰에만 남기기, 체험 서버는 빼기, 계정이 다르면 `shared` 아님.
-- [ ] `PhoneSeat`: 물음 → 들어가기/묻기/쉬기, 닿지 않으면 그냥 시작, 1분마다 다시 알림, `takeover` 네 가지, `resume`, 쉬는 동안 [끊기], 다른 곳에서 들어와 튕김(`duplicate`) → 3초 뒤 물어보고 게임이면 쉬기.
-- [ ] 두 가지를 진짜 서버(`CloudApp`)에 붙여 한 번: 폰 흉내 → 게임 흉내가 들어옴 → 쉼 → 게임이 나감 → 다시 들어감.
+- [x] `ListSync`: 같은 계정·같은 주소는 묶기(한 웹 서버는 한 줄에만), 웹에만 있는 것 더하기, 폰에만 있는 것, 웹에서 없어진 것은 폰에만 남기기, 체험 서버는 빼기, 계정이 다르면 `shared` 아님.
+- [x] `PhoneSeat`: 물음 → 들어가기/묻기/쉬기, 닿지 않으면 그냥 시작, 1분마다 다시 알림, `takeover` 네 가지, `resume`, 쉬는 동안 [끊기], 다른 곳에서 들어와 튕김(`duplicate`) → 3초 뒤 물어보고 게임이면 쉬기.
+- [x] 두 가지를 진짜 서버(`CloudApp`)에 붙여 한 번: 폰 흉내 → 게임 흉내가 들어옴 → 쉼 → 게임이 나감 → 다시 들어감.
 
 ### Task 3: 웹
 
 **Files:** Modify `web/link.js`, `web/account.js`, `web/session.js`, `web/patchnotes.js`(3.11.0), `web/privacy-ko.html`·`privacy-en.html`, `tools/test-server/cloud/web-link-test.js`.
 
-- [ ] [게임·앱 연결] 칸(코드 옆 [복사]), 목록의 "📱 폰에서 잠수 중 · Galaxy S24"·"📱 폰이 쉬는 중", 폰이 있을 때 [끊기] 와 이어받기 물음("폰(Galaxy S24)에서 잠수 중입니다. 끊고 클라우드에서 시작할까요?"), 방침(폰 잠수 알림), 패치노트.
+- [x] [게임·앱 연결] 칸(코드 옆 [복사]), 목록의 "폰에서 잠수 중 (Galaxy S24)"·"폰이 쉬는 중", 폰이 있을 때 [끊기] 와 이어받기 물음("폰(Galaxy S24)에서 잠수 중입니다. 끊고 클라우드에서 시작할까요?"), 방침(폰 잠수 알림), 패치노트.
 
 ### Task 4: 앱 — 연결과 목록
 
 **Files:** Rewrite `CloudHub.kt`, `CloudSection.kt`. Modify `Store.kt`, `SessionHub.kt`, `BaseActivity.kt`, `MainActivity.kt`, `ServerEditActivity.kt`, `AccountsSection.kt`, `BlockList.kt`, `JamsuApp.kt`, `proguard-rules.pro`.
 
-- [ ] 설정의 "웹과 연결" 카드(코드 칸·[연결]·연결된 회원·[연결 끊기]·'묻지 않기' 스위치), 처음 연결할 때 묶기와 한 번 묻기, 고친 것 올리기(안 되면 다음에), 웹에서 지운 서버는 폰에 남기기, 차단·웨이포인트 같이 쓰기, "잠수할 곳"·"웹과 함께 쓰기", 계정이 폰에 없으면 클라우드에서만.
-- [ ] 두 판 컴파일. 연결하지 않으면 화면이 예전과 같다.
+- [x] 설정의 "웹과 연결" 카드(코드 칸·[연결]·연결된 회원·[연결 끊기]·'묻지 않기' 스위치), 처음 연결할 때 묶기와 한 번 묻기, 고친 것 올리기(안 되면 다음에), 웹에서 지운 서버는 폰에 남기기, 차단·웨이포인트 같이 쓰기, "잠수할 곳"·"웹과 함께 쓰기", 계정이 폰에 없으면 클라우드에서만.
+- [x] 두 판 컴파일. 연결하지 않으면 화면이 예전과 같다.
 
 ### Task 5: 앱 — 클라우드 잠수의 지도·아이템·메뉴
 
 **Files:** Create `MapSource.kt`, `CloudMap.kt`. Modify `MapPanel.kt`, `InventoryPanel.kt`, `ChatPanel.kt`(☰), `StatusPanel.kt`.
 
-- [ ] 폰 잠수의 지도는 `PhoneMap` 뒤로 옮기기만 하고 모양·동작은 그대로. 클라우드는 `move.js`·`map.js` 와 같은 간격(입력 25ms 펌프, 지도 1초·움직이면 일찍 0.4초까지).
-- [ ] 문 결과 글, 사용·버리기·잠금(웹의 잠금), ☰.
+- [x] 폰 잠수의 지도는 그대로 두고, 클라우드는 `CloudMap`(판단은 엔진의 `CloudWalk`)이 `move.js`·`map.js` 와 같은 간격(입력 25ms 펌프, 지도 1초·움직이면 일찍 0.4초까지).
+- [x] 문 결과 글, 사용·버리기·잠금(웹의 잠금), ☰.
 
 ### Task 6: 앱 — 폰 자리
 
 **Files:** Create `PhoneSeats.kt`. Modify `AfkService.kt`, `SessionHub.kt`(쉬는 상태 = 재접속 대기 + 까닭), `BaseActivity.kt`(시작 전에 묻기), `BootReceiver.kt`.
 
-- [ ] 시작 전 자리 잡기와 물음, 1분마다 알림, 폰 잠수가 있는 동안 가벼운 소식 유지, 쉬는 알림 "게임에서 플레이 중 — 끝나면 다시 잠수합니다", 다시 켜진 앱.
+- [x] 시작 전 자리 잡기와 물음, 1분마다 알림, 폰 잠수가 있는 동안 가벼운 소식 유지, 쉬는 알림 "게임에서 플레이 중 — 끝나면 다시 잠수합니다", 다시 켜진 앱.
 
 ### Task 7: 문서·버전·확인
 
