@@ -99,8 +99,10 @@ export async function accountDialog(focus) {
     const devices = el('label', null, t('로그인한 기기', 'Signed-in devices'));
     devices.id = 'dev-section';
     d.append(devices);
+    const rows = new Map(); // 기기 id → 줄
     for (const dev of me.devices) {
       const row = el('div', 'device');
+      rows.set(dev.id, row);
       const name = el('span', 'grow', dev.label + (dev.current ? t(' (이 기기)', ' (this device)') : ''));
       if (dev.kind === 'game' && me.member.admin) name.append(opsSwitch(dev));
       row.append(name, el('span', 'muted', new Date(dev.lastSeenAt).toLocaleDateString()));
@@ -108,7 +110,13 @@ export async function accountDialog(focus) {
         // 본인이 한 로그인이 아닌 기기가 있으면 여기서 로그아웃시킨다
         const out = el('button', 'ghost small', t('로그아웃', 'Sign out'));
         out.type = 'button';
-        out.onclick = async () => { if (await act(() => api('POST', `devices/${dev.id}/revoke`, {}))) row.remove(); };
+        out.onclick = async () => {
+          const r = await act(() => api('POST', `devices/${dev.id}/revoke`, {}));
+          if (!r) return;
+          // 폰을 로그아웃시키면 그 폰에서 만든 코드로 이은 게임도 함께 로그아웃된다 (3.11.2)
+          for (const id of [dev.id, ...r.games]) if (rows.has(id)) rows.get(id).remove();
+          if (r.games.length) toast(t('그 폰에서 이은 게임도 함께 로그아웃했습니다', 'The game linked from that phone was signed out too'));
+        };
         row.append(out);
       }
       d.append(row);

@@ -11,7 +11,7 @@ import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 
 // 운영자 경로 (/api/admin/…). 약관에 동의한 회원 가운데 주인(admins= 에 계정이 있는 회원)과 관리자(주인이 추가한 회원)만, 아니면 403 forbidden.
-// 관리자는 입금·키·회원만 다룬다: 판매 설정 바꾸기와 관리자 목록은 주인만(403 owner_only), 주인·관리자의 이용권에는 손대지 못한다(403 staff_target).
+// 관리자는 입금·키·회원만 다룬다: 판매 설정 바꾸기·관리자 목록·회원 대신 탈퇴시키기는 주인만(403 owner_only), 주인·관리자의 이용권에는 손대지 못한다(403 staff_target).
 // 기간을 바꾸는 요청(연장·지정·정지·풀기)은 화면이 만든 요청 번호(ref)를 붙인다: 같은 ref 를 다시 보내면 한 번만 반영되고 duplicate 로 답한다.
 
 private val gson = Gson()
@@ -305,6 +305,17 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
             val m = memberOrNotFound(b)
             touch(op, m)
             reply(ex, license.setSuspended(m.id, false, null, by, refOf(body(ex))), m.id, "[운영] $who: ${m.name} 정지 풀기") { sessions.roleChanged(m.id) }
+        }
+
+        // 로그인할 수 없는 회원이 메일로 탈퇴를 요청했을 때 (3.11.2, 주인만): 본인이 탈퇴한 것과 똑같이 지운다. 되돌릴 수 없어 닉네임을 함께 받는다
+        a == "members" && b != null && c == "leave" && d == null && method == "POST" -> {
+            op.ownerOnly()
+            val m = memberOrNotFound(b)
+            if (roles.marked(m) != Role.NONE) throw ApiError(409, "staff_target", "주인과 관리자는 탈퇴시킬 수 없습니다. 관리자는 먼저 관리자 목록에서 빼 주세요")
+            if (body(ex).str("name") != m.name) throw ApiError(400, "bad_name", "닉네임이 맞지 않습니다")
+            members.leave(m)
+            Log.i("[운영] $who: ${m.name} 대신 탈퇴시킴")
+            ok(ex)
         }
 
         a == "deposits" && b == null && method == "GET" -> {

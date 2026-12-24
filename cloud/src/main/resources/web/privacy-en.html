@@ -31,6 +31,7 @@
 <li>If you link the Jamsucraft app, what the app sends: your phone's device name (for example "App · Galaxy S24"), and which of the servers in your server list your phone is AFK on while it is AFK (only the current state, kept in memory and never written to a file). The app's server list, waypoints and block list that you share with the web are stored as membership data, just like what you add on the web.</li>
 <li>Your IP address for rate limiting (kept in memory only, never written to a file)</li>
 <li>The depositor name and amount used to confirm a payment, and records of your usage period</li>
+<li>Server logs: sign-ins, linked accounts, games and apps, starting cloud AFK, licence and deposit handling, and deleted memberships, each with the time and your nickname (sign-ins also with the uuid). They are used to find errors and answer questions. Chat and authentication tokens are not logged.</li>
 </ul>
 <p>On the admin screens, the operator and the staff the operator appoints can see each member's name, join date and linked accounts, usage period and its history, deposit requests (depositor name and amount), whether the site is open, and the server name, address and connected time of AFK sessions that are running now. Chat, coordinates and inventories are not shown on the admin screens.</p>
 <p>A report is an email you send to the operator from your own mail app. The Service (server) does not receive or store reports, and the operator deletes report emails once they have been reviewed, within one year at most.</p>
@@ -41,6 +42,7 @@
 <li>Chat logs are kept for 30 days including today; older days are deleted. Up to 10 MB per server per day and 300 MB per member in total are kept: when a server's day is full, logging stops for that server for the day, and the total is checked every hour — if it is exceeded, the oldest days are deleted first. Deleting a server deletes its chat logs. Turning logging off stops new lines, and logs already written are deleted after 30 days.</li>
 <li>Seven days after your usage period ends, the sign-in information and server list (including each server's chat logs) are deleted. The server list is kept while you are using a linked game or app (used within the last 7 days). Membership data, the block list, usage-period records and payment records remain.</li>
 <li>Payment (deposit) records are kept for 5 years as required for records of payment under the Korean Act on Consumer Protection in Electronic Commerce. They remain for that legal period even after you leave.</li>
+<li>The history of your usage period and the use of licence keys remain after you leave, under a random member number instead of your name. Server logs remain regardless of whether you leave, and the oldest entries are removed first.</li>
 <li>The operator's encrypted backups (the latest 14) may still contain deleted data until those backups are replaced by newer ones.</li>
 </ul>
 
@@ -57,7 +59,7 @@
 <p>Data is stored on the operator's home server in South Korea.</p>
 
 <h2>5. How to delete your data</h2>
-<p>Delete your membership from the account menu on the web page, and everything listed in section 2 is deleted immediately. Chat logs can be deleted per server from the [Log] window on the server screen, and blocks can be removed under 'Blocked users' in the Account window. If you need help, use the contact details in the business information below.</p>
+<p>Delete your membership from the account menu on the web page, and everything listed in section 2 is deleted immediately. Chat logs can be deleted per server from the [Log] window on the server screen, and blocks can be removed under 'Blocked users' in the Account window. If you can't sign in to delete your membership, write to the contact details in the business information below with your Minecraft nickname. We delete the data after checking that it is you.</p>
 
 <h2>6. People under 14</h2>
 <p>We do not collect information from people under 14. If you choose "under 14" on the sign-up screen, sign-up stops and everything received so far is deleted.</p>
@@ -66,7 +68,7 @@
 <p>Version 2: describes how chat logs are kept (period and size), the block list, reports, waypoints (the names and coordinates of places you mark on the map) and display settings, and adds a note about backups. (Version 1: December 6, 2026)</p>
 <p>December 13, 2026: "the version of the last patch notes you saw" was added to the display settings in section 1.</p>
 <p>December 17, 2026: section 1 now says what the operator and staff can see, and "motion" was added to the display settings.</p>
-<p>December 24, 2026: section 1 now says what the Minecraft mod sends and does not send and what the linked Jamsucraft app sends, and "taking over from the game or phone without asking" was added to the display settings. Section 2 now says that the server list is kept after your usage period ends while you are using a linked game or app.</p>
+<p>December 24, 2026: section 1 now says what the Minecraft mod sends and does not send and what the linked Jamsucraft app sends, and "taking over from the game or phone without asking" was added to the display settings. Section 2 now says that the server list is kept after your usage period ends while you are using a linked game or app. Sections 1 and 2 now describe the server logs and the records that remain after you leave, and section 5 says how to ask for deletion when you can't sign in.</p>
 
 <section class="biz" data-biz-box hidden>
 <h2>Business information</h2>

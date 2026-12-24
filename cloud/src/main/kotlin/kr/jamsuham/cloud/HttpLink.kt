@@ -43,7 +43,7 @@ internal fun appMay(method: String, seg: List<String>): Boolean {
     return when (seg[0]) {
         "events" -> get && seg.size == 1
         "presence", "logout", "settings" -> post && seg.size == 1
-        // 게임에 적을 코드 (3.11.2). 게임이 할 수 있는 것은 앱도 다 할 수 있으므로, 앱이 만든 코드는 게임에만 쓸 수 있게 한다 ([LinkCodes.Code.gameOnly])
+        // 게임에 적을 코드 (3.11.2). 게임이 할 수 있는 것은 앱도 다 할 수 있으므로, 앱이 만든 코드는 게임에만 쓸 수 있게 하고 ([LinkCodes.Code.app]), 그 앱을 웹에서 로그아웃시키면 그 게임도 함께 로그아웃된다
         "link" -> post && seg.size == 2 && seg[1] == "code"
         "blocks" -> (get || post) && seg.size == 1 || post && seg.size == 2 && seg[1] == "remove"
         "servers" -> when (seg.size) {
@@ -74,7 +74,7 @@ internal fun HttpApi.linkRoute(ex: HttpExchange, ip: String, b: String?, c: Stri
         b == "code" && c == null && method == "POST" -> {
             val w = whoAgreed(ex)
             limit("linkcode:${w.member.id}", 10, 600, "연결 코드를 너무 많이 만들었습니다. 10분 뒤 다시 시도해 주세요")
-            val (code, until) = linkCodes.create(w.member.id, w.token.uuid, gameOnly = w.token.kind != "web")
+            val (code, until) = linkCodes.create(w.member.id, w.token.uuid, w.token.hash.takeIf { w.token.kind != "web" })
             ok(ex, "code" to code, "expiresAt" to until)
         }
 
@@ -86,14 +86,16 @@ internal fun HttpApi.linkRoute(ex: HttpExchange, ip: String, b: String?, c: Stri
             val kind = o.str("client")
             if (kind != "game" && kind != "app") throw ApiError(400, "bad_request", "연결할 프로그램이 올바르지 않습니다")
             val found = linkCodes.claim(o.str("code").orEmpty(), kind)
-            // 코드를 만든 뒤 탈퇴했거나 약관이 바뀌었으면 쓸 수 없다
-            val member = found?.let { store.member(it.memberId) }?.takeIf { it.termsVersion >= TERMS_VERSION }
+            // 코드를 만든 뒤 탈퇴했거나 약관이 바뀌었거나, 코드를 만든 폰을 로그아웃시켰으면 쓸 수 없다
+            val member = found?.takeIf { it.app == null || store.tokenAlive(it.app) }?.let { store.member(it.memberId) }?.takeIf { it.termsVersion >= TERMS_VERSION }
             val acc = member?.let { m -> store.account(found.account)?.takeIf { it.memberId == m.id } ?: store.accountsOf(m.id).firstOrNull() }
             if (member == null || acc == null) {
                 countFailure(key, 10, 600)
                 throw ApiError(400, "bad_code", "코드가 맞지 않거나 시간이 지났습니다. ${if (kind == "game") "웹이나 폰 앱에서" else "웹에서"} 새로 만들어 주세요")
             }
-            val token = issue(ex, member, acc, kind, if (kind == "game") gameName(o.str("version"), o.str("os")) else o.str("device"))
+            val token = issue(ex, member, acc, kind, if (kind == "game") gameName(o.str("version"), o.str("os")) else o.str("device"), found.app)
+            // 바로 이 순간에 그 폰을 로그아웃시켰으면 이 게임도 (DataStore.revokeDevice 가 못 봤을 수 있다)
+            if (found.app != null && !store.tokenAlive(found.app)) store.revokeToken(sha256Hex(token))
             Log.i("${if (kind == "game") "게임" else "앱"} 연결: ${member.name}")
             ok(ex, "token" to token, "member" to jsonOf("name" to member.name))
         }

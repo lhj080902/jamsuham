@@ -67,6 +67,8 @@ data class TokenRec(
     val memberId: String? = null,
     /** 이 게임 기기에서 운영 기능을 쓰게 했는지 (3.10.0, 웹에서만 켠다). 실제로 쓸 수 있는지는 권한([Roles])도 함께 본다 */
     val ops: Boolean = false,
+    /** 이 게임을 이은 코드를 만든 앱의 토큰 해시 (3.11.2, 웹에서 만든 코드로 이었으면 null) — 그 앱을 웹에서 로그아웃시키면 이 게임도 함께 ([DataStore.revokeDevice]) */
+    val by: String? = null,
 )
 
 /** 한 회원(v2 에서는 계정)의 서버 목록과 "잠수 중이어야 하는 서버" (서버 컴퓨터가 다시 켜지면 이어서 접속). [accounts] = 서버 id → 마인크래프트 uuid */
@@ -283,10 +285,10 @@ class DataStore(private val dir: File) {
      * 새 토큰을 만들어 돌려준다 (원문은 이때 한 번만 알 수 있다). [uuid] 는 이 기기가 로그인할 때 쓴 마인크래프트 계정.
      * 기기를 너무 많이 쌓아 두지 않으므로(회원당 가장 최근 10개) 밀려난 기기들의 해시도 같이 돌려준다 → 그 기기의 실시간 연결을 끊는다.
      */
-    fun issueToken(memberId: String, uuid: String, kind: String, label: String): Pair<String, List<String>> {
+    fun issueToken(memberId: String, uuid: String, kind: String, label: String, by: String? = null): Pair<String, List<String>> {
         val token = randomToken()
         val now = System.currentTimeMillis()
-        tokens[sha256Hex(token)] = TokenRec(sha256Hex(token), uuid, kind, label.take(60), now, now, memberId)
+        tokens[sha256Hex(token)] = TokenRec(sha256Hex(token), uuid, kind, label.take(60), now, now, memberId, by = by)
         val mine = tokens.values.filter { it.memberId == memberId }.sortedByDescending { it.lastSeenAt }
         val evicted = mine.drop(10).map { it.hash }
         for (h in evicted) tokens.remove(h)
@@ -304,11 +306,17 @@ class DataStore(private val dir: File) {
     private fun device(memberId: String, id: String): TokenRec? =
         if (id.length < 12) null else tokens.values.firstOrNull { it.memberId == memberId && it.hash.startsWith(id) }
 
-    /** 회원의 기기 하나를 로그아웃시킨다 ([id] = 해시 앞 12자). 로그아웃시킨 해시, 없으면 null */
-    fun revokeDevice(memberId: String, id: String): String? {
+    /**
+     * 회원의 기기 하나를 로그아웃시킨다 ([id] = 해시 앞 12자). 폰 앱이면 그 폰에서 만든 코드로 이은 게임도 함께 —
+     * 잃어버린 폰을 주운 사람이 자기 게임을 이어 두었을 수 있다. 로그아웃시킨 해시들(그 기기가 맨 앞), 없으면 null
+     */
+    fun revokeDevice(memberId: String, id: String): List<String>? {
         val t = device(memberId, id) ?: return null
-        revokeToken(t.hash)
-        return t.hash
+        tokens.remove(t.hash) // 먼저 — 이 뒤로는 그 폰의 코드로 이을 수 없다 (HttpLink.kt 의 link/claim)
+        val games = tokens.values.filter { it.memberId == memberId && it.by == t.hash }.map { it.hash }
+        for (h in games) tokens.remove(h)
+        saveTokensNow()
+        return listOf(t.hash) + games
     }
 
     /** 게임 기기 하나에서 운영 기능을 쓰게 할지 ([id] = 해시 앞 12자). 게임 기기가 아니거나 없으면 null */

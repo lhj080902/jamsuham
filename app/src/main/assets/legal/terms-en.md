@@ -29,7 +29,7 @@ When you send chat or commands with the app, you must not:
 - **Block**: tap [Block] next to a nickname in the Players tab, or long-press a chat line and choose "Block the sender". That person's chat is hidden on this device. You can undo it in Settings → Blocked users.
 - **Hide a message**: long-press a chat line and choose "Hide this message" to remove that line from the screen.
 - **Report**: tap [Report] in the Players tab, or long-press a chat line and choose "Report this message". An email draft opens with the report filled in. When you send it, it goes to the developer.
-- Blocking and hiding apply only to the screen of this device. The other person stays on that server.
+- Blocking and hiding apply only to the screen of this device (if you linked the app with the web, blocking applies there too). The other person stays on that server.
 
 ## 5. What happens when these terms are broken
 - The developer does not operate the servers and has no power to remove or suspend other users on a server. Please **also report to the staff of that server** anything that happens there.

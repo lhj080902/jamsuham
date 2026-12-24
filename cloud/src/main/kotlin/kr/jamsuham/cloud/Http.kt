@@ -493,9 +493,10 @@ class HttpApi(app: CloudApp) {
             // 다른 기기 하나를 로그아웃시킨다 (본인이 한 로그인이 아닌 기기가 보일 때)
             a == "devices" && b != null && c == "revoke" && method == "POST" -> {
                 val w = whoAgreed(ex)
-                val hash = store.revokeDevice(w.member.id, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
-                sessions.closeSubs(w.member.id, hash)
-                ok(ex)
+                val out = store.revokeDevice(w.member.id, b) ?: throw ApiError(404, "not_found", "기기를 찾을 수 없습니다")
+                for (h in out) sessions.closeSubs(w.member.id, h)
+                // 함께 로그아웃된 게임들의 기기 id (그 폰에서 만든 코드로 이은 것)
+                ok(ex, "games" to JsonArray().also { arr -> out.drop(1).forEach { arr.add(it.take(12)) } })
             }
 
             // 게임 기기 하나에서 운영 기능을 쓰게 할지 (HttpLink.kt)
@@ -644,11 +645,11 @@ class HttpApi(app: CloudApp) {
     }
 
     /** 이 기기에 토큰을 준다. 웹은 토큰을 쿠키로만 준다 (화면의 자바스크립트가 읽을 수 없어 훔치기 어렵다). 토큰 원문 */
-    internal fun issue(ex: HttpExchange, member: MemberRec, acc: AccountRec, kind: String, device: String?): String {
+    internal fun issue(ex: HttpExchange, member: MemberRec, acc: AccountRec, kind: String, device: String?, by: String? = null): String {
         val label = deviceLabel(ex, kind, device)
         // 이미 로그인해 있는 화면들에 알린다 (본인이 한 로그인이 아니면 알아채고 그 기기를 로그아웃시킬 수 있게)
         sessions.notify(member.id, "newDevice", jsonOf("label" to label, "kind" to kind))
-        val (token, evicted) = store.issueToken(member.id, acc.uuid, kind, label)
+        val (token, evicted) = store.issueToken(member.id, acc.uuid, kind, label, by)
         for (h in evicted) sessions.closeSubs(member.id, h)
         if (kind == "web") setCookie(ex, token)
         return token
@@ -1008,7 +1009,7 @@ private val ROUTE_WORDS = setOf(
     "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
-    "link", "code", "claim", "ops",
+    "link", "code", "claim", "ops", "leave",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

@@ -362,6 +362,15 @@ const BASE = 'http://127.0.0.1:18788/';
   // 회원 창을 열어 둔 채 빠지면: 창과 운영 화면이 닫히고 까닭, 그 뒤의 요청은 403
   await openMember(staff, 'WebBuyer');
   const working = await staff.evaluate(() => !document.getElementById('shade').hidden && !!document.querySelector('#dialog .ext'));
+  // [대신 탈퇴시키기] 는 관리자에게도, 주인이 연 관리자의 창에도 없다 (아래 "대신 탈퇴시키기" 에서 판정)
+  const canLeave = async (pg, name) => { await openMember(pg, name); return pg.evaluate(() => !!document.querySelector('#dialog .leave-for')); };
+  const noLeave = [await staff.evaluate(() => !!document.querySelector('#dialog .leave-for'))];
+  await admin.click('.admin-tab[data-tab=members]');
+  await chip(admin, '');
+  noLeave.push(await canLeave(admin, 'WebStaff'));
+  const staffWin = await textOf(admin, '#dialog');
+  await admin.keyboard.press('Escape');
+  await admin.waitForTimeout(200);
   await staff.evaluate(() => { window.toastsSeen = []; });
   await admin.click('.admin-tab[data-tab=staff]');
   await admin.locator('#staff-list .staff-row', { hasText: 'WebStaff' }).locator('button').click({ timeout: 2000 }).catch(() => {});
@@ -649,6 +658,28 @@ const BASE = 'http://127.0.0.1:18788/';
   await askFor('탭사이');
   check('[키] 를 누르고 답이 오기 전에 [입금 확인] 으로 와도 새 입금이 바로 뜸', await until(admin, () => document.getElementById('dep-list').textContent.includes('탭사이'), null, 1500));
   await papi(buyer, 'DELETE', 'license/deposit');
+
+  // ---- 대신 탈퇴시키기 (3.11.2, 주인만): 닉네임을 그대로 적어야 눌리고, 지운 회원은 목록에서 빠진다
+  await admin.click('.admin-tab[data-tab=members]');
+  await chip(admin, '');
+  noLeave.push(await canLeave(admin, 'WebAdmin'));
+  await admin.keyboard.press('Escape');
+  await admin.waitForTimeout(200);
+  const offered = await canLeave(admin, 'WebStop');
+  await admin.locator('#dialog .leave-for').scrollIntoViewIfNeeded().catch(() => {});
+  await admin.screenshot({ path: S + '/shots/admin-member-leave.png' });
+  await admin.click('#dialog .leave-for', { timeout: 2000 }).catch(() => {});
+  await admin.waitForSelector('#dialog .leave-name', { timeout: 2000 }).catch(() => {});
+  const goLocked = () => admin.evaluate(() => (document.querySelector('#dialog .actions .danger') || {}).disabled);
+  const typed = [await goLocked()];
+  for (const name of ['webstop', 'WebStop']) { await admin.fill('#dialog .leave-name', name, { timeout: 2000 }).catch(() => {}); typed.push(await goLocked()); }
+  await admin.waitForTimeout(200);
+  await admin.screenshot({ path: S + '/shots/admin-leave.png' });
+  await admin.locator('#dialog .actions .danger').click({ timeout: 2000 }).catch(() => {});
+  const vanished = await until(admin, () => document.getElementById('shade').hidden && document.querySelectorAll('#mem-list .mem-row').length > 0 && !document.getElementById('mem-list').textContent.includes('WebStop'), null, 3000);
+  note('대신 탈퇴시키기: 관리자가 연 창, 관리자의 창, 주인의 창', noLeave, '· 보통 회원', offered, '· 처음/다른 글자/맞음', typed, '· 목록에서 빠짐', vanished);
+  check('대신 탈퇴시키기: 보통 회원의 창에만, 닉네임을 그대로 적어야 눌림', offered && staffWin.includes('WebStaff') && noLeave.join() === 'false,false,false' && typed.join() === 'true,true,false');
+  check('대신 탈퇴시키면 회원이 목록에서 빠지고 계정도 없음', vanished && !(await memberOf('WebStop')));
 
   // ---- 판매 설정 → 로그인 화면
   await guest.goto(BASE);

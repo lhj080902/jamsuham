@@ -64,6 +64,7 @@ fun appLinkTest(): Boolean {
     try {
         restUnit(c)
         with(rig) { linkScenario(c) }
+        with(rig) { signOutScenario(c) }
         with(rig) { seatScenario(c) }
         with(rig) { gameScenario(c) }
         with(rig) { modScenario(c) }
@@ -121,7 +122,10 @@ private fun LinkRig.linkScenario(c: Checks) {
     c.check("같은 코드로 게임은 연결됨, 앱에 소식이 감 (코드 창을 닫게)", joined.status == 200 && joined.json!!.getAsJsonObject("member").get("name").asString == "Steve" &&
         waitFor(2000) { ears.last("newDevice")?.let { it.get("kind").asString == "game" && it.get("label").asString == "게임 · 26.4.1 (Windows)" } == true })
     c.check("그 게임으로 목록이 보이고, 코드는 한 번만", FakeGame(base, joined.json!!.get("token").asString).let { g -> g.listen() == 200 && g.on("s1") == false } && errorOf(claim(base, forGame)) == "bad_code")
-    c.check("새 코드를 만들면 앞의 것은 무효 (웹에서 만든 것도)", web.call("POST", "link/code").json!!.get("code").asString.let { old -> made(); errorOf(claim(base, old, who = jsonOf("client" to "app"))) == "bad_code" })
+    val onWeb = web.call("POST", "link/code").json!!.get("code").asString
+    val older = made()
+    val newer = made()
+    c.check("새 코드를 만들면 같은 곳에서 만든 앞의 것만 무효 (웹의 것과 앱의 것은 서로 지우지 않음)", errorOf(claim(base, older)) == "bad_code" && claim(base, onWeb).status == 200 && claim(base, newer).status == 200)
     ears.hang()
     c.check("전체 소식: 이용 기간·서버(자동 명령어까지)·설정", full.listen(all = true) == 200 && full.last("hello")!!.let { h ->
         h.getAsJsonObject("license").get("active").asBoolean && h.getAsJsonObject("member").getAsJsonObject("settings").get("takeNoAsk").asBoolean &&
@@ -136,6 +140,29 @@ private fun LinkRig.linkScenario(c: Checks) {
     phone.seat("s1", "afk-0000001")
     c.check("앱에서 연결 끊기 → 표시와 소식이 끊김", holderOf(web, "s1") == "app" && phone.call("POST", "logout").status == 200 && waitFor(3000) { holderOf(web, "s1") == null && !phone.open && !full.open })
     c.check("이름 없이 연결하면 앱 · 휴대폰", token(web, jsonOf("client" to "app")).isNotEmpty() && devices(web).any { it.get("label").asString == "앱 · 휴대폰" })
+}
+
+/** 잃어버린 폰을 웹에서 로그아웃시키면 그 폰에서 만든 코드로 이은 게임도 끊긴다 (3.11.2) */
+private fun LinkRig.signOutScenario(c: Checks) {
+    val (_, base, _) = launch("signout")
+    val web = user(base, "Steve")
+    put(web, "s1", "play.example.org")
+    val lost = phone(web, "Lost")
+    val mine = phone(web, "Mine")
+    fun codeOf(phone: FakePhone) = phone.call("POST", "link/code").json!!.get("code").asString
+    fun gameOf(phone: FakePhone) = FakeGame(base, claim(base, codeOf(phone)).json!!.get("token").asString).also { it.listen() }
+    val theirs = gameOf(lost)
+    val myGame = gameOf(mine)
+    val webGame = game(web).also { it.listen() }
+    theirs.playing("s1")
+    val pending = codeOf(lost)
+    val seenBefore = holderOf(web, "s1")
+    val out = web.call("POST", "devices/${devices(web).first { it.get("label").asString == "앱 · Lost" }.get("id").asString}/revoke")
+    c.check("폰을 로그아웃시키면 그 폰에서 이은 게임도 함께 (소식·표시·토큰)", seenBefore == "game" && out.status == 200 && out.json!!.getAsJsonArray("games")?.size() == 1 &&
+        waitFor(3000) { !theirs.open && holderOf(web, "s1") == null } && theirs.playing("s1").status == 401 && lost.call("GET", "blocks").status == 401)
+    c.check("다른 폰과 웹에서 이은 게임은 그대로", myGame.open && webGame.open && myGame.playing(null).status == 200 && webGame.playing(null).status == 200)
+    c.check("로그아웃시킨 폰이 만들어 둔 코드도 못 씀", errorOf(claim(base, pending)) == "bad_code")
+    c.check("폰에서 스스로 연결을 끊은 것이면 게임은 남음", mine.call("POST", "logout").status == 200 && myGame.playing(null).status == 200 && myGame.open)
 }
 
 /** 폰 ↔ 클라우드 ↔ 다른 폰 */

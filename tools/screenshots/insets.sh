@@ -279,6 +279,16 @@ shot() { # shot <이름>
   echo "shot $1"
 }
 tap() { $UI tap "$1" | tee -a "$LOG"; }
+# 화면을 조금씩 내려 가며 찾아 누른다 (설정의 '화면' 칸은 연결 카드 아래라 첫 화면에 안 보인다, v2.10.0)
+find_tap() {
+  local i out w h
+  read -r w h <<<"$(size_now)"
+  for i in 1 2 3 4 5 6 7 8; do
+    if out=$(UI_TRIES=1 $UI tap "$1"); then note "$out"; return 0; fi
+    adb shell input swipe $((w / 2)) $((h * 7 / 10)) $((w / 2)) $((h * 45 / 100)) 300; sleep 1
+  done
+  note "찾지 못함: $1"
+}
 # 있으면 누르고 없으면 넘어간다 (기기에 따라 뜨기도 안 뜨기도 하는 창)
 maybe() {
   local out
@@ -410,6 +420,8 @@ tap "⚙ Settings"
 sleep 3
 shot "06-settings-top"
 measure "06-settings-top"
+# 열자마자 키보드가 뜨면 안 된다 (안드로이드 8 은 첫 글 칸 = 연결 코드에 초점을 준다)
+if adb shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then note "찾지 못함: 키보드 없이 열린 설정 화면"; fi
 scroll_down
 shot "07-settings-bottom"
 measure "07-settings-bottom"
@@ -418,7 +430,7 @@ sleep 2
 
 # ---------------------------------------------------------------- 5. 앱 설정의 밝기 = 어둡게 (기기는 밝게 → 테마와 앱 색이 다를 때의 바 아이콘)
 tap "⚙ Settings"; sleep 3
-tap "Dark"; sleep 3
+find_tap "Dark"; sleep 3
 shot "08-settings-dark-app"
 measure "08-settings-dark-app"
 adb shell input keyevent KEYCODE_BACK; sleep 3
@@ -435,7 +447,7 @@ close_keyboard
 to_main
 tap "⚙ Settings"; sleep 3
 # 밝기 줄의 "Follow system" (언어 줄에도 같은 글자가 있고 밝기 줄이 위에 있다)
-tap "Follow system"; sleep 3
+find_tap "Follow system"; sleep 3
 adb shell input keyevent KEYCODE_BACK; sleep 3
 
 # ---------------------------------------------------------------- 6. 기기 어두운 모드 (앱 = 폰 설정 따라). 9 이하에서는 안 될 수 있다 → 그림으로 확인
@@ -469,7 +481,7 @@ measure "17-portrait-again"
 
 # ---------------------------------------------------------------- 8. 기기 어두운 모드 + 앱 설정 = 밝게 (다시 테마와 앱 색이 다를 때)
 tap "⚙ Settings"; sleep 3
-tap "Light"; sleep 3
+find_tap "Light"; sleep 3
 adb shell input keyevent KEYCODE_BACK; sleep 3
 shot "18-main-light-app-dark-system"
 measure "18-main-light-app-dark-system"

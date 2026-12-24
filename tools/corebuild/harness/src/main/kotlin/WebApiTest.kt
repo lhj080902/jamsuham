@@ -16,6 +16,7 @@ import kr.jamsuham.cloud.Subscriber
 import kr.jamsuham.cloud.TERMS_VERSION
 import kr.jamsuham.cloud.WebSettings
 import kr.jamsuham.cloud.daysLeft
+import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.cloud.routeForLog
 import kr.jamsuham.core.AuthException
 import kr.jamsuham.core.cloud.CloudClient
@@ -322,6 +323,7 @@ fun webApiTest(): Boolean {
         }
         c.check("약관·방침 페이지 4개 200 text/html", pages.all { it.first == 200 && it.second.startsWith("text/html") && it.third.contains("data-biz") })
         leavePage(c, base)
+        leaveForMember(c)
 
         // ---- 채팅 (3.3.0): 차단 목록·채팅 기록·보낸 채팅의 sensitive. 접속은 가짜 실행기로 (이 서버는 내장 실행기를 끈다)
         val (chatApp, chatBase) = launch("chat33", extra = { "localWorker=false\n" })
@@ -1832,13 +1834,44 @@ fun webApiTest(): Boolean {
 }
 
 /** ([webApiTest] 는 이미 자바 메서드 한도(64KB)에 가깝다) */
+/** 로그인할 수 없는 회원이 메일로 탈퇴를 요청했을 때 주인이 운영 화면에서 대신 지운다 (3.11.2) */
+private fun leaveForMember(c: Checks) {
+    val rig = LinkRig(File(TMP, "webapi-leave").also { it.deleteRecursively(); it.mkdirs() })
+    try {
+        with(rig) {
+            val (app, base, _) = launch("leave", "admins=${offlineId("Owner")}\n")
+            val owner = user(base, "Owner")
+            val staff = user(base, "Staff")
+            val gone = user(base, "Gone")
+            val (ownerId, staffId, goneId) = listOf(owner, staff, gone).map { it.call("GET", "me").json!!.getAsJsonObject("member").get("id").asString }
+            owner.call("POST", "admin/staff", jsonOf("member" to staffId))
+            put(gone, "g1", "play.example.org")
+            val phone = FakePhone(base, token(gone, jsonOf("client" to "app"))).also { it.listen() }
+            fun leave(br: WebBrowser, id: String, name: String?) = br.call("POST", "admin/members/$id/leave", jsonOf("name" to name)).let { if (it.status == 200) "200" else "${it.status} ${errorOf(it)}" }
+            val refused = listOf(leave(staff, goneId, "Gone"), leave(gone, goneId, "Gone"), leave(owner, goneId, "Gome"), leave(owner, goneId, null), leave(owner, ownerId, "Owner"), leave(owner, staffId, "Staff"), leave(owner, "nobody", "Gone"))
+            c.check(
+                "대신 탈퇴시키기: 주인만, 닉네임이 맞아야, 주인·관리자는 안 됨 $refused",
+                refused == listOf("403 owner_only", "403 forbidden", "400 bad_name", "400 bad_name", "409 staff_target", "409 staff_target", "404 not_found") && gone.call("GET", "me").status == 200 && phone.open,
+            )
+            val done = leave(owner, goneId, "Gone")
+            c.check(
+                "대신 탈퇴시키면 본인이 탈퇴한 것과 같게 지워짐 (로그인·기기·계정·서버 목록)",
+                done == "200" && gone.call("GET", "me").status == 401 && waitFor(3000) { !phone.open } && phone.call("GET", "blocks").status == 401 && app.store.member(goneId) == null &&
+                    app.store.account(offlineId("Gone")) == null && !File(TMP, "webapi-leave/leave/data/servers/$goneId.json").exists() && owner.call("GET", "me").status == 200,
+            )
+        }
+    } finally {
+        rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
+    }
+}
+
 private fun leavePage(c: Checks, base: String) {
     // Play 의 계정 삭제 주소이고 앱에서도 여는 쪽: 앱에서 결제로 이어지지 않게 사이트의 다른 화면으로 가는 링크가 없어야 한다
     val leave = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("$base/delete-account.html")).GET().build(), HttpResponse.BodyHandlers.ofString())
     val leaveLinks = Regex("""<a\s[^>]*href="([^"]*)"""").findAll(leave.body()).map { it.groupValues[1] }.toList()
     c.check(
         "회원 탈퇴 안내: 로그인 없이, 한국어·영어, 지우는 법·지워지는 것·남는 것, 사이트로 가는 링크 없음 ($leaveLinks)",
-        leave.statusCode() == 200 && listOf("잠수크래프트", "[회원 탈퇴]", "지워지는 것", "남는 것", "5년", "Jamsucraft", "[Delete membership]", "What is deleted", "What is kept", "5 years", "jamsucraft@naver.com").all { it in leave.body() } &&
+        leave.statusCode() == 200 && listOf("잠수크래프트", "[회원 탈퇴]", "지워지는 것", "남는 것", "5년", "이용 기간을 바꾼 기록", "서버 기록(로그)", "Jamsucraft", "[Delete membership]", "What is deleted", "What is kept", "5 years", "Access period history", "Server logs", "everything the app stored", "jamsucraft@naver.com").all { it in leave.body() } &&
             leaveLinks == listOf("#en") && !leave.body().contains("legal.js"),
     )
 }

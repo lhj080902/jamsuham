@@ -127,7 +127,7 @@ class CloudSection(private val activity: Activity, private val ui: Ui) {
         box.addView(noAsk, ui.gap(8))
         box.addView(ui.button(tr("연결 끊기", "Unlink"), "danger") { confirmUnlink() }, ui.gap(8))
         // Play 의 계정 삭제 규칙: 회원 정보를 지우는 길이 앱 안에서도 보여야 한다. 지우는 것은 웹에서 (앱 토큰으로는 못 한다)
-        box.addView(ui.button(tr("회원 탈퇴 · 정보 지우기", "Delete membership and data"), "ghost") { AppInfo.open(activity, CloudHub.url + "/delete-account.html") }, ui.gap(4))
+        box.addView(ui.button(tr("회원 탈퇴 · 정보 지우기", "Delete membership and data"), "ghost") { AppInfo.open(activity, CloudHub.url + "/delete-account.html" + tr("", "#en")) }, ui.gap(4))
     }
 
     private fun confirmUnlink() {

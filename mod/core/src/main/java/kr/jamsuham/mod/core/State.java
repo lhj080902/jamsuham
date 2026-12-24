@@ -106,6 +106,13 @@ public record State(
         return n;
     }
 
+    /** 그 가운데 클라우드가 하는 것 (이용권의 동시 잠수 수에 드는 것) */
+    public int inCloud() {
+        int n = 0;
+        for (Server s : servers) if (s.on() && !s.onPhone()) n++;
+        return n;
+    }
+
     public Server server(String id) {
         for (Server s : servers) if (s.id().equals(id)) return s;
         return null;

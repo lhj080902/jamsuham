@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -193,7 +194,14 @@ class SettingsActivity : BaseActivity() {
         }
         body.addView(app, ui.gap(10))
 
-        val sv = ScrollView(this).apply { addView(body) }
+        val sv = ScrollView(this).apply {
+            addView(body)
+            // 안드로이드 8 은 화면을 열면 첫 글 칸(연결 코드)에 초점을 줘서 키보드가 뜨고 그 칸까지 내려간다 → 초점을 여기가 먼저 받는다
+            if (Build.VERSION.SDK_INT < 28) {
+                descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+                isFocusableInTouchMode = true
+            }
+        }
         scroll = sv
         root.addView(sv, ui.lp(Ui.MATCH, 0, 1f).apply { topMargin = ui.dp(8) })
         setupWindow(root, p)

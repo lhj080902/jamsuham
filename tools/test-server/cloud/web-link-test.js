@@ -653,6 +653,19 @@ class Phone extends Game {
     note('로그아웃', out, await wheres(pc, 0), await wheres(pc, 1), (await devices(pc)).map((d) => d.text));
     check('기기 목록에서 게임을 로그아웃시키면 줄과 "게임에서 플레이 중" 이 사라짐', out && (await gameOf(pc)).length === 0);
     await esc(pc);
+    // 폰을 로그아웃시키면 그 폰에서 만든 코드로 이은 게임도 함께 (3.11.2 — 잃어버린 폰)
+    const lostApp = await claim((await papi(pc, 'POST', 'link/code', {})).json.code, { client: 'app', device: 'Lost Phone' });
+    const lostCode = await fetch(BASE + 'api/link/code', { method: 'POST', headers: { Authorization: 'Bearer ' + lostApp.token, 'X-Jamsu': '1', 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json());
+    const lostGame = await claim(lostCode.code, { ...GAME, version: '1.21.4' });
+    await account(pc);
+    const lostRows = () => pc.evaluate(() => [...document.querySelectorAll('#dialog .device')].map((d) => d.textContent).filter((x) => /Lost Phone|1\.21\.4/.test(x)).length);
+    const both = await lostRows();
+    await pc.locator('#dialog .device', { hasText: 'Lost Phone' }).locator('button').click();
+    await until(pc, () => ![...document.querySelectorAll('#dialog .device')].some((d) => d.textContent.includes('Lost Phone')));
+    const told = await pc.evaluate(() => document.getElementById('toast').textContent);
+    note('폰 로그아웃: 게임 연결', lostGame.status, '· 줄', both, '→', await lostRows(), '·', told);
+    check('폰을 로그아웃시키면 그 폰에서 이은 게임의 줄도 함께 사라지고 알려 줌', lostGame.status === 200 && both === 2 && await lostRows() === 0 && (await gameOf(pc)).length === 0 && told === '그 폰에서 이은 게임도 함께 로그아웃했습니다');
+    await esc(pc);
 
     // ------------------------------------------------------------ 개인정보처리방침
     const policy = async (page, about = /모드|Minecraft mod/) => { const text = await pc.evaluate((page) => fetch(page).then((r) => r.text()), page); return [...text.matchAll(/<li>(.*?)<\/li>/g)].map((x) => x[1]).filter((x) => about.test(x)); };

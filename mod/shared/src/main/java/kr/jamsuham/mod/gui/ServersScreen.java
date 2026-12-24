@@ -32,7 +32,7 @@ final class ServersScreen extends MainScreen {
         }
         boolean licensed = state.license().active();
         String text = (state.link() != State.Link.ONLINE ? Texts.of("link.connecting")
-                : licensed ? Texts.of("servers.count", state.running(), state.license().limit()) : Texts.of("license.none")).getString();
+                : licensed ? Texts.of("servers.count", state.inCloud(), state.license().limit()) : Texts.of("license.none")).getString();
         int color = state.link() != State.Link.ONLINE ? YELLOW : licensed ? DIM : RED;
         drawn(canvas -> canvas.text(font, text, left, y + 6, color));
         return y - 6;

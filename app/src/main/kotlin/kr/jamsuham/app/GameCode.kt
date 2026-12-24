@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Typeface
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.Toast
 
@@ -46,10 +47,10 @@ class GameCode(private val activity: Activity, private val ui: Ui) {
         box.addView(big, ui.lp(Ui.MATCH, ui.dp(60)))
         box.addView(left)
         box.addView(ui.text(tr(
-            "1. 컴퓨터의 마인크래프트(자바 에디션, Fabric)에 잠수크래프트 모드를 넣습니다. 모드는 jamsucraft.com 첫 화면의 [모드 받기]에서 받습니다.\n" +
+            "1. 컴퓨터의 마인크래프트(자바 에디션, Fabric)에 잠수크래프트 모드를 넣습니다. 모드는 jamsucraft.com의 [마인크래프트 모드 받기]에서 받습니다 (로그인했으면 계정 → [모드 받기]).\n" +
                 "2. 게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 누릅니다.\n" +
                 "3. 이 코드를 적고 [연결]을 누릅니다.",
-            "1. Install the Jamsucraft mod in Minecraft (Java Edition, Fabric) on your computer. Get it with [Get the mod] on the first page of jamsucraft.com.\n" +
+            "1. Install the Jamsucraft mod in Minecraft (Java Edition, Fabric) on your computer. Get it at jamsucraft.com with [Get the Minecraft mod] (if you're signed in: Account → [Get the mod]).\n" +
                 "2. Press the [Jamsucraft] button at the top right of the game's Multiplayer screen.\n" +
                 "3. Enter this code and press [Link].",
         ), 14f).apply { setLineSpacing(0f, 1.15f) }, ui.gap(12))
@@ -63,6 +64,7 @@ class GameCode(private val activity: Activity, private val ui: Ui) {
                     box.postDelayed(this, 1000)
                 } else {
                     big.alpha = 0.35f
+                    window?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     left.text = tr("시간이 지났습니다. 창을 닫고 새 코드를 만들어 주세요", "The time is up. Close this and create a new code")
                 }
             }
@@ -80,6 +82,8 @@ class GameCode(private val activity: Activity, private val ui: Ui) {
                 if (CloudHub.onGame === joined) CloudHub.onGame = null // (닫혔다는 소식은 늦게 온다 — 그 사이 새로 연 창의 것은 두고)
             }
             .show()
+        // 화면이 꺼지면 30초 뒤 실시간 소식이 끊겨 이어진 것을 모른다 (JamsuApp) → 코드를 쓸 수 있는 동안은 화면을 켜 둔다
+        window?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         CloudHub.onGame = joined
         tick.run()
     }

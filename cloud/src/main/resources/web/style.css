@@ -561,6 +561,7 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .ext { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ext input { width: 76px; text-align: center; }
 .ext-line { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--input); font-variant-numeric: tabular-nums; font-size: calc(14px * var(--ts)); }
+.leave-for { display: block; margin: 12px -10px 0; } /* 회원 창 맨 아래의 [대신 탈퇴시키기] (3.11.2) — 테두리가 없어 글자가 줄에 맞게 */
 .fold-link { padding: 8px 0; font-size: calc(13px * var(--ts)); }
 .set-part { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .set-part :is(select, input[type=date]) { width: auto; }

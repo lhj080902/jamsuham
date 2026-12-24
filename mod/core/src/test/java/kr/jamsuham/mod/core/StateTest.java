@@ -210,8 +210,11 @@ class StateTest {
         World w = World.online(dir,
                 server("a", "바다마을", "sea.example.kr", STEVE, "ONLINE", true), server("b", "숲마을", "forest.example.kr", ALEX, "IDLE", false));
         assertFalse(w.row("a").onPhone(), "클라우드 잠수");
+        assertEquals(1, w.jamsu.state().inCloud());
         w.presence(hold("app", "앱 · SM-S911N", "a", "sea.example.kr", STEVE), hold("app", "앱 · SM-S911N", "b", "forest.example.kr", ALEX));
         assertTrue(w.row("a").onPhone());
+        assertEquals(1, w.jamsu.state().running(), "단추의 켜 둔 수에는 셈");
+        assertEquals(0, w.jamsu.state().inCloud(), "이용권의 동시 수에는 안 셈");
         assertFalse(w.row("b").onPhone(), "켜졌다는 소식이 아직이면 '접속 중' 까지만");
         w.presence(hold("game", "게임 · 26.4.1 (Windows)", "a", "sea.example.kr", STEVE));
         assertFalse(w.row("a").onPhone(), "다른 컴퓨터의 게임");

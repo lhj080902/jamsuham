@@ -8,21 +8,21 @@ import java.util.concurrent.CountDownLatch
 
 /** 웹이나 앱에서 만들어 게임이나 앱에 한 번 적는 코드. 메모리에만 둔다 — 서버를 다시 켜면 모두 무효 */
 class LinkCodes(private val clock: () -> Long = System::currentTimeMillis) {
-    /** [account] = 코드를 만든 화면이 로그인한 마인크래프트 계정, [gameOnly] = 앱이 만들었다: 게임만 이을 수 있다 */
-    class Code(val memberId: String, val account: String, val expiresAt: Long, val gameOnly: Boolean = false)
+    /** [account] = 코드를 만든 화면이 로그인한 마인크래프트 계정, [app] = 앱에서 만들었으면 그 앱의 토큰 해시: 게임만 이을 수 있다 (null = 웹) */
+    class Code(val memberId: String, val account: String, val expiresAt: Long, val app: String? = null)
 
     private val random = SecureRandom()
     private val codes = HashMap<String, Code>()
 
-    /** 새 코드(`K7PM-4XQD`)와 끝나는 때. 회원마다 하나라 앞의 것은 무효가 된다 */
+    /** 새 코드(`K7PM-4XQD`)와 끝나는 때. 회원마다 웹에서 만든 것 하나, 앱에서 만든 것 하나 — 같은 쪽에서 만든 앞의 것은 무효가 된다 */
     @Synchronized
-    fun create(memberId: String, account: String, gameOnly: Boolean = false): Pair<String, Long> {
+    fun create(memberId: String, account: String, app: String? = null): Pair<String, Long> {
         val now = clock()
-        codes.values.removeIf { it.memberId == memberId || it.expiresAt <= now }
+        codes.values.removeIf { it.memberId == memberId && (it.app == null) == (app == null) || it.expiresAt <= now }
         val until = now + CODE_MS
         while (true) {
             val code = String(CharArray(8) { LETTERS[random.nextInt(LETTERS.length)] })
-            if (codes.putIfAbsent(code, Code(memberId, account, until, gameOnly)) == null) return code.take(4) + "-" + code.drop(4) to until
+            if (codes.putIfAbsent(code, Code(memberId, account, until, app)) == null) return code.take(4) + "-" + code.drop(4) to until
         }
     }
 
@@ -32,7 +32,7 @@ class LinkCodes(private val clock: () -> Long = System::currentTimeMillis) {
         if (input.length > 40) return null
         val code = input.filterNot { it.isWhitespace() || it == '-' }.uppercase()
         // 게임에 적을 코드를 다른 폰에 잘못 적은 것 — 지우지 않는다 (게임에 적으면 된다)
-        if (kind != "game" && codes[code]?.gameOnly == true) return null
+        if (kind != "game" && codes[code]?.app != null) return null
         return codes.remove(code)?.takeIf { it.expiresAt > clock() }
     }
 

@@ -17,7 +17,7 @@
         ["같은 서버의 설정이 서로 다르면 [이 폰의 설정]과 [웹의 설정] 가운데 고릅니다. 폰에만 있는 서버는 웹에도 넣을지 물어봅니다", "If a server has different settings on each side, choose [This phone's] or [The web's]. For servers that are only on the phone, the app asks whether to add them to the web"]
       ]},
       {"t": ["게임과 연결하기 (한 번만)", "Link the game (once)"], "steps": [
-        ["컴퓨터에서 jamsucraft.com 첫 화면의 [모드 받기]를 눌러 잠수크래프트 모드를 받고, 안내대로 마인크래프트(자바 에디션, Fabric)에 넣습니다", "On your computer, press [Get the mod] on the first page of jamsucraft.com to download the Jamsucraft mod, and follow the steps there to install it in Minecraft (Java Edition, Fabric)"],
+        ["컴퓨터에서 jamsucraft.com에 들어가 [마인크래프트 모드 받기]를 누르고, 안내대로 마인크래프트(자바 에디션, Fabric)에 넣습니다. 이미 로그인했으면 계정 → '게임·앱 연결' → [모드 받기]에 있습니다", "On your computer, open jamsucraft.com, press [Get the Minecraft mod] and follow the steps there to install it in Minecraft (Java Edition, Fabric). If you're already signed in, it's under Account → 'Link the game or app' → [Get the mod]"],
         ["먼저 웹과 연결한 뒤, 이 앱의 설정 → '웹·게임 연결'에서 [게임 연결 코드 만들기]를 누릅니다", "Link with the web first, then press [Create a game link code] under Settings → 'Link the web and game' in this app"],
         ["게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 누르고 그 코드를 적습니다", "Press the [Jamsucraft] button at the top right of the game's Multiplayer screen and enter that code"]
       ]},

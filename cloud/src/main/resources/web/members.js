@@ -146,6 +146,10 @@ function memberDialog(m, entries, load) {
       box.append(...setPart(m, done));
     }
     box.append(el('div', 'set-section', entries.length < 200 ? t('기록', 'History') : t('기록 (최근 200개)', 'History (latest 200)')), history(entries));
+    if (state.owner && !m.role) {
+      const leave = btn(t('대신 탈퇴시키기', 'Delete this membership'), 'ghost small leave-for', () => leaveDialog(m, load));
+      box.append(leave);
+    }
     const ref = newRef();
     const stop = m.suspended
       ? [t('정지 풀기', 'Lift suspension'), 'plain apart', guard(async () => done(await act(() => api('POST', `admin/members/${m.id}/unsuspend`, { ref })), t('정지를 풀었습니다', 'Suspension lifted')))]
@@ -273,6 +277,26 @@ function suspendDialog(m, load) {
       load();
       refreshAdminCount();
     })]);
+  });
+}
+
+/** 로그인할 수 없는 회원이 메일로 탈퇴를 요청했을 때 주인이 대신 지운다 (3.11.2). 되돌릴 수 없어 닉네임을 그대로 적어야 눌린다 */
+function leaveDialog(m, load) {
+  dialog((box, close) => {
+    box.append(el('h2', null, t('이 회원을 탈퇴시킬까요?', 'Delete this membership?')), el('div', 'big-left', m.name),
+      el('p', null, t('본인이 요청했을 때만 하세요. 켜 둔 잠수가 끊기고 로그인 정보·서버 목록·채팅 기록·차단 목록·기기가 바로 지워집니다. 남은 이용 기간도 사라지며 되돌릴 수 없습니다. 입금 기록은 남습니다.',
+        'Do this only when the member has asked for it. Running AFK sessions stop, and the sign-in data, server list, chat logs, block list and devices are deleted at once. The remaining access period is lost, and this cannot be undone. Deposit records are kept.')));
+    const name = text('leave-name', '', 40);
+    box.append(field(t('닉네임을 그대로 적어 주세요', 'Type the nickname to confirm'), name));
+    const go = actions(box, [t('취소', 'Cancel'), 'ghost', () => openMember(m, load)], [t('탈퇴시키기', 'Delete'), 'danger', guard(async () => {
+      if (!await act(() => api('POST', `admin/members/${m.id}/leave`, { name: name.value.trim() }))) return;
+      toast(t('탈퇴시켰습니다', 'Membership deleted'));
+      close();
+      load();
+      refreshAdminCount();
+    })]).lastChild;
+    go.disabled = true;
+    name.oninput = () => { go.disabled = name.value.trim() !== m.name; };
   });
 }
 

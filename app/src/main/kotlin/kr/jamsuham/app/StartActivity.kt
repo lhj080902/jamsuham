@@ -26,8 +26,8 @@ class StartActivity : BaseActivity() {
         val width = if (resources.configuration.screenWidthDp > 480) ui.dp(420) else Ui.MATCH
         root.addView(ui.button(tr("시작하기", "Get started"), "primary") {
             Terms.accept(this)
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
+            // 약관이 바뀐 뒤 잠수 알림을 눌러 왔으면 서버 목록이 이미 아래에 있다 → 하나만 남게 새로 시작한다
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         }, ui.lp(width, ui.dp(52)).apply { topMargin = ui.dp(12) })
         root.addView(centered(ui.hint(tr("시작하기를 누르면 아래에 동의하는 것으로 봅니다", "By pressing Get started, you agree to these"))), ui.gap(6))
         val papers = ui.horizontal().apply { gravity = Gravity.CENTER }
