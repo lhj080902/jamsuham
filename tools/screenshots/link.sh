@@ -49,6 +49,9 @@ web() {
   if out=$(node tools/screenshots/link-web.js "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
 }
 list() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
+# 서버 목록을 맨 아래로·맨 위로 (넷째 서버의 [시작] 은 화면 밖에 있다)
+bottom() { adb shell input swipe 540 1500 540 600 300; sleep 1; }
+top() { adb shell input swipe 540 700 540 1600 300; sleep 1; }
 service() { adb shell dumpsys activity services $PKG 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground" | head -4; }
 # stick <옆> <아래> <ms>: 조이스틱 가운데에서 그만큼 끈다. 글자가 없는 그림이라 자리는 [웅크리기] 단추를 기준으로 (1080 폭 폰)
 stick() {
@@ -95,6 +98,7 @@ shot "05-list"
 web servers
 
 # ---------------------------------------------------------------- 2. 웹에만 있던 서버: 클라우드에서 도는 잠수를 앱 화면으로
+bottom
 taplast "시작"
 see "READY" 60
 see "웹에만 있는 서버"
@@ -125,10 +129,12 @@ shot "10-sneak"
 tap "인벤"; sleep 2
 shot "11-inventory"
 list
+bottom
 see "☁ 클라우드"
 shot "12-list-cloud"
 tap "끊기"
 web wait web -
+top
 
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
 tap "시작"

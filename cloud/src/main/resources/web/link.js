@@ -94,7 +94,7 @@ async function codeDialog() {
     row.append(el('div', 'code', r.code), copy);
     const ways = el('ul', 'steps');
     ways.append(el('li', null, t('게임: 멀티플레이 화면의 [잠수크래프트] 단추를 눌러 적습니다.', 'Game: press the [Jamsucraft] button on the Multiplayer screen and enter it there.')),
-      el('li', null, t("앱: 설정 → '웹과 연결'에 적습니다.", "App: enter it under Settings → 'Link with the web'.")));
+      el('li', null, t("앱: 설정 → '웹과 연결'에 적습니다 (2.9.0부터. Google Play에서 받은 앱에는 아직 없습니다).", "App: enter it under Settings → 'Link with the web' (2.9.0 and later; not in the Google Play version yet).")));
     d.append(codeTitle(), row, time, ways,
       el('p', 'hint', t('연결하면 내 서버 목록과 상태가 게임이나 앱에 보이고, 목록에 있는 서버에 게임이나 폰으로 들어가 있는지를 잠수크래프트가 알게 됩니다.', 'Once linked, the game or app shows your server list and its status, and Jamsucraft can tell when you are on a server in that list with the game or your phone.')),
       el('p', 'warn', t('이 코드를 다른 사람에게 알려 주지 마세요.', "Don't share this code with anyone.")));
