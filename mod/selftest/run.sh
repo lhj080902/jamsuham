@@ -46,9 +46,12 @@ assert hashlib.sha1(data).hexdigest() == server["sha1"], "server.jar 의 sha1 �
 open(out, "wb").write(data)
 PY
 echo "eula=true" > "$WORK/server/eula.txt"
+# 26.x 는 화이트리스트가 기본으로 켜져 있다
 cat > "$WORK/server/server.properties" <<EOP
 online-mode=false
 enforce-secure-profile=false
+white-list=false
+enforce-whitelist=false
 server-ip=127.0.0.1
 server-port=$MC_PORT
 level-type=minecraft\:flat
