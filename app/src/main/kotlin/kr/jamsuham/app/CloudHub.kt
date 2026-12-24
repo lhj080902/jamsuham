@@ -890,12 +890,19 @@ object CloudHub {
 
     private fun boxOf(serverId: String): Box? = store.server(serverId)?.cloudId?.let { boxes[it] }
 
-    /** 소식을 받고 있고 클라우드 잠수가 서버에 들어가 있는지 (걷기·지도를 쓸 수 있는지) */
-    fun online(serverId: String): Boolean = conn?.connected == true && boxOf(serverId)?.status?.state == SessionState.ONLINE
+    /** 웹의 소식을 받고 있는지 */
+    val live: Boolean get() = conn?.connected == true
+
+    /** 클라우드 잠수가 서버에 들어가 있는지 (연결이 잠깐 끊겼으면 마지막으로 들은 대로) */
+    fun online(serverId: String): Boolean = SessionHub.isRemote(serverId) && boxOf(serverId)?.status?.state == SessionState.ONLINE
 
     fun position(serverId: String): Wire.Pos? = boxOf(serverId)?.pos
 
+    /** 손이 닿는 문 (open·close·ironOpen·ironClose). 없으면 null */
     fun door(serverId: String): String? = boxOf(serverId)?.door
+
+    /** 지도 화면이 보낸 요청이 실패한 까닭. 연결이 풀려서면 정리하고 null */
+    fun explain(e: Exception): String? = if (lost(e)) null else why(e)
 
     // ------------------------------------------------------------ 웨이포인트
 

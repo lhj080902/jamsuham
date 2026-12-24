@@ -145,6 +145,7 @@ class Store(context: Context) {
     }
 
     fun setWaypoints(serverId: String, list: List<Waypoint>) {
+        waypointEdits++
         sp.edit().putString("waypoints_$serverId", gson.toJson(list)).apply()
     }
 
@@ -237,5 +238,9 @@ class Store(context: Context) {
 
     companion object {
         private const val SEP = "\u0001"
+
+        /** 웨이포인트를 고칠 때마다 오른다 (웹에서 바뀌어 들어온 것도) → 열려 있는 지도가 다시 읽는다 */
+        var waypointEdits = 0
+            private set
     }
 }

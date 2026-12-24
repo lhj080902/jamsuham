@@ -505,7 +505,7 @@ object SessionHub {
         }
     }
 
-    /** 이동 버튼 입력 */
+    /** 이동 버튼 입력 (이동·웅크리기·문·[live] 는 폰 잠수만 — 클라우드 잠수는 [CloudMap]) */
     fun setMovement(serverId: String, mask: Int) {
         entries[serverId]?.session?.setMovement(mask)
     }
@@ -515,7 +515,7 @@ object SessionHub {
         entries[serverId]?.session?.setStick(east, south)
     }
 
-    /** 웅크리기 켜기·끄기 (폰 잠수만) */
+    /** 웅크리기 켜기·끄기 */
     fun setSneak(serverId: String, on: Boolean) {
         entries[serverId]?.session?.setSneak(on)
     }
@@ -523,7 +523,7 @@ object SessionHub {
     /** 지금 웅크리는 중인지. 죽거나 다시 접속하면 꺼지고, 머리 위가 막혀 있으면 끄려 해도 켜진 채다 */
     fun sneaking(serverId: String): Boolean = entries[serverId]?.session?.sneaking ?: false
 
-    /** 손이 닿는 가장 가까운 문 우클릭 (열지 말지는 서버가 정함. 클라우드 잠수에서는 아직 지원하지 않는다) */
+    /** 손이 닿는 가장 가까운 문 우클릭 (열지 말지는 서버가 정함) */
     fun useDoor(serverId: String): DoorUseResult {
         val e = entries[serverId]
         if (e == null || e.remote) return DoorUseResult(DoorUse.NOT_READY, null)

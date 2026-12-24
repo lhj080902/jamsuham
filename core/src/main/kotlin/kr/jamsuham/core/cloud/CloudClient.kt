@@ -170,6 +170,11 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         request("POST", "servers/$id/move", piece.json(), 8000)
     }
 
+    /** 서서 웅크리기 (켜 둔 동안 0.5초마다 다시 보낸다 — 1.5초 동안 소식이 없으면 클라우드가 푼다). 걷는 동안은 녹음에 들어 있다 */
+    fun sneak(id: String, on: Boolean) {
+        request("POST", "servers/$id/move", jsonOf("sneak" to on), 8000)
+    }
+
     /** 둘레의 지도. [known]·[nearKnown] = 이미 받은 격자·발 둘레 지형의 열쇠 (같으면 빼고 준다). 볼 것이 없으면(접속 중이 아님) null */
     fun map(id: String, radius: Int, known: String?, nearKnown: String?): MapView? {
         val o = post("servers/$id/map", "r" to radius, "k" to known, "nk" to nearKnown, timeoutMs = 10_000)

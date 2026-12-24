@@ -11,6 +11,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.InputType
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -20,12 +22,17 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kr.jamsuham.core.PlayerList
+import kr.jamsuham.core.cloud.CloudClient
+import kr.jamsuham.core.cloud.CloudWalk
+import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.world.BlockColors
 import kr.jamsuham.core.world.DoorAim
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.World
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -39,14 +46,18 @@ import kotlin.math.sin
  *  - 노란 화살표 = 나, 파란 점 = 다른 플레이어, 마름모 = 웨이포인트 (같은 월드에 있는 것만)
  *  - 지도를 누르거나 길게 누르면 그 자리에 웨이포인트를 만든다 (가까운 웨이포인트를 누르면 수정)
  *  - 강조색 테두리 칸 = 문 버튼이 누를 문 (손이 닿는 가장 가까운 문)
+ * 폰 잠수는 연결([SessionHub.live])에서 바로 읽고, 클라우드 잠수는 [CloudMap] 이 받아 온 것을 그린다.
  */
 class MapPanel(private val activity: Activity, private val ui: Ui, private val serverId: String) : LinearLayout(activity) {
 
     private val p = ui.p
     private val store = Store(activity)
-    /** 그릴 때마다 저장소를 읽지 않도록 들고 있는 웨이포인트 목록 */
+    /** 그릴 때마다 저장소를 읽지 않도록 들고 있는 웨이포인트 목록과, 그것을 읽은 때([Store.waypointEdits]) */
     private var wps: List<Waypoint> = store.waypoints(serverId)
+    private var wpsAt = Store.waypointEdits
     val mapView = MinimapView()
+    private val cloud = CloudMap(serverId) { mapView.invalidate() }
+    private val remote: Boolean get() = SessionHub.isRemote(serverId)
     private val coords: TextView
     private val sneakButton: Button
     /** 웅크리기 버튼에 지금 보이는 상태 */
@@ -84,8 +95,13 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         right.addView(JumpButton(), ui.lp(ui.dp(88), ui.dp(88)))
         // 웅크리기는 누르고 있는 것이 아니라 눌러서 켜고 끈다 (한 손으로 조이스틱을 잡은 채로도 쓸 수 있게)
         sneakButton = ui.button(tr("웅크리기", "Sneak"), "plain") {
-            SessionHub.setSneak(serverId, !sneakShown)
-            showSneak(SessionHub.sneaking(serverId))
+            if (remote) {
+                cloud.toggleSneak()
+                showSneak(cloud.sneaking)
+            } else {
+                SessionHub.setSneak(serverId, !sneakShown)
+                showSneak(SessionHub.sneaking(serverId))
+            }
         }
         // 문: 손이 닿는(서바이벌 리치) 가장 가까운 문을 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다.
         // 웅크리기 옆에 반씩 나란히 둔다 — 한 줄을 더 쓰면 폰에서 지도가 그만큼 작아진다
@@ -113,17 +129,16 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
     }
 
     /**
-     * 문 버튼을 지금 대상에 맞춘다: 나무·구리 문 "문 열기"·"문 닫기", 철문 "철문 열기"·"철문 닫기".
-     * 손이 닿는 문이 없거나 접속 전·클라우드 잠수면 흐리게(누를 수 없음)
+     * 문 버튼을 지금 대상에 맞춘다: 나무·구리 문 "문 열기"·"문 닫기", 철문 "철문 열기"·"철문 닫기" ([kind] 는 클라우드의 문 소식과 같은 이름).
+     * 손이 닿는 문이 없거나 접속 전이면 흐리게(누를 수 없음)
      */
-    private fun showDoor(target: DoorAim?) {
-        val label = target?.let {
-            when {
-                it.door.byHand && !it.door.open -> tr("문 열기", "Open door")
-                it.door.byHand -> tr("문 닫기", "Close door")
-                !it.door.open -> tr("철문 열기", "Open iron door")
-                else -> tr("철문 닫기", "Close iron door")
-            }
+    private fun showDoor(kind: String?) {
+        val label = when (kind) {
+            "open" -> tr("문 열기", "Open door")
+            "close" -> tr("문 닫기", "Close door")
+            "ironOpen" -> tr("철문 열기", "Open iron door")
+            "ironClose" -> tr("철문 닫기", "Close iron door")
+            else -> null
         }
         if (label == doorShown) return
         doorShown = label
@@ -132,29 +147,54 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         doorButton.alpha = if (label != null) 1f else 0.4f
     }
 
-    /** 문 버튼: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함) */
+    private fun kindOf(aim: DoorAim?): String? = aim?.door?.let { if (it.byHand) (if (it.open) "close" else "open") else if (it.open) "ironClose" else "ironOpen" }
+
+    /** 문 버튼: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함. 클라우드 잠수면 클라우드가 봐 준다) */
     private fun pressDoor() {
+        if (remote) return cloud.pressDoor { r, failed -> (failed ?: r?.let(::doorText))?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() } }
         val pressedAt = System.currentTimeMillis()
         val r = SessionHub.useDoor(serverId)
-        val msg = when (r.result) {
-            DoorUse.SENT -> {
-                r.target?.let { checkDoorLater(it, pressedAt) }
-                null
-            }
-            DoorUse.BUSY -> null // 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
-            DoorUse.NOT_READY -> tr("아직 주변 정보를 받는 중입니다", "Still loading the surroundings")
-            DoorUse.MENU_OPEN -> tr("서버 메뉴가 열려 있어 문을 누를 수 없습니다", "Can't use a door while a server menu is open")
-            DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이 없습니다", "No door within reach")
-            DoorUse.SNEAK_OFFHAND -> tr("웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다",
-                "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked")
-            DoorUse.NO_EMPTY_SLOT -> tr("핫바와 가방에 빈칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
-                "No empty slot in your hotbar or backpack, so the door wasn't clicked (it's clicked with an empty hand so your held item isn't used)")
-            DoorUse.MOVING -> tr("핫바가 가득이라 손에 든 아이템을 가방에 잠깐 넣고 누릅니다 — 멈춘 뒤에 다시 눌러 주세요",
-                "Your hotbar is full, so the held item goes into the backpack for a moment — stop walking and press again")
-            DoorUse.NO_EMPTY_HOTBAR -> tr("이 서버(1.16 이하)에서는 핫바에 빈칸이 있어야 누를 수 있습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
-                "On this server (1.16 or older) you need an empty hotbar slot (the door is clicked with an empty hand so your held item isn't used)")
+        if (r.result == DoorUse.SENT) r.target?.let { checkDoorLater(it, pressedAt) }
+        doorText(r.result)?.let { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 문을 누르지 않은 까닭 */
+    private fun doorText(r: DoorUse): String? = when (r) {
+        DoorUse.SENT -> null
+        DoorUse.BUSY -> null // 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
+        DoorUse.NOT_READY -> tr("아직 주변 정보를 받는 중입니다", "Still loading the surroundings")
+        DoorUse.MENU_OPEN -> tr("서버 메뉴가 열려 있어 문을 누를 수 없습니다", "Can't use a door while a server menu is open")
+        DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이 없습니다", "No door within reach")
+        DoorUse.SNEAK_OFFHAND -> tr("웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다",
+            "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked")
+        DoorUse.NO_EMPTY_SLOT -> tr("핫바와 가방에 빈칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
+            "No empty slot in your hotbar or backpack, so the door wasn't clicked (it's clicked with an empty hand so your held item isn't used)")
+        DoorUse.MOVING -> tr("핫바가 가득이라 손에 든 아이템을 가방에 잠깐 넣고 누릅니다 — 멈춘 뒤에 다시 눌러 주세요",
+            "Your hotbar is full, so the held item goes into the backpack for a moment — stop walking and press again")
+        DoorUse.NO_EMPTY_HOTBAR -> tr("이 서버(1.16 이하)에서는 핫바에 빈칸이 있어야 누를 수 있습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
+            "On this server (1.16 or older) you need an empty hotbar slot (the door is clicked with an empty hand so your held item isn't used)")
+    }
+
+    /** 클라우드가 문을 누른 결과 (1.5초 뒤 확인까지 한 것) */
+    private fun doorText(r: CloudClient.Door): String? = when (r.result) {
+        "SENT" -> when (r.check) {
+            "stash_failed" -> stashFailed()
+            "not_closed" -> doorStuck(wasOpen = true, iron = r.iron)
+            "not_opened" -> doorStuck(wasOpen = false, iron = r.iron)
+            else -> null
         }
-        if (msg != null) Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+        "NOT_ONLINE" -> tr("접속 중일 때만 쓸 수 있습니다", "Only available while connected")
+        "NO_ANSWER" -> tr("서버가 답하지 않았습니다", "The server didn't answer")
+        else -> DoorUse.values().firstOrNull { it.name == r.result }?.let(::doorText)
+    }
+
+    private fun stashFailed() = tr("손에 든 아이템을 가방으로 옮기지 못해 누르지 않았어요 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있어요",
+        "Couldn't move the held item into the backpack, so the door wasn't clicked (blocked or no answer) — free a hotbar slot")
+
+    private fun doorStuck(wasOpen: Boolean, iron: Boolean): String {
+        val base = if (wasOpen) tr("문이 닫히지 않았어요 — 서버가 막았을 수 있어요", "The door didn't close — the server may have blocked it")
+        else tr("문이 열리지 않았어요 — 서버가 막았을 수 있어요", "The door didn't open — the server may have blocked it")
+        return base + if (iron) tr(" (철문은 서버가 허락할 때만 열려요)", " (iron doors only open when the server allows it)") else ""
     }
 
     /**
@@ -165,24 +205,34 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         postDelayed({
             val conn = SessionHub.live(serverId) ?: return@postDelayed
             if (conn.doorStashFailedAt >= pressedAt) {
-                Toast.makeText(activity, tr("손에 든 아이템을 가방으로 옮기지 못해 누르지 않았어요 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있어요",
-                    "Couldn't move the held item into the backpack, so the door wasn't clicked (blocked or no answer) — free a hotbar slot"), Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, stashFailed(), Toast.LENGTH_LONG).show()
                 return@postDelayed
             }
             val now = Doors.of(conn.world.stateAt(t.x, t.y, t.z)) ?: return@postDelayed
             if (now.open != t.door.open) return@postDelayed
-            val base = if (t.door.open) tr("문이 닫히지 않았어요 — 서버가 막았을 수 있어요", "The door didn't close — the server may have blocked it")
-            else tr("문이 열리지 않았어요 — 서버가 막았을 수 있어요", "The door didn't open — the server may have blocked it")
-            val iron = if (t.door.byHand) "" else tr(" (철문은 서버가 허락할 때만 열려요)", " (iron doors only open when the server allows it)")
-            Toast.makeText(activity, base + iron, Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, doorStuck(t.door.open, iron = !t.door.byHand), Toast.LENGTH_LONG).show()
         }, 1500)
     }
 
     /** 페이지를 벗어나거나 화면이 꺼질 때 멈춘다 (웅크리기는 그대로 둔다 — 다른 탭으로 가도 유지) */
     fun stopMoving() {
-        mask = 0
-        SessionHub.setMovement(serverId, 0)
-        SessionHub.setStick(serverId, 0f, 0f)
+        jump(false)
+        stick(0f, 0f)
+    }
+
+    // 떼는 것은 양쪽에 다 알린다 — 누르는 사이에 폰 잠수와 클라우드 잠수가 바뀌어도 계속 걷지 않게
+
+    /** 조이스틱의 동쪽·남쪽 성분 (-1~1) */
+    private fun stick(east: Float, south: Float) {
+        val off = east == 0f && south == 0f
+        if (off || !remote) SessionHub.setStick(serverId, east, south)
+        if (off || remote) cloud.stick(east, south)
+    }
+
+    private fun jump(on: Boolean) {
+        mask = if (on) 16 else 0
+        if (!on || !remote) SessionHub.setMovement(serverId, mask)
+        if (!on || remote) cloud.jump(on)
     }
 
     /**
@@ -209,14 +259,13 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                     val len = kotlin.math.hypot(dx, dy)
                     if (len > r) { dx = dx / len * r; dy = dy / len * r }
                     kx = dx; ky = dy
-                    if (len < r * 0.2f) SessionHub.setStick(serverId, 0f, 0f)
-                    else SessionHub.setStick(serverId, dx / r, dy / r) // 화면 아래 = 남쪽(+Z)
+                    if (len < r * 0.2f) stick(0f, 0f) else stick(dx / r, dy / r) // 화면 아래 = 남쪽(+Z)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
                     active = false
                     kx = 0f; ky = 0f
-                    SessionHub.setStick(serverId, 0f, 0f)
+                    stick(0f, 0f)
                 }
             }
             invalidate()
@@ -224,7 +273,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         }
 
         override fun onDetachedFromWindow() {
-            SessionHub.setStick(serverId, 0f, 0f)
+            stick(0f, 0f)
             super.onDetachedFromWindow()
         }
 
@@ -259,11 +308,11 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
 
         override fun onTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { pressed = true; mask = mask or 16 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressed = false; mask = mask and 16.inv() }
+                MotionEvent.ACTION_DOWN -> pressed = true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pressed = false
                 else -> return true
             }
-            SessionHub.setMovement(serverId, mask)
+            jump(pressed)
             invalidate()
             return true
         }
@@ -294,19 +343,34 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        CloudHub.listen(cloud)
+    }
+
     override fun onDetachedFromWindow() {
         stopMoving()
+        cloud.leave()
+        CloudHub.unlisten(cloud)
         super.onDetachedFromWindow()
+    }
+
+    /** 화면이 꺼지거나 앱이 뒤로 감: 클라우드 잠수는 이 화면이 걷게 하는 것이라 바로 멈춘다 */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) cloud.leave()
     }
 
     // ------------------------------------------------------------ 웨이포인트
 
-    private fun currentWorld(): String = SessionHub.live(serverId)?.worldName.orEmpty()
+    /** 지도에 보이는 내 자리와 월드. 접속 중이 아니면 null */
+    private fun here(): Wire.Pos? =
+        if (remote) cloud.place() else SessionHub.live(serverId)?.let { Wire.Pos(it.currentX, it.currentY, it.currentZ, it.worldName) }
 
     /** [existing] 가 있으면 수정, 없으면 새로 만들기. [at] = 처음 채울 좌표 (없으면 내 위치) */
     private fun openWaypointDialog(existing: Waypoint?, at: IntArray?) {
-        val conn = SessionHub.live(serverId)
-        val start = at ?: conn?.let { intArrayOf(floor(it.currentX).toInt(), floor(it.currentY).toInt(), floor(it.currentZ).toInt()) } ?: intArrayOf(0, 64, 0)
+        val me = here()
+        val start = at ?: me?.let { intArrayOf(floor(it.x).toInt(), floor(it.y).toInt(), floor(it.z).toInt()) } ?: intArrayOf(0, 64, 0)
         val box = ui.vertical().apply { setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(4)) }
         fun label(s: String) = ui.text(s, 12f, p.muted).apply { setPadding(0, ui.dp(8), 0, ui.dp(2)) }
 
@@ -314,7 +378,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         val nameIn = ui.input(tr("예: 집, 광산 입구", "e.g. Home, Mine entrance")).apply { setText(existing?.name ?: tr("웨이포인트 ${store.waypoints(serverId).size + 1}", "Waypoint ${store.waypoints(serverId).size + 1}")) }
         box.addView(nameIn, ui.lp())
         box.addView(label(tr("월드 (멀티버스 등 월드가 여러 개인 서버 구분용)", "World (to tell worlds apart on multi-world servers)")))
-        val worldIn = ui.input(tr("예: minecraft:overworld", "e.g. minecraft:overworld")).apply { setText(existing?.world ?: currentWorld()) }
+        val worldIn = ui.input(tr("예: minecraft:overworld", "e.g. minecraft:overworld")).apply { setText(existing?.world ?: me?.world.orEmpty()) }
         box.addView(worldIn, ui.lp())
         box.addView(label(tr("좌표 X / Y / Z", "Coordinates X / Y / Z")))
         val xyz = ui.horizontal()
@@ -329,12 +393,13 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         xyz.addView(yIn, ui.lp(0, Ui.WRAP, 1f).apply { leftMargin = ui.dp(6) })
         xyz.addView(zIn, ui.lp(0, Ui.WRAP, 1f).apply { leftMargin = ui.dp(6) })
         box.addView(xyz, ui.lp())
-        if (conn != null) {
+        if (me != null) {
             box.addView(ui.button(tr("지금 내 위치로", "Use my position"), "ghost") {
-                xIn.setText(floor(conn.currentX).toInt().toString())
-                yIn.setText(floor(conn.currentY).toInt().toString())
-                zIn.setText(floor(conn.currentZ).toInt().toString())
-                worldIn.setText(conn.worldName)
+                val now = here() ?: me
+                xIn.setText(floor(now.x).toInt().toString())
+                yIn.setText(floor(now.y).toInt().toString())
+                zIn.setText(floor(now.z).toInt().toString())
+                worldIn.setText(now.world)
             }, ui.lp(Ui.WRAP, ui.dp(36)))
         }
         box.addView(label(tr("색", "Color")))
@@ -369,15 +434,13 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 val name = nameIn.text.toString().trim().ifBlank { tr("웨이포인트", "Waypoint") }.take(30)
                 val wp = existing?.copy(name = name, world = worldIn.text.toString().trim(), x = x, y = y, z = z, color = color)
                     ?: Waypoint(name = name, world = worldIn.text.toString().trim(), x = x, y = y, z = z, color = color)
-                store.saveWaypoint(serverId, wp)
-                wps = store.waypoints(serverId)
+                CloudHub.saveWaypoint(serverId, wp)
                 mapView.invalidate()
             }
             .setNegativeButton(tr("취소", "Cancel"), null)
         if (existing != null) {
             b.setNeutralButton(tr("삭제", "Delete")) { _, _ ->
-                store.deleteWaypoint(serverId, existing.id)
-                wps = store.waypoints(serverId)
+                CloudHub.deleteWaypoint(serverId, existing.id)
                 mapView.invalidate()
             }
         }
@@ -390,8 +453,8 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             Toast.makeText(activity, tr("웨이포인트가 없습니다. 지도를 누르거나 + 웨이포인트로 만드세요", "No waypoints. Tap the map or use + Waypoint to create one"), Toast.LENGTH_LONG).show()
             return
         }
-        val conn = SessionHub.live(serverId)
-        val world = currentWorld()
+        val me = here()
+        val world = me?.world.orEmpty()
         val box = ui.vertical().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(8)) }
         var dialog: AlertDialog? = null
         for (wp in list.sortedWith(compareBy({ it.world != world }, { it.name }))) {
@@ -404,7 +467,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             row.addView(View(activity).apply { background = ui.rounded(wp.color, 8) }, ui.lp(ui.dp(16), ui.dp(16)).apply { rightMargin = ui.dp(10) })
             val texts = ui.vertical()
             texts.addView(ui.marquee(ui.text(wp.name, 15f, bold = true)))
-            val dist = if (conn != null && (wp.world == world || wp.world.isBlank())) " · ${hypot(wp.x - conn.currentX, wp.z - conn.currentZ).toInt()}m" else ""
+            val dist = if (me != null && (wp.world == world || wp.world.isBlank())) " · ${hypot(wp.x - me.x, wp.z - me.z).toInt()}m" else ""
             texts.addView(ui.marquee(ui.text("${wp.x}, ${wp.y}, ${wp.z} · ${wp.world.ifBlank { tr("월드 미지정", "No world") }}$dist", 12f, p.muted)))
             row.addView(texts, ui.lp(0, Ui.WRAP, 1f))
             row.setOnClickListener {
@@ -426,7 +489,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         private var cell = ui.dp(6).toFloat() // 블록 한 칸 크기
         private val fill = Paint()
         private val bmpPaint = Paint().apply { isFilterBitmap = false }
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ui.dp(11).toFloat(); typeface = Typeface.DEFAULT_BOLD }
+        private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ui.dp(11).toFloat(); typeface = Typeface.DEFAULT_BOLD }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ui.dp(2).toFloat() }
         private val arrow = Path()
@@ -437,15 +500,27 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
 
         // 위에서 본 색을 1블록 = 1픽셀 비트맵으로 만들어 두고 확대해서 그린다
         private var bmp: Bitmap? = null
-        private var pixels = IntArray(0)
         private var tops = IntArray(0)
         private var bmpX0 = 0
         private var bmpZ0 = 0
         private var bmpSize = 0
         private var bmpFeet = Int.MIN_VALUE
         private var bmpVersion = -1L
-        private var bmpWorld: World? = null
+        /** 무엇으로 만든 그림인지: 폰 잠수는 [World], 클라우드 잠수는 [MapImage] */
+        private var bmpOf: Any? = null
         private var bmpBuiltAt = 0L
+
+        /** 다음에 그릴 때를 하나만 잡아 둔다 (그릴 때마다 새로 잡으면 다른 까닭으로 그린 만큼 쌓여 쉬지 않고 그리게 된다) */
+        private val redraw = Runnable { invalidate() }
+
+        private fun again(ms: Long) {
+            removeCallbacks(redraw)
+            postDelayed(redraw, ms)
+        }
+
+        /** 접속자의 이름 (목록이 그대로면 다시 만들지 않는다) */
+        private var names: Map<String, String> = emptyMap()
+        private var namesOf: PlayerList? = null
 
         private val gestures = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
@@ -468,17 +543,17 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         }
 
         private fun tapAt(tx: Float, ty: Float) {
-            val conn = SessionHub.live(serverId)
-            if (conn == null) {
+            val me = here()
+            if (me == null) {
                 openWaypointDialog(null, null)
                 return
             }
-            val px = conn.currentX
-            val pz = conn.currentZ
+            val px = me.x
+            val pz = me.z
             val cx = width / 2f
             val cy = height / 2f
             // 가까운 웨이포인트를 눌렀으면 수정
-            val world = conn.worldName
+            val world = me.world
             val near = wps.filter { it.world == world || it.world.isBlank() }.minByOrNull {
                 val sx = cx + ((it.x + 0.5 - px).toFloat()) * cell
                 val sy = cy + ((it.z + 0.5 - pz).toFloat()) * cell
@@ -496,7 +571,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             val bz = floor(pz + (ty - cy) / cell).toInt()
             val i = bx - bmpX0
             val j = bz - bmpZ0
-            val y = if (i in 0 until bmpSize && j in 0 until bmpSize && tops[j * bmpSize + i] != Int.MIN_VALUE) tops[j * bmpSize + i] + 1 else floor(conn.currentY).toInt()
+            val y = if (i in 0 until bmpSize && j in 0 until bmpSize && tops[j * bmpSize + i] != Int.MIN_VALUE) tops[j * bmpSize + i] + 1 else floor(me.y).toInt()
             openWaypointDialog(null, intArrayOf(bx, y, bz))
         }
 
@@ -534,20 +609,23 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         }
 
         private fun apply(b: Built) {
-            if (bmp == null || bmpSize != b.size) {
-                bmp?.recycle()
-                bmp = Bitmap.createBitmap(b.size, b.size, Bitmap.Config.ARGB_8888)
-                bmpSize = b.size
-            }
-            bmp!!.setPixels(b.pixels, 0, b.size, 0, 0, b.size, b.size)
-            pixels = b.pixels
-            tops = b.tops
-            bmpX0 = b.x0
-            bmpZ0 = b.z0
+            put(b.pixels, b.tops, b.size, b.x0, b.z0, b.world)
             bmpFeet = b.feet
             bmpVersion = b.version
-            bmpWorld = b.world
             bmpBuiltAt = System.currentTimeMillis()
+        }
+
+        private fun put(pixels: IntArray, tops: IntArray, size: Int, x0: Int, z0: Int, of: Any) {
+            if (bmp == null || bmpSize != size) {
+                bmp?.recycle()
+                bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                bmpSize = size
+            }
+            bmp!!.setPixels(pixels, 0, size, 0, 0, size, size)
+            this.tops = tops
+            bmpX0 = x0
+            bmpZ0 = z0
+            bmpOf = of
         }
 
         /** 백그라운드 스레드에서 실행 (뷰의 필드는 건드리지 않는다) */
@@ -602,60 +680,116 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
             canvas.drawColor(colGap)
-            val conn = SessionHub.live(serverId)
-            if (conn == null) {
-                text.color = p.muted
-                text.textAlign = Paint.Align.CENTER
-                canvas.drawText(
-                    if (SessionHub.isRemote(serverId)) tr("클라우드 잠수에서는 아직 지도·이동을 쓸 수 없습니다", "Map and movement aren't available for cloud AFK yet")
-                    else tr("접속하면 지도가 보입니다", "Connect to see the map"),
-                    w / 2, h / 2, text,
-                )
-                coords.setTextIfChanged("")
-                showSneak(false)
-                showDoor(null)
-                postInvalidateDelayed(500)
+            if (wpsAt != Store.waypointEdits) {
+                wpsAt = Store.waypointEdits
+                wps = store.waypoints(serverId)
+            }
+            if (remote) drawCloud(canvas) else drawPhone(canvas)
+        }
+
+        /** 지도 대신, 또는 지도의 아래쪽에 겹쳐 보이는 안내 한 줄 */
+        private fun message(canvas: Canvas, s: String, y: Float) {
+            text.color = p.muted
+            text.textAlign = Paint.Align.CENTER
+            canvas.drawText(TextUtils.ellipsize(s, text, width - ui.dp(16).toFloat(), TextUtils.TruncateAt.END).toString(), width / 2f, y, text)
+        }
+
+        private fun nothing(canvas: Canvas, s: String) {
+            message(canvas, s, height / 2f)
+            coords.setTextIfChanged("")
+            showDoor(null)
+        }
+
+        /** 클라우드 잠수: 지형은 1초마다 받고, 움직이는 것이 있는 동안은 그림마다 이어 그린다 */
+        private fun drawCloud(canvas: Canvas) {
+            val f = cloud.frame(ceil(max(width, height) / 2 / cell).toInt())
+            showSneak(cloud.sneaking)
+            if (f == null) {
+                nothing(canvas, when {
+                    !cloud.online -> tr("접속하면 지도가 보입니다", "Connect to see the map")
+                    else -> cloud.trouble ?: tr("주변 지형을 받는 중…", "Receiving terrain…")
+                })
+                again(250)
                 return
             }
+            val img = cloud.image
+            // 다른 월드의 지형은 그리지 않는다 — 월드를 옮긴 직후
+            if (img != null && img.grid.world == f.me.world) {
+                if (bmpOf !== img) put(img.pixels, img.tops, img.grid.size, img.grid.x0, img.grid.z0, img)
+                drawTerrain(canvas, f.me)
+            }
+            val door = cloud.door
+            showDoor(door)
+            val v = cloud.view
+            drawOver(canvas, f.me, v?.doorX.takeIf { door != null }, v?.doorZ, f.players, f.yaw)
+            cloud.trouble?.let { message(canvas, it, height - ui.dp(8).toFloat()) }
+            if (f.moving) postInvalidateOnAnimation() else again(250)
+        }
+
+        private fun drawPhone(canvas: Canvas) {
+            val conn = SessionHub.live(serverId)
+            if (conn == null) {
+                nothing(canvas, tr("접속하면 지도가 보입니다", "Connect to see the map"))
+                showSneak(false)
+                again(500)
+                return
+            }
+            val w = width.toFloat()
+            val h = height.toFloat()
             val world = conn.world
             val px = conn.currentX
             val py = conn.currentY
             val pz = conn.currentZ
             val feet = floor(py + 0.01).toInt()
-            val cx = w / 2
-            val cy = h / 2
             val bx0 = floor(px).toInt()
             val bz0 = floor(pz).toInt()
             val radius = (max(w, h) / 2 / cell).toInt().coerceIn(4, 160) + 2
             val now = System.currentTimeMillis()
-            val stale = bmp == null || bmpSize != radius * 2 + 1 || bmpWorld !== world ||
+            val stale = bmp == null || bmpSize != radius * 2 + 1 || bmpOf !== world ||
                 abs(bx0 - (bmpX0 + bmpSize / 2)) > 0 || abs(bz0 - (bmpZ0 + bmpSize / 2)) > 0 || feet != bmpFeet ||
                 (world.version != bmpVersion && now - bmpBuiltAt > 400)
             if (stale) requestRebuild(world, bx0, bz0, feet, radius)
-            bmp?.let {
-                canvas.save()
-                canvas.translate(cx + ((bmpX0 - px).toFloat()) * cell, cy + ((bmpZ0 - pz).toFloat()) * cell)
-                canvas.scale(cell, cell)
-                canvas.drawBitmap(it, 0f, 0f, bmpPaint)
-                canvas.restore()
-            }
+            val me = Wire.Pos(px, py, pz, conn.worldName)
+            drawTerrain(canvas, me)
+            val door = conn.doorTarget()
+            showDoor(kindOf(door))
+            // 다른 플레이어는 내 발 높이에서 위아래 5칸 안에 있는 사람만
+            val near = world.players.values.filter { abs(it.y - py) <= 5.0 }.map { CloudWalk.Dot(it.uuid.toString(), it.x, it.z) }
+            drawOver(canvas, me, door?.x, door?.z, near, conn.currentYaw.toDouble())
+            showSneak(SessionHub.sneaking(serverId))
+            again(100)
+        }
+
+        private fun drawTerrain(canvas: Canvas, me: Wire.Pos) {
+            val b = bmp ?: return
+            canvas.save()
+            canvas.translate(width / 2f + ((bmpX0 - me.x).toFloat()) * cell, height / 2f + ((bmpZ0 - me.z).toFloat()) * cell)
+            canvas.scale(cell, cell)
+            canvas.drawBitmap(b, 0f, 0f, bmpPaint)
+            canvas.restore()
+        }
+
+        /** 지형 위에: 손이 닿는 문([doorX], [doorZ]), 웨이포인트, 다른 플레이어, 나, 북쪽 표시. 그리고 지도 아래의 좌표 줄 */
+        private fun drawOver(canvas: Canvas, me: Wire.Pos, doorX: Int?, doorZ: Int?, near: List<CloudWalk.Dot>, yaw: Double) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cx = w / 2
+            val cy = h / 2
+            val px = me.x
+            val pz = me.z
 
             // 손이 닿는 문 (문 버튼이 누를 칸) — 강조색 테두리
-            val door = conn.doorTarget()
-            showDoor(door)
-            if (door != null) {
-                val sx = cx + ((door.x - px).toFloat()) * cell
-                val sy = cy + ((door.z - pz).toFloat()) * cell
+            if (doorX != null && doorZ != null) {
+                val sx = cx + ((doorX - px).toFloat()) * cell
+                val sy = cy + ((doorZ - pz).toFloat()) * cell
                 rect.set(sx, sy, sx + cell, sy + cell)
                 stroke.color = p.accent
                 canvas.drawRect(rect, stroke)
             }
 
             // 웨이포인트 (같은 월드만, 화면 밖이면 가장자리에 방향 표시)
-            val worldName = conn.worldName
+            val worldName = me.world
             text.textAlign = Paint.Align.CENTER
             val edge = ui.dp(14).toFloat()
             for (wp in wps) {
@@ -687,9 +821,12 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 text.clearShadowLayer()
             }
 
-            // 다른 플레이어 (내 발 높이에서 위아래 5칸 안에 있는 사람만)
-            val names = SessionHub.players(serverId).players.associateBy({ it.uuid }, { it.name })
-            val near = world.players.values.filter { abs(it.y - py) <= 5.0 }
+            // 다른 플레이어
+            val list = SessionHub.players(serverId)
+            if (namesOf !== list) {
+                namesOf = list
+                names = list.players.associateBy({ it.uuid.toString() }, { it.name })
+            }
             for (e in near) {
                 val sx = cx + ((e.x - px).toFloat()) * cell
                 val sy = cy + ((e.z - pz).toFloat()) * cell
@@ -706,7 +843,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             }
 
             // 나 (바라보는 방향으로 향한 화살표)
-            val yawRad = Math.toRadians(conn.currentYaw.toDouble())
+            val yawRad = Math.toRadians(yaw)
             val fx = -sin(yawRad).toFloat()
             val fz = cos(yawRad).toFloat()
             val s = ui.dp(9).toFloat()
@@ -729,10 +866,8 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             canvas.drawText("N ↑", ui.dp(9).toFloat(), ui.dp(22).toFloat(), text)
 
             val worldShort = worldName.removePrefix("minecraft:")
-            coords.setTextIfChanged("X ${floor(px).toInt()}  Y ${floor(py).toInt()}  Z ${floor(pz).toInt()}\n" +
+            coords.setTextIfChanged("X ${floor(px).toInt()}  Y ${floor(me.y).toInt()}  Z ${floor(pz).toInt()}\n" +
                 (if (worldShort.isNotBlank()) "$worldShort  ·  " else "") + tr("주변 ${near.size}명", "${near.size} nearby"))
-            showSneak(SessionHub.sneaking(serverId))
-            postInvalidateDelayed(100)
         }
     }
 

@@ -632,6 +632,7 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         val p4 = pos(); Thread.sleep(800); val p5 = pos()
         check("대각선 이동 뒤 멈춤 명령 → 멈춤", p4 != null && p4 == p5 && p4.x < x3 - 1.0 && p4.z < z0 - 1.0)
         check("범위를 벗어난 값·숫자가 아닌 값도 받아 줌(잘라서)", codeOf { app.request("POST", "servers/h3/move", com.google.gson.JsonParser.parseString("""{"east":999,"south":"x","jump":"y"}""").asJsonObject) } == null && run { app.move("h3", 0f, 0f); true })
+        appWalkTest(app, "h3", { seen.events }, ::pos, ::check)
         app.stop("h3")
         check("끊은 서버에서는 이동 거절", waitFor(8000) { seen.states("h3").lastOrNull() == SessionState.STOPPED } && codeOf { app.move("h3", 1f, 0f) } == "not_sent")
     }
@@ -658,6 +659,15 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         app.request("POST", "servers/h4/move", body("""{"east":0,"south":0,"sneak":true}"""))
         check("웅크리기 한 번 → 서버가 SNEAK on", waitFor(3000) { saw("SNEAK on", n1) })
         check("다시 보내지 않으면 스스로 풂 → SNEAK off", waitFor(4000) { saw("SNEAK off", n1) })
+        // 앱의 지도 화면으로 (CloudWalk): 서서 웅크리기는 켜 둔 동안 계속, 끄면 바로
+        val screen = WalkScreen(app, "h4", { seen.events }, { null })
+        val nw = seen.lines("h4").size
+        screen.walk.press(0, 0, kr.jamsuham.core.cloud.CloudWalk.SNEAK)
+        screen.run(2600)
+        check("앱: 웅크리기를 켜 둔 동안(2.6초) 계속 웅크림", saw("SNEAK on", nw) && !saw("SNEAK off", nw))
+        screen.walk.press(0, 0, 0)
+        screen.run(700)
+        check("앱: 웅크리기를 끄면 바로 풀림", saw("SNEAK off", nw))
         val n2 = seen.lines("h4").size
         app.request("POST", "servers/h4/inventory/drop", body("""{"slot":36,"item":"minecraft:stone"}"""))
         check("버리기 → 창 0 THROW 클릭", waitFor(3000) { saw("CLICK window=0 slot=36 button=0 mode=4", n2) })
