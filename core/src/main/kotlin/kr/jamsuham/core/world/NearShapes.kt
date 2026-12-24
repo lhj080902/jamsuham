@@ -77,6 +77,33 @@ class NearShapes(
     }
 }
 
+/** 받은 [NearShapes] 위를 걷는 땅 (앱이 클라우드 잠수를 먼저 걸을 때). 구역 밖은 안 받은 청크처럼 막는다. **화면에 그리지 않는다** */
+class NearRegion(private val near: NearShapes) : Terrain() {
+    val key: String get() = near.key
+    override val minY: Int get() = near.minY
+
+    private val boxes = Array(near.shapes.size) { i -> if (i == 1) UNKNOWN else near.shapes[i].let { s -> DoubleArray(s.size) { s[it] / 32.0 } } }
+
+    override fun boxesAt(bx: Int, by: Int, bz: Int): DoubleArray {
+        val x = bx - near.x0
+        val y = by - near.y0
+        val z = bz - near.z0
+        if (x !in 0 until NearShapes.SX || y !in 0 until NearShapes.SY || z !in 0 until NearShapes.SZ) return UNKNOWN
+        return boxes[near.cells[(y * NearShapes.SZ + z) * NearShapes.SX + x].toInt() and 0xFF]
+    }
+
+    /** 발이 있는 칸을 받았는지 ([World.isLoaded] 자리) */
+    fun loaded(x: Double, y: Double, z: Double): Boolean = boxesAt(floor(x).toInt(), floor(y).toInt(), floor(z).toInt()) !== UNKNOWN
+
+    /** 이 자리에서 한 틱을 계산해도 되는지: 옆 5칸·아래 6칸·위 4칸까지 구역 안 */
+    fun covers(x: Double, y: Double, z: Double): Boolean {
+        val dx = floor(x).toInt() - near.x0
+        val dy = floor(y).toInt() - near.y0
+        val dz = floor(z).toInt() - near.z0
+        return dx >= 5 && dx + 5 < NearShapes.SX && dz >= 5 && dz + 5 < NearShapes.SZ && dy >= 6 && dy + 4 < NearShapes.SY
+    }
+}
+
 /**
  * 잠수 하나의 [NearShapes] 캐시. 구역이나 월드가 바뀌면 바로 다시 만들고, 블록만 바뀌면 0.25초에 한 번까지만 만든다
  * (바쁜 서버에서는 블록이 쉬지 않고 바뀐다).

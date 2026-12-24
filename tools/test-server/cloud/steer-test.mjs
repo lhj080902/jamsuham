@@ -1,10 +1,14 @@
 // 화면이 먼저 걷는 판단(web/steer.js) 시험 — 서버·브라우저 없이 node 로 돈다.
-// 실행: harness walktrace <파일> 로 지형을 만들고 → node tools/test-server/cloud/steer-test.mjs <파일>
+// 실행: harness walktrace <파일> 로 지형을 만들고 → node tools/test-server/cloud/steer-test.mjs <파일> [부른 차례를 적을 파일 — harness pilot 이 읽는다]
 // (마지막 줄 RESULT steer n/n, 하나라도 실패면 종료 코드 1)
 // 노트북은 흉내다: 엔진의 InputTape 와 같은 규칙으로 조각을 받아 50ms 마다 walk.js 로 한 틱씩 걷고, 0.1초마다 내 상태를 보낸다.
 import { readFileSync } from 'node:fs';
 import { region, bodyFrom, step } from '../../../cloud/src/main/resources/web/walk.js';
-import { pilot } from '../../../cloud/src/main/resources/web/steer.js';
+import { pilot as webPilot } from '../../../cloud/src/main/resources/web/steer.js';
+import { recorder } from './record.mjs';
+
+const rec = recorder(process.argv[3]);
+const pilot = rec.object('pilot', webPilot);
 
 const results = [];
 function check(name, actual, expected) {
@@ -558,6 +562,7 @@ const ready = (id = 'w') => { const p = pilot(id); p.live(true); p.region(flat.n
   check('서버를 바꿈: 다 잊고, 다시 눌러야 엶, 새 서버의 자리에서 시작', [quiet, blind, p.view(300).x], [[false, null], [true, null, 'w-2'], 12.5]);
 }
 
+rec.save();
 const passed = results.filter(Boolean).length;
 console.log(`RESULT steer ${passed}/${results.length}`);
 if (passed !== results.length) process.exit(1);

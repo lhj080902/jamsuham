@@ -452,6 +452,7 @@ fun main(args: Array<String>) {
         "tapewalk" -> ok = tapeWalkTest(args[1])
         "near" -> ok = nearTest()
         "walktrace" -> ok = walkTrace(args[1])
+        "pilot" -> ok = pilotTest(args[1], args[2], args[3])
         "knock" -> ok = knockTest(args[1])
         "sneak" -> ok = sneakTest(args[1])
         "sneakroof" -> ok = sneakRoofTest(args[1])
@@ -602,8 +603,8 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         // 지도 (3.4.0): walk 장면 = 청크 x·z −2~2(블록 −32~47), y 63 까지 돌
         val stonePlain = kr.jamsuham.core.world.BlockColors.of(1) and 0xFFFFFF
         fun mapView(r: Int, k: String? = null) = app.request("POST", "servers/h3/map", com.google.gson.JsonObject().apply { addProperty("r", r); k?.let { addProperty("k", it) } })
-            .get("view")?.let { it as? com.google.gson.JsonObject }?.let { kr.jamsuham.cloud.MapView.parse(it) }
-        fun cellAt(v: kr.jamsuham.cloud.MapView?, x: Int, z: Int): Pair<Int, Int>? {
+            .get("view")?.let { it as? com.google.gson.JsonObject }?.let { kr.jamsuham.core.cloud.MapView.parse(it) }
+        fun cellAt(v: kr.jamsuham.core.cloud.MapView?, x: Int, z: Int): Pair<Int, Int>? {
             val g = v?.grid ?: return null
             if (x - g.x0 !in 0 until g.size || z - g.z0 !in 0 until g.size) return null
             val i = ((z - g.z0) * g.size + (x - g.x0)) * 4

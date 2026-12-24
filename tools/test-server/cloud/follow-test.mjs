@@ -1,6 +1,12 @@
 // 지도에서 노트북이 알린 자리를 이어 그리는 판단(web/follow.js) 시험 — 서버·브라우저 없이 node 로 돈다.
-// 실행: node tools/test-server/cloud/follow-test.mjs   (마지막 줄 RESULT follow n/n, 하나라도 실패면 종료 코드 1)
-import { serverClock, track, turn, gridDrift, GRID_MARGIN, SNAP } from '../../../cloud/src/main/resources/web/follow.js';
+// 실행: node tools/test-server/cloud/follow-test.mjs [부른 차례를 적을 파일 — harness pilot 이 읽는다]   (마지막 줄 RESULT follow n/n, 하나라도 실패면 종료 코드 1)
+import * as web from '../../../cloud/src/main/resources/web/follow.js';
+import { recorder } from './record.mjs';
+
+const { GRID_MARGIN, SNAP } = web;
+const rec = recorder(process.argv[2]);
+const serverClock = rec.object('serverClock', web.serverClock), track = rec.object('track', web.track);
+const turn = rec.func('turn', web.turn), gridDrift = rec.func('gridDrift', web.gridDrift);
 
 const results = [];
 function check(name, actual, expected) {
@@ -123,6 +129,7 @@ check('격자: 큰 쪽', gridDrift(P(3.5, -15.5), grid), 6);
 check('격자: 다른 월드면 Infinity', gridDrift(P(0.5, -9.5, 'minecraft:the_nether'), grid) === Infinity, true);
 check('격자: 월드를 모르면 거리만', gridDrift(P(0.5, -9.5, ''), grid), 0);
 
+rec.save();
 const passed = results.filter(Boolean).length;
 console.log(`RESULT follow ${passed}/${results.length}`);
 if (passed !== results.length) process.exit(1);

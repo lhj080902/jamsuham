@@ -1,6 +1,7 @@
 // 조종 (3.7.0): 누르는 즉시 화면이 혼자 걷고, 그동안의 입력을 한 틱(50ms)마다 적어 노트북에 보낸다. 노트북은 같은 입력을 같은 계산으로
 // 따라 걷고 틱마다의 결과를 알려 온다 → 같은 틱끼리 견주어 다를 때만(밀려남·순간이동·닫힌 문) 화면을 고친다.
 // 화면·서버를 모르는 순수 계산 — 시험 tools/test-server/cloud/steer-test.mjs. 시각은 모두 performance.now() 의 ms
+// 앱의 같은 계산은 core 의 cloud/Pilot.kt — 고치면 둘 다 (다르면 harness pilot 이 잡는다)
 import { region as walkRegion, covers, bodyFrom, step } from './walk.js';
 import { SNAP, NEW_CLOCK } from './follow.js';
 

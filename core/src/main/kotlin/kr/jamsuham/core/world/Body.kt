@@ -4,6 +4,11 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
+/** 한 틱이 끝난 순간의 몸 (칸, 칸/틱) */
+data class BodyState(
+    val x: Double, val y: Double, val z: Double, val vx: Double, val vy: Double, val vz: Double, val ground: Boolean, val sneak: Boolean,
+)
+
 /**
  * 플레이어 몸 하나의 위치·속도와 한 틱의 움직임. 서버 없이 시험할 수 있게 연결(McConnection)에서 떼어 냈다.
  *
@@ -14,7 +19,7 @@ import kotlin.math.sqrt
  * 없는 것: 물·용암·사다리 오르기·거미줄·얼음 같은 특수 물리, 다른 엔티티와 몸이 부딪히는 것.
  * 한 스레드(연결의 네티 이벤트 루프)에서만 쓴다.
  */
-class Body(private val world: World) {
+class Body(private val world: Terrain) {
     var x = 0.0
     var y = 0.0
     var z = 0.0
@@ -39,6 +44,20 @@ class Body(private val world: World) {
 
     /** 다음에도 빠른 틱(50ms)이 필요한지: 공중이거나 속도가 남아 있음 */
     val active: Boolean get() = !onGround || vx != 0.0 || vz != 0.0 || vy > 0.0
+
+    /** 몸 전체를 한 번에 읽고 쓴다 (앱이 클라우드의 몸에서 이어 걸을 때 — cloud/Pilot.kt) */
+    var state: BodyState
+        get() = BodyState(x, y, z, vx, vy, vz, onGround, sneaking)
+        set(s) {
+            x = s.x
+            y = s.y
+            z = s.z
+            vx = s.vx
+            vy = s.vy
+            vz = s.vz
+            onGround = s.ground
+            sneaking = s.sneak
+        }
 
     /** 지금 자리에 선 키(1.8칸)가 들어가는지 (웅크리기를 풀 수 있는지) */
     fun canStand(): Boolean = !world.collides(x, y, z, World.HEIGHT)

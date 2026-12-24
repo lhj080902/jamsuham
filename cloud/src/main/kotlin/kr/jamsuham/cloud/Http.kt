@@ -11,6 +11,8 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.str
+import kr.jamsuham.core.cloud.tapePiece
+import kr.jamsuham.core.cloud.tapeSpot
 import kr.jamsuham.core.text.CommandPrivacy
 import java.io.IOException
 import java.net.InetSocketAddress

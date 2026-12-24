@@ -1,6 +1,7 @@
 // 따라가기 (3.7.0): 노트북이 0.1~0.2초마다 알려 오는 자리를 조금 뒤에서 이어 그려 걷는 것처럼 보이게 한다.
 // 다른 플레이어는 늘, 나는 이 화면이 걷고 있지 않을 때(steer.js 의 view 가 null) 쓴다.
 // 화면·서버를 모르는 순수 계산 — 시험 tools/test-server/cloud/follow-test.mjs. 시각은 모두 ms
+// 앱의 같은 계산은 core 의 cloud/Follow.kt — 고치면 둘 다 (다르면 harness pilot 이 잡는다)
 
 /** 지형 격자를 화면 밖으로 이만큼(칸) 더 받는다 — 걸어도 가장자리가 비지 않게 */
 export const GRID_MARGIN = 10;

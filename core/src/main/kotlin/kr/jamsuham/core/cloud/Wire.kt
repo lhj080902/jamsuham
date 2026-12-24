@@ -380,6 +380,24 @@ object Wire {
     }
 }
 
+// ------------------------------------------------------------ JSON 만들기 도우미
+
+/** 값이 null 인 것은 넣지 않는다 */
+fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject {
+    val o = JsonObject()
+    for ((k, v) in pairs) {
+        when (v) {
+            null -> {}
+            is String -> o.addProperty(k, v)
+            is Number -> o.addProperty(k, v)
+            is Boolean -> o.addProperty(k, v)
+            is JsonElement -> o.add(k, v)
+            else -> o.addProperty(k, v.toString())
+        }
+    }
+    return o
+}
+
 // ------------------------------------------------------------ JSON 읽기 도우미 (틀린 모양이 와도 예외 없이 null)
 
 fun JsonObject.str(key: String): String? = get(key)?.strOrNull()

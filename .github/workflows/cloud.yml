@@ -46,6 +46,12 @@ jobs:
           tools/corebuild/harness/build/install/harness/bin/harness walktrace walk.json
           node tools/test-server/cloud/walk-test.mjs walk.json
 
+      - name: Tests (앱이 클라우드 잠수를 먼저 걷는 계산이 웹과 같은 답을 내는지 — 웹의 시험이 부른 차례를 되풀이한다)
+        run: |
+          node tools/test-server/cloud/steer-test.mjs walk.json steer.json
+          node tools/test-server/cloud/follow-test.mjs follow.json
+          tools/corebuild/harness/build/install/harness/bin/harness pilot walk.json steer.json follow.json
+
       - name: Tests (웹 패치노트 — 지금 버전의 글이 없으면 릴리스하지 않는다)
         run: node tools/test-server/cloud/notes-test.mjs
 

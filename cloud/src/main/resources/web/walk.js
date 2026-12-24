@@ -1,5 +1,5 @@
 // 걷기 계산 (3.7.0): 누르는 즉시 화면이 혼자 걷기 위해 엔진의 한 틱을 그대로 옮긴 것.
-// 원본은 core 의 world/Body.kt(움직임)·World.kt(충돌) — 이름·순서·식을 바꾸지 말 것. 한 자리라도 다르면 노트북과 자리가 어긋난다.
+// 원본은 core 의 world/Body.kt(움직임)·Terrain.kt(충돌) — 이름·순서·식을 바꾸지 말 것. 한 자리라도 다르면 노트북과 자리가 어긋난다.
 // 같은 계산인지는 릴리스 때마다 본다: harness walktrace <파일> → node tools/test-server/cloud/walk-test.mjs <파일>
 
 // Body.kt
@@ -10,7 +10,7 @@ const MIN_SPEED = 0.003;
 const STEP = 0.6;
 const SNEAK_HEIGHT = 1.5, SNEAK_SPEED = 0.3;
 const MAX_SLIDE = 0.25, MAX_RISE = 0.5;
-// World.kt
+// World.kt·Terrain.kt
 const HALF = 0.3, HEIGHT = 1.8, EPS = 1e-4;
 const ABOVE_CELL = 0.5, BELOW_CELL = 0.25;
 // NearShapes.kt: 꽉 찬 칸 = 안 받은 청크 (stateAt 이 음수인 곳)

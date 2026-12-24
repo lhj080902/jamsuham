@@ -128,20 +128,7 @@ class Vault(dir: File) {
     }
 }
 
-fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject {
-    val o = JsonObject()
-    for ((k, v) in pairs) {
-        when (v) {
-            null -> {}
-            is String -> o.addProperty(k, v)
-            is Number -> o.addProperty(k, v)
-            is Boolean -> o.addProperty(k, v)
-            is com.google.gson.JsonElement -> o.add(k, v)
-            else -> o.addProperty(k, v.toString())
-        }
-    }
-    return o
-}
+fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject = kr.jamsuham.core.cloud.jsonOf(*pairs)
 
 /** 버전 (빌드할 때 cloud/version.properties 의 jamsucloud.version 을 넣는다) */
 val CLOUD_VERSION: String by lazy {
