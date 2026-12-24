@@ -4,7 +4,7 @@
 // 먼저 띄울 것 (web-ui-test.js 와 같음): 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin)
-// 실행: node web-link-test.js <스크린샷 폴더>   → 끝줄 `RESULT link n/n`. (연결 코드는 회원마다 10분에 10번 — 한 번 돌릴 때 WebAdmin 은 3번 만든다.) 코드·토큰은 찍지 않는다.
+// 실행: node web-link-test.js <스크린샷 폴더>   → 끝줄 `RESULT link n/n`. (연결 코드는 회원마다 10분에 10번 — 한 번 돌릴 때 WebAdmin 은 4번 만든다.) 코드·토큰은 찍지 않는다.
 // 아이폰 사파리의 엔진으로: ENGINE=webkit (먼저 npx playwright install webkit)
 const ENGINE = process.env.ENGINE || 'chromium';
 const engine = require('playwright')[ENGINE];
@@ -75,8 +75,9 @@ class Phone extends Game {
   seat = newRun();
   /** [sid] 에서 폰 잠수를 켠다 */
   afk(sid) { this.seat = newRun(); this.events.length = 0; return this.play(sid); }
-  play(sid, more) { return this.post('presence', { run: this.seat, playing: sid, ...more }); }
-  leave(d) { return d.by === 'game' ? this.play(d.sid, { rest: true }) : this.play(null); }
+  play(sid, more) { this.on = !!sid; return this.post('presence', { run: this.seat, playing: sid, ...more }); }
+  /** 답하기 전에 그 잠수를 껐거나 새로 켰으면 답하지 않는다 */
+  leave(d) { return this.on && d.run === this.seat ? (d.by === 'game' ? this.play(d.sid, { rest: true }) : this.play(null)) : null; }
 }
 
 (async () => {
@@ -277,14 +278,29 @@ class Phone extends Game {
     note('플레이 중', joined, r1, '· 다른 서버', r2, '· 머리', head);
     check('게임이 서버에 들어가면 그 줄과 서버 머리에 "게임에서 플레이 중"', joined.status === 200 && r1.where === '🖥 게임에서 플레이 중' && r2.where === null && head === '🖥 게임에서 플레이 중');
 
-    // 갑자기 꺼진 게임의 표시는 한동안(150초) 남는다 — 다시 켜서 들어오면 둘이 되지만 글은 한 번만
+    // 갑자기 꺼진 게임의 표시는 한동안(150초) 남는다 — 같은 PC 에서 다시 켜서 들어오면 앞의 것을 대신하고, 다른 PC 에서 들어오면 둘이 되지만 글은 한 번만
+    const playing = async (n) => {
+      let seen;
+      for (const end = Date.now() + 5000; Date.now() < end && seen !== n; await sleep(100)) seen = await pc.evaluate(() => import('/state.js').then((x) => x.state.presence.filter((p) => p.holder === 'game').length));
+      return seen === n;
+    };
     const again = await turnOn(linked.token);
     await again.play('g1');
-    const two = await until(pc, () => import('/state.js').then((x) => x.state.presence.filter((p) => p.holder === 'game').length === 2));
-    const twice = await pc.evaluate(() => [document.querySelector('.server').querySelectorAll('.where').length, document.getElementById('s-presence').textContent]);
+    await sleep(500);
+    const one = await playing(1);
     await again.quit();
-    note('게임 표시가 둘', two, twice);
-    check('같은 서버에 게임 표시가 둘이어도 "게임에서 플레이 중" 은 한 번만', two && twice[0] === 1 && twice[1] === '🖥 게임에서 플레이 중');
+    const none = await playing(0);
+    await g1.play('g1');
+    const thisPc = (await gameOf(pc))[0].id;
+    const otherPc = await turnOn((await claim((await papi(pc, 'POST', 'link/code', {})).json.code)).token);
+    await otherPc.play('g1');
+    const two = await playing(2);
+    const twice = await pc.evaluate(() => [document.querySelector('.server').querySelectorAll('.where').length, document.getElementById('s-presence').textContent]);
+    for (const d of (await gameOf(pc)).filter((d) => d.id !== thisPc)) await papi(pc, 'POST', `devices/${d.id}/revoke`, {});
+    const oneLeft = await playing(1);
+    note('같은 PC 에서 다시 켠 게임', one, none, '· 다른 PC 의 게임까지 표시가 둘', two, twice, '· 그 PC 를 로그아웃하면 하나', oneLeft);
+    check('같은 PC 에서 다시 켠 게임이 들어오면 앞의 표시를 대신함', one && none);
+    check('같은 서버에 게임 표시가 둘이어도 "게임에서 플레이 중" 은 한 번만', two && twice[0] === 1 && twice[1] === '🖥 게임에서 플레이 중' && oneLeft);
 
     // ------------------------------------------------------------ 게임 중인 서버의 잠수 켜기: 묻는다
     const ask = `이 서버에서 게임을 하고 있습니다 (${LABEL}). 게임을 끊고 잠수를 시작할까요?`;
@@ -587,6 +603,7 @@ class Phone extends Game {
     await account(pc);
     await pc.locator('#dialog .device', { hasText: LABEL }).locator('button').click();
     const out = await until(pc, (label) => !document.querySelector('.server .where') && ![...document.querySelectorAll('#dialog .device')].some((d) => d.textContent.includes(label)), LABEL);
+    note('로그아웃', out, await wheres(pc, 0), await wheres(pc, 1), (await devices(pc)).map((d) => d.text));
     check('기기 목록에서 게임을 로그아웃시키면 줄과 "게임에서 플레이 중" 이 사라짐', out && (await gameOf(pc)).length === 0);
     await esc(pc);
 
