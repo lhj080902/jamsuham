@@ -3,6 +3,7 @@
 
   ui.py tap <글자>      글자가 정확히 같은 첫 항목을 누른다. '^글자' 면 그 글자로 시작하는 항목, '~글자' 면 그 글자가 든 항목
   ui.py taplast <글자>  같은 글자가 여럿일 때 마지막 항목을 누른다 (창 제목과 버튼의 글자가 같을 때 버튼 쪽)
+  ui.py tapnear <이름> <글자>  목록에서 <이름> 과 같은 줄에 있는 <글자> 를 누른다 (줄마다 같은 버튼이 있을 때)
   ui.py longtap <글자>  길게 누른다
   ui.py moved <글자>    그 글자가 있는 줄의 그림이 몇 초 사이에 바뀌는지 본다 (흐르는 글씨 확인). 바뀌면 0, 그대로면 1
   ui.py texts           지금 화면에 보이는 글자 모두 출력 (문제 찾기용)
@@ -131,6 +132,10 @@ def main():
         root = dump()
         if root is not None:
             found = [(text, x, y) for text, x, y in nodes(root) if match(text)]
+            if cmd == "tapnear" and found:
+                button, row = matcher(sys.argv[3]), found[0]
+                found = [n for n in nodes(root) if button(n[0]) and abs(n[2] - row[2]) < 130]
+                found.sort(key=lambda n: abs(n[2] - row[2]))
             if found:
                 text, x, y = found[-1] if cmd == "taplast" else found[0]
                 if cmd == "longtap":

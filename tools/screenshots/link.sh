@@ -52,9 +52,18 @@ web() {
   if out=$($WEB "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
 }
 list() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
-# 서버 목록을 맨 아래로·맨 위로 (넷째 서버의 [시작] 은 화면 밖에 있다)
-bottom() { adb shell input swipe 540 1500 540 600 300; sleep 1; }
-top() { adb shell input swipe 540 700 540 1600 300; sleep 1; }
+# 서버 목록을 맨 아래로·맨 위로 (서버 넷이 한 화면에 다 안 들어간다. 목록은 배너와 알림 카드 아래라 화면의 아래쪽 반에서 끈다)
+bottom() { adb shell input swipe 540 1700 540 1000 300; sleep 1; }
+top() { for _ in 1 2 3; do adb shell input swipe 540 1350 540 1720 200; done; sleep 1; }
+# row <서버 이름> <단추>: 목록에서 그 서버 줄의 단추를 누른다
+row() {
+  local out move
+  for move in : top bottom; do
+    $move
+    if out=$(UI_TRIES=2 $UI tapnear "$1" "$2"); then note "$out ← $1"; return 0; fi
+  done
+  note "찾지 못함: $1 줄의 $2"
+}
 service() { adb shell dumpsys activity services $PKG 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground" | head -4; }
 # stick <옆> <아래> <ms>: 조이스틱 가운데에서 그만큼 끈다. 글자가 없는 그림이라 자리는 [웅크리기] 단추를 기준으로 (1080 폭 폰)
 stick() {
@@ -110,8 +119,7 @@ shot "05-list"
 web servers
 
 # ---------------------------------------------------------------- 2. 웹에만 있던 서버: 클라우드에서 도는 잠수를 앱 화면으로
-bottom
-taplast "시작"
+row "웹에만 있는 서버" "시작"
 see "READY" 60
 see "웹에만 있는 서버"
 web wait web cloud
@@ -144,12 +152,11 @@ list
 bottom
 see "☁ 클라우드"
 shot "12-list-cloud"
-tap "끊기"
+row "웹에만 있는 서버" "끊기"
 web wait web -
-top
 
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
-tap "시작"
+row "바다마을 야생" "시작"
 see "서버에 들어갔습니다" 60
 web wait pair app
 shot "13-phone"
@@ -160,13 +167,13 @@ web wait pair cloud
 see "클라우드에서 잠수 중이라\|다른 곳에서 이어받아"
 shot "14-web-took"
 list
+top
 see "☁ 클라우드"
 if service | grep -q "isForeground=true"; then note "실패: 폰 잠수가 끝났는데 포그라운드 서비스가 남음"; else note "폰 잠수 서비스가 끝남"; fi
 web stop pair
 web wait pair -
 # 게임이 들어오면 쉬었다가, 게임이 끝나면 돌아온다
-see "시작"
-tap "시작"
+row "바다마을 야생" "시작"
 see "서버에 들어갔습니다" 60
 web wait pair app
 $WEB game pair 12 > "$OUT/game.txt" 2>&1 &
@@ -179,14 +186,15 @@ web wait pair app
 see "서버에 들어갔습니다"
 shot "16-back"
 list
-tap "끊기"
+row "바다마을 야생" "끊기"
 web wait pair -
 # 게임이 하고 있는 서버에서 [시작] 을 누르면 물어본다
-$WEB game pair 25 quit > "$OUT/game2.txt" 2>&1 &
+$WEB game pair 40 quit > "$OUT/game2.txt" 2>&1 &
 GAME=$!
 web wait pair game
+top
 see "게임에서 플레이 중"
-tap "시작"
+row "바다마을 야생" "시작"
 see "끊고 시작"
 shot "17-ask"
 tap "취소"; sleep 1
@@ -200,6 +208,7 @@ shot "18-unlink"
 taplast "연결 끊기"
 see "예: K7PM-4XQD"
 list
+bottom
 see "웹에만 있는 서버"
 unseen "☁"
 shot "19-after"
@@ -215,6 +224,7 @@ tap "웹의 설정"
 see "Jamsu_Diver 님의 웹과 연결됨"
 unseen "웹에도 넣을까요?"
 list
+top
 see "웹에서 고친 이름"
 unseen "바다마을 야생"
 shot "21-webs"
