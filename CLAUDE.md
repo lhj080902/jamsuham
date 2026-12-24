@@ -273,7 +273,7 @@
 - **패치노트 (3.8.0, 앱은 2.8.0 — 만들어 두기만 함. 설계 `docs/superpowers/specs/2026-12-13-patch-notes-design.md`)**: 사용자 요청 — 설정(⚙) 옆의 📜, 새 버전이 되고 처음 열면 팝업으로 한 번, 어떻게 닫아도 다시 안 뜸, 컴퓨터·폰·태블릿·앱 모두.
   **버전을 올릴 때 글도 적는다**: 웹 `web/patchnotes.js`(`NOTES` 맨 위 = `cloud/version.properties`), 앱 `app/src/main/assets/patchnotes.json`(맨 위 = `gradle.properties`, 날짜까지) — 안 맞으면 `cloud.yml`·`build.yml` 이 릴리스하지 않는다. 앱의 2.8.0 은 날짜가 비어 있다(= 아직 안 나감) → **앱을 낼 때 낼 날을 적을 것**.
   글의 날짜는 내일로 적지 말 것 — 그 날짜 전에 가입한 사람에게 팝업이 떠서 브라우저 시험이 모두 멈춘다. 오늘로 두고, 내는 날 고친다(개인정보처리방침에 날짜 줄이 있으면 그것도).
-  글은 이용자용, 줄마다 [한국어, 영어]. 설정 파일·`update.sh` 이야기는 `cloud-N` 릴리스 글에만. 앱 글에는 결제 이야기를 넣지 않고, 클라우드·웹 이야기는 **셋째 칸에 `"github"`** 를 적은 줄에만 (2.9.0~ — Play 판에서는 그 줄이 빠지고, 남은 줄이 없는 버전은 통째로 빠진다).
+  글은 이용자용, 줄마다 [한국어, 영어]. 설정 파일·`update.sh` 이야기는 `cloud-N` 릴리스 글에만. 앱 글에는 결제 이야기를 넣지 않고, 셋째 칸에 `"github"`·`"play"` 를 적은 줄은 그 판에서만 보인다 (남은 줄이 없는 버전은 그 판에서 통째로 빠진다. 연결을 Play 판에 켠 2.10.0 부터 클라우드·웹 이야기도 두 판 모두에 적는다 — 2.9.0 까지의 글은 Play 판에 없던 기능이라 `"github"` 그대로 둘 것).
   웹: 무엇을 띄울지는 `patchnotes.js` `unseen`(마지막으로 본 것 뒤의 것 모두 / 본 적이 없으면 맨 위 하나 / 그 버전이 나온 날 뒤에 가입했으면 없음 — `member.createdAt`), 창은 `notes.js`. 본 버전은 회원 설정 `seenNotes`(`WebSettings`)라 다른 기기에서도 안 뜨고, **띄우는 순간** 적는다.
   서버 값이 이 브라우저의 값보다 예전이면 받지 않는다(`settings.js` `adopt` — 저장을 못 하고 꺼졌어도 그 브라우저에서는 다시 안 뜨게). 약관 창·계정을 연결하고 돌아온 창이 먼저다.
   앱: `Notes.kt`(창·`notes_seen`)·core `update/PatchNotes.kt`(읽기·판단 — json 을 손으로 읽어서 R8 규칙이 필요 없음), 메인 화면 [📜][⚙ 설정][+ 서버]. 새로 설치한 사람(`firstInstallTime == lastUpdateTime`)과 스크린샷 모드에서는 안 뜬다.
@@ -348,7 +348,7 @@
   시험: `dialog <포트>` 64(시험 데이터팩에 도스온라인 모양의 `test:glyph` — 항목 50개·주소·복사·상품, 답 기다리기 `test:wait`)·`dialogclicks` 26(서버 없이, CI)·`dialognote` 8·`web-dialog-test.js` 16·`web-test.js` 119·`nodeunit` 100·`webapi` 185·`chatlog` 19·`wire` 15, 앱 두 판 컴파일.
   실제 도스온라인 창(메인 메뉴·접속 보상·잠수 상점·상품 화면)은 사용자가 웹으로 확인함. **못 본 것 → 사용자가 한 번씩**: 앱 화면의 서버 창(에뮬레이터에 도스온라인이 없음), 20시간 보상 받기 단추(받을 수 있을 때)
 - **게임 연결 (3.10.0, 모드 1.0.0 — 설계 `docs/superpowers/specs/2026-12-24-web-mod-linking-design.md`, 계획 `…/plans/2026-12-24-web-mod-linking.md`)**: 마인크래프트 모드가 웹 회원에 붙어 잠수를 보고 켜고 끄고, 잠수 중인 서버에 들어가면 잠수가 비켜 준다. **3.10.0 은 따로 내지 않고 3.11.0 으로 한 번에 냈다** (`cloud-22`·`mod-4`, 2026-12-24).
-  - 연결: 웹 계정 창 [게임·앱 연결] → `POST link/code`(8글자 `K7PM-4XQD`, 5분·한 번, 회원마다 하나, 메모리에만) → 기기가 `POST link/claim {code, client: game|app, …}` → 토큰. 토큰 종류는 `web`·`game`·`app` 이고 **적어 둔 경로만 된다** (`HttpLink.kt` `gameMay`·`appMay` — 새 경로를 만들면 여기 적기 전에는 게임·앱에서 403).
+  - 연결: 웹 계정 창 [게임·앱 연결] → `POST link/code`(8글자 `K7PM-4XQD`, 5분·한 번, 회원마다 하나, 메모리에만) → 기기가 `POST link/claim {code, client: game|app, …}` → 토큰. 토큰 종류는 `web`·`game`·`app` 이고 **적어 둔 경로만 된다** (`HttpLink.kt` `gameMay`·`appMay` — 새 경로를 만들면 여기 적기 전에는 게임·앱에서 403). 연결한 앱도 `POST link/code` 로 코드를 만든다(3.11.2) — **앱이 만든 코드로는 게임만 이을 수 있다**(`LinkCodes.Code.gameOnly`: 앱 토큰을 훔쳐도 새 앱 토큰을 못 얻는다. 게임이 할 수 있는 것은 앱도 다 할 수 있다).
     기기 목록에 "게임 · 26.4.1 (Windows)"·"앱 · Galaxy S24". 주인·관리자의 게임은 웹에서 '운영 허용' 을 켠 기기에서만 운영(입금 확인·회원 찾기와 기간)이 된다. 판매 설정·관리자·정지·키는 웹에서만.
   - **자리** = 같은 마인크래프트 계정 + 같은 `Wire.addressKey(주소)`. 누가 있는지는 `Games.kt`(메모리에만): 게임·폰이 `POST presence {run, playing}` 을 1분마다 보내고 150초 소식이 없으면 끝난 것. `run` = 게임을 켤 때마다(폰은 잠수를 켤 때마다) 새 번호.
   - 가벼운 소식 `events?only=control&run=`: 채팅·좌표·자동 명령어 없이 서버마다 `on`·상태 글·`presence`·`takeover {sid, run?, by}`·`resume {sid, run}`. `MemberHub.controls` 에 있고 전체 소식(`subs`)과 따로다.
@@ -364,8 +364,8 @@
   - **모드는 나온 자리에 켜진 잠수나 다른 표시(`presence` 의 app·game·other)가 보이면 되돌리지 않는다** (`Play.turnBackOn`) → 서버는 그 게임을 기다리는 폰을 가벼운 소식의 `presence` 에서 뺀다(`presenceJson(control = true)`). 이미 나간 모드 1.0.0 이 읽는 소식이므로 뜻을 바꾸지 말 것.
   - 나온 까닭은 글로도 가린다(`LeaveReason` — 서버 종료·재시작·점검·연결 끊김이면 되돌리고, 나머지는 킥으로 봐서 되돌리지 않는다). 새 문구가 보이면 여기와 `LeaveReasonTest` 에 더한다. 켜 달라고 보낸 직후 같은 서버에 다시 들어가면 먼저 끊는다(`Jamsu.on`).
   - 못 본 것: 0.5초(끊긴 것을 본 뒤 들어가기까지)로 모자란 서버가 있는지, 루나·Feather. Modrinth 는 나중에.
-- **앱 연동 (3.11.0, 앱 2.9.0 GitHub 판만 — 설계 `docs/superpowers/specs/2026-12-24-app-linking-design.md`, 계획 `…/plans/2026-12-24-app-linking.md`)**: 사용자가 고른 방식 A = 클라우드 잠수를 앱의 원래 화면에서 폰 잠수와 똑같이(채팅·지도·걷기·문·아이템·메뉴).
-  - 연결: 설정 → "웹과 연결" 카드에 웹의 코드. 회원 하나에 하나, 토큰은 Keystore(`TokenCrypto`). [연결 끊기] 는 이 폰만 — 서버는 폰에 남는다. 예전 연결 기록은 처음 켤 때 지운다. `Flavor.PLAY` 는 카드가 없다(`CloudHub` 도 안 돈다) — 켤 때 함께 바꿀 것은 설계 9장. **연결하지 않으면 화면이 예전과 똑같아야 한다.**
+- **앱 연동 (3.11.0, 앱 2.9.0 GitHub 판 · 2.10.0 부터 Play 판도 — 설계 `docs/superpowers/specs/2026-12-24-app-linking-design.md`, 계획 `…/plans/2026-12-24-app-linking.md`)**: 사용자가 고른 방식 A = 클라우드 잠수를 앱의 원래 화면에서 폰 잠수와 똑같이(채팅·지도·걷기·문·아이템·메뉴).
+  - 연결: 설정 → "웹·게임 연결"(2.9.0 에서는 "웹과 연결") 카드에 웹의 코드. 회원 하나에 하나, 토큰은 Keystore(`TokenCrypto`). [연결 끊기] 는 이 폰만 — 서버는 폰에 남는다. 예전 연결 기록은 처음 켤 때 지운다. **연결하지 않으면 화면이 예전과 똑같아야 한다.**
   - 서버 목록은 하나: `ServerEntry.cloudId`(웹의 id)·`cloudAccount`, `cloud` = **[시작] 을 누르면 어디서 잠수할지** (바꿔도 웹의 서버를 지우지 않고, 도는 폰 잠수를 끊지 않는다). 처음 연결할 때 같은 계정·주소는 묶고(폰의 id 유지, 웨이포인트는 합침), 설정이 다르면 "어느 쪽 설정을 쓸까요?"(답할 때까지 둘 다 안 고침, `undecided`), 폰에만 있는 것은 "웹에도 넣을까요?" 를 한 번 묻는다. 서버 설정을 고치는 사이 웹에서 바뀐 칸은 손대지 않았으면 웹의 것을 따른다(`ListSync.rebase`). 웹에서 지운 서버는 폰에 남고, 함께 쓰는 서버를 폰에서 지우면 웹에서도 지운다. 판단은 core `ListSync`.
     함께 쓰는 것: 서버 설정·자동 명령어·웨이포인트·차단 목록·`takeNoAsk`. 따로 두는 것: 버리기 잠금·화면 설정·그림 글자 스위치·채팅 기록 파일.
   - **폰 자리** (core `PhoneSeat` 판단 + `SeatDesk` 통신, 앱 `PhoneSeats`): 함께 쓰는 서버에서 폰 잠수를 켜기 전에 `presence {run, playing}` 으로 묻는다 → 비었으면 들어감, 누가 있으면 물어보고 `take: true`. 우리 서버에 닿지 않으면 예전처럼 그냥 시작. 나중에 켠 쪽이 이기고, **게임에게는 늘 비켜 주고 쉬다가**(`rest`) 돌아온다.
@@ -373,7 +373,7 @@
     폰 잠수가 있는 동안에만 앱이 뒤에 있어도 가벼운 소식 연결 하나를 유지한다.
   - 걷기: 웹과 같은 입력 녹음(3.7.0). core `Pilot`(= `steer.js`)·`Follow`(= `follow.js`)·`CloudWalk`(= `move.js`·`map.js` 의 판단)가 엔진의 `Body` 를 `Terrain`(= `World` 또는 받은 `NearShapes`) 위에서 돌린다. **한쪽을 고치면 다른 쪽도** — `harness pilot`(30)이 웹 시험의 호출을 그대로 되풀이해 견준다. 앱의 `CloudMap` 은 지도 요청·움직임 소식을 `MapPanel` 에 잇는다.
   - 앱에는 결제·가격·구매 안내를 넣지 않는다: 이용 기간이 없으면 "이용 기간이 없어 클라우드에서 잠수할 수 없습니다" 까지만.
-  - 시험: `applink` 88·`phonelink` 59(둘 다 CI)·`pilot` 30·`harness cloud` 62(앱의 통신 코드 그대로)·`patchnotes` 26, 에뮬레이터는 `smoke.yml` 의 `link` 작업(`gh workflow run smoke.yml --ref <브랜치> -f only=link`): 시험 클라우드(`JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787`)에 코드로 연결 → 어느 쪽 설정을 쓸지 → 클라우드 잠수의 채팅·지도·문·걷기·웅크리기 → 폰 ↔ 웹 ↔ 게임 자리 바꾸기 → 연결 끊기 → 다시 연결 (2026-12-24 모두 눌러 봄). 목록의 단추는 서버 이름으로 찾아 누른다(`ui.py tapnear` — 서버 넷이 한 화면에 다 안 들어간다). PC 쪽은 `tools/screenshots/link-host.sh`·`link-web.js`, 앱 쪽은 `link.sh`, 아티팩트 `link-shots`.
+  - 시험: `applink` 92·`phonelink` 60(둘 다 CI)·`pilot` 30·`harness cloud` 62(앱의 통신 코드 그대로)·`patchnotes` 31, 에뮬레이터는 `smoke.yml` 의 `link` 작업(`gh workflow run smoke.yml --ref <브랜치> -f only=link`): 시험 클라우드(`JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787`)에 코드로 연결 → 어느 쪽 설정을 쓸지 → 클라우드 잠수의 채팅·지도·문·걷기·웅크리기 → 폰 ↔ 웹 ↔ 게임 자리 바꾸기 → 연결 끊기 → 다시 연결 (2026-12-24 모두 눌러 봄). 목록의 단추는 서버 이름으로 찾아 누른다(`ui.py tapnear` — 서버 넷이 한 화면에 다 안 들어간다). PC 쪽은 `tools/screenshots/link-host.sh`·`link-web.js`, 앱 쪽은 `link.sh`, 아티팩트 `link-shots`.
   - 못 본 것 → 사용자가 한 번씩: 실제 폰에서 연결·클라우드 잠수 걷기, 폰 잠수 중 게임으로 들어갔다 나오기, 제조사 절전이 쉬는 폰을 죽이는지. 심사용 연결 방법(Play)·서버 20개 한도는 안 정함.
 - **허락받은 서버만 · 모드는 누구나 · 쓰는 법 (3.11.1, 앱 2.9.0 과 함께)**: 사용자 "거의 모든 서버 전용으로 만든거거든? 근데 도스의 경우에는 내가 허락을 받았기 때문에 가능한건데, 다른 서버들은 동일아이피 접속을 금지시킬수도 있어. 그래서 도스 빼고 다른서버들은 접속 못하게 일단 막아두는게 맞을것같아 ( 웹만 일단 )".
   - `Config.allowedTargets`·`allows(주소)`: 이름과 그 아래 이름(`play.dose.kr`), 포트·대소문자·끝의 점은 안 봄, 숫자 IP 는 안 됨. **설정 파일에 줄이 없거나 비어 있으면 `dose.kr`** (노트북은 설정을 안 고쳐도 됨), `*` = 모두, 시험용 `allowPrivateTargets=true` 는 적지 않으면 모두 → 시험 설정은 그대로.
@@ -381,8 +381,15 @@
     다시 켤 때 막힌 서버(와 이용 기간이 끝난 것)는 까닭을 채팅 줄로 남기고 멈춘다(`resumeAtBoot` → `halt`, 예전에는 말없이 표시만 내림).
   - 어느 서버에서 되는지: 공개 `GET site` 의 `servers`(모두 되면 없음) → 로그인 화면·이용권 화면·서버 설정 창의 주소 칸(`state.js` `onlyServers`). 사기 전에 알 수 있게 한 것이라 빼지 말 것.
   - 모드 받기: 로그인 화면 `#btn-mod`, 이용권 화면의 "게임·앱 연결" 칸(`link.js` `linkSection` — id `link-section` 은 계정 창 것에만). 로그인 전에는 [연결 코드 만들기] 가 없다. 사용자 "웹에서 라이센스 못받은사람들도 들어가서 다운 할 수 있도록 바꿔놔줘".
-  - 패치노트의 쓰는 법: 웹 `patchnotes.js`·앱 `patchnotes.json` 의 `how`(제목 + 차례대로 할 일). 앱은 제목의 셋째 칸 `"github"` 이면 Play 판에서 묶음째 빠진다(`PatchNote.how`).
+  - 패치노트의 쓰는 법: 웹 `patchnotes.js`·앱 `patchnotes.json` 의 `how`(제목 + 차례대로 할 일). 앱은 제목의 셋째 칸 `"github"`·`"play"` 이면 다른 판에서 묶음째 빠진다(`PatchNote.how`). 새 버전을 내면 쓰는 법은 새 버전의 글로 옮긴다(예전 글에 남기면 낡은 안내가 함께 보인다).
   - 시험(테스트 이름이 "허락받은…"): `webapi`·`nodeunit`·`patchnotes`·`notes-test`, 화면은 `web-link-test`·`web-admin-test`(`GET site` 의 답에 `servers` 를 넣어 봄). **시험에서 dose.kr 을 시작하지 말 것** — 비정품 이름으로 진짜 접속한다.
+- **Play 판에도 연결 · 앱에서 게임 코드 · 첫 화면 (클라우드 3.11.2 · 앱 2.10.0 · 모드 1.0.1, 2026-12-24 — 설계 `docs/superpowers/specs/2026-12-24-play-linking-and-start-screen-design.md`)**: 사용자가 Play 에서 받은 2.9.0 을 보고 "앱 / 인게임 연동이 없는것같음 … 인게임하고 앱이랑 웹 서로서로 상호작용이 가능해야한다는 소리임".
+  Play 판에서 연결을 통째로 숨겨 두고(`Flavor.PLAY`) 그 말을 한 줄로만 했던 것이 문제였다 → 숨긴 것이 있으면 분명하게 알릴 것.
+  - 앱: `GameCode.kt`(코드 창 — 이어지면 저절로 닫힘, `CloudHub.gameCode`·`onGame`), `CloudSection` 의 [게임 연결 코드 만들기]·[회원 탈퇴 · 정보 지우기], `StartActivity`. 게임: 폰이 하고 있는 잠수는 "폰에서 잠수 중"(`State.onPhone`).
+  - **되는 것의 끝**: 웹·게임에서 폰 잠수를 보고 끊고 이어받는 것은 되지만 **폰 잠수를 새로 켜지는 못한다**(폰 앱이 꺼져 있으면 부를 길이 없음 — 푸시 알림을 붙여야 한다).
+  - **Play 결제 정책**: 웹에서 산 것을 앱에서 쓰기만 하는 것은 된다. 결제로 이어질 수 있는 쪽(로그인 화면 포함)을 여는 단추·링크는 안 된다 → 앱에서 jamsucraft.com 은 글자로만, 여는 단추는 `delete-account.html`(다른 화면으로 가는 링크 없음)과 방침뿐. 이 규칙은 두 판 모두 지킨다.
+  - 웹의 첫 동의 창(`terms.js`): 나이를 고르는 칸을 없애고 한 문장 + [시작하기](`#btn-agree`, `age: over14`) + 작은 "만 14세 미만입니다". 서버는 예전 값(`adult`·`minor_consent`)도 그대로 받는다. `TERMS_VERSION` 2 그대로(문서는 안 바뀜 — 약관 8번이 "동의 화면에서 확인한다").
+  - 시험: `webapi` 194·`applink` 92·`phonelink` 60·`patchnotes` 31·모드 core 391, 웹 `web-link-test` 67. `WebApiTest.kt` 의 `webApiTest` 는 자바 메서드 한도(64KB)에 닿아 있다 → 새 항목은 따로 된 함수로.
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
   원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄.
@@ -397,7 +404,7 @@
   - 다시 녹화 (장면 `tools/test-server/showcase.js` 를 바꿨거나 앱이 말하는 프로토콜(지금 769)을 올렸을 때):
     `cd tools/test-server && DEMO=1 [SCENE_LANG=en] SHOWCASE_MENU_FILE=<파일> node server.js 1.21.4 <포트> showcase` 를 띄우고 `node tools/demo/record.js <포트> <메뉴 파일> <출력.bin.gz>` (한국어·영어 한 번씩).
     파일 형식: gzip 안에 `[구간 1바이트][기다릴 ms varint][길이 varint][패킷 번호 + 내용]` 반복, 구간 0 로그인·1 설정·2 플레이·3 메뉴·4 인벤토리 칸. `DEMO` 없이 띄운 showcase 는 스토어 스크린샷용 그대로다
-- **이용 약관**: `Terms.kt` (`VERSION`, prefs `jamsuham_settings` 의 `terms_accepted`), 글은 `assets/legal/terms.md`·`terms-en.md`. `BaseActivity` 가 모든 화면에서 동의 창을 띄우고(닫을 수 없음, 동의하지 않으면 앱 종료) 정보 화면에서 다시 볼 수 있다.
+- **이용 약관**: `Terms.kt` (`VERSION`, prefs `jamsuham_settings` 의 `terms_accepted`), 글은 `assets/legal/terms.md`·`terms-en.md`. 동의하기 전에는 어느 화면을 열어도 `BaseActivity` 가 첫 화면 `StartActivity` 로 보낸다(v2.10.0~ — 단추 하나 [시작하기] = 두 문서에 동의, 뒤로 가면 앱이 닫힘. 그 전에는 닫을 수 없는 긴 동의 창). 정보 화면에서 다시 볼 수 있다.
   약관을 고치면 `Terms.VERSION` 을 올린다 → 모두 다시 동의. 스크린샷 모드는 자동 동의
 - **차단**: `BlockList.kt` (prefs `jamsuham_blocks`, 앱 전체에서 하나). 차단한 사람의 채팅 줄은 `SessionHub.publishLine`·`remoteLine` 에서 걸러 화면에도 채팅 기록 파일에도 남기지 않는다.
   누가 쓴 줄인지는 글자로 판단 — `core/text/ChatAuthor.kt` (줄 앞쪽 "쓴 사람 자리"에 닉네임이 낱말로 있는지. 닉네임이 흔한 낱말이면 다른 줄도 숨는 한계가 있음). 접속자 탭 줄마다 [차단]·[신고] (내 줄 제외), 설정 → 차단한 사용자
@@ -406,10 +413,10 @@
 - **왕복형 이름**: `Ui.pingPong` (접속자 탭 이름만. 끝까지 갔다가 되돌아옴). 다른 곳은 `Ui.marquee` 그대로. 글씨를 담은 칸(`PingPongBox`)이 그릴 때 옆으로 밀어 보여 주고, 얼마나 밀지는 `core/text/PingPongMotion.kt`.
   애니메이터를 쓰지 않고 그려질 때마다 다음 그림을 부탁하므로 탭을 떠나거나 앱이 뒤로 가면 저절로 멈춘다 (기기의 "애니메이션 없애기"와도 상관없음)
 - 체험 서버의 메뉴 항목 창에는 "자동 클릭 규칙" 버튼이 없다 (체험 서버 설정에는 규칙을 지우는 칸이 없으므로)
-- **Play 판에는 클라우드 잠수가 없다**: `Flavor.PLAY` 면 설정의 클라우드 카드·서버 설정의 클라우드 카드를 넣지 않고 `CloudHub.onForeground()` 를 부르지 않는다 (GitHub 판은 그대로). 그래서 Play 데이터 보안 신고는 "수집 안 함". 다시 넣으면 신고를 바꿔야 함 (`docs/store-listing.md`)
+- Play 판에는 v2.3.0~2.9.0 동안 클라우드 잠수·웹과 연결을 숨겼다. **v2.10.0 부터 두 판이 같다** → Play 데이터 보안 신고가 "수집함(선택 기능)"으로 바뀌고 계정 삭제 URL 이 필요하다 (`docs/store-listing.md` 2번)
 - 시험: 서버 없이 `harness demo`(12: 핑·접속·장면·채팅 되돌림·메뉴·버리기·다시 켜기·언어·127.0.0.1 만)·`harness blockmatch`(26)·`harness lockkey`(15)·`harness pingpong`(13).
   앱 화면은 `.github/workflows/smoke.yml` (직접 실행 또는 `play-review` 브랜치에 푸시) → `tools/screenshots/smoke.sh` 가 **스크린샷 모드가 꺼진** Play 판 release 빌드(R8 을 거친 것 = Play 에 올리는 AAB 와 같은 코드, v2.4.1~)를 에뮬레이터에서 눌러 본다
-  (업데이트: R8 을 거치지 않은 debug 빌드로 체험 서버·차단을 저장 → release 로 덮어 설치 → 그대로 보이는지 → 다시 처음 설치 상태로 → 약관 거절·동의 → 체험 → (v2.7.0) 채팅 검색(찾은 수·▲·없음·닫기) → 잠금 → 왕복형 이름이 움직이는지 → 차단 → 신고 → 체험 메뉴 → 화면 끄기 → 설정의 차단 해제 → 체험 서버 설정·삭제·다시 추가
+  (업데이트: R8 을 거치지 않은 debug 빌드로 체험 서버·차단을 저장 → release 로 덮어 설치 → 그대로 보이는지 → 다시 처음 설치 상태로 → 첫 화면(두 문서 열기·뒤로 가면 닫힘·[시작하기]) → 체험 → (v2.7.0) 채팅 검색(찾은 수·▲·없음·닫기) → 잠금 → 왕복형 이름이 움직이는지 → 차단 → 신고 → 체험 메뉴 → 화면 끄기 → 설정의 차단 해제 → 체험 서버 설정·삭제·다시 추가
   → (v2.7.0) 다시 추가한 체험 서버에서 채팅 40번(화면 네 장 넘게) → 검색으로 위로 갔다 닫으면 맨 아래 → 오른쪽 끝을 끌어도 목록이 뛰지 않는지 → 가로로 돌린 두 칸 화면에서 뒤로 가기는 검색만 닫는지
   → (v2.5.0) 정보 창의 오류 보내기 → `adb shell am crash` 로 **일부러 죽임** → 다시 켜면 "The app closed unexpectedly last time" 배너 → View → Send by email(오류 전체를 실은 메일 화면이 열리는지) → 배너가 사라지는지 → 오류 보내기 창을 다시 열면 보낸 기록이 그대로 있는지). 아티팩트 `smoke-shots` 의 그림과 `log.txt`.
   업데이트 단계에서는 스토어가 없는 에뮬레이터라 Play 업데이트 배너("A new version is available")가 **안 뜨는지**도 본다.
@@ -419,7 +426,7 @@
   "서버에 들어갔습니다"와 서버 채팅 `READY` 가 보이는지 본다 — 체험 서버는 1.21.4 라 버전 변환을 타지 않아서 따로 본다.
   `insets-apk`·`insets` 작업(v2.8.2, `tools/screenshots/insets.sh`, 아티팩트 `insets-<API>`)은 화면 끝까지 그리기를 API 26·28·29·30·33·34·35·36 에뮬레이터에서 본다 — 상태바·내비게이션바·키보드만큼 띄우는지(세로·가로),
   밝게·어둡게에서 바 아이콘이 보이는지, 판정은 각 `log.txt`.
-  `link` 작업(v2.9.0, `tools/screenshots/link.sh`)은 웹과 연결(위 3.11.0). 하나만 돌리려면 `-f only=smoke|versions|insets|link`. insets 에서 에뮬레이터 탓으로 보는 것: API 28 은 처음 얼마 동안 내비게이션 바 아이콘이 회색으로 흐림(앱이 준 플래그는 맞음), API 26 은 채팅에 들어가면 키보드가 저절로 뜸(8.0 은 첫 입력칸에 초점을 줌 — 예전부터로 봄)
+  `link` 작업(v2.9.0, `tools/screenshots/link.sh`)은 웹·게임 연결(위 3.11.0·3.11.2) — v2.10.0 부터 R8 을 거친 Play 판 release 로. 하나만 돌리려면 `-f only=smoke|versions|insets|link`. insets 에서 에뮬레이터 탓으로 보는 것: API 28 은 처음 얼마 동안 내비게이션 바 아이콘이 회색으로 흐림(앱이 준 플래그는 맞음), API 26 은 채팅에 들어가면 키보드가 저절로 뜸(8.0 은 첫 입력칸에 초점을 줌 — 예전부터로 봄)
 
 ## Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기 (v2.5.0)
 설계 `docs/superpowers/specs/2026-12-03-play-in-app-update-design.md`·`2026-12-03-error-report-design.md`·`2026-12-03-security-hardening-design.md`, 계획 `docs/superpowers/plans/2026-12-03-play-in-app-update.md`·`2026-12-03-error-report-and-hardening.md`.
@@ -552,7 +559,10 @@
 - 접속은 그대로인데 서버가 로비로 옮김(잠수 서버 재시작·월드 추방) → 자동 명령어를 다시 보내 돌아감 (`AfkReturn`, 규칙은 위 클라우드 3.8.0 항목)
 - 일반 킥이 8번 넘게 이어지면 최소 3분 대기 (수백 번 로그인해 429 를 부르지 않도록). 연속 횟수는 1분 이상 버텨야 초기화
 
-## 다음 세션에서 이어서 할 일 (2026-12-24 저녁: 클라우드 3.11.1 = `cloud-23` · 앱 v2.9.0 = 빌드 #99 릴리스함, 새로 정해 둔 일은 없음 — 아래 첫 항목. 그 전 2026-12-23 밤: 앱 v2.8.3 = 빌드 #97 / 클라우드 3.9.6 = `cloud-19` 릴리스함 = 서버 메뉴·도스온라인 서버 창 — 위 클라우드 3.9.5·3.9.6 항목. Play 에는 2.8.2(#95)가 심사 중이라 2.8.3 AAB(`Downloads\jamsuham-v2.8.3-play\`)는 그 심사가 끝난 뒤에 올리기를 권함. 노트북 업데이트(`sudo /opt/jamsu-cloud/bin/update.sh`)는 사용자가. 다음 큰 일 = 서버 창·메뉴를 인게임처럼 그리기(2단계, 설계부터). 그 전 2026-12-04 기준: 앱 v2.7.0 = 빌드 #91, 채팅 검색·화면 채팅 1만 줄 — 아래 첫 항목. 그 전 v2.6.0 = 빌드 #90, 문 우클릭(핫바가 가득이면 가방 빈칸을 씀) — 아래 첫 항목. 그 전 v2.5.1 = 빌드 #88(지도에 위아래 5칸 안의 플레이어만). 그 전 2026-12-03 기준, 앱 v2.5.0 = 빌드 #86, Play 앱 안 업데이트·오류 보내기·보안 다지기. 그 전 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+## 다음 세션에서 이어서 할 일 (2026-12-24 밤: 클라우드 3.11.2 = `cloud-24` · 앱 v2.10.0 = 빌드 #100 · 모드 1.0.1 = `mod-5` 릴리스함 = Play 판에도 웹·게임 연결, 새로 정해 둔 일은 없음 — 아래 첫 항목. 그 전 2026-12-23 밤: 앱 v2.8.3 = 빌드 #97 / 클라우드 3.9.6 = `cloud-19` 릴리스함 = 서버 메뉴·도스온라인 서버 창 — 위 클라우드 3.9.5·3.9.6 항목. Play 에는 2.8.2(#95)가 심사 중이라 2.8.3 AAB(`Downloads\jamsuham-v2.8.3-play\`)는 그 심사가 끝난 뒤에 올리기를 권함. 노트북 업데이트(`sudo /opt/jamsu-cloud/bin/update.sh`)는 사용자가. 다음 큰 일 = 서버 창·메뉴를 인게임처럼 그리기(2단계, 설계부터). 그 전 2026-12-04 기준: 앱 v2.7.0 = 빌드 #91, 채팅 검색·화면 채팅 1만 줄 — 아래 첫 항목. 그 전 v2.6.0 = 빌드 #90, 문 우클릭(핫바가 가득이면 가방 빈칸을 씀) — 아래 첫 항목. 그 전 v2.5.1 = 빌드 #88(지도에 위아래 5칸 안의 플레이어만). 그 전 2026-12-03 기준, 앱 v2.5.0 = 빌드 #86, Play 앱 안 업데이트·오류 보내기·보안 다지기. 그 전 v2.4.1 = 빌드 #80, Play 판에 R8(코드 축소·난독화). 그 전 v2.4.0 = 빌드 #78, 이동을 실제 게임처럼(열린 문 통과·넉백·웅크리기), 그 전 v2.3.1(v2.3.0 = 빌드 #76, Play 심사 대비: 체험 서버·약관·차단/신고·버리기 잠금 / v2.3.1 = 문의·신고 메일 주소를 jamsucraft@naver.com 으로) — v2.1.0(접속용 서버)은 빌드 #73, v2.1.1(zip 안내문 추가)은 빌드 #74 로 릴리스됨 / FastPack 0.3.0)
+- **Play 판에도 웹·게임 연결 (2026-12-24 밤): 앱 v2.10.0 = 빌드 #100, 클라우드 3.11.2 = `cloud-24`, 모드 1.0.1 = `mod-5` — 릴리스함**: 위 "Play 판에도 연결 (3.11.2)".
+  남은 차례(사용자, 순서대로): ① 노트북 업데이트(`sudo /opt/jamsu-cloud/bin/update.sh` → `https://jamsucraft.com/api/info` 가 3.11.2, `https://jamsucraft.com/delete-account.html` 이 열림) ② Play Console 의 신고 바꾸기(데이터 보안·계정 삭제 URL·로그인 세부정보·스토어 설명 — 사용자 PC 의 `Downloads\플레이콘솔_2.10.0_바꿀것.txt`, 원본 `docs/store-listing.md`)
+  ③ AAB `Downloads\jamsuham-v2.10.0-play\` 올리기 ④ 폰에서 웹 연결 → 앱에서 만든 코드로 게임 잇기. **사용자가 답을 주지 않은 것**: 도스온라인에 `dose.kr` 말고 다른 주소가 있는지. 정한 것(추천대로 하고 알림 — 바꿀 것이 있는지 물을 것)은 설계 문서.
 - **게임·앱 연결 (2026-12-24): 클라우드 3.11.0 = `cloud-22`, 모드 1.0.0 = `mod-4`(+ 늘 같은 주소의 `mod`), 클라우드 3.11.1 = `cloud-23`, 앱 v2.9.0 = 빌드 #99 — 모두 릴리스함**: 구조·규칙·시험은 위 "게임 연결 (3.10.0)"·"마인크래프트 모드"·"앱 연동 (3.11.0)"·"허락받은 서버만 (3.11.1)".
   남은 차례(사용자): 노트북 업데이트(`sudo /opt/jamsu-cloud/bin/update.sh` — **도스온라인이 아닌 서버의 잠수는 까닭을 남기고 멈춘다**, 먼저 운영 → 회원 → 지금 사용 중을 볼 것) → 폰에서 앱 2.9.0 과 웹 연결 → 도스온라인이 버전 칸을 비운 채 들어가지는지. Play 판 AAB 는 `Downloads\jamsuham-v2.9.0-play\` — 심사 중인 #95(2.8.2)가 끝난 뒤에 올리기를 권함. 업데이트 뒤 밖에서 볼 것: `https://jamsucraft.com/api/info`(3.11.1)·`/api/site`(`servers`).
   앱 연동 설계의 "제 판단" 은 사용자가 정한 것이 아니다(자리를 비운 사이 추천대로 만듦) → 보여 드리고 바꿀 것이 있는지 물을 것.
