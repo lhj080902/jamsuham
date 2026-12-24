@@ -1,5 +1,6 @@
 package kr.jamsuham.cloud
 
+import kr.jamsuham.core.net.AddressResolver
 import java.io.File
 import java.util.Properties
 
@@ -85,6 +86,22 @@ class Config(val file: File) {
     /** 내부망·이 컴퓨터 주소(127.0.0.1, 192.168.x.x 등)로 접속 허용. 시험할 때만 켠다 */
     val allowPrivateTargets = bool("allowPrivateTargets", false)
 
+    /**
+     * 클라우드에서 들어갈 수 있는 마인크래프트 서버 (쉼표로. 적은 이름과 그 아래 이름 — dose.kr 이면 play.dose.kr 도, 포트는 보지 않음). null = 모두(*).
+     * 클라우드의 모든 계정은 이 컴퓨터의 IP 하나로 나가서, 같은 IP 접속을 막을 수 있는 서버에는 허락 없이 들어가지 않는다 (3.11.1 사용자 결정 — 허락받은 도스온라인만).
+     * 적지 않으면 도스온라인만. 시험용 [allowPrivateTargets] 를 켠 곳은 모두
+     */
+    val allowedTargets: List<String>? = str("allowedTargets", "").ifEmpty { if (allowPrivateTargets) "*" else "dose.kr" }
+        .split(',').map(::hostOf).filter { it.isNotEmpty() }.takeIf { "*" !in it }
+
+    /** 클라우드에서 이 주소의 서버에 들어가도 되는지 ([allowedTargets]) */
+    fun allows(address: String): Boolean {
+        val host = hostOf(address)
+        return allowedTargets?.any { host == it || host.endsWith(".$it") } ?: true
+    }
+
+    private fun hostOf(address: String) = AddressResolver.split(address).first.lowercase().trimEnd('.')
+
     /** 이 프로그램(본 서버) 안에서도 잠수를 돌릴지. 접속용 서버만 쓰려면 false */
     val localWorker = bool("localWorker", true)
     /** 본 서버 안에서 돌릴 최대 잠수 수 */
@@ -167,6 +184,11 @@ class Config(val file: File) {
             |# 넘기면 그 서버에서 이 IP 가 통째로 차단되거나 계정이 부계정으로 처리될 수 있습니다. 운영진에게 이 IP 를 허용받은 서버도 여기에 그 수를 적습니다.
             |# 예) targetLimits=play.example.kr=30,mc.example.com=10
             |targetLimits=
+            |
+            |# 클라우드에서 들어갈 수 있는 마인크래프트 서버 (쉼표로 구분, * = 모든 서버). dose.kr 이라고 적으면 play.dose.kr 같은 그 아래 주소도 됩니다.
+            |# 모든 계정이 이 컴퓨터의 IP 하나로 나가므로, 같은 IP 의 여러 계정을 허락받은 서버만 적으세요. 다른 서버는 목록에는 넣을 수 있지만 시작되지 않습니다
+            |# 예) allowedTargets=dose.kr,play.example.kr
+            |allowedTargets=dose.kr
             |
             |# 데이터(계정·서버 목록·암호화 키)를 둘 폴더
             |dataDir=data

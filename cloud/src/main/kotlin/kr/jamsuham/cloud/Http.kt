@@ -352,8 +352,10 @@ class HttpApi(app: CloudApp) {
                 },
             ))
 
-            // 누구나: 요금제·사업자 정보·공지 (계좌 안내는 뺀 것)
-            a == "site" && b == null && method == "GET" -> send(ex, 200, site.publicJson())
+            // 누구나: 요금제·사업자 정보·공지 (계좌 안내는 뺀 것), servers = 잠수할 수 있는 서버 (모두 되면 없음, 3.11.1)
+            a == "site" && b == null && method == "GET" -> send(ex, 200, site.publicJson().also { o ->
+                config.allowedTargets?.let { list -> o.add("servers", JsonArray().also { list.forEach(it::add) }) }
+            })
 
             // ---- 게임(모드)·앱 연결 (HttpLink.kt): 웹에서 코드 만들기, 게임·앱에서 쓰기
             a == "link" -> linkRoute(ex, ip, b, c, method)

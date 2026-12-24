@@ -1,10 +1,11 @@
 package kr.jamsuham.core.update
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonParser
 import kr.jamsuham.core.tr
 
-/** 패치노트의 한 버전. [groups] = 묶음 제목(새로 생김·좋아짐·고침)과 그 줄들 (지금 언어) */
-class PatchNote(val version: String, val date: String, val groups: List<Pair<String, List<String>>>)
+/** 패치노트의 한 버전. [groups] = 묶음 제목(새로 생김·좋아짐·고침)과 그 줄들, [how] = 쓰는 법의 제목과 차례대로 할 일 (지금 언어) */
+class PatchNote(val version: String, val date: String, val groups: List<Pair<String, List<String>>>, val how: List<Pair<String, List<String>>> = emptyList())
 
 /**
  * 앱 패치노트 (2.8.0). 글은 앱의 `assets/patchnotes.json`, 창은 앱의 `Notes` — 여기는 읽기와 판단만 (`harness patchnotes`).
@@ -13,15 +14,19 @@ class PatchNote(val version: String, val date: String, val groups: List<Pair<Str
 object PatchNotes {
     /**
      * [json] = `[{"v": "2.8.0", "d": "2026-12-20", "add": [["한국어", "English"]], "better": …, "fix": …}, …]`, 최신이 위.
-     * 셋째 칸이 "github" 인 줄은 GitHub 판에만 있는 기능의 것 — [play] 면 빼고, 남는 줄이 없는 버전도 뺀다 (2.9.0)
+     * 쓰는 법은 `"how": [{"t": [제목], "steps": [줄, …]}, …]`.
+     * 셋째 칸이 "github" 인 줄(쓰는 법은 제목)은 GitHub 판에만 있는 기능의 것 — [play] 면 빼고, 남는 줄이 없는 버전도 뺀다 (2.9.0)
      */
     fun parse(json: String, play: Boolean = false): List<PatchNote> = JsonParser.parseString(json).asJsonArray.map { it.asJsonObject }.map { n ->
         val groups = listOf("add" to tr("새로 생김", "New"), "better" to tr("좋아짐", "Improved"), "fix" to tr("고침", "Fixed"))
         PatchNote(n["v"].asString, n["d"].asString, groups.mapNotNull { (key, title) ->
             n.getAsJsonArray(key)?.map { it.asJsonArray }?.filter { !play || it.size() < 3 }?.takeIf { it.isNotEmpty() }
-                ?.let { lines -> title to lines.map { l -> tr(l[0].asString, l[1].asString) } }
-        })
+                ?.let { lines -> title to lines.map(::text) }
+        }, n.getAsJsonArray("how")?.map { it.asJsonObject }?.filter { !play || it.getAsJsonArray("t").size() < 3 }
+            ?.map { h -> text(h.getAsJsonArray("t")) to h.getAsJsonArray("steps").map { text(it.asJsonArray) } }.orEmpty())
     }.filter { !play || it.groups.isNotEmpty() }
+
+    private fun text(line: JsonArray) = tr(line[0].asString, line[1].asString)
 
     /**
      * 처음 열었을 때 저절로 띄울 것: 마지막으로 본 버전 [seen] 뒤에 나온 것. 본 적이 없으면 맨 위 하나만 —

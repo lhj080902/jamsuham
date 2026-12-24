@@ -1,10 +1,46 @@
 // 패치노트의 글 (3.8.0) — 최신이 위. 버전(cloud/version.properties)을 올리면 여기에도 적는다: 맨 위가 지금 버전이 아니면 cloud.yml 이 릴리스하지 않는다 (notes-test.mjs).
-// 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침
+// 이용자가 읽는 글이다 — 설정 파일·update.sh 같은 운영자용 이야기는 cloud-N 릴리스 글에만. 줄마다 [한국어, 영어]. add = 새로 생김, better = 좋아짐, fix = 고침,
+// how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
     v: '3.11.1', d: '2026-12-24',
+    add: [
+      ["마인크래프트 모드를 로그인하지 않아도, 이용권이 없어도 받을 수 있습니다 — 로그인 화면과 이용권 화면에도 [모드 받기]가 생겼습니다", "You can download the Minecraft mod without signing in and without a licence — the sign-in screen and the licence screen now have a button for it"],
+    ],
+    better: [
+      ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 됩니다 — 같은 IP로 여러 명이 들어가는 것을 허락받은 서버만 열어 두었습니다. 다른 서버는 잠수크래프트 앱으로 폰에서 잠수해 주세요", "For now, cloud AFK works only on dose.kr — only servers that allow several players from one IP are open. For other servers, AFK from your phone with the Jamsucraft app"],
+    ],
     fix: [
       ['여러 버전을 받는 서버에서 서버 버전이 늘 1.21.4로 잡혀 들어가지 못하던 것 — 서버가 받는 버전으로 저절로 바꿔 들어갑니다. 서버 설정의 버전 칸은 비워 두면 됩니다', 'Servers that accept several versions were always detected as 1.21.4 and could refuse you — AFK now switches to a version the server accepts. Just leave the version field in the server settings empty'],
+    ],
+    how: [
+      { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
+        ["[모드 받기]를 누르고 마인크래프트 버전을 골라 파일을 받습니다 (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)", "Press [Get the mod], choose your Minecraft version and download the file (1.20.1 · 1.21.4 · 26.3 · 26.4 · 26.4.1)"],
+        ["같은 버전의 Fabric Loader를 설치하고 Fabric API도 받습니다. 두 주소는 [모드 받기] 창에 있습니다", "Install Fabric Loader for the same version and download Fabric API too. Both links are in the [Get the mod] window"],
+        ["받은 모드 파일과 Fabric API 파일을 마인크래프트 폴더 안의 mods 폴더에 넣습니다", "Put the mod file and the Fabric API file in the mods folder inside your Minecraft folder"],
+        ["Fabric으로 게임을 켭니다. 멀티플레이 화면 오른쪽 위에 [잠수크래프트] 단추가 보이면 된 것입니다", "Start the game with Fabric. If you see the [Jamsucraft] button at the top right of the Multiplayer screen, it worked"],
+      ] },
+      { t: ["게임 연결하기 (한 번만)", "Link the game (once)"], steps: [
+        ["이 사이트에서 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "On this site, open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes"],
+        ["게임의 멀티플레이 화면에서 [잠수크래프트] 단추를 누르고, 코드를 적은 뒤 [연결]을 누릅니다", "In the game, press [Jamsucraft] on the Multiplayer screen, enter the code and press [Link]"],
+        ["게임에서 쓰는 마인크래프트 계정이 이 사이트에도 연결돼 있어야 합니다 (계정 → [계정 추가])", "The Minecraft account you play with must be linked on this site too (Account → [Add account])"],
+      ] },
+      { t: ["게임에서 쓰기", "Use it in the game"], steps: [
+        ["잠수 중인 서버에 평소처럼 들어가면 잠수가 저절로 비켜 줍니다. 서버에서 나오면 10초쯤 뒤에 잠수가 다시 켜집니다", "Join a server you are AFK on as usual and AFK steps aside by itself. About 10 seconds after you leave, AFK turns back on"],
+        ["멀티플레이 화면이나 ESC 화면의 [잠수크래프트] → '내 잠수'에서 서버마다 [시작]·[끊기]를 누릅니다", "Open [Jamsucraft] on the Multiplayer or ESC screen → 'My AFK' to press [Start] or [Disconnect] for each server"],
+        ["플레이하던 서버에서 바로 잠수하려면 ESC → [잠수크래프트] → [게임 나가고 잠수]를 누릅니다. 목록에 없는 서버는 [+ 지금 서버 추가]로 먼저 넣습니다", "To go AFK on the server you are playing on, press ESC → [Jamsucraft] → [Leave and AFK]. If it is not in your list, add it first with [+ Add this server]"],
+        ["나온 뒤에 잠수가 다시 켜지지 않게 하려면 '계정'에서 '이어받은 서버에서 나오면 잠수 다시 켜기'를 끕니다", "If you don't want AFK to come back when you leave, turn off 'Turn AFK back on when I leave' under 'Account'"],
+      ] },
+      { t: ["폰 앱 연결하기 (한 번만)", "Link the phone app (once)"], steps: [
+        ["잠수크래프트 앱을 2.9.0 이상으로 업데이트합니다. Google Play에서 받은 앱에는 아직 이 기능이 없습니다", "Update the Jamsucraft app to 2.9.0 or later. The Google Play version doesn't have this yet"],
+        ["이 사이트에서 [연결 코드 만들기]를 누르고, 앱의 설정 → '웹과 연결'에 코드를 적은 뒤 [연결]을 누릅니다", "Press [Create a link code] on this site, then enter the code in the app under Settings → 'Link with the web' and press [Link]"],
+        ["같은 서버의 설정이 서로 다르면 어느 쪽 것을 쓸지, 폰에만 있는 서버를 웹에도 넣을지 앱이 물어봅니다", "If a server has different settings on each side, the app asks which ones to use, and whether to add servers that are only on the phone"],
+      ] },
+      { t: ["폰 앱에서 쓰기", "Use it in the phone app"], steps: [
+        ["서버 목록·웨이포인트·차단 목록을 웹과 앱이 함께 씁니다. 어느 쪽에서 고쳐도 같이 바뀝니다", "The web and the app share your server list, waypoints and block list. Change them on either side and both follow"],
+        ["앱의 서버 설정에서 '클라우드에서 잠수'를 켜고 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 끄면 폰으로 잠수합니다", "Turn on 'AFK in the cloud' in the app's server settings and press [Start] to AFK in the cloud — it keeps going with your phone off. Turn it off to AFK from the phone"],
+        ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
+      ] },
     ],
   },
   {

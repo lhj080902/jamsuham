@@ -37,6 +37,11 @@ function open(notes, updated) {
         for (const line of n[key]) ul.append(el('li', null, t(...line)));
         list.append(el('div', 'notes-group ' + key, t(ko, en)), ul);
       }
+      for (const h of n.how || []) {
+        const ol = el('ol');
+        for (const step of h.steps) ol.append(el('li', null, t(...step)));
+        list.append(el('div', 'notes-group how', t(...h.t)), ol);
+      }
     }
     box.append(list);
     actions(box, ...(updated ? [[t('지난 패치노트', 'Earlier notes'), 'ghost', notesDialog]] : []), [t('닫기', 'Close'), 'primary', close]);

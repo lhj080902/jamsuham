@@ -16,8 +16,10 @@ const version = /^jamsucloud\.version=(.+)$/m.exec(readFileSync(new URL('../../.
 check('맨 위 글이 지금 버전의 것 (버전을 올리면 글도 적어야 한다)', NOTES[0].v, version);
 check('버전은 주.부.수, 날짜는 있는 날', NOTES.filter((n) => !/^\d+\.\d+\.\d+$/.test(n.v) || !/^\d{4}-\d\d-\d\d$/.test(n.d) || new Date(n.d + 'T00:00:00Z').toISOString().slice(0, 10) !== n.d), []);
 check('최신이 위 (버전은 내려가고 날짜는 거꾸로 가지 않음)', NOTES.filter((n, i) => i > 0 && (compareVersions(NOTES[i - 1].v, n.v) <= 0 || NOTES[i - 1].d < n.d)).map((n) => n.v), []);
-check('아는 칸만 (오타로 사라지는 글이 없게)', NOTES.flatMap((n) => Object.keys(n)).filter((k) => !['v', 'd', 'add', 'better', 'fix'].includes(k)), []);
-const lines = NOTES.flatMap((n) => ['add', 'better', 'fix'].flatMap((g) => (n[g] || []).map((l) => [n.v, l])));
+check('아는 칸만 (오타로 사라지는 글이 없게)', NOTES.flatMap((n) => Object.keys(n)).filter((k) => !['v', 'd', 'add', 'better', 'fix', 'how'].includes(k)), []);
+const how = NOTES.flatMap((n) => (n.how || []).map((h) => [n.v, h]));
+check('쓰는 법마다 제목과 한 줄 이상', how.filter(([, h]) => Object.keys(h).sort().join() !== 'steps,t' || !h.steps.length), []);
+const lines = [...NOTES.flatMap((n) => ['add', 'better', 'fix'].flatMap((g) => (n[g] || []).map((l) => [n.v, l]))), ...how.flatMap(([v, h]) => [h.t, ...h.steps].map((l) => [v, l]))];
 check('버전마다 글이 한 줄은 있음', NOTES.filter((n) => !lines.some(([v]) => v === n.v)).map((n) => n.v), []);
 const hangul = /[가-힣]/;
 check('줄마다 한국어와 영어', lines.filter(([, l]) => !Array.isArray(l) || l.length !== 2 || !hangul.test(l[0]) || !l[1] || hangul.test(l[1])), []);

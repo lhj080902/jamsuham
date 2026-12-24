@@ -1,10 +1,11 @@
 // 로그인 화면.
 import { $, el, t, copyText, closeDialog } from './ui.js';
-import { state } from './state.js';
+import { state, onlyServers } from './state.js';
 import { api } from './api.js';
 import { stopStream } from './session.js';
 import { startBack } from './nav.js';
 import { enter } from './main.js';
+import { modDialog } from './link.js';
 
 let pollTimer = null;
 
@@ -23,9 +24,12 @@ export function showLogin(errorText) {
   $('login-dev').hidden = !state.dev;
 }
 
-/** 로그인 화면의 요금제 목록과 공지 (state.site). 가격은 0 보다 클 때만 보인다 */
+/** 로그인 화면의 요금제 목록과 공지, 잠수할 수 있는 서버 (state.site). 가격은 0 보다 클 때만 보인다 */
 export function renderLoginInfo() {
   const site = state.site;
+  const only = onlyServers();
+  $('login-servers').textContent = onlyText(only);
+  $('login-servers').hidden = !only;
   const plans = $('plans');
   plans.replaceChildren();
   const list = (site && site.plans) || [];
@@ -42,6 +46,9 @@ export function renderLoginInfo() {
   $('site-notice').textContent = notice;
   $('site-notice').hidden = !notice.trim();
 }
+
+/** 로그인 화면과 이용권 화면에: 사기 전에 어느 서버에서 되는지 알 수 있게 */
+export const onlyText = (only) => t(`지금 클라우드 잠수는 ${only} 에서만 됩니다.`, `Cloud AFK currently works only on ${only}.`);
 
 async function startMsLogin() {
   // 돌아오는 방식: 서버가 마이크로소프트 로그인 페이지로 보내고, 끝나면 첫 화면으로 돌아온다 (결과는 주소의 # 뒤)
@@ -137,4 +144,5 @@ export function wireLogin() {
   $('btn-cancel').onclick = () => showLogin();
   $('btn-copy').onclick = () => copyText($('user-code').textContent);
   $('btn-dev').onclick = devLogin;
+  $('btn-mod').onclick = modDialog;
 }

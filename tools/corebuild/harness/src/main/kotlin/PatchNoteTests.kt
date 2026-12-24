@@ -36,6 +36,12 @@ fun patchNotesTest(): Boolean {
             listOf("새로 생김" to listOf("연결"), "고침" to listOf("하나", "둘")), listOf("새로 생김" to listOf("연결"))))
         same("Play 판에는 그 줄을 빼고, 남는 줄이 없는 버전도 뺌", PatchNotes.parse(mixed, play = true).map { it.version to it.groups }, listOf(
             "2.9.0" to listOf("고침" to listOf("하나"))))
+        val guide = """[{"v": "2.9.0", "d": "2026-12-26", "fix": [["하나", "One"]], "how": [
+            {"t": ["보통", "Plain"], "steps": [["먼저", "First"], ["다음", "Then"]]}, {"t": ["웹에서", "On the web", "github"], "steps": [["누릅니다", "Press"]]}]}]"""
+        same("쓰는 법: 제목과 차례가 있는 줄 (따로 — 새로 생김·고침과 섞이지 않음)", PatchNotes.parse(guide).map { it.how to it.groups }, listOf(
+            listOf("보통" to listOf("먼저", "다음"), "웹에서" to listOf("누릅니다")) to listOf("고침" to listOf("하나"))))
+        same("쓰는 법: Play 판에는 제목에 github 이 적힌 것을 뺌", PatchNotes.parse(guide, play = true).map { it.how }, listOf(listOf("보통" to listOf("먼저", "다음"))))
+        same("쓰는 법이 없으면 빈 목록", ko.map { it.how }, List(3) { emptyList<Any>() })
 
         fun show(seen: String?, updated: Boolean) = PatchNotes.unseen(ko, seen, updated).map { it.version }
         same("업데이트했는데 본 적이 없으면 맨 위 하나만", show(null, true), listOf("2.10.0"))
@@ -59,8 +65,12 @@ fun patchNotesTest(): Boolean {
         same("최신이 위", notes.zipWithNext().filter { (a, b) -> PatchNotes.unseen(listOf(a), b.version, true).isEmpty() || a.date.isNotEmpty() && a.date < b.date }.map { it.second.version }, emptyList<String>())
         same("버전마다 글이 한 줄은 있음", notes.filter { it.groups.isEmpty() }.map { it.version }, emptyList<String>())
         val json = JsonParser.parseString(raw).asJsonArray.map { it.asJsonObject }
-        same("아는 칸만 (오타로 사라지는 글이 없게)", json.flatMap { it.keySet() }.toSet() - setOf("v", "d", "add", "better", "fix"), emptySet<String>())
-        val lines = json.flatMap { n -> listOf("add", "better", "fix").flatMap { g -> n.getAsJsonArray(g)?.map { it.asJsonArray } ?: emptyList() } }
+        same("아는 칸만 (오타로 사라지는 글이 없게)", json.flatMap { it.keySet() }.toSet() - setOf("v", "d", "add", "better", "fix", "how"), emptySet<String>())
+        val how = json.flatMap { n -> n.getAsJsonArray("how")?.map { it.asJsonObject } ?: emptyList() }
+        same("쓰는 법마다 제목과 한 줄 이상", how.filter { it.keySet() != setOf("t", "steps") || it.getAsJsonArray("steps").isEmpty }.map { it.toString() }, emptyList<String>())
+        val lines = json.flatMap { n -> listOf("add", "better", "fix").flatMap { g -> n.getAsJsonArray(g)?.map { it.asJsonArray } ?: emptyList() } } +
+            // 줄에는 제목의 셋째 칸(github)을 붙여서 본다: 그 묶음이 통째로 빠지므로
+            how.flatMap { h -> h.getAsJsonArray("t").let { t -> listOf(t) + h.getAsJsonArray("steps").map { s -> s.asJsonArray.deepCopy().also { if (t.size() == 3) it.add(t[2]) } } } }
         val hangul = Regex("[가-힣]")
         same("줄마다 한국어와 영어", lines.filter { (it.size() != 2 && !(it.size() == 3 && it[2].asString == "github")) || !hangul.containsMatchIn(it[0].asString) || it[1].asString.isBlank() || hangul.containsMatchIn(it[1].asString) }.map { it.toString() }, emptyList<String>())
         // 웹과 연결은 GitHub 판에만 있다 → Play 판에 나오는 글에는 넣지 않는다. 결제 이야기는 어느 판에도 (Play 결제 정책 — 사용자 결정)

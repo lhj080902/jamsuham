@@ -5,7 +5,7 @@ export const state = {
   admin: false, // 운영 화면을 쓸 수 있는가 (me.member.admin — 주인이거나 관리자)
   owner: false, // 주인인가 (me.member.owner — 판매 설정과 관리자 탭)
   adminOpen: false, // 운영 화면이 열려 있는가
-  site: null, // 서버의 판매 설정 { plans, business, notice } (GET site, 로그인 없이)
+  site: null, // 서버의 판매 설정 { plans, business, notice, servers } (GET site, 로그인 없이)
   accounts: [], // 회원의 마인크래프트 계정들 { uuid, name, dev, needsLogin }
   limits: { sessions: 1, servers: 20 },
   sessions: new Map(), // sid → { entry, account, status, players, vitals, menu, death, traffic, lines: [], lastSeq, history: [] }
@@ -22,6 +22,8 @@ export const state = {
   loginMode: null, // 서버 info 의 loginMode ('redirect' = 돌아오는 방식: 로그인 버튼과 계정 창의 [계정 추가] / 'device' = 기기 코드 / 'none')
 };
 
+/** 클라우드에서 들어갈 수 있는 서버들 ("dose.kr" — 다른 서버를 켜면 서버가 거절한다). 모두 되면 '' (3.11.1) */
+export const onlyServers = () => ((state.site && state.site.servers) || []).join(', ');
 export const ACTIVE = new Set(['PREPARING', 'CONNECTING', 'ONLINE', 'WAITING_RECONNECT']);
 export const isActive = (s) => !!s && ACTIVE.has(s.status.state);
 /** 이 회원의 계정 하나 (없거나 이 회원 것이 아니면 null = "계정 연결 필요") */

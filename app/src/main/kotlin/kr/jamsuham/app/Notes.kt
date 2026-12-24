@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.text.SpannableString
 import android.text.style.BulletSpan
+import android.text.style.LeadingMarginSpan
 import android.widget.ScrollView
 import kr.jamsuham.core.update.PatchNote
 import kr.jamsuham.core.update.PatchNotes
@@ -47,6 +48,12 @@ object Notes {
             for ((title, lines) in n.groups) {
                 box.addView(ui.text(title, 12f, ui.p.accent, bold = true), ui.gap(6))
                 for (line in lines) box.addView(ui.text(SpannableString(line).apply { setSpan(BulletSpan(ui.dp(8), ui.p.text), 0, length, 0) }, 14f), ui.gap(2))
+            }
+            for ((title, steps) in n.how) {
+                box.addView(ui.text(title, 12f, ui.p.accent, bold = true), ui.gap(10))
+                for ((i, step) in steps.withIndex()) {
+                    box.addView(ui.text(SpannableString("${i + 1}. $step").apply { setSpan(LeadingMarginSpan.Standard(0, ui.dp(16)), 0, length, 0) }, 14f), ui.gap(3))
+                }
             }
         }
         val dialog = AlertDialog.Builder(activity)

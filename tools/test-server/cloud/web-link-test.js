@@ -167,6 +167,36 @@ class Phone extends Game {
   const turnOn = async (token, leaveAfter, Kind = Game) => { const g = new Kind(token, leaveAfter); games.push(g); await g.wait('hello'); return g; };
 
   try {
+    // ------------------------------------------------------------ 로그인하기 전 (3.11.1): 어느 서버에서 되는지 보이고, 모드는 누구나 받는다
+    /** 이 창에는 클라우드 잠수가 [servers] 에서만 되는 것으로 보이게 (시험 서버는 모든 서버를 열어 둔다) */
+    const onlyOn = (pg, ...servers) => pg.route('**/api/site', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...(await a.json()), servers } }); });
+    const visitor = await (await browser.newContext({ locale: 'ko-KR', colorScheme: 'dark', ...PHONE })).newPage();
+    visitor.on('pageerror', (e) => problems.push('손님 pageerror: ' + e.message));
+    const front = async () => {
+      await visitor.goto(BASE);
+      await visitor.waitForSelector('#plans .plan');
+      return visitor.evaluate(() => {
+        const see = (id) => { const e = document.getElementById(id); return e && e.getClientRects().length ? e.textContent : null; };
+        return { servers: see('login-servers'), mod: see('btn-mod'), fits: document.documentElement.scrollWidth <= innerWidth };
+      });
+    };
+    const frontAny = await front();
+    await onlyOn(visitor, 'dose.kr');
+    const frontDose = await front();
+    await shot(visitor, 'login');
+    note('로그인 화면: 모든 서버', frontAny, '· 도스온라인만', frontDose);
+    check('로그인 화면: 잠수할 수 있는 서버가 정해져 있으면 보임 (모두 되면 안 보임)', frontAny.servers === null && !!frontDose.servers && frontDose.servers.includes('dose.kr') && frontDose.fits);
+    await visitor.click('#btn-mod', { timeout: 2000 }).catch(() => {});
+    const taken = await visitor.waitForSelector('#dialog a.button', { timeout: 2000 }).then(() => visitor.evaluate(() => {
+      const d = document.getElementById('dialog');
+      return { href: d.querySelector('a.button').href, buttons: [...d.querySelectorAll('.actions button')].map((b) => b.textContent), last: d.querySelector('.steps li:last-child').textContent, wide: d.scrollWidth > d.clientWidth };
+    }), () => null);
+    await shot(visitor, 'login-mod');
+    note('로그인하지 않고 모드 받기', frontDose.mod, taken);
+    check('로그인하지 않아도 모드 받기: 파일 주소, 코드는 로그인한 뒤에 만들라는 안내', frontDose.mod === '마인크래프트 모드 받기' && !!taken && taken.href.endsWith('/releases/download/mod/jamsucraft-26.4.1.jar') &&
+      taken.buttons.join() === '닫기' && /로그인/.test(taken.last) && !taken.wide);
+    await visitor.context().close();
+
     const pc = await open('WebAdmin', DESKTOP, [['g1', '바다마을', 25570], ['g2', '숲마을', 25999]]); // (g2 는 정말로 접속하지 않는다 — 주소가 같으면 그 줄에도 "플레이 중" 이 나온다)
     // 앞에 돌린 시험이 남긴 것
     for (const d of await linkedOf(pc, 'game', 'app')) await papi(pc, 'POST', `devices/${d.id}/revoke`, {});
@@ -176,6 +206,23 @@ class Phone extends Game {
     const tab = await pc.context().newPage(); // 같은 회원의 다른 창
     watch(tab, 'WebAdmin 다른 창');
     await ready(tab, 2);
+
+    // ------------------------------------------------------------ 서버 추가 창: 클라우드에서 되는 서버
+    const addServer = async () => {
+      await pc.click('#btn-add');
+      await pc.waitForSelector('#dialog textarea');
+      const o = await pc.evaluate(() => ({ hint: [...document.querySelectorAll('#dialog .hint')].map((x) => x.textContent).find((x) => x.includes('클라우드')) || null, address: document.querySelectorAll('#dialog input')[1].placeholder }));
+      await esc(pc);
+      return o;
+    };
+    const anyServer = await addServer();
+    await onlyOn(pc, 'dose.kr');
+    await ready(pc, 2);
+    const doseOnly = await addServer();
+    await pc.unroute('**/api/site');
+    await ready(pc, 2);
+    note('서버 추가 창: 모든 서버', anyServer, '· 도스온라인만', doseOnly);
+    check('서버 추가 창: 클라우드에서 되는 서버를 알림 (모두 되면 없음)', anyServer.hint === null && anyServer.address === 'play.example.kr' && !!doseOnly.hint && doseOnly.hint.includes('dose.kr') && doseOnly.address === 'dose.kr');
 
     // ------------------------------------------------------------ 모드 받기 → 연결 코드
     await account(pc);

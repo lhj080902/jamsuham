@@ -18,10 +18,9 @@ function link(cls, href, text) {
   return a;
 }
 
-/** 계정 창의 "게임·앱 연결" 칸 */
+/** 계정 창과 이용권 화면의 "게임·앱 연결" 칸 */
 export function linkSection() {
-  const box = el('div');
-  box.id = 'link-section';
+  const box = el('div', 'link-section');
   box.append(el('label', null, t('게임·앱 연결', 'Link the game or app')),
     el('p', 'hint', t('게임이나 폰 앱에서도 잠수를 켜고 끌 수 있습니다. 게임으로는 잠수 중인 서버에 바로 들어가고, 앱은 서버 목록을 웹과 함께 씁니다.', 'Start and stop AFK from the game or the phone app too. In the game you can go straight into a server you are AFK on, and the app shares your server list with the web.')));
   const row = el('div', 'row');
@@ -35,8 +34,9 @@ export function linkSection() {
   return box;
 }
 
-/** [모드 받기]: 마인크래프트 버전을 고르면 그 버전의 파일을 받게 한다 + 넣는 법 */
-function modDialog() {
+/** [모드 받기]: 마인크래프트 버전을 고르면 그 버전의 파일을 받게 한다 + 넣는 법. 로그인 화면에서도 연다 (3.11.1 — 연결 코드는 로그인해야 만든다) */
+export function modDialog() {
+  const signedIn = $('login').hidden;
   dialog((d, close) => {
     const row = el('div', 'choices');
     const get = link('button primary', '', '');
@@ -60,10 +60,12 @@ function modDialog() {
     step(link(null, 'https://fabricmc.net/use/installer/', 'Fabric Loader'), t(' 를 같은 마인크래프트 버전으로 설치합니다.', ' — install it for the same Minecraft version.'));
     step(link(null, 'https://modrinth.com/mod/fabric-api', 'Fabric API'), t(' 를 같은 버전으로 받아, 모드 파일과 함께 마인크래프트 폴더 안의 mods 폴더에 넣습니다.', ' — download it for the same version and put it, together with the mod file, in the mods folder inside your Minecraft folder.'));
     step(t('Fabric 으로 게임을 켭니다.', 'Start the game with Fabric.'));
-    step(t('아래의 [연결 코드 만들기] 를 누르고, 게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 눌러 그 코드를 적습니다.',
-      "Press [Create a link code] below, then press the [Jamsucraft] button at the top right of the game's Multiplayer screen and enter that code."));
+    step(signedIn ? t('아래의 [연결 코드 만들기] 를 누르고, 게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 눌러 그 코드를 적습니다.',
+      "Press [Create a link code] below, then press the [Jamsucraft] button at the top right of the game's Multiplayer screen and enter that code.")
+      : t("이 사이트에 로그인해 '게임·앱 연결' 의 [연결 코드 만들기] 를 누르고, 게임의 멀티플레이 화면 오른쪽 위에 있는 [잠수크래프트] 단추를 눌러 그 코드를 적습니다.",
+        "Sign in on this site and press [Create a link code] under 'Link the game or app', then press the [Jamsucraft] button at the top right of the game's Multiplayer screen and enter that code."));
     d.append(el('h2', null, t('모드 받기', 'Get the mod')), el('div', 'set-label', t('마인크래프트 버전', 'Minecraft version')), row, get, steps);
-    actions(d, [t('닫기', 'Close'), 'ghost', close], [t('연결 코드 만들기', 'Create a link code'), 'plain', codeDialog]);
+    actions(d, [t('닫기', 'Close'), 'ghost', close], ...(signedIn ? [[t('연결 코드 만들기', 'Create a link code'), 'plain', codeDialog]] : []));
   });
   $('dialog').scrollTop = 0; // 계정 창을 내린 자리에서 열리지 않게 (설정 창과 같음)
 }

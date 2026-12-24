@@ -93,13 +93,25 @@ const BASE = 'http://127.0.0.1:18788/';
   console.log('        → 메모가 "두 번 누름" 인 키', twice + '개');
   check('만들기를 빠르게 두 번 눌러도 키는 한 묶음만', twice === 1);
 
-  // ---- 이용권 없는 회원
+  // ---- 이용권 없는 회원 (클라우드 잠수가 도스온라인에서만 되는 것으로 보이게 — 시험 서버는 모든 서버를 열어 둔다)
+  await buyer.route('**/api/site', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...(await a.json()), servers: ['dose.kr'] } }); });
   await login(buyer, 'WebBuyer');
   await buyer.waitForSelector('#license-pane:not([hidden])');
   check('이용권 없는 회원은 이용권 화면만', await buyer.isVisible('#license-pane') && !(await buyer.isVisible('#list-pane')));
   check('운영자 버튼은 운영자에게만', !(await buyer.isVisible('#btn-admin')) && await admin.isVisible('#btn-admin'));
   check('머리 줄에 "이용권 없음"', (await buyer.textContent('#lic')).includes('이용권 없음'));
   check('이용권 화면에 요금제·가격·계좌 안내', (await buyer.textContent('#license-pane')).includes('9,900원') && (await buyer.textContent('#license-pane')).includes('시험은행'));
+  check('이용권 화면에 잠수할 수 있는 서버', await buyer.evaluate(() => [...document.querySelectorAll('#license-pane .site-notice')].some((x) => x.textContent.includes('dose.kr'))));
+  // 이용권이 없어도 모드를 받고 게임·앱을 연결할 수 있다 (3.11.1)
+  const linkButtons = await buyer.evaluate(() => [...document.querySelectorAll('#license-pane .link-section button')].map((x) => x.textContent).join());
+  await buyer.locator('#license-pane .link-section button', { hasText: '모드 받기' }).click({ timeout: 2000 }).catch(() => {});
+  const modFile = await buyer.locator('#dialog a.button').getAttribute('href', { timeout: 2000 }).catch(() => '');
+  check('이용권이 없어도 모드 받기', linkButtons === '모드 받기,연결 코드 만들기' && modFile.endsWith('/releases/download/mod/jamsucraft-26.4.1.jar'));
+  await buyer.waitForTimeout(400);
+  await buyer.locator('#dialog .actions button', { hasText: '연결 코드 만들기' }).click({ timeout: 2000 }).catch(() => {});
+  check('이용권이 없어도 연결 코드 만들기', /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test((await buyer.locator('#dialog .code').textContent({ timeout: 3000 }).catch(() => '')).trim()));
+  await buyer.keyboard.press('Escape');
+  await buyer.waitForSelector('#shade', { state: 'hidden', timeout: 3000 }).catch(() => {});
   await buyer.fill('#license-pane .lic-key', 'JAMSU-AAAA-AAAA-AAAA');
   await buyer.click('#license-pane .lic-redeem');
   await buyer.waitForFunction(() => document.getElementById('license-pane').textContent.includes('올바른 키가 아닙니다'));
@@ -484,6 +496,7 @@ const BASE = 'http://127.0.0.1:18788/';
   note('시작', (await papi(buyer, 'POST', 'servers/u1/start', { force: true })).status, (await papi(buyer, 'POST', 'servers/u2/start', { force: true })).status);
   const playing = async () => ((await memberOf('WebBuyer')).now || { servers: [] }).servers.map((x) => x.state).join();
   for (let i = 0; i < 80 && await playing() !== 'ONLINE,WAITING_RECONNECT'; i++) await admin.waitForTimeout(250);
+  for (let i = 0; i < 80 && (await memberOf('WebStop')).now; i++) await admin.waitForTimeout(500); // 창을 닫은 회원은 서버가 다음에 보낼 때(15초마다) 빠진다
   await admin.click('#admin-sum [data-go=using]');
   await until(admin, () => /바다마을 야생 \d+분/.test((document.getElementById('mem-list') || { textContent: '' }).textContent), null, 4000);
   const using = await listOf(admin);

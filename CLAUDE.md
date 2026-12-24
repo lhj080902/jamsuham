@@ -98,6 +98,7 @@
   폰 직접 잠수 중(`AfkService` 가 1분마다 `CloudHub.reportLocal`, TTL 150초) → 클라우드 시작 409 `in_use` / PC 게임이 들어와 밀려남(`SessionListener.onDuplicateLogin`) → 30분 동안 "other" 표시, 다시 시작하면 확인(`force`).
   PC 게임 자체는 막을 수 없음(FastPack 이 접속 전에 클라우드에 묻게 하면 가능 — 미구현)
 - **같은 IP 문제**: 프록시로 계정마다 IP 를 바꾸는 우회는 만들지 않기로 함(서버 규칙 회피). 대신 `maxAccountsPerTarget`(기본 3, **한 회원이 한 서버에 넣는 계정 수 — 회원마다 셈**, 3.6.4)·`targetLimits`(그 서버의 **클라우드 전체 상한**, 적은 서버만)로 제한하고, 운영진 허용을 받은 서버는 `targetLimits` 를 허용받은 수로 적는다
+  **3.11.1 부터는 허락받은 서버만 연다** (`allowedTargets`, 처음 값 `dose.kr` — 아래 클라우드 3.11.1)
 - **접속용 서버 = 멀티 노드 (v2.1.0)**: 같은 프로그램을 `jamsu-cloud worker [worker.properties]` 로 띄우면 본 서버(`workerPort`)에 **먼저 연결해** 잠수를 대신 돌린다. 운영 안내 `docs/CLOUD.md` 16번, 설계 `docs/superpowers/specs/2026-11-27-cloud-multinode-design.md`
   - `Runner.kt`: 실행 경계 `Runner`/`RunHandle`/`LaunchHooks`, `LocalRunner`(본 서버 내장 = id `local`, 접속용 서버도 이것으로 돌림), `Scheduler`(배정: 같은 MC 서버에 가장 적게 들어간 곳 → 남은 자리 비율 → 내장), `ReplaceBudget`(잠수마다 다시 배정 10분에 3번)
   - `link/LinkCrypto.kt`(비밀키 `data/worker.key` 로 서로 확인(HMAC) + 연결마다 HKDF 키, AES-256-GCM, 프레임 번호는 보내지 않음), `link/LinkNet.kt`(네티, 프레임 4MB(인증 전에는 16KB), 5초 ping·15초 무응답 끊김, 실패(버전이 다른 hello 포함) 10번/분 → 10분 차단, 거절은 본 서버 로그에도 `[노드] 거절`. 받은 내용 하나를 처리하다 난 오류로는 연결을 끊지 않음 — 끊는 것은 풀 수 없는 프레임뿐),
@@ -374,6 +375,14 @@
   - 앱에는 결제·가격·구매 안내를 넣지 않는다: 이용 기간이 없으면 "이용 기간이 없어 클라우드에서 잠수할 수 없습니다" 까지만.
   - 시험: `applink` 88·`phonelink` 59(둘 다 CI)·`pilot` 30·`harness cloud` 62(앱의 통신 코드 그대로)·`patchnotes` 22, 에뮬레이터는 `smoke.yml` 의 `link` 작업(`gh workflow run smoke.yml --ref <브랜치> -f only=link`): 시험 클라우드(`JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787`)에 코드로 연결 → 어느 쪽 설정을 쓸지 → 클라우드 잠수의 채팅·지도·문·걷기·웅크리기 → 폰 ↔ 웹 ↔ 게임 자리 바꾸기 → 연결 끊기 → 다시 연결 (2026-12-24 모두 눌러 봄). 목록의 단추는 서버 이름으로 찾아 누른다(`ui.py tapnear` — 서버 넷이 한 화면에 다 안 들어간다). PC 쪽은 `tools/screenshots/link-host.sh`·`link-web.js`, 앱 쪽은 `link.sh`, 아티팩트 `link-shots`.
   - 못 본 것 → 사용자가 한 번씩: 실제 폰에서 연결·클라우드 잠수 걷기, 폰 잠수 중 게임으로 들어갔다 나오기, 제조사 절전이 쉬는 폰을 죽이는지. 심사용 연결 방법(Play)·서버 20개 한도는 안 정함.
+- **허락받은 서버만 · 모드는 누구나 · 쓰는 법 (3.11.1, 앱 2.9.0 과 함께)**: 사용자 "거의 모든 서버 전용으로 만든거거든? 근데 도스의 경우에는 내가 허락을 받았기 때문에 가능한건데, 다른 서버들은 동일아이피 접속을 금지시킬수도 있어. 그래서 도스 빼고 다른서버들은 접속 못하게 일단 막아두는게 맞을것같아 ( 웹만 일단 )".
+  - `Config.allowedTargets`·`allows(주소)`: 이름과 그 아래 이름(`play.dose.kr`), 포트·대소문자·끝의 점은 안 봄, 숫자 IP 는 안 됨. **설정 파일에 줄이 없거나 비어 있으면 `dose.kr`** (노트북은 설정을 안 고쳐도 됨), `*` = 모두, 시험용 `allowPrivateTargets=true` 는 적지 않으면 모두 → 시험 설정은 그대로.
+    막는 곳은 `SessionManager.startBlock` 하나 — 시작·이어서 접속·자리 대기·끊고 다시 켜기가 모두 지난다. 게임·폰에게 비켜 달라고 하기 **전에** 거절한다. 거절은 `StartResult.Bad`(400)이고 글이 웹·앱·게임에 그대로 보인다. 저장은 막지 않는다(목록은 폰 앱과 함께 쓰므로). 폰 잠수는 상관없음.
+    다시 켤 때 막힌 서버(와 이용 기간이 끝난 것)는 까닭을 채팅 줄로 남기고 멈춘다(`resumeAtBoot` → `halt`, 예전에는 말없이 표시만 내림).
+  - 어느 서버에서 되는지: 공개 `GET site` 의 `servers`(모두 되면 없음) → 로그인 화면·이용권 화면·서버 설정 창의 주소 칸(`state.js` `onlyServers`). 사기 전에 알 수 있게 한 것이라 빼지 말 것.
+  - 모드 받기: 로그인 화면 `#btn-mod`, 이용권 화면의 "게임·앱 연결" 칸(`link.js` `linkSection` — id `link-section` 은 계정 창 것에만). 로그인 전에는 [연결 코드 만들기] 가 없다. 사용자 "웹에서 라이센스 못받은사람들도 들어가서 다운 할 수 있도록 바꿔놔줘".
+  - 패치노트의 쓰는 법: 웹 `patchnotes.js`·앱 `patchnotes.json` 의 `how`(제목 + 차례대로 할 일). 앱은 제목의 셋째 칸 `"github"` 이면 Play 판에서 묶음째 빠진다(`PatchNote.how`).
+  - 시험(테스트 이름이 "허락받은…"): `webapi`·`nodeunit`·`patchnotes`·`notes-test`, 화면은 `web-link-test`·`web-admin-test`(`GET site` 의 답에 `servers` 를 넣어 봄). **시험에서 dose.kr 을 시작하지 말 것** — 비정품 이름으로 진짜 접속한다.
 - **릴리스 `cloud-N`**: `cloud.yml`(push main 의 `cloud/**`·`core/**`·워크플로, 또는 직접 실행; main 에서만 `gh release create --latest=false` + `jamsu-cloud.zip.sha256`) → 앱의 `Updater`(latest 를 봄)에 안 보인다. 노트북은 zip 안 **`bin/update.sh`**(최신 `cloud-N` → SHA-256 → `backup.sh` → 서비스 끄기 → `bin`·`lib`·안내문·`docs` 만 교체 → 켜기)로 업데이트.
   `bin/backup.sh`(`data/` 를 임시 폴더에 복사하고 `ledger.jsonl` 을 맨 마지막에 다시 복사 → `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:` → `.tar.gz.enc`+`.sha256`, 14개 보관, 임시 평문은 `trap` 으로 항상 지움)·`bin/restore.sh <백업> <폴더> [--force]`(sha256 확인 → 복호화 → `data/`). 스크립트 변수는 환경 변수 또는 `$INSTALL_DIR/ops.env`(업데이트가 `bin/` 을 바꿔도 남게).
   원본은 `cloud/guide/*.sh`(`.gitattributes` 로 LF 고정), `cloud/build.gradle.kts` 가 `bin/` 에 `rwxr-xr-x` 로 넣는다. 윈도우 PC 에서는 `bash -n` 과 환경 변수로 덮어 쓴 백업→되살리기→켜기(운영자 `GET admin/members` 비교)만 확인 가능 — `systemctl` 이 필요한 `update.sh` 는 실제 리눅스에서 안 돌려 봄.

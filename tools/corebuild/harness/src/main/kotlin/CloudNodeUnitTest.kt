@@ -1225,5 +1225,25 @@ fun nodeUnitTest(): Boolean {
         c.check("서버를 지우면 그 서버의 기록, 회원이 사라지면 회원의 기록", hadLog && serverGone && !File(r.config.dataDir, "chatlogs/${a.id}").exists())
         r.close()
     }
+
+    // ---------------- 허락받은 서버만 (3.11.1): 다시 켰을 때 들어갈 수 없는 서버의 잠수는 까닭을 남기고 멈춘다 ----------------
+    Rig("targets", "allowedTargets=mc.example.org\n").let { r ->
+        r.scheduler.add(FakeRunner("w1"))
+        val a = r.user("Tester_A")
+        val b = r.user("Tester_B")
+        val started = r.sessions.start(a, "h1", false) is StartResult.Ok && r.sessions.start(b, "h1", false) is StartResult.Ok
+        // 잠수 중에 주소를 고쳐도 지금 실행은 그대로, 다음에 켤 때 막힌다
+        r.sessions.putEntry(a.id, CloudEntry(id = "h1", name = "시험", address = "mc.example.net"), null)
+        val r2 = r.reopen()
+        r2.resumeAtBoot()
+        fun box2(m: MemberRec) = r2.hub(m.id).boxes["h1"]!!
+        val stopped = waitFor(6000) { box2(a).lines.isNotEmpty() && box2(b).queued }
+        val line = box2(a).lines.lastOrNull()?.json.orEmpty()
+        println("        → ${box2(a).status.message} · 허락받은 서버는 ${box2(b).status.message}")
+        c.check("다시 켜면 막힌 서버만 까닭을 남기고 멈춤 (허락받은 서버는 이어서)", started && stopped && line.contains("mc.example.org") && !box2(a).status.state.isActive() &&
+            box2(a).status.message.contains("mc.example.org") && box2(b).status.state.isActive())
+        r2.shutdown()
+        r.close()
+    }
     return c.done()
 }

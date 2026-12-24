@@ -86,7 +86,9 @@ export async function accountDialog(focus) {
     }
 
     // 마인크래프트 모드 (3.10.0)·폰 앱 (3.11.0)
-    d.append(linkSection());
+    const link = linkSection();
+    link.id = 'link-section';
+    d.append(link);
 
     // 차단한 사용자 (회원 단위 — 모든 서버·모든 화면에 같이)
     d.append(el('label', null, t('차단한 사용자', 'Blocked users')));

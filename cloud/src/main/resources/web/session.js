@@ -1,6 +1,6 @@
 // 실시간 연결과 서버 목록·서버 화면.
 import { $, el, t, toast, placeToast, dialog, closeDialog, actions, confirmBox, messageBox, hhmm, duration, bytes, plain, isEnglish, bubbles, copyText } from './ui.js';
-import { state, isActive, addressKey, accountOf } from './state.js';
+import { state, isActive, addressKey, accountOf, onlyServers } from './state.js';
 import { api, act } from './api.js';
 import { showLogin } from './login.js';
 import { addLine, drawChat, chatToBottom, appendSpans, redrawChat, clickAction } from './chat.js';
@@ -689,7 +689,9 @@ export function editServer(sid) {
     const area = (lines, ph) => { const a = el('textarea'); a.value = (lines || []).join('\n'); a.placeholder = ph || ''; return a; };
     const check = (label, on) => { const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, label); d.append(l); return c; };
     const name = field(t('이름 (목록에 보이는 이름)', 'Name (shown in the list)'), input(e.name));
-    const address = field(t('주소', 'Address'), input(e.address, 'play.example.kr'));
+    const only = onlyServers();
+    const address = field(t('주소', 'Address'), input(e.address, only ? only.split(', ')[0] : 'play.example.kr'));
+    if (only) d.append(el('p', 'hint', t(`지금 클라우드 잠수는 ${only} 에서만 됩니다. 다른 서버는 넣어 두면 연결한 앱에서 폰으로 잠수할 수 있습니다`, `Cloud AFK currently works only on ${only}. Other servers can be saved here and used from the linked app on your phone`)));
     // 이 서버에서 쓸 마인크래프트 계정 (지금 계정, 없으면 첫 계정)
     let acct = null;
     if (state.accounts.length) {

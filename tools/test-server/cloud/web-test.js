@@ -1792,7 +1792,7 @@ const PACK_PORT = process.argv[4];
     if (document.getElementById('shade').hidden || !list) return null;
     const r = d.getBoundingClientRect(), b = d.querySelector('.actions button:last-child').getBoundingClientRect();
     return { title: d.querySelector('h2').textContent, sub: (d.querySelector('.notes-sub') || {}).textContent || null, versions: [...list.querySelectorAll('h3')].map((e) => e.textContent.split(' ')[0]),
-      lines: list.querySelectorAll('li').length, text: list.innerText, buttons: [...d.querySelectorAll('.actions button')].map((e) => e.textContent), scrolls: list.scrollHeight > list.clientHeight + 1,
+      lines: list.querySelectorAll('ul > li').length, how: [...list.querySelectorAll('ol')].map((o) => [o.previousElementSibling.textContent, o.children.length]), text: list.innerText, buttons: [...d.querySelectorAll('.actions button')].map((e) => e.textContent), scrolls: list.scrollHeight > list.clientHeight + 1,
       // 창도 닫기 단추도 화면 안에 — 글이 길면 창이 아니라 글 칸만 스크롤
       fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && b.bottom <= r.bottom + 1 && d.scrollHeight <= d.clientHeight + 1 && d.scrollWidth <= d.clientWidth + 1 };
   });
@@ -1807,6 +1807,7 @@ const PACK_PORT = process.argv[4];
   console.log('        → 📜 ' + JSON.stringify(beside) + ' · ' + JSON.stringify(full && { ...full, text: undefined }));
   check('패치노트: ⚙ 바로 옆의 📜 → 모든 버전, 최신이 위, 닫기 단추가 화면 안', !!beside && beside.text === '📜' && beside.title === '패치노트' && beside.gap >= 0 && beside.gap <= 16 && beside.level &&
     !!full && full.title === '패치노트' && full.sub === null && full.versions.join() === vAll.join() && full.versions[0] === 'v' + info.version && full.lines === allNotes.flatMap((n) => [...(n.add || []), ...(n.better || []), ...(n.fix || [])]).length &&
+    full.how.length > 0 && JSON.stringify(full.how) === JSON.stringify(allNotes.flatMap((n) => n.how || []).map((h) => [h.t[0], h.steps.length])) &&
     full.buttons.join() === '닫기' && full.scrolls && full.fits);
   if (full) await page.keyboard.press('Escape');
   await papi(page, 'POST', 'settings', { lang: 'en' });

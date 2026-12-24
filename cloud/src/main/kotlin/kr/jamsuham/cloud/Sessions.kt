@@ -1195,6 +1195,7 @@ class SessionManager(
             return StartBlock(StartResult.Bad("${acc.name} 계정의 로그인 정보가 없습니다. 계정 창의 [계정 추가]에서 같은 계정으로 다시 로그인해 주세요"))
         }
         if (box.entry.address.isBlank()) return StartBlock(StartResult.Bad("서버 주소를 먼저 입력해 주세요"))
+        if (!config.allows(box.entry.address)) return StartBlock(StartResult.Bad(onlyText(config.allowedTargets.orEmpty())))
         val key = Wire.addressKey(box.entry.address)
         // 같은 서버에 이 계정이 이미 들어가 있으면 시작하지 않는다 (서로 튕겨 내는 것을 막음)
         h.boxes.values.firstOrNull { it !== box && it.status.state.isActive() && it.account == acc.uuid && Wire.addressKey(it.entry.address) == key }
@@ -2273,8 +2274,8 @@ class SessionManager(
                         when {
                             block == null -> if (!launch(h, box, note)) enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)
                             block.noRoom -> enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)
-                            // 프리미엄 만료 등으로 시작하지 못했으면 "잠수 중" 표시를 내린다
-                            else -> mark(h, box, false)
+                            // 이용 기간이 끝났거나 이제 들어갈 수 없는 서버면 까닭을 남기고 "잠수 중" 표시를 내린다
+                            else -> halt(h, box, refusal(block.result), LogLine.Kind.ERROR)
                         }
                     }
                 } catch (t: Throwable) {
@@ -2336,6 +2337,9 @@ class SessionManager(
         /** 엔진(AfkSession)과 같은 곳에 SRV 를 묻는다 */
         private val listedDns = AddressResolver.UdpDns(listOf("1.1.1.1", "8.8.8.8"))
 
+        /** 허락받지 않은 서버일 때 ([Config.allowedTargets], README 가 이 문구를 인용). 웹·앱·게임에 이 글 그대로 보인다 */
+        private fun onlyText(servers: List<String>) = "지금 클라우드 잠수는 ${servers.joinToString(", ")} 에서만 됩니다. 같은 IP로 여러 명이 들어가는 것을 허락받은 서버만 열어 두었습니다. " +
+            "다른 서버는 잠수크래프트 앱으로 폰에서 잠수해 주세요"
         /** 한 회원이 같은 서버에 넣을 수 있는 계정 수를 넘었을 때 (기다려도 풀리지 않는다) */
         private fun memberSeatsText(n: Int) = "같은 서버에 동시에 잠수할 수 있는 계정은 ${n}개까지입니다. 이 서버의 다른 잠수를 끊고 다시 시도해 주세요"
         /** targetLimits 에 적은 서버의 클라우드 전체 자리가 찼을 때 (README 가 이 문구를 인용) */

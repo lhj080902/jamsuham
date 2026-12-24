@@ -117,7 +117,7 @@ label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--a
 .foot a { color: inherit; }
 .ages label.check { margin: 8px 0; }
 .dialog a { color: var(--info); }
-#login-start, #login-code, #login-dev { margin-top: 16px; }
+#login-start, #login-code, #login-dev, #btn-mod { margin-top: 16px; }
 
 /* 약관·방침 페이지 */
 body.legal { height: auto; }
@@ -402,7 +402,9 @@ button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { tran
 .notes h3:first-child { margin-top: 6px; }
 .notes h3 span { color: var(--muted); font-weight: 400; font-size: calc(12px * var(--ts)); }
 .notes-group { margin: 8px 0 2px; font-weight: 700; font-size: calc(13px * var(--ts)); color: var(--accent); }
-.notes ul { margin: 0; padding-left: calc(18px * var(--ts)); font-size: calc(14px * var(--ts)); line-height: 1.5; }
+.notes :is(ul, ol) { margin: 0; padding-left: calc(18px * var(--ts)); font-size: calc(14px * var(--ts)); line-height: 1.5; }
+.notes ol { padding-left: calc(22px * var(--ts)); }
+.notes ol li { margin: 4px 0; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
 .item { text-align: left; padding: 10px; font-size: calc(13px * var(--ts)); }
 .item .lore { color: var(--muted); font-size: calc(12px * var(--ts)); margin-top: 4px; white-space: pre-wrap; }

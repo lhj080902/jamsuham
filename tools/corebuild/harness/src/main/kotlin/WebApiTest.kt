@@ -1787,6 +1787,36 @@ fun webApiTest(): Boolean {
             c.check("예전 화면이 쓰던 칸은 그대로 (요약·회원·키·입금)", sum?.has("pendingDeposits") == true && all["OpLong"]?.let { r -> listOf("accounts", "until", "forever", "sessions", "suspended", "active").all { r.has(it) } } == true && done["D2"]?.has("decidedBy") == true && ownerId.isNotEmpty())
             listOf(ownerPhone, helperPhone, plainPhone, pausedPhone).forEach { it.stop() }
         }
+
+        // ------------------------------------------------------------ 허락받은 서버에만 (3.11.1). 실행기가 없어서 들어갈 수 있는 서버는 "자리 없음"(409), 막은 서버는 400
+        run {
+            val conf = File(root, "targets.properties")
+            fun rule(lines: String) = conf.writeText(lines).let { Config(conf) }
+            val plain = rule("port=1\n")
+            c.check("설정에 안 적으면 도스온라인만 (아래 이름·포트·대문자·끝의 점도)", listOf("dose.kr", "DOSE.KR:25565", " play.dose.kr:1780 ", "dose.kr.").all(plain::allows) &&
+                listOf("mc.example.org", "notdose.kr", "dose.kr.example.org", "example.org:dose.kr", "1.2.3.4", "[::1]:25565", "kr", "").none(plain::allows))
+            c.check("빈 값도 도스온라인만, * 는 모두, 여럿은 쉼표로", !rule("allowedTargets=\n").allows("mc.example.org") && rule("allowedTargets=*\n").allows("mc.example.org") &&
+                rule("allowedTargets=a.example, B.example:25570\n").let { it.allows("a.example") && it.allows("x.b.example") && !it.allows("dose.kr") })
+            c.check("시험용(allowPrivateTargets)은 안 적으면 모두, 적으면 그대로", rule("allowPrivateTargets=true\n").allows("127.0.0.1:25565") &&
+                !rule("allowPrivateTargets=true\nallowedTargets=a.example\n").allows("127.0.0.1:25565"))
+
+            val (_, onlyBase) = launch("targets", extra = { "localWorker=false\nallowedTargets=ok.example\n" })
+            val br = WebBrowser(onlyBase)
+            devLogin(br, "OnlyUser")
+            agree(br)
+            fun start(id: String, address: String): Pair<Int, String> {
+                val saved = br.call("PUT", "servers/$id", JsonObject().apply { addProperty("name", id); addProperty("address", address) }).status
+                val r = br.call("POST", "servers/$id/start", JsonObject())
+                return (if (saved == 200) r.status else -saved) to (r.json?.get("message")?.asString ?: "")
+            }
+            val other = start("t1", "mc.example.org")
+            println("        → ${other.first} ${other.second}")
+            c.check("다른 서버: 목록에는 넣을 수 있고(앱과 함께 쓰므로) 시작은 까닭과 함께 거절", other.first == 400 && other.second.contains("ok.example") && other.second.contains("앱"))
+            c.check("허락받은 서버와 그 아래 이름은 통과", start("t2", "ok.example").first == 409 && start("t3", "play.OK.example:25570").first == 409)
+            c.check("비슷한 이름으로는 안 됨", start("t4", "notok.example").first == 400 && start("t5", "ok.example.evil.example").first == 400)
+            c.check("로그인하기 전에도 어느 서버에서 되는지 보임 (모두 되면 없음)",
+                WebBrowser(onlyBase).call("GET", "site").json?.getAsJsonArray("servers")?.map { it.asString } == listOf("ok.example") && WebBrowser(base).call("GET", "site").json?.has("servers") == false)
+        }
     } finally {
         for (app in apps) app.stop()
         fakeMs?.stop(0)

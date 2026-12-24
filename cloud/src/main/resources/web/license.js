@@ -1,9 +1,11 @@
 // 이용권: 머리 줄 표시, 이용권 화면(이용 기간이 없을 때), 계정 창의 이용권 칸, 키 넣기·입금 요청.
 // 서버에서 온 글자(사유·입금자 이름·공지·계좌)는 모두 textContent 로만 넣는다.
 import { $, el, t, toast, loading, kst, kstDate } from './ui.js';
-import { state, isActive } from './state.js';
+import { state, isActive, onlyServers } from './state.js';
 import { api, act } from './api.js';
 import { syncBack } from './nav.js';
+import { onlyText } from './login.js';
+import { linkSection } from './link.js';
 
 export const won = (n) => t(`${n.toLocaleString('ko-KR')}원`, `KRW ${n.toLocaleString('en-US')}`);
 
@@ -143,6 +145,8 @@ async function fill(container, full) {
   keyRow.append(key, redeem);
   box.push(keyRow, keyErr);
 
+  if (full && onlyServers()) box.push(el('p', 'site-notice', onlyText(onlyServers())));
+
   // 요금제 (가격은 0 보다 클 때만 보인다)
   if (full && info.plans.length) {
     box.push(el('label', null, t('요금제', 'Plans')));
@@ -200,5 +204,7 @@ async function fill(container, full) {
       box.push(row);
     }
   }
+  // 이용권이 없어도 모드를 받고 게임·앱을 연결할 수 있다 (3.11.1)
+  if (full) box.push(linkSection());
   container.replaceChildren(...box);
 }
