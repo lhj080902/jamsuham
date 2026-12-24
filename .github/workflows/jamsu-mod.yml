@@ -1,0 +1,175 @@
+name: 잠수크래프트 모드
+
+# 마인크래프트 안에서 잠수크래프트를 쓰는 Fabric 모드 (mod/).
+# 다섯 버전의 jar 를 만들고, 버전마다 실제 게임에 넣어 한 번 돌린다 (mod/selftest: 진짜 jamsu-cloud + 바닐라 서버 + 가상 화면).
+# main 에서만 릴리스한다: mod-N 과, 늘 같은 주소로 받는 mod (웹의 [모드 받기]).
+# 둘 다 "최신(latest)" 으로 표시하지 않는다 — 앱의 업데이트 확인이 latest 를 보기 때문이다.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mod/**'
+      - '.github/workflows/jamsu-mod.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: 계산·통신 시험과 시험용 서버
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: 모드의 계산·통신 (게임 없이)
+        run: |
+          chmod +x gradlew mod/gradlew
+          mod/gradlew -p mod/core test --console=plain
+
+      - name: 클라우드 서버 (게임 안 시험에 붙일 것)
+        run: ./gradlew -p tools/corebuild --no-daemon :cloud:installDist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jamsu-cloud
+          path: cloud/build/install/jamsu-cloud
+          retention-days: 3
+
+  game:
+    name: ${{ matrix.minecraft }}
+    needs: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { minecraft: "1.20.1", dir: mc-1.20.1, java: 21 }
+          - { minecraft: "1.21.4", dir: mc-1.21.4, java: 21 }
+          - { minecraft: "26.3", dir: mc-26.3, java: 25 }
+          - { minecraft: "26.4", dir: mc-26.4, java: 25 }
+          - { minecraft: "26.4.1", dir: mc-26.4, java: 25 }
+    defaults:
+      run:
+        # bash 를 적어 줘야 pipefail 이 켜진다 ("gradlew | tee" 에서 gradlew 의 실패가 가려지지 않게)
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: jamsu-mod-${{ matrix.minecraft }}-${{ hashFiles('mod/gradle/wrapper/gradle-wrapper.properties', 'mod/common.gradle', format('mod/{0}/*.gradle', matrix.dir), format('mod/{0}/gradle.properties', matrix.dir)) }}
+
+      # 다섯 작업이 빈 캐시로 한꺼번에 받으면 Maven Central 이 429 로 막을 때가 있다 → 그때만 쉬었다가 다시 한다
+      - name: 모드 만들기
+        working-directory: mod/${{ matrix.dir }}
+        run: |
+          chmod +x ../gradlew
+          for n in 1 2 3; do
+            ../gradlew build "-Pminecraft_version=${{ matrix.minecraft }}" --console=plain 2>&1 | tee build.log && exit 0
+            grep -q "429\|Too Many Requests" build.log || exit 1
+            sleep $((n * 60))
+          done
+          exit 1
+
+      # 게임 안 시험이 실패해도 받아 둔 것은 남긴다
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar-${{ matrix.minecraft }}
+          path: mod/${{ matrix.dir }}/build/libs/jamsucraft-${{ matrix.minecraft }}-*.jar
+          if-no-files-found: error
+
+      - name: 가상 화면과 그래픽 라이브러리
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth libgl1-mesa-dri libglx-mesa0 libxi6 libxrandr2 libxrender1 libxtst6 libxinerama1 libxcursor1 libxxf86vm1
+
+      # 26.3 부터의 게임은 sRGB 화면 버퍼를 요구하는데 지금 Mesa(25.x)의 Xvfb 는 그것을 주지 않아 창을 못 만든다
+      # → 우분투 24.04 가 나왔을 때의 Mesa 로 내린다 (카페테리아의 gametest-26.4.yml 에서 확인한 방법)
+      - name: Mesa 를 24.04 출시 버전으로
+        if: matrix.java == 25
+        run: |
+          MESA=24.0.5-1ubuntu1
+          sudo apt-get install -y --no-install-recommends --allow-downgrades \
+            libgl1-mesa-dri=$MESA libglx-mesa0=$MESA libglapi-mesa=$MESA libgbm1=$MESA libegl-mesa0=$MESA
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jamsu-cloud
+          path: ${{ runner.temp }}/jamsu-cloud
+
+      - name: 게임 안 시험
+        timeout-minutes: 20
+        run: bash mod/selftest/run.sh "${{ matrix.minecraft }}" "${{ matrix.dir }}" "$RUNNER_TEMP/jamsu-cloud" "$RUNNER_TEMP/selftest"
+
+      - name: 화면 사진과 기록
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: selftest-${{ matrix.minecraft }}
+          path: |
+            ${{ runner.temp }}/selftest
+            !${{ runner.temp }}/selftest/secrets.txt
+            mod/${{ matrix.dir }}/build/selftest/crash-reports
+          if-no-files-found: warn
+          retention-days: 14
+
+  release:
+    name: 릴리스
+    if: github.ref == 'refs/heads/main'
+    needs: game
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: jar-*
+          merge-multiple: true
+          path: jars
+
+      - name: mod-N 과 늘 같은 주소의 mod
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^mod_version=//p' mod/version.properties | tr -d '[:space:]')
+          TAG="mod-${{ github.run_number }}"
+          # 바뀐 점 = mod/CHANGES.md 의 "## <버전>" 아래 (없으면 내지 않는다)
+          awk -v v="$V" '/^## /{p = ($2 == v)} p && !/^## /' mod/CHANGES.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::mod/CHANGES.md 에 '## $V' 의 글이 있어야 합니다"; exit 1; }
+          mkdir fixed
+          for MC in 1.20.1 1.21.4 26.3 26.4 26.4.1; do cp "jars/jamsucraft-$MC-$V.jar" "fixed/jamsucraft-$MC.jar"; done
+          gh release create "$TAG" jars/*.jar --latest=false --target "$GITHUB_SHA" --title "잠수크래프트 모드 v$V ($TAG)" --notes-file notes.md
+          printf '늘 가장 새 모드입니다 (지금: v%s = %s). 마인크래프트 버전에 맞는 파일 하나와 Fabric API 를 mods 폴더에 넣으세요.\n\n' "$V" "$TAG" | cat - notes.md > fixed.md
+          gh release view mod > /dev/null 2>&1 || gh release create mod --latest=false --target "$GITHUB_SHA" --title "잠수크래프트 모드" --notes "준비 중"
+          gh release upload mod fixed/*.jar --clobber
+          gh release edit mod --latest=false --title "잠수크래프트 모드 (v$V)" --notes-file fixed.md
