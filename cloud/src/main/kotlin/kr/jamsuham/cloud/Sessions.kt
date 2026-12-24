@@ -510,8 +510,11 @@ class SessionManager(
         )
     }
 
-    /** 이 회원의 서버들이 지금 어느 매체에서 돌고 있는지 (화면의 "○○에서 실행 중" 표시). [account] = 그 접속에 쓰는 마인크래프트 계정 */
-    private fun presenceJson(h: MemberHub): JsonArray {
+    /**
+     * 이 회원의 서버들이 지금 어느 매체에서 돌고 있는지 (화면의 "○○에서 실행 중" 표시). account = 그 접속에 쓰는 마인크래프트 계정.
+     * [control] = 가벼운 소식에 실을 것: 게임이 끝나기를 기다리는 폰은 뺀다 — 모드는 그 자리에 다른 표시가 보이면 나올 때 잠수를 되돌리지 않는다
+     */
+    private fun presenceJson(h: MemberHub, control: Boolean = false): JsonArray {
         val out = JsonArray()
         for (b in h.boxes.values) {
             if (b.status.state.isActive()) {
@@ -524,6 +527,7 @@ class SessionManager(
         }
         // 모드를 넣은 게임으로 플레이 중 (3.10.0), 폰에서 잠수 중 (3.11.0 — rest = 게임에 비켜 주고 쉬는 중)
         for (p in h.games.live(System.currentTimeMillis())) {
+            if (control && p.rest != null) continue
             out.add(jsonOf("key" to p.key, "address" to p.address, "holder" to if (p.phone) "app" else "game", "label" to p.label, "since" to p.since,
                 "sid" to p.sid, "account" to p.account, "rest" to true.takeIf { !p.inside }))
         }
@@ -532,9 +536,8 @@ class SessionManager(
 
     private fun publishPresence(h: MemberHub) {
         if (h.subs.isEmpty() && h.controls.isEmpty()) return
-        val o = jsonOf("presence" to presenceJson(h))
-        publish(h, "presence", o)
-        publishControl(h, "presence", o)
+        publish(h, "presence", jsonOf("presence" to presenceJson(h)))
+        publishControl(h, "presence", jsonOf("presence" to presenceJson(h, control = true)))
     }
 
     fun presenceOf(memberId: String): JsonArray = hub(memberId).let { h -> synchronized(h) { presenceJson(h) } }
@@ -675,7 +678,7 @@ class SessionManager(
             for (b in h.boxes.values) servers.add(controlServer(h, b))
             val hello = jsonOf(
                 "api" to Wire.API, "version" to CLOUD_VERSION, "serverTime" to System.currentTimeMillis(), "member" to jsonOf("id" to m.id, "name" to m.name),
-                "license" to controlLicense(usable(m.id)), "servers" to servers, "presence" to presenceJson(h),
+                "license" to controlLicense(usable(m.id)), "servers" to servers, "presence" to presenceJson(h, control = true),
                 "pendingDeposits" to if (opsOf(sub.tokenHash, m)) pending() else null,
             )
             controlRole(m, sub).entrySet().forEach { (k, v) -> hello.add(k, v) }
@@ -955,10 +958,19 @@ class SessionManager(
                 askGame(h, token.hash, run, sid)
                 return PlayReply(took = false, leave = true)
             }
+            // 같은 PC 에서 튕긴 뒤 다시 켠 게임(새 번호): 소식 연결이 끊긴 앞의 것을 대신한다. 그것이 끊은 잠수도 이번에 나올 때 되돌린다
+            for (p in onSeat(h, box)) {
+                if (p.phone || p.device != token.hash || p.run == run || h.controls.any { it.tokenHash == p.device && it.run == p.run && !it.closed }) continue
+                if (h.games.took(sid, p.run)) h.games.markTook(sid, run)
+                h.games.drop(p)
+            }
             val changed = h.games.enter(token.hash, run, token.label, sid, box.account, box.entry.address, now)
             val me = h.games.find(token.hash, run, now)!!
-            val rested = restPhones(h, onSeat(h, me.account, me.key), token.hash, run)
+            val seat = onSeat(h, me.account, me.key)
+            val rested = restPhones(h, seat, token.hash, run)
             if (rested) h.games.markTook(sid, run)
+            // 게임이 들어와 있으면 폰은 답이 없어도(인터넷이 끊김) 나온 것이다
+            for (p in seat) p.rest?.out = true
             var took = rested
             for (b in seatBoxes(h, me.account, me.key)) {
                 giveWay(h, b, run)
@@ -1076,8 +1088,9 @@ class SessionManager(
         }
         mine.seenAt = now
         val r = mine.rest ?: return SeatReply(leave = false, rest = false)
-        if (r.out != resting) {
-            r.out = resting
+        val out = resting || game != null
+        if (r.out != out) {
+            r.out = out
             seatsChanged(h)
         }
         return SeatReply(leave = false, rest = true)

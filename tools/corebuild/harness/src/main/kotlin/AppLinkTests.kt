@@ -65,6 +65,7 @@ fun appLinkTest(): Boolean {
         with(rig) { linkScenario(c) }
         with(rig) { seatScenario(c) }
         with(rig) { gameScenario(c) }
+        with(rig) { modScenario(c) }
         with(rig) { restartScenario(c) }
     } finally {
         rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
@@ -302,6 +303,53 @@ private fun LinkRig.gameScenario(c: Checks) {
     c.check("웹에서 끄면 쉬던 폰만 끝, 게임은 그대로", waitFor(2000) { phone.told() == "stop $e" } && holdersOf(web, "s1").single().get("holder").asString == "game")
     game.playing(null)
     c.check("쉬는 폰이 없으면 다시 켜기는 예전처럼 클라우드", restore().status == 200 && holderOf(web, "s1") == "cloud")
+}
+
+/** 모드는 나온 뒤 그 서버에 켜진 잠수나 다른 게임·폰의 표시가 보이면 되돌리지 않는다 (Play.turnBackOn) → 그 게임을 기다리는 폰, 튕긴 앞 게임이 그렇게 보이면 안 된다 */
+private fun LinkRig.modScenario(c: Checks) {
+    val (_, base, runner) = launch("mod")
+    val web = user(base, "Steve")
+    put(web, "s1", "play.example.org")
+    val phone = phone(web).also { it.listen() }
+    val game = game(web).also { it.listen() }
+    /** 그 게임이 마지막으로 받은 표시 */
+    fun shown(g: FakeGame) = g.seen.last { it.second.has("presence") }.second.getAsJsonArray("presence").map { it.asJsonObject.get("holder").asString }
+    fun again() = FakeGame(base, game.token).also { it.listen() }
+
+    val a = newRun()
+    phone.seat("s1", a)
+    c.check("게임이 받는 표시: 잠수 중인 폰", waitFor(2000) { shown(game) == listOf("app") })
+    game.call("POST", "servers/s1/stop", jsonOf("take" to true, "run" to game.run))
+    game.playing("s1")
+    waitFor(2000) { holders(web).size == 2 }
+    c.check("게임을 기다리는 폰은 게임의 소식에 없음 (새로 붙어도), 웹에는 있음", waitFor(2000) { shown(game) == listOf("game") } && shown(again()) == listOf("game") && holders(web).size == 2)
+    game.playing(null)
+    c.check("나오면 아무도 없는 것으로 보임", waitFor(2000) { shown(game).isEmpty() } && game.on("s1") == false)
+    game.call("POST", "servers/s1/start", JsonObject())
+    waitFor(2000) { phone.count("resume") == 1 }
+
+    // 인터넷이 끊겨 답이 없는 폰
+    phone.polite = false
+    phone.hang()
+    game.call("POST", "servers/s1/stop", jsonOf("take" to true, "run" to game.run))
+    game.playing("s1")
+    c.check("답이 없는 폰도 게임이 들어왔으면 나온 것", waitFor(2000) { game.on("s1") == false } && holdersOf(web, "s1").any { it.has("rest") })
+    c.check("늦은 알림에는 쉬라고 답하고, 게임에는 그대로 꺼진 것", answer(phone.seat("s1", a)) == "rest" && game.on("s1") == false)
+    game.playing(null)
+    val launches = runner.runs.size
+    c.check("나온 뒤 다시 켜기 → 폰의 다음 알림에 들어가도 된다고", game.call("POST", "servers/s1/start", JsonObject()).status == 200 && answer(phone.seat("s1", a)) == "in" && runner.runs.size == launches)
+    phone.seat(null, a)
+
+    // 플레이하다 튕겨서 게임을 다시 켬 (새 번호)
+    start(web, "s1")
+    runner.runs.last().online()
+    c.check("플레이 중 → 클라우드 잠수를 끊음", flag(game.playing("s1"), "took") == true)
+    game.hang()
+    repeat(3) { put(web, "s2", "other$it.example.org"); Thread.sleep(200) } // 서버가 끊긴 연결을 알아채게
+    val next = again()
+    c.check("다시 켠 게임이 앞의 것을 대신하고, 끊은 잠수도 이어서 앎", flag(next.playing("s1"), "took") == true && holdersOf(web, "s1").size == 1)
+    next.playing(null)
+    c.check("나오면 되돌림", waitFor(2000) { shown(next).isEmpty() } && next.call("POST", "servers/s1/start", JsonObject()).status == 200 && holderOf(web, "s1") == "cloud")
 }
 
 /** 우리 서버를 다시 켰을 때 */
