@@ -23,7 +23,9 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.ListSync
+import kr.jamsuham.core.cloud.PhoneIn
 import kr.jamsuham.core.cloud.PhoneSeat
+import kr.jamsuham.core.cloud.PhonesIn
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
@@ -88,6 +90,8 @@ object CloudHub {
         var error: String? = null
         /** 앱과 웹의 형식 번호가 다를 때의 안내 (연결돼 있어도 보여 준다) */
         var notice: String? = null
+        /** 클라우드 잠수에 들어와 있는 폰들([Box.phones]) 가운데 이 폰의 번호. 3.12.0 보다 예전 서버면 null */
+        var me: String? = null
         /** 폰 시계 - 서버 시계 (접속 시간·재접속까지 남은 시간을 폰 시계로 맞춰 보여 주려고) */
         var skew = 0L
         /** 이 프로세스에서 받은 마지막 줄 순번 (끊겼다 붙을 때 이어 받는 기준) */
@@ -113,6 +117,8 @@ object CloudHub {
         var traffic: Traffic? = null
         var pos: Wire.Pos? = null
         var waypoints: List<CloudClient.Spot> = emptyList()
+        /** 이 잠수에 들어와 있는 폰들 (꺼져 있으면 마지막으로 들은 것). 예전 서버면 null */
+        var phones: List<PhoneIn>? = null
         /** 화면에 안 보이는 동안(이 폰에서 잠수 중인 서버 등) 온 채팅과, 그것을 기록 파일에도 남길지 → 클라우드 화면으로 바뀔 때 채운다 */
         val spare = ArrayDeque<Pair<LogLine, Boolean>>()
     }
@@ -368,7 +374,12 @@ object CloudHub {
         when (type) {
             "status" -> {
                 b.status = Wire.parseStatus(d.obj("status"))
-                if (id != null) SessionHub.remoteStatus(id, local(b.status)) else row?.let(::show)
+                if (id != null && (!b.status.state.isActive() || inside(id, b))) SessionHub.remoteStatus(id, local(b.status)) else row?.let(::show)
+            }
+            // 이 폰이 들어갔거나 나갔으면 화면을 바꾼다
+            "phones" -> {
+                b.phones = PhonesIn.parse(d)
+                if (row != null && b.status.state.isActive() && inside(row, b) != (id != null)) show(row)
             }
             "players" -> {
                 b.players = Wire.parsePlayers(d.obj("players"))
@@ -419,6 +430,7 @@ object CloudHub {
             api < Wire.API -> tr("웹이 아직 예전 버전이라 일부가 다르게 보일 수 있습니다", "The web is an older version, so some things may look different")
             else -> null
         }
+        c.me = d.str("device")
         d.long("serverTime")?.let { c.skew = System.currentTimeMillis() - it }
         d.obj("member")?.let { m ->
             m.str("name")?.let { sp.edit().putString("member", it).apply() }
@@ -492,6 +504,7 @@ object CloudHub {
         b.traffic = traffic(o.obj("traffic"))
         b.pos = Wire.parsePos(o.get("pos"))
         b.waypoints = CloudClient.parseWaypoints(o.get("waypoints"))
+        b.phones = PhonesIn.parse(o)
         return b
     }
 
@@ -845,10 +858,26 @@ object CloudHub {
 
     // ------------------------------------------------------------ 클라우드 잠수 보기
 
-    /** 이 서버를 클라우드의 모습으로 보여 줄지 정하고, 보여 줄 것이면 지금 모습을 넣는다 */
+    /** 이 폰이 그 클라우드 잠수에 들어와 있는지. 들어가는 중이면 아직 [끊기] 를 누르지 않았을 때 */
+    private fun inside(id: String, b: Box): Boolean = starting[id]?.not() ?: PhonesIn.joined(b.phones, conn?.me)
+
+    /** 이 폰은 들어가지 않은 채 클라우드에서 돌고 있는 잠수면 들어와 있는 폰들의 이름 (웹·게임에서 켰으면 비어 있다), 아니면 null */
+    fun joinable(server: ServerEntry): List<String>? {
+        val b = boxes[server.cloudId ?: return null] ?: return null
+        return if (!b.status.state.isActive() || SessionHub.isActive(server.id) || inside(server.id, b)) null else PhonesIn.others(b.phones, conn?.me)
+    }
+
+    /** 이 폰과 같은 클라우드 잠수에 들어와 있는 다른 폰들의 이름 */
+    fun others(serverId: String): List<String> {
+        val b = boxOf(serverId)
+        return if (b == null || !b.status.state.isActive() || !SessionHub.isRemote(serverId)) emptyList() else PhonesIn.others(b.phones, conn?.me)
+    }
+
+    /** 이 서버를 클라우드의 모습으로 보여 줄지 정하고, 보여 줄 것이면 지금 모습을 넣는다. 이 폰이 들어와 있지 않은 잠수면 내린다 */
     private fun show(id: String) {
         val s = store.server(id) ?: return
         val b = boxes[s.cloudId ?: return] ?: return
+        if (b.status.state.isActive() && !inside(id, b)) return SessionHub.remoteEnd(id)
         if (!SessionHub.isRemote(id) && (SessionHub.isActive(id) || (!s.cloud && !b.status.state.isActive()))) return
         begin(id, b)
         SessionHub.remoteStatus(id, local(b.status))
@@ -912,7 +941,7 @@ object CloudHub {
     /** 클라우드에 시작을 시키고 답을 기다리는 서버 → 그 사이 [끊기] 를 눌렀는지 */
     private val starting = HashMap<String, Boolean>()
 
-    /** 클라우드에서 잠수를 시작한다. [take] = 들어가 있는 폰·게임을 내보내고, [force] = 다른 곳에서 접속 중일 수 있어도 */
+    /** 클라우드에서 잠수를 시작하거나, 이미 돌고 있으면 이 폰도 들어간다. [take] = 들어가 있는 폰·게임을 내보내고, [force] = 다른 곳에서 접속 중일 수 있어도 */
     fun start(server: ServerEntry, force: Boolean = false, take: Boolean = false): Boolean {
         val c = conn
         val web = server.cloudId
@@ -920,8 +949,10 @@ object CloudHub {
             Questions.tell(tr("웹과 연결이 필요합니다", "Link with the web first"), tr("클라우드에서 잠수하려면 설정 → 웹·게임 연결에서 이 폰을 연결하고, 서버 설정에서 '웹과 함께 쓰기' 를 켜 주세요.", "To AFK in the cloud, link this phone in Settings → Link the web and game, then turn on 'Share with the web' in the server settings."))
             return false
         }
+        // 돌고 있는 잠수에 들어가는 것이면 새로 접속하는 것이 없으니 물을 것도 먼저 올릴 설정도 없다
+        val join = joinable(server) != null
         // 이 폰의 다른 줄이 같은 계정으로 같은 서버에 들어가 있으면 서로 튕겨 낸다
-        val twin = SessionHub.activeIds().mapNotNull(store::server).firstOrNull {
+        val twin = if (join) null else SessionHub.activeIds().mapNotNull(store::server).firstOrNull {
             it.id != server.id && Wire.addressKey(it.address) == Wire.addressKey(server.address) && server.cloudAccount != null && uuidOf(it.accountId) == server.cloudAccount
         }
         if (twin != null) {
@@ -931,7 +962,7 @@ object CloudHub {
         val account = accountFor(server)
         // 이 폰에서 고른 계정이 웹에 없으면 클라우드는 웹의 계정으로 들어간다. 자동 명령어(로그인 등)도 그 계정으로 나가므로 먼저 묻는다
         val mine = accounts.get(server.accountId)?.name
-        if (server.id in ids(ACCOUNT) && account == null && mine != null) {
+        if (!join && server.id in ids(ACCOUNT) && account == null && mine != null) {
             val other = accountName(server) ?: tr("웹에 있는 다른 계정", "another account on the web")
             Questions.ask("take:${server.id}") { a ->
                 AlertDialog.Builder(a)
@@ -952,7 +983,7 @@ object CloudHub {
         begin(server.id, boxes[web])
         SessionHub.remoteStatus(server.id, SessionStatus(SessionState.PREPARING, tr("클라우드에 요청 중…", "Asking the cloud…")))
         c.stream?.retryNow()
-        val dirty = server.id in ids(DIRTY)
+        val dirty = !join && server.id in ids(DIRTY)
         starting[server.id] = false
         // 이어받기는 그쪽이 나올 때까지 답이 오지 않으므로 다른 조작이 밀리지 않게 따로 보낸다
         background {
@@ -963,15 +994,23 @@ object CloudHub {
             main.post {
                 if (conn !== c) return@post
                 val stopped = starting.remove(server.id) == true
-                if (failed != null) startFailed(server, failed, force, take, stopped) else if (stopped) stop(server.id)
+                if (failed != null) startFailed(server, failed, force, take, stopped) else if (stopped) stop(server.id) else entered(c, server.id)
             }
         }
         return true
     }
 
+    /** 들어갔다는 답을 받았다. 그 소식(phones)이 답보다 늦게 와도 화면이 잠깐 내려가지 않게 미리 적어 둔다 */
+    private fun entered(c: Conn, id: String) {
+        val b = boxOf(id) ?: return
+        val me = c.me
+        if (me != null && !PhonesIn.joined(b.phones, me)) b.phones = b.phones.orEmpty() + PhoneIn(me, "")
+        if (b.status.state.isActive()) show(id)
+    }
+
     private fun startFailed(server: ServerEntry, e: Exception, force: Boolean, take: Boolean, stopped: Boolean) {
         val id = server.id
-        SessionHub.remoteStatus(id, boxes[server.cloudId]?.let { local(it.status) } ?: SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
+        if (boxes[server.cloudId] != null) show(id) else SessionHub.remoteStatus(id, SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
         if (lost(e) || stopped) return
         val data = (e as? CloudException)?.takeIf { it.code == "in_use" }?.data
         if (data?.bool("canTake") == true) {
@@ -1009,13 +1048,25 @@ object CloudHub {
         return true
     }
 
-    fun stop(serverId: String): Boolean {
+    /** 이 폰만 나간다 — 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이면 꺼진다. [all] = 다른 폰이 있어도 끈다 */
+    fun stop(serverId: String, all: Boolean = false): Boolean {
         // 자리에 있던 쪽이 나오기를 기다리는 동안(8초까지)에는 아직 끊을 것이 없다: 켜졌다는 답이 오면 그때 끊는다
         if (serverId in starting) {
             starting[serverId] = true
             SessionHub.remoteStatus(serverId, SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
+            show(serverId)
         }
-        return run(serverId, tr("끊지 못했습니다", "Couldn't disconnect")) { c, web -> c.stop(web) }
+        val me = conn?.me
+        val leave = !all && me != null
+        return run(serverId, tr("끊지 못했습니다", "Couldn't disconnect"), done = {
+            // 다른 폰이 남아 있으면 잠수는 계속되고 이 폰의 화면만 내린다
+            val b = boxOf(serverId)
+            val rest = b?.phones?.filter { it.id != me }
+            if (leave && !rest.isNullOrEmpty()) {
+                b.phones = rest
+                show(serverId)
+            }
+        }) { c, web -> if (leave) c.leave(web) else c.stop(web) }
     }
 
     fun sendChat(serverId: String, text: String) = run(serverId, tr("보내지 못했습니다", "Not sent")) { c, web -> c.chat(web, text) }

@@ -40,6 +40,7 @@ import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
+import kr.jamsuham.core.cloud.PhonesIn
 import kr.jamsuham.core.text.ChatSearch
 import kr.jamsuham.core.text.ReadingAnchor
 import kr.jamsuham.core.text.SearchHits
@@ -772,19 +773,27 @@ class ChatPanel(
             return
         }
         if (backDialog?.isShowing == true) return
+        // 다른 폰도 들어와 있는 클라우드 잠수면 이 폰만 나가는 것과 잠수를 끄는 것이 다르다
+        val others = CloudHub.others(serverId)
         val box = ui.vertical().apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4)) }
         box.addView(ui.hint(
-            if (SessionHub.isRemote(serverId)) tr("클라우드 잠수는 화면을 나가거나 폰을 꺼도 클라우드에서 계속 접속해 있습니다.", "Cloud AFK stays connected in the cloud even if you leave this screen or turn off your phone.")
+            if (others.isNotEmpty()) PhonesIn.leaveText(others)
+            else if (SessionHub.isRemote(serverId)) tr("클라우드 잠수는 화면을 나가거나 폰을 꺼도 클라우드에서 계속 접속해 있습니다.", "Cloud AFK stays connected in the cloud even if you leave this screen or turn off your phone.")
             else tr("잠수를 유지하면 화면을 나가도 알림 줄에서 계속 접속해 있습니다.", "If you keep AFK, you stay connected from the notification even after leaving this screen."),
         ))
         val dialog = android.app.AlertDialog.Builder(activity)
             .setTitle(tr("서버 목록으로 나갈까요?", "Back to the server list?"))
             .setView(box)
             .create()
-        box.addView(ui.button(tr("잠수 유지하고 나가기", "Keep AFK and leave"), "primary") { dialog.dismiss(); onBack() }, ui.lp(Ui.MATCH, ui.dp(46)).apply { topMargin = ui.dp(10) })
-        box.addView(ui.button(tr("연결 끊고 나가기", "Disconnect and leave"), "danger") {
+        box.addView(ui.button(if (others.isEmpty()) tr("잠수 유지하고 나가기", "Keep AFK and leave") else tr("화면만 닫기", "Just close the screen"), "primary") { dialog.dismiss(); onBack() }, ui.lp(Ui.MATCH, ui.dp(46)).apply { topMargin = ui.dp(10) })
+        box.addView(ui.button(if (others.isEmpty()) tr("연결 끊고 나가기", "Disconnect and leave") else tr("이 폰만 나가기", "Leave on this phone"), "danger") {
             dialog.dismiss()
             AfkService.stop(activity, serverId)
+            onBack()
+        }, ui.lp(Ui.MATCH, ui.dp(46)).apply { topMargin = ui.dp(8) })
+        if (others.isNotEmpty()) box.addView(ui.button(tr("잠수 끄기", "Turn off AFK"), "danger") {
+            dialog.dismiss()
+            CloudHub.stop(serverId, all = true)
             onBack()
         }, ui.lp(Ui.MATCH, ui.dp(46)).apply { topMargin = ui.dp(8) })
         box.addView(ui.button(tr("머무르기", "Stay"), "plain") { dialog.dismiss() }, ui.lp(Ui.MATCH, ui.dp(46)).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
@@ -844,7 +853,8 @@ class ChatPanel(
     private fun render(s: SessionStatus) {
         val server = store.server(serverId)
         titleView.setTextIfChanged(server?.displayName ?: tr("삭제된 서버", "Deleted server"))
-        val (label, color) = stateLabel(s.state)
+        val joinable = server?.let(CloudHub::joinable)
+        val (label, color) = if (joinable != null) PhonesIn.onText(joinable) to p.muted else stateLabel(s.state)
         (statusDot.background as? android.graphics.drawable.GradientDrawable)?.setColor(color)
         val now = System.currentTimeMillis()
         val parts = ArrayList<String>()
@@ -860,6 +870,7 @@ class ChatPanel(
         if (s.reconnectCount > 0) parts.add(tr("재접속 ${s.reconnectCount}회", "Reconnects ${s.reconnectCount}"))
         s.serverVersion?.let { parts.add(it) }
         detailView.setTextIfChanged(parts.joinToString(" · "))
+        actionButton.setTextIfChanged(if (joinable != null) tr("들어가기", "Join") else tr("접속", "Connect"))
         val vis = if (s.state.isActive()) GONE else VISIBLE
         if (actionButton.visibility != vis) actionButton.visibility = vis
         val menuVis = if (SessionHub.hasServerMenu(serverId)) VISIBLE else GONE

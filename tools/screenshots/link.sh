@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 웹·게임 연결 눌러 보기 (앱 2.10.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 앱에서 만든 코드로 게임 잇기 →
-# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
+# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 다른 폰과 따로 들어가고 나가기 (2.11.0) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
 # GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
 # 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 Play 판 release APK (R8 을 거친 것)
 #                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
@@ -190,6 +190,59 @@ shot "12-list-cloud"
 row "웹에만 있는 서버" "끊기"
 web wait web -
 
+# 다른 폰(Galaxy Tab)이 켜면 이 폰은 저절로 들어가지 않는다. 폰마다 따로 들어가고 나간다
+web phone2 start web
+web wait web cloud
+see "Galaxy Tab에서 잠수 중"
+web in web 1
+shot "12b-not-in"
+row "웹에만 있는 서버" "들어가기"
+web in web 2
+see "잠수 중 · "
+unseen "들어가기"
+list
+bottom
+see "Galaxy Tab도 들어와 있음"
+shot "12c-together"
+row "웹에만 있는 서버" "나가기"
+see "이 폰이 나가도 잠수는 계속됩니다"
+shot "12d-leave"
+tap "이 폰만 나가기"
+web in web 1
+web wait web cloud
+see "Galaxy Tab에서 잠수 중"
+# 안 들어간 잠수의 채팅 화면에서 들어간다
+tap "웹에만 있는 서버"
+see "Galaxy Tab에서 잠수 중"
+shot "12e-chat-not-in"
+tap "들어가기"
+web in web 2
+see "잠수 중 · "
+unseen "들어가기"
+tap "←"
+see "화면만 닫기"
+shot "12f-back"
+tap "화면만 닫기"
+web in web 2
+# 다른 폰이 나가도 이 폰의 잠수는 그대로고, 혼자가 되면 묻지 않고 바로 끊는다
+web phone2 leave web
+web in web 1
+web wait web cloud
+list
+bottom
+unseen "Galaxy Tab"
+row "웹에만 있는 서버" "끊기"
+web wait web -
+# 채팅 화면에서 모든 폰의 잠수를 끈다
+web phone2 start web
+web wait web cloud
+row "웹에만 있는 서버" "들어가기"
+web in web 2
+tap "←"
+see "화면만 닫기"
+tap "잠수 끄기"
+web wait web -
+
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
 row "바다마을 야생" "시작"
 see "서버에 들어갔습니다" 60
@@ -203,7 +256,8 @@ see "클라우드에서 잠수 중이라\|다른 곳에서 이어받아"
 shot "14-web-took"
 list
 top
-see "☁ 클라우드"
+# 웹에서 켠 잠수에도 폰은 저절로 들어가지 않는다
+see "☁ 클라우드 · 클라우드에서 잠수 중"
 if service | grep -q "isForeground=true"; then note "실패: 폰 잠수가 끝났는데 포그라운드 서비스가 남음"; else note "폰 잠수 서비스가 끝남"; fi
 web stop pair
 web wait pair -

@@ -60,8 +60,8 @@ abstract class BaseActivity : Activity(), Starter {
             openEditor(serverId)
             return false
         }
-        // 클라우드 잠수: 이 폰의 계정·잠수 서비스·알림 권한·동시 잠수 제한과 상관없이 클라우드에 요청한다
-        if (server.cloud) return CloudHub.start(server)
+        // 클라우드 잠수(이미 돌고 있는 것에 들어가는 것도): 이 폰의 계정·잠수 서비스·알림 권한·동시 잠수 제한과 상관없이 클라우드에 요청한다
+        if (server.cloud || CloudHub.joinable(server) != null) return CloudHub.start(server)
         if (AccountStore(this).get(server.accountId) == null) {
             AlertDialog.Builder(this)
                 .setTitle(tr("계정이 필요합니다", "Account required"))

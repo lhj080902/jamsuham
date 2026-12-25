@@ -21,6 +21,7 @@ import android.widget.TextView
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.SessionStatus
+import kr.jamsuham.core.cloud.PhonesIn
 import kr.jamsuham.core.update.PlayUpdateInfo
 import kr.jamsuham.core.update.UpdatePrompt
 
@@ -270,7 +271,10 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
                 else -> tr("${s.addressLabel}  ·  ${info.online}/${info.max}명", "${s.addressLabel}  ·  ${info.online}/${info.max} online")
             })
             val st = SessionHub.status(s.id)
-            val (label, color) = when (st.state) {
+            // 클라우드에서 도는데 이 폰은 들어가지 않은 잠수 / 이 폰과 함께 들어와 있는 다른 폰들
+            val joinable = CloudHub.joinable(s)
+            val others = CloudHub.others(s.id)
+            val (label, color) = if (joinable != null) PhonesIn.onText(joinable) to ui.p.muted else when (st.state) {
                 SessionState.ONLINE -> tr("잠수 중", "AFK") to ui.p.ok
                 SessionState.WAITING_RECONNECT -> (if (PhoneSeats.resting(s.id)) st.message else tr("재접속 대기", "Waiting to reconnect")) to ui.p.warn
                 SessionState.PREPARING, SessionState.CONNECTING -> tr("접속 중", "Connecting") to ui.p.warn
@@ -282,16 +286,22 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
             if (st.state == SessionState.WAITING_RECONNECT) st.nextAttemptAtMs?.let { parts.add(tr("${((it - now).coerceAtLeast(0)) / 1000}초 뒤", "in ${((it - now).coerceAtLeast(0)) / 1000}s")) }
             if (st.reconnectCount > 0 && st.state.isActive()) parts.add(tr("재접속 ${st.reconnectCount}회", "${st.reconnectCount} reconnects"))
             // 클라우드에서 잠수 중이거나 [시작]을 누르면 클라우드에서 도는 서버
-            val cloud = SessionHub.isRemote(s.id) || (s.cloud && !st.state.isActive())
+            val cloud = joinable != null || SessionHub.isRemote(s.id) || (s.cloud && !st.state.isActive())
             if (s.demo) parts.add(tr("체험 · 로그인 필요 없음", "Demo · no sign-in needed"))
             else parts.add((if (cloud) CloudHub.accountName(s) else accounts.get(s.accountId)?.name) ?: tr("계정 없음", "No account"))
             // 웹과 연결이 끊겨 있으면 보이는 상태가 마지막으로 받은 것이므로 그렇다고 표시
             if (cloud) parts.add(0, tr("☁ 클라우드", "☁ Cloud") + (CloudHub.linkProblem()?.let { " ($it)" } ?: ""))
             // 같은 서버에 다른 곳에서 들어가 있으면 알려 준다 (쉬는 중이면 위의 글이 이미 그 말이다)
             if (!PhoneSeats.resting(s.id)) CloudHub.elsewhereLabel(s)?.let { parts.add(it) }
+            if (others.isNotEmpty()) parts.add(PhonesIn.withText(others))
             detail.setTextIfChanged(parts.joinToString(" · "))
             val active = st.state.isActive()
-            val label2 = if (active) tr("끊기", "Disconnect") else tr("시작", "Start")
+            val label2 = when {
+                joinable != null -> tr("들어가기", "Join")
+                !active -> tr("시작", "Start")
+                others.isNotEmpty() -> tr("나가기", "Leave")
+                else -> tr("끊기", "Disconnect")
+            }
             if (button.text.toString() != label2) {
                 button.text = label2
                 ui.style(button, if (active) "danger" else "primary")
@@ -366,9 +376,24 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
     }
 
     private fun toggle(id: String) {
-        if (SessionHub.isActive(id)) AfkService.stop(this, id) else if (startServer(id)) {
+        val others = CloudHub.others(id)
+        if (others.isNotEmpty()) askLeave(id, others) else if (SessionHub.isActive(id)) AfkService.stop(this, id) else if (startServer(id)) {
             if (!isWide()) openChat(id) else select(id)
         }
+    }
+
+    /** 다른 폰도 들어와 있는 클라우드 잠수: 이 폰만 나갈지, 잠수를 끌지 */
+    private fun askLeave(id: String, others: List<String>) {
+        fun stop(all: Boolean) {
+            if (SessionHub.isActive(id)) CloudHub.stop(id, all) // 묻는 사이에 꺼졌으면 할 일이 없다
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("이 폰만 나갈까요?", "Leave on this phone only?"))
+            .setMessage(PhonesIn.leaveText(others))
+            .setPositiveButton(tr("이 폰만 나가기", "Leave on this phone")) { _, _ -> stop(all = false) }
+            .setNeutralButton(tr("잠수 끄기", "Turn off AFK")) { _, _ -> stop(all = true) }
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .show()
     }
 
     // ------------------------------------------------------------ 배너 (배터리 / 업데이트)

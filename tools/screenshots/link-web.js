@@ -7,6 +7,8 @@
 //   node link-web.js rename <id> <이름>  웹에서 이름을 고친다 (나머지 설정은 그대로)
 //   node link-web.js wait <id> <누구>   그 서버에 그쪽이 들어갈 때까지 30초 기다린다 (- = 아무도 없음). 못 보면 종료 코드 1
 //   node link-web.js start|stop <id>    웹의 [시작](이어받기)·[끊기]
+//   node link-web.js phone2 start|leave|stop <id>  이 앱을 넣은 다른 폰(Galaxy Tab)이 하는 [시작·들어가기]·[이 폰만 나가기]·[잠수 끄기]. 처음 부를 때 웹에서 만든 코드로 이어진다
+//   node link-web.js in <id> <수>       그 클라우드 잠수에 들어와 있는 폰이 그 수가 될 때까지 30초 기다리고 이름을 찍는다
 //   node link-web.js at <id>            그 잠수의 자리 "x z" (소수 첫째 자리까지)
 //   node link-web.js game <id> <초> [quit]  모드를 넣은 게임이 그 서버에 들어가 <초> 동안 있다가 나온 뒤 잠수를 다시 켜 달라고 한다 (quit = 켜 달라고 하지 않음)
 // 환경 변수: LINK_STATE (토큰을 둘 파일), LINK_HOST (서버 주소의 앞부분, 기본 10.0.2.2 = 에뮬레이터에서 본 PC)
@@ -49,7 +51,7 @@ async function list() {
   });
 }
 
-const claim = async (code) => (await call('POST', 'link/claim', { code, client: 'game', version: '1.21.4', os: 'Linux' })).token;
+const claim = async (code, as = { client: 'game', version: '1.21.4', os: 'Linux' }) => (await call('POST', 'link/claim', { code, ...as })).token;
 
 async function game(sid, seconds, back) {
   const token = saved().game || await claim((await web('POST', 'link/code', {})).code);
@@ -110,6 +112,22 @@ async function game(sid, seconds, back) {
     case 'rename': await web('PUT', 'servers/' + id, { ...(await hello()).sessions.map((s) => s.entry).find((e) => e.id === id), name: arg }); break;
     case 'start': await web('POST', `servers/${id}/start`, { take: true }); break;
     case 'stop': await web('POST', `servers/${id}/stop`, {}); break;
+    case 'phone2': {
+      const token = saved().phone2 || await claim((await web('POST', 'link/code', {})).code, { client: 'app', device: 'Galaxy Tab' });
+      fs.writeFileSync(STATE, JSON.stringify({ ...saved(), phone2: token }));
+      await call('POST', `servers/${arg}/${id}`, {}, token);
+      break;
+    }
+    case 'in': {
+      let names;
+      for (const end = Date.now() + 30000; Date.now() < end; await sleep(500)) {
+        names = ((await hello()).sessions.find((s) => s.entry.id === id)?.phones || []).map((p) => p.label);
+        if (names.length === Number(arg)) { console.log(`${id}: ${names.join(', ') || '없음'}`); return; }
+      }
+      console.log(`${id}: 폰 ${arg}대를 기다렸지만 [${names}]`);
+      process.exitCode = 1;
+      break;
+    }
     case 'at': {
       const { view } = await web('POST', `servers/${id}/map`, { r: 4 });
       console.log(`${view.x} ${view.z}`);
