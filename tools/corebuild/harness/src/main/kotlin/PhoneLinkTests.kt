@@ -1,13 +1,17 @@
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.jsonOf
+import kr.jamsuham.core.Lang
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.ListSync
 import kr.jamsuham.core.cloud.MapView
+import kr.jamsuham.core.cloud.PhoneIn
 import kr.jamsuham.core.cloud.PhoneSeat
+import kr.jamsuham.core.cloud.PhonesIn
 import kr.jamsuham.core.cloud.SeatAnswer
 import kr.jamsuham.core.cloud.SeatDesk
 import kr.jamsuham.core.cloud.SeatDo
@@ -196,6 +200,24 @@ private fun LinkRig.deskScenario(c: Checks) {
 
 private fun tickUntil(p: DeskPhone, cond: () -> Boolean): Boolean = waitFor(6000) { p.on { it.tick() }; cond() }
 
+/** 클라우드 잠수에 들어와 있는 폰들을 읽고 글로 쓰는 것 */
+private fun phonesRules(c: Checks) {
+    val both = listOf(PhoneIn("a1", "앱 · Galaxy S24"), PhoneIn("b2", "앱 · Galaxy Tab"))
+    c.check("들어와 있는지: 목록에 있으면. 예전 서버(목록이나 내 번호가 없음)면 언제나", PhonesIn.joined(both, "a1") && !PhonesIn.joined(both, "c3") && !PhonesIn.joined(emptyList(), "a1") &&
+        PhonesIn.joined(null, "a1") && PhonesIn.joined(both, null))
+    c.check("다른 폰의 이름", PhonesIn.others(both, "a1") == listOf("Galaxy Tab") && PhonesIn.others(both, "c3") == listOf("Galaxy S24", "Galaxy Tab") && PhonesIn.others(null, "a1").isEmpty() && PhonesIn.others(both, null).isEmpty())
+    c.check("안 들어간 잠수의 글", PhonesIn.onText(emptyList()) == "클라우드에서 잠수 중" && PhonesIn.onText(listOf("Galaxy S24")) == "Galaxy S24에서 잠수 중" &&
+        PhonesIn.onText(listOf("Galaxy S24", "Pixel", "Tab")) == "Galaxy S24 외 2대에서 잠수 중")
+    c.check("함께 들어와 있을 때의 글", PhonesIn.withText(listOf("Galaxy Tab")) == "Galaxy Tab도 들어와 있음" && PhonesIn.withText(listOf("Galaxy Tab", "Pixel")) == "Galaxy Tab 외 1대도 들어와 있음" &&
+        PhonesIn.leaveText(listOf("Galaxy Tab")) == "Galaxy Tab도 들어와 있어서, 이 폰이 나가도 잠수는 계속됩니다.")
+    Lang.english = true
+    val english = listOf(PhonesIn.onText(emptyList()), PhonesIn.onText(listOf("Pixel", "Tab")), PhonesIn.withText(listOf("Tab")), PhonesIn.leaveText(listOf("Tab", "Pixel")))
+    Lang.english = false
+    c.check("영어로도", english == listOf("AFK in the cloud", "AFK on Pixel and 1 more", "Tab is in too", "Tab and 1 more are in too, so AFK keeps going after this phone leaves."))
+    fun read(json: String) = PhonesIn.parse(JsonParser.parseString(json).asJsonObject)?.map { it.id + "/" + it.label }
+    c.check("받은 목록 읽기", read("""{"phones":[{"id":"a1","label":"앱 · Galaxy S24"},{"label":"x"},3]}""") == listOf("a1/앱 · Galaxy S24") && read("""{"phones":[]}""") == emptyList<String>() && read("{}") == null)
+}
+
 /** 앱이 쓰는 요청이 서버의 모양과 맞는지 (가짜 실행기) */
 private fun LinkRig.clientScenario(c: Checks) {
     val (_, base, runner) = launch("client")
@@ -208,8 +230,9 @@ private fun LinkRig.clientScenario(c: Checks) {
     val (gameCode, until) = app.linkCode()
     c.check("게임 연결 코드 만들기 → 그 코드로 게임이 이어짐", gameCode.matches(Regex("[A-Z0-9]{4}-[A-Z0-9]{4}")) && until - System.currentTimeMillis() in 280_000..300_000 && claim(base, gameCode).status == 200)
     val hellos = CopyOnWriteArrayList<JsonObject>()
+    val phones = CopyOnWriteArrayList<JsonObject>()
     val stream = CloudStream(CloudClient(base, app.token), { null }, object : CloudStream.Listener {
-        override fun onEvent(type: String, data: JsonObject, id: Long?) { if (type == "hello") hellos += data }
+        override fun onEvent(type: String, data: JsonObject, id: Long?) { if (type == "hello") hellos += data else if (type == "phones") phones += data }
     }).also { it.start() }
     waitFor(3000) { hellos.isNotEmpty() }
     val snap = hellos.first().arr("sessions").single().asJsonObject
@@ -234,8 +257,22 @@ private fun LinkRig.clientScenario(c: Checks) {
     app.setting("takeNoAsk", true)
     c.check("차단과 '묻지 않기'", web.call("GET", "blocks").json.toString().contains("Villain") && web.call("GET", "me").json!!.getAsJsonObject("member").getAsJsonObject("settings").get("takeNoAsk").asBoolean)
     app.unblock("villain")
+
+    val tab = CloudClient(base, token(web, jsonOf("client" to "app", "device" to "Tab")))
+    val me = hellos.first().str("device")
+    /** 앞의 앱이 들은 마지막 소식으로 (들어와 있는지, 다른 폰들) */
+    fun inside() = phones.lastOrNull()?.takeIf { it.str("sid") == "s1" }?.let { PhonesIn.parse(it) }?.let { PhonesIn.joined(it, me) to PhonesIn.others(it, me) }
+    val alone = me != null && waitFor(2000) { inside() == true to emptyList<String>() }
+    tab.start("s1")
+    val both = waitFor(2000) { inside() == true to listOf("Tab") }
+    app.leave("s1")
+    val left = waitFor(2000) { inside() == false to listOf("Tab") } && run.stops == 0
+    tab.leave("s1")
+    c.check("폰마다 나가기: 다른 폰이 있으면 그대로, 마지막 폰이면 꺼짐", alone && both && left && run.stops == 1)
+    app.start("s1")
+    val next = runner.runs.last()
     app.stop("s1")
-    c.check("끊기·지우기", run.stops == 1 && code { app.deleteEntry("s1") } == null && code { app.start("s1") } == "not_found")
+    c.check("끊기·지우기", next !== run && next.stops == 1 && code { app.deleteEntry("s1") } == null && code { app.start("s1") } == "not_found")
     stream.stop()
 }
 
@@ -248,6 +285,7 @@ fun phoneLinkTest(): Boolean {
     try {
         listSync(c)
         seatRules(c)
+        phonesRules(c)
         with(rig) { clientScenario(c) }
         with(rig) { deskScenario(c) }
     } finally {
