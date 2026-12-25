@@ -1889,6 +1889,7 @@ const PACK_PORT = process.argv[4];
   const offline = await device((pg) => pg.route('**/api/settings', (r) => r.abort()));
   const offPop = await waitNotes(offline.pg);
   await offline.pg.keyboard.press('Escape');
+  await offline.pg.waitForTimeout(200); // 창을 닫으며 기록을 되돌리는 것(history.go)이 다음 주소로 가는 것과 겹치지 않게
   const offAgain = await reopen(offline.pg);
   await leave(offline);
   check('패치노트 팝업: 서버에 저장하지 못했어도 이 브라우저에서는 다시 안 뜸', !!offPop && !offAgain);
