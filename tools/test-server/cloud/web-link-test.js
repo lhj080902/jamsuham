@@ -213,6 +213,7 @@ class Phone extends Game {
       await pc.waitForSelector('#dialog textarea');
       const o = await pc.evaluate(() => ({ hint: [...document.querySelectorAll('#dialog .hint')].map((x) => x.textContent).find((x) => x.includes('클라우드')) || null, address: document.querySelectorAll('#dialog input')[1].placeholder }));
       await esc(pc);
+      await sleep(200); // 창을 닫으며 기록을 되돌리는 것(history.go)이 다음 주소로 가는 것과 겹치지 않게
       return o;
     };
     const anyServer = await addServer();
