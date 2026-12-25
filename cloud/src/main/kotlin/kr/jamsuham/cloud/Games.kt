@@ -200,6 +200,9 @@ class Games {
 
     fun took(sid: String, run: String): Boolean = tookBy[sid]?.run == run
 
+    /** [sid] 의 잠수를 끊게 한 것이 이 기기([device])의 게임인지 */
+    fun tookFrom(sid: String, device: String): Boolean = tookBy[sid]?.device == device
+
     /** 같은 PC 에서 튕긴 뒤 다시 켠 게임(새 번호)이 [sids] 에 들어왔다: 앞의 것이 끊은 잠수도 이번에 나올 때 되돌리게 넘겨받는다 (튕긴 지 [CRASH_MS] 안이면) */
     fun inherit(sids: List<String>, device: String, run: String, now: Long) {
         for (sid in sids) tookBy[sid]?.let { if (it.device == device && it.run != run && now - it.seenAt < CRASH_MS) markTook(sid, device, run, now) }

@@ -695,7 +695,7 @@ class HttpApi(app: CloudApp) {
                 val take = o.bool("take") == true
                 // 이어받기는 게임·폰이 나올 때까지 이 요청을 붙잡는다
                 if (take) limit("take:$memberId", 20, 60)
-                when (val r = sessions.start(w.member, id, o.bool("force") == true, take = take)) {
+                when (val r = sessions.start(w.member, id, o.bool("force") == true, take = take, by = w.token, restore = o.bool("restore") == true)) {
                     is StartResult.Ok -> ok(ex)
                     is StartResult.NotFound -> throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                     is StartResult.NotLicensed -> throw ApiError(
@@ -725,6 +725,12 @@ class HttpApi(app: CloudApp) {
                 val o = body(ex)
                 val takeBy = if (o.bool("take") == true) runOf(o.str("run")) else null
                 if (!sessions.stop(memberId, id, w.token.hash, takeBy)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
+                ok(ex)
+            }
+            // 폰 하나만 나간다 (3.12.0): 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이면 꺼진다
+            action == "leave" && method == "POST" -> {
+                if (w.token.kind != "app") throw ApiError(403, "not_allowed", "폰 앱에서만 할 수 있습니다")
+                if (!sessions.leave(memberId, id, w.token.hash)) throw ApiError(404, "not_found", "서버를 찾을 수 없습니다")
                 ok(ex)
             }
             action == "chat" && method == "POST" -> {

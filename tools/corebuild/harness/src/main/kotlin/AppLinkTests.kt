@@ -69,6 +69,8 @@ fun appLinkTest(): Boolean {
         with(rig) { gameScenario(c) }
         with(rig) { modScenario(c) }
         with(rig) { restartScenario(c) }
+        with(rig) { phonesScenario(c) }
+        with(rig) { phonesRestartScenario(c) }
     } finally {
         rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
     }
@@ -101,7 +103,7 @@ private fun LinkRig.linkScenario(c: Checks) {
     val leaks = denied.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject().also { if (p == "login/dev") it.addProperty("mode", "link") }).let { it.status != 403 || errorOf(it) != "not_allowed" } }
     c.check("app 토큰: 적어 두지 않은 경로 ${denied.size}개는 모두 403 not_allowed (주인의 앱이어도) $leaks", leaks.isEmpty())
     val allowed = listOf("GET" to "blocks", "POST" to "blocks", "POST" to "blocks/remove", "GET" to "servers/s1/waypoints") +
-        listOf("start", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
+        listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
             "inventory/use", "inventory/drop", "inventory/lock").map { "POST" to "servers/s1/$it" }
     val blocked = allowed.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject()).status.let { it == 403 || it == 401 || it >= 500 } }
     c.check("쓰는 경로 ${allowed.size}개는 열려 있음 $blocked", blocked.isEmpty())
@@ -495,4 +497,152 @@ private fun LinkRig.restartScenario(c: Checks) {
     val b = newRun()
     phone2.seat("s1", b, rest = true)
     c.check("게임이 나타나지 않으면 들어감", waitFor(6000) { phone2.last("resume")?.get("run")?.asString == b } && again.sessions.presenceOf(again.store.allMembers().single().id).size() == 1)
+}
+
+/** 그 화면이 들은 것으로 본 [sid] 잠수: 들어와 있는 폰들의 이름(모르면 null)과 상태 */
+private fun shown(ears: FakeDevice, sid: String): Pair<List<String>?, String?> {
+    var phones: List<String>? = null
+    var state: String? = null
+    fun read(o: JsonObject) {
+        o.getAsJsonArray("phones")?.let { list -> phones = list.map { it.asJsonObject.get("label").asString.removePrefix("앱 · ") } }
+        o.getAsJsonObject("status")?.let { state = it.get("state").asString }
+    }
+    for ((type, o) in ears.seen) when (type) {
+        "hello" -> o.getAsJsonArray("sessions").map { it.asJsonObject }.firstOrNull { it.getAsJsonObject("entry").get("id").asString == sid }?.let { read(it) }
+        "entry" -> o.getAsJsonObject("session").let { if (it.getAsJsonObject("entry").get("id").asString == sid) read(it) }
+        "phones", "status" -> if (o.get("sid").asString == sid) read(o)
+    }
+    return phones to state
+}
+
+/** 클라우드 잠수 하나에 폰마다 따로 들어가고 나가기 (3.12.0) */
+private fun LinkRig.phonesScenario(c: Checks) {
+    val (_, base, runner) = launch("phones")
+    val web = user(base, "Steve")
+    put(web, "s1", "play.example.org")
+    val a = phone(web, "Phone A").also { it.listen() }
+    val b = phone(web, "Phone B").also { it.listen() }
+    // 들어가지 않는 셋째 폰의 화면으로 듣는다
+    val old = phone(web, "Old")
+    val ears = FakeDevice(base, old.token).also { it.listen(all = true) }
+    val game = game(web).also { it.listen() }
+    fun FakePhone.go(vararg how: Pair<String, Any?>) = call("POST", "servers/s1/start", jsonOf(*how))
+    fun FakePhone.out() = call("POST", "servers/s1/leave").status
+    fun sees(state: String, vararg phones: String) = waitFor(3000) { shown(ears, "s1") == phones.toList() to state }
+    fun stopOnWeb() = web.call("POST", "servers/s1/stop").status == 200 && waitFor(3000) { shown(ears, "s1").second == "STOPPED" }
+    /** 켜진(접속한) 잠수 */
+    fun run() = runner.runs.last().also { it.online() }
+
+    // 들어가고 나가기
+    val from = ears.seen.size
+    c.check("A폰이 켜면 A폰만 들어와 있음", a.go().status == 200 && run().stops == 0 && sees("ONLINE", "Phone A"))
+    val news = ears.seen.drop(from)
+    c.check("누가 들어와 있는지를 상태보다 먼저 알림", news.indexOfFirst { it.first == "phones" } in 0 until news.indexOfFirst { it.first == "status" })
+    val fresh = FakeDevice(base, b.token).also { it.listen(all = true) }
+    c.check("새로 붙은 화면도 앎, 자기가 어느 기기인지도", shown(fresh, "s1") == listOf("Phone A") to "ONLINE" &&
+        fresh.last("hello")!!.get("device")?.asString == devices(web).first { it.get("label").asString == "앱 · Phone B" }.get("id").asString)
+    fresh.hang()
+    val first = runner.runs.last()
+    c.check("들어와 있지 않은 폰의 나가기는 아무 일도 없음", b.out() == 200 && first.stops == 0 && sees("ONLINE", "Phone A"))
+    c.check("들어가기는 다시 접속하지 않고 더하기만", b.go().status == 200 && b.go().status == 200 && runner.runs.size == 1 && sees("ONLINE", "Phone A", "Phone B"))
+    c.check("A폰이 나가도 잠수는 그대로", a.out() == 200 && first.stops == 0 && sees("ONLINE", "Phone B"))
+    c.check("마지막 폰이 나가면 꺼짐", b.out() == 200 && first.stops == 1 && waitFor(3000) { shown(ears, "s1").second == "STOPPED" } && holderOf(web, "s1") == null)
+
+    // 한꺼번에 끄기
+    a.go()
+    run()
+    b.go()
+    c.check("웹에서 끊고 다시 켜면 켠 폰만", stopOnWeb() && a.go().status == 200 && run().stops == 0 && sees("ONLINE", "Phone A"))
+    b.go()
+    c.check("폰의 잠수 끄기도 같음", a.call("POST", "servers/s1/stop").status == 200 && waitFor(3000) { shown(ears, "s1").second == "STOPPED" } && b.go().status == 200 && run().stops == 0 && sees("ONLINE", "Phone B"))
+    a.go()
+    c.check("들어온 적 없는 폰의 끊기(예전 앱)는 모두 끔", old.call("POST", "servers/s1/stop").status == 200 && runner.runs.last().stops == 1 && waitFor(3000) { shown(ears, "s1").second == "STOPPED" })
+
+    // 폰이 아닌 쪽에서 켜기
+    c.check("웹에서 켜면 아무 폰도 들어와 있지 않음", start(web, "s1").status == 200 && run().stops == 0 && sees("ONLINE"))
+    c.check("그 잠수에 들어간 폰이 나가면 꺼짐", b.go().status == 200 && sees("ONLINE", "Phone B") && b.out() == 200 && runner.runs.last().stops == 1)
+    a.go()
+    run()
+    stopOnWeb()
+    c.check("게임 화면에서 켜도 아무 폰도 들어와 있지 않음", game.call("POST", "servers/s1/start", JsonObject()).status == 200 && run().stops == 0 && sees("ONLINE"))
+    stopOnWeb()
+
+    // 게임이 이어받았다가 되돌리기
+    fun played() = game.call("POST", "servers/s1/stop", jsonOf("take" to true, "run" to game.run)).status == 200 && flag(game.playing("s1"), "took") == true
+    a.go()
+    run()
+    b.go()
+    val gameIn = played()
+    val refused = old.go()
+    game.playing(null)
+    c.check("게임이 끊은 잠수를 되돌리면 들어와 있던 폰 그대로 (그 사이 거절된 폰은 아님)", gameIn && errorOf(refused) == "in_use" && game.call("POST", "servers/s1/start", jsonOf("restore" to true)).status == 200 &&
+        run().stops == 0 && sees("ONLINE", "Phone A", "Phone B"))
+    c.check("게임 화면의 '게임 나가고 잠수' 도 같음", played() && game.call("POST", "servers/s1/start", jsonOf("take" to true)).status == 200 && run().stops == 0 && sees("ONLINE", "Phone A", "Phone B"))
+    stopOnWeb()
+    b.seat("s1", newRun())
+    game.playing("s1")
+    waitFor(2000) { holdersOf(web, "s1").any { it.has("rest") } }
+    c.check("폰의 직접 잠수를 이어받은 게임이 클라우드를 켜면, 예전에 들어와 있던 폰은 아님", game.call("POST", "servers/s1/start", jsonOf("take" to true)).status == 200 && run().stops == 0 && sees("ONLINE"))
+    stopOnWeb()
+
+    // 때가 겹칠 때
+    game.polite = false
+    game.playing("s1")
+    val waiting = CompletableFuture.supplyAsync { a.go("take" to true) }.also { Thread.sleep(400) }
+    val left = a.out()
+    c.check("게임이 나오기를 기다리는 시작은 나가기로 취소됨", left == 200 && waiting.get().status == 400 && holdersOf(web, "s1").none { it.get("holder").asString == "cloud" })
+    game.playing(null)
+    game.polite = true
+    a.go()
+    val slow = run().also { it.delivers = false }
+    val again = a.out() == 200 && slow.stops == 1 && b.go().status == 200 && old.go().status == 200
+    val launches = runner.runs.size
+    slow.delivers = true
+    slow.stop()
+    c.check("끄는 중에 다른 폰들이 들어가면 다 꺼진 뒤 다시 켜지고 그 폰들만", again && waitFor(4000) { runner.runs.size == launches + 1 } && run().stops == 0 && sees("ONLINE", "Phone B", "Old"))
+    stopOnWeb()
+    c.check("두 폰이 동시에 나가도 꺼짐 (20번)", (1..20).all {
+        a.go()
+        val run = run()
+        b.go()
+        listOf(a, b).map { p -> CompletableFuture.supplyAsync { p.out() } }.all { it.get() == 200 } && run.stops == 1 && waitFor(3000) { shown(ears, "s1").second == "STOPPED" }
+    })
+    a.go()
+    run()
+    val direct = answer(b.seat("s1", newRun(), take = true))
+    val told = b.count("takeover")
+    c.check("늦은 나가기는 다른 폰의 직접 잠수를 끊지 않음", direct == "in" && a.out() == 200 && b.count("takeover") == told && holdersOf(web, "s1").singleOrNull()?.get("label")?.asString == "앱 · Phone B")
+    web.call("POST", "servers/s1/stop")
+
+    // 연결이 끊긴 폰
+    val lost = phone(web, "Lost")
+    val gone = phone(web, "Gone")
+    lost.go()
+    val kept = run()
+    gone.go()
+    sees("ONLINE", "Lost", "Gone")
+    web.call("POST", "devices/${devices(web).first { it.get("label").asString == "앱 · Lost" }.get("id").asString}/revoke")
+    c.check("웹에서 폰을 로그아웃시키면 그 폰만 빠짐", kept.stops == 0 && sees("ONLINE", "Gone"))
+    c.check("마지막 폰이 웹 연결을 끊어도 잠수는 그대로", gone.call("POST", "logout").status == 200 && sees("ONLINE") && kept.stops == 0)
+
+    c.check("나가기는 폰만, 없는 서버는 404", listOf(web.call("POST", "servers/s1/leave"), game.call("POST", "servers/s1/leave")).all { it.status == 403 && errorOf(it) == "not_allowed" } &&
+        a.call("POST", "servers/nope/leave").status == 404)
+    c.check("가벼운 소식에는 들어와 있는 폰이 없음", (a.seen + b.seen + game.seen).none { "phones" in it.second.toString() })
+    a.go()
+    c.check("서버를 지우고 같은 이름으로 다시 넣으면 아무도 없음", sees("ONLINE", "Phone A") && web.call("DELETE", "servers/s1").status == 200 && put(web, "s1", "play.example.org").status == 200 && sees("IDLE"))
+}
+
+/** 우리 서버를 다시 켜도 들어와 있던 폰 그대로 */
+private fun LinkRig.phonesRestartScenario(c: Checks) {
+    val (app, base, runner) = launch("phonesboot")
+    val web = user(base, "Steve")
+    put(web, "s1", "play.example.org")
+    val phones = listOf(phone(web, "Phone A"), phone(web, "Phone B"))
+    for (p in phones) p.call("POST", "servers/s1/start", JsonObject())
+    runner.runs.last().online()
+    app.stop()
+    val next = FakeRunner("x")
+    CloudApp(app.config).also { it.scheduler.add(next); it.start(); apps += it }
+    val ears = FakeDevice(base, phones[0].token).also { it.listen(all = true) }
+    c.check("우리 서버를 다시 켜도 들어와 있던 폰 그대로 이어짐", waitFor(6000) { next.runs.size == 1 } && run { next.runs.last().online(); waitFor(3000) { shown(ears, "s1") == listOf("Phone A", "Phone B") to "ONLINE" } })
 }

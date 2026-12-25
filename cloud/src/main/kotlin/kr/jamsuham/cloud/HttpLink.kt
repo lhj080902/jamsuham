@@ -32,7 +32,7 @@ internal fun gameMay(method: String, seg: List<String>, query: Map<String, Strin
 
 /** 앱이 서버 하나에 할 수 있는 것 (servers/{id}/ 뒤, POST) */
 private val APP_SERVER = setOf(
-    "start", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
+    "start", "leave", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
     "inventory/use", "inventory/drop", "inventory/lock",
 )
 
