@@ -1,5 +1,6 @@
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.sun.net.httpserver.HttpServer
 import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.core.Lang
@@ -23,6 +24,7 @@ import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.world.TapeFrame
 import java.io.File
+import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -218,13 +220,39 @@ private fun phonesRules(c: Checks) {
     c.check("받은 목록 읽기", read("""{"phones":[{"id":"a1","label":"앱 · Galaxy S24"},{"label":"x"},3]}""") == listOf("a1/앱 · Galaxy S24") && read("""{"phones":[]}""") == emptyList<String>() && read("{}") == null)
 }
 
+private fun code(f: () -> Unit): String? = try { f(); null } catch (e: CloudException) { e.code }
+
+/** 나가기(leave)를 모르는 예전 서버: 앱에 정해 두지 않은 경로는 not_allowed */
+private fun olderServer(c: Checks) {
+    val asked = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/") { x ->
+        val path = x.requestURI.path.removePrefix("/api/servers/")
+        asked += path
+        val (status, body) = when {
+            path.startsWith("gone/") -> 404 to """{"error":"not_found"}"""
+            path.endsWith("/stop") -> 200 to """{"ok":true}"""
+            else -> 403 to """{"error":"not_allowed"}"""
+        }
+        x.sendResponseHeaders(status, body.length.toLong())
+        x.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+        val app = CloudClient("http://127.0.0.1:${server.address.port}")
+        c.check("나가기를 모르는 예전 서버면 예전처럼 끔", code { app.leave("s1") } == null && asked == listOf("s1/leave", "s1/stop"))
+        c.check("다른 까닭으로 못 나가면 끄지 않음", code { app.leave("gone") } == "not_found" && asked.last() == "gone/leave")
+    } finally {
+        server.stop(0)
+    }
+}
+
 /** 앱이 쓰는 요청이 서버의 모양과 맞는지 (가짜 실행기) */
 private fun LinkRig.clientScenario(c: Checks) {
     val (_, base, runner) = launch("client")
     val web = user(base, "Steve")
     web.call("POST", "login/dev", jsonOf("name" to "Alex", "mode" to "link"))
     val app = CloudClient(base, token(web, jsonOf("client" to "app", "device" to "Pixel")))
-    fun code(f: () -> Unit): String? = try { f(); null } catch (e: CloudException) { e.code }
     val e = CloudEntry(id = "s1", name = "폰에서", address = "play.example.org", joinCommands = listOf("/잠수"))
     app.putEntry(e, offlineId("Alex"))
     val (gameCode, until) = app.linkCode()
@@ -286,6 +314,7 @@ fun phoneLinkTest(): Boolean {
         listSync(c)
         seatRules(c)
         phonesRules(c)
+        olderServer(c)
         with(rig) { clientScenario(c) }
         with(rig) { deskScenario(c) }
     } finally {

@@ -1056,17 +1056,16 @@ object CloudHub {
             SessionHub.remoteStatus(serverId, SessionStatus(SessionState.STOPPED, tr("꺼짐", "Off")))
             show(serverId)
         }
-        val me = conn?.me
-        val leave = !all && me != null
         return run(serverId, tr("끊지 못했습니다", "Couldn't disconnect"), done = {
             // 다른 폰이 남아 있으면 잠수는 계속되고 이 폰의 화면만 내린다
             val b = boxOf(serverId)
+            val me = conn?.me
             val rest = b?.phones?.filter { it.id != me }
-            if (leave && !rest.isNullOrEmpty()) {
+            if (!all && me != null && !rest.isNullOrEmpty()) {
                 b.phones = rest
                 show(serverId)
             }
-        }) { c, web -> if (leave) c.leave(web) else c.stop(web) }
+        }) { c, web -> if (all) c.stop(web) else c.leave(web) }
     }
 
     fun sendChat(serverId: String, text: String) = run(serverId, tr("보내지 못했습니다", "Not sent")) { c, web -> c.chat(web, text) }

@@ -143,9 +143,13 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         post("servers/$id/start", "force" to force, "take" to take)
     }
 
-    /** 이 폰만 클라우드 잠수에서 나간다: 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이면 꺼진다 ([PhonesIn]). 3.12.0 보다 예전 서버면 not_allowed */
+    /** 이 폰만 클라우드 잠수에서 나간다: 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이면 꺼진다 ([PhonesIn]). 나가기를 모르는 예전 서버(3.12.0 전)면 예전처럼 끈다 */
     fun leave(id: String) {
-        request("POST", "servers/$id/leave")
+        try {
+            request("POST", "servers/$id/leave")
+        } catch (e: CloudException) {
+            if (e.code == "not_allowed") stop(id) else throw e
+        }
     }
 
     /** 잠수를 끈다 (모든 폰에서) */

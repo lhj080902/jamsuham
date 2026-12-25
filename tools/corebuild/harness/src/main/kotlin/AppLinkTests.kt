@@ -591,7 +591,12 @@ private fun LinkRig.phonesScenario(c: Checks) {
     val waiting = CompletableFuture.supplyAsync { a.go("take" to true) }.also { Thread.sleep(400) }
     val left = a.out()
     c.check("게임이 나오기를 기다리는 시작은 나가기로 취소됨", left == 200 && waiting.get().status == 400 && holdersOf(web, "s1").none { it.get("holder").asString == "cloud" })
+    val before = runner.runs.size
+    val both = listOf(a, b).map { p -> CompletableFuture.supplyAsync { p.go("take" to true) } }.also { Thread.sleep(400) }
     game.playing(null)
+    c.check("게임이 나오기를 함께 기다린 두 폰은 둘 다 들어와 있음", both.all { it.get().status == 200 } && runner.runs.size == before + 1 && run().stops == 0 &&
+        waitFor(3000) { shown(ears, "s1").let { (phones, state) -> phones?.sorted() == listOf("Phone A", "Phone B") && state == "ONLINE" } })
+    stopOnWeb()
     game.polite = true
     a.go()
     val slow = run().also { it.delivers = false }
