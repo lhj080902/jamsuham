@@ -5,7 +5,7 @@ export const NOTES = [
   {
     v: '3.12.0', d: '2026-12-25',
     better: [
-      ["폰을 여러 대 연결했으면 클라우드 잠수에 폰마다 따로 들어가고 나갑니다 — 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속됩니다 (앱 2.11.0부터)", "With several phones linked, each phone joins and leaves cloud AFK on its own — when one leaves, AFK keeps going while another phone is in (app 2.11.0 and later)"],
+      ["잠수크래프트 앱을 폰 여러 대에 연결했으면, 이제 폰마다 따로 클라우드 잠수에 들어가고 나갑니다. 한 폰이 앱에서 나가도 다른 폰은 끊기지 않고 잠수가 계속됩니다 (앱 2.11.0부터). 웹 화면은 예전과 같습니다", "With the Jamsucraft app linked on several phones, each phone now joins and leaves cloud AFK on its own. When one phone leaves in the app, the others stay in and AFK keeps going (app 2.11.0 and later). The web works as before"],
       ["앱 2.11.0부터는 웹이나 게임에서 켠 잠수에 앱이 저절로 들어가지 않습니다. 앱의 목록에 '클라우드에서 잠수 중'으로 보이고, [들어가기]를 누르면 들어갑니다. 웹의 [끊기]는 지금처럼 잠수를 끕니다", "From app 2.11.0, the app no longer enters AFK started on the web or in the game by itself. Its list shows 'AFK in the cloud' and you press [Join] to enter. [Disconnect] on the web still turns AFK off"],
     ],
     how: [
