@@ -87,9 +87,10 @@ fun patchNotesTest(): Boolean {
         val before = json.filter { PatchNotes.unseen(PatchNotes.parse(raw), it.get("v").asString, true).any { n -> n.version == "2.10.0" } }
         same("Play 판: 연결이 없던 버전(2.9.0까지)의 글에 클라우드·웹 이야기가 없음", about("클라우드|웹|cloud|the web|website", before.flatMap(::linesOf).filter { it.size() == 2 }), emptyList<String>())
         same("그 버전이 있음 (위의 시험이 빈 것을 보지 않게)", before.firstOrNull()?.get("v")?.asString, "2.9.0")
-        val linking = listOf(false, true).map { play -> PatchNotes.parse(raw, play).firstOrNull { it.version == "2.10.0" } }
-        same("2.10.0: 어느 판에서나 앱에서 게임 코드를 만드는 법이 나옴", linking.map { n -> n?.how.orEmpty().any { (_, steps) -> steps.any { "[게임 연결 코드 만들기]" in it } } }, listOf(true, true))
-        same("2.10.0: 웹과 연결하는 법은 Play 판에 꼭", linking[1]?.how.orEmpty().any { (_, steps) -> steps.any { "'웹·게임 연결'" in it && "코드" in it } }, true)
+        // 쓰는 법은 새 버전을 낼 때마다 그 버전의 글로 옮긴다
+        val linking = listOf(false, true).map { play -> PatchNotes.parse(raw, play).firstOrNull { it.how.isNotEmpty() } }
+        same("쓰는 법: 어느 판에서나 앱에서 게임 코드를 만드는 법이 나옴", linking.map { n -> n?.how.orEmpty().any { (_, steps) -> steps.any { "[게임 연결 코드 만들기]" in it } } }, listOf(true, true))
+        same("쓰는 법: 웹과 연결하는 법은 Play 판에 꼭", linking[1]?.how.orEmpty().any { (_, steps) -> steps.any { "'웹·게임 연결'" in it && "코드" in it } }, true)
         same("어느 판의 글에도 결제 이야기가 없음", about("결제|이용권|요금|payment|price|purchase", lines), emptyList<String>())
     } finally {
         Lang.english = was

@@ -1,14 +1,12 @@
 [
   {
-    "v": "2.10.0", "d": "2026-12-24",
-    "add": [
-      ["웹(jamsucraft.com)·마인크래프트 게임과 연결할 수 있습니다 — 설정 → '웹·게임 연결'에 웹에서 만든 코드를 한 번 적으면 이 폰·웹·게임이 같은 서버 목록을 쓰고, 어디서 잠수 중인지 서로 보고 이어받습니다", "Link the app with the web (jamsucraft.com) and the Minecraft game — enter a code from the web once under Settings → 'Link the web and game'. Your phone, the web and the game then share one server list, see where you are AFK and take over from each other", "play"],
-      ["클라우드에서 도는 잠수를 폰 잠수와 똑같은 화면에서 보고 조작합니다 — 채팅·서버 메뉴·인벤토리·접속자는 물론 지도에서 걷기·웅크리기·문 열기까지", "See and control cloud AFK on the same screens as AFK on your phone — chat, server menus, inventory and players, plus walking, sneaking and doors on the map", "play"],
-      ["게임을 잇는 코드를 앱에서 바로 만들 수 있습니다 — 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "Create the game's link code right in the app — Settings → 'Link the web and game' → [Create a game link code]"],
-      ["폰으로 잠수 중인 서버에 모드를 넣은 게임으로 들어가면 폰이 비켜 주고, 게임이 끝나면 다시 잠수합니다", "Join a server your phone is AFK on with the modded game and the phone steps aside, then goes AFK again when you stop playing", "play"]
-    ],
+    "v": "2.11.0", "d": "2026-12-25",
     "better": [
-      ["처음 켤 때 뜨던 긴 약관 동의 창을 단추 하나짜리 첫 화면으로 바꿨습니다", "The long consent window on first launch is now a simple start screen with one button"]
+      ["클라우드 잠수에 폰마다 따로 들어가고 나갑니다 — 다른 폰이나 웹에서 켠 잠수는 목록에 보이기만 하고, [들어가기]를 눌러야 이 폰도 들어갑니다", "Each phone now joins and leaves cloud AFK on its own — AFK started on another phone or the web only shows up in the list, and this phone enters when you press [Join]"],
+      ["다른 폰도 들어와 있으면 나갈 때 [이 폰만 나가기]와 [잠수 끄기] 가운데 고릅니다. 마지막 폰이 나가면 잠수가 꺼집니다", "When another phone is in too, leaving lets you choose [Leave on this phone] or [Turn off AFK]. AFK turns off when the last phone leaves"]
+    ],
+    "fix": [
+      ["폰 두 대를 연결해 쓸 때 한 폰에서 끊으면 다른 폰의 클라우드 잠수까지 끊기던 것", "With two phones linked, disconnecting on one also disconnected cloud AFK on the other"]
     ],
     "how": [
       {"t": ["웹과 연결하기 (한 번만)", "Link with the web (once)"], "steps": [
@@ -29,8 +27,21 @@
       {"t": ["클라우드에서 잠수하기", "AFK in the cloud"], "steps": [
         ["서버 설정의 '웹 · 클라우드'에서 '클라우드에서 잠수'를 켜고 저장합니다", "In the server settings, turn on 'AFK in the cloud' under 'Web and cloud' and save"],
         ["목록에서 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 스위치를 끄면 다시 폰으로 잠수합니다", "Press [Start] in the list to AFK in the cloud — it keeps going with your phone off. Turn the switch off to AFK from the phone again"],
+        ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 되고, 이용 기간이 있는 회원만 쓸 수 있습니다. 폰으로 하는 잠수는 지금처럼 어느 서버에서나 됩니다", "For now, cloud AFK works only on dose.kr and only for members with an active access period. AFK from the phone works on any server, as before"]
       ]}
+    ]
+  },
+  {
+    "v": "2.10.0", "d": "2026-12-24",
+    "add": [
+      ["웹(jamsucraft.com)·마인크래프트 게임과 연결할 수 있습니다 — 설정 → '웹·게임 연결'에 웹에서 만든 코드를 한 번 적으면 이 폰·웹·게임이 같은 서버 목록을 쓰고, 어디서 잠수 중인지 서로 보고 이어받습니다", "Link the app with the web (jamsucraft.com) and the Minecraft game — enter a code from the web once under Settings → 'Link the web and game'. Your phone, the web and the game then share one server list, see where you are AFK and take over from each other", "play"],
+      ["클라우드에서 도는 잠수를 폰 잠수와 똑같은 화면에서 보고 조작합니다 — 채팅·서버 메뉴·인벤토리·접속자는 물론 지도에서 걷기·웅크리기·문 열기까지", "See and control cloud AFK on the same screens as AFK on your phone — chat, server menus, inventory and players, plus walking, sneaking and doors on the map", "play"],
+      ["게임을 잇는 코드를 앱에서 바로 만들 수 있습니다 — 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "Create the game's link code right in the app — Settings → 'Link the web and game' → [Create a game link code]"],
+      ["폰으로 잠수 중인 서버에 모드를 넣은 게임으로 들어가면 폰이 비켜 주고, 게임이 끝나면 다시 잠수합니다", "Join a server your phone is AFK on with the modded game and the phone steps aside, then goes AFK again when you stop playing", "play"]
+    ],
+    "better": [
+      ["처음 켤 때 뜨던 긴 약관 동의 창을 단추 하나짜리 첫 화면으로 바꿨습니다", "The long consent window on first launch is now a simple start screen with one button"]
     ]
   },
   {

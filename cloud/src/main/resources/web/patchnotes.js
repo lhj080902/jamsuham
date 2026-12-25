@@ -3,14 +3,10 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.11.2', d: '2026-12-24',
-    add: [
-      ["Google Play에서 받은 앱도 연결할 수 있습니다 (2.10.0부터) — 이제 웹·앱·게임 어디서나 서로의 잠수를 보고 이어받습니다", "The Google Play app can be linked too (2.10.0 and later) — the web, the app and the game can now all see and take over each other's AFK"],
-      ["연결한 앱에서도 게임 연결 코드를 만들 수 있습니다 — 앱의 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "You can create the game's link code in a linked app too — in the app, Settings → 'Link the web and game' → [Create a game link code]"],
-    ],
+    v: '3.12.0', d: '2026-12-25',
     better: [
-      ["처음 로그인할 때 나이를 고르던 동의 창을 한 문장과 단추 하나로 줄였습니다", "The consent window on your first sign-in is now one sentence and one button instead of a list of ages"],
-      ["폰이 하고 있는 잠수는 게임에서 '폰에서 잠수 중'으로 보입니다 (모드 1.0.1)", "AFK running on your phone now shows as 'AFK on your phone' in the game (mod 1.0.1)"],
+      ["폰을 여러 대 연결했으면 클라우드 잠수에 폰마다 따로 들어가고 나갑니다 — 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속됩니다 (앱 2.11.0부터)", "With several phones linked, each phone joins and leaves cloud AFK on its own — when one leaves, AFK keeps going while another phone is in (app 2.11.0 and later)"],
+      ["앱 2.11.0부터는 웹이나 게임에서 켠 잠수에 앱이 저절로 들어가지 않습니다. 앱의 목록에 '클라우드에서 잠수 중'으로 보이고, [들어가기]를 누르면 들어갑니다. 웹의 [끊기]는 지금처럼 잠수를 끕니다", "From app 2.11.0, the app no longer enters AFK started on the web or in the game by itself. Its list shows 'AFK in the cloud' and you press [Join] to enter. [Disconnect] on the web still turns AFK off"],
     ],
     how: [
       { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
@@ -38,8 +34,20 @@ export const NOTES = [
       { t: ["폰 앱에서 쓰기", "Use it in the phone app"], steps: [
         ["서버 목록·웨이포인트·차단 목록을 웹과 앱이 함께 씁니다. 어느 쪽에서 고쳐도 같이 바뀝니다", "The web and the app share your server list, waypoints and block list. Change them on either side and both follow"],
         ["앱의 서버 설정에서 '클라우드에서 잠수'를 켜고 [시작]을 누르면 클라우드에서 잠수합니다. 폰을 꺼도 이어집니다. 끄면 폰으로 잠수합니다", "Turn on 'AFK in the cloud' in the app's server settings and press [Start] to AFK in the cloud — it keeps going with your phone off. Turn it off to AFK from the phone"],
+        ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.11.2', d: '2026-12-24',
+    add: [
+      ["Google Play에서 받은 앱도 연결할 수 있습니다 (2.10.0부터) — 이제 웹·앱·게임 어디서나 서로의 잠수를 보고 이어받습니다", "The Google Play app can be linked too (2.10.0 and later) — the web, the app and the game can now all see and take over each other's AFK"],
+      ["연결한 앱에서도 게임 연결 코드를 만들 수 있습니다 — 앱의 설정 → '웹·게임 연결' → [게임 연결 코드 만들기]", "You can create the game's link code in a linked app too — in the app, Settings → 'Link the web and game' → [Create a game link code]"],
+    ],
+    better: [
+      ["처음 로그인할 때 나이를 고르던 동의 창을 한 문장과 단추 하나로 줄였습니다", "The consent window on your first sign-in is now one sentence and one button instead of a list of ages"],
+      ["폰이 하고 있는 잠수는 게임에서 '폰에서 잠수 중'으로 보입니다 (모드 1.0.1)", "AFK running on your phone now shows as 'AFK on your phone' in the game (mod 1.0.1)"],
     ],
   },
   {
