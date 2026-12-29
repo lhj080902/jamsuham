@@ -168,9 +168,7 @@ export const hhmm = (ms) => { const d = new Date(ms); return String(d.getHours()
 // 한국 시간 (이용 기간·입금·기록은 모두 이 시각으로 보인다)
 const KST = { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' };
 const kstFull = new Intl.DateTimeFormat('ko-KR', { ...KST, hour: '2-digit', minute: '2-digit' });
-const kstDay = new Intl.DateTimeFormat('ko-KR', KST);
 export const kst = (ms) => kstFull.format(new Date(ms));
-export const kstDate = (ms) => kstDay.format(new Date(ms));
 
 // 운영 화면의 날짜 (3.9.0). 모두 한국 시각
 const seoul = (ko, en) => {
@@ -189,6 +187,11 @@ const thisYear = (ms) => day(ms).match(/\d{4}/)[0] === day(Date.now()).match(/\d
 export const longDay = (ms) => (thisYear(ms) ? noYear : withYear)(ms);
 /** 이용 기간이 끝나는 날 (밤 12시 정각에 끝나면 그 앞날 — 서버의 남은 날과 같은 셈) */
 export const endDay = (ms) => day(ms - 1);
+export const SOON_DAYS = 7; // 서버의 "곧 끝남" 과 같은 날수
+const koreanDay = (ms) => Math.floor((ms + 9 * 3600000) / 86400000);
+/** 이용 기간의 남은 날 (3.12.1): 한국 날짜의 차이 (0 = 오늘 끝남) — 서버의 daysLeft(License.kt) 와 같은 셈. 이미 지났으면 -1 (서버가 끝났다고 알리기 전 몇 분) */
+export const daysLeft = (until, now) => (until > now ? koreanDay(until - 1) - koreanDay(now) : -1);
+export const leftText = (n) => (n > 0 ? t(`${n}일 남음`, `${n} day${n === 1 ? '' : 's'} left`) : n ? t('끝남', 'Ended') : t('오늘 끝남', 'Ends today'));
 /** 때: 오늘이면 '오늘 18:49', 올해면 '12. 13. 18:49', 다른 해는 연도까지 */
 export function when(ms) {
   const d = day(ms);

@@ -206,7 +206,7 @@ async function run(browser, label, device, results, wide = false) {
   check('계정이 없을 때: "계정 연결 필요" 는 상태 아래 따로 한 줄로, 상태 글이 길어도 다 보임', warn.own && warn.shown);
 
   // 위 줄 (3.6.2, 사용자 요청 "위에 잠수크래프트 클라우드가 지금 아래로 내려가있어서 화면을 많이 차지"): 제목이 꺾이지 않고 위 줄이 낮게.
-  // 이용권 표시(유료 회원)가 있어도 그대로 — 단추가 화면 밖으로 밀리지 않고, 폰(560px 이하)은 이용권을 짧게(~월.일)
+  // 이용권 표시(유료 회원)가 있어도 그대로 — 단추가 화면 밖으로 밀리지 않고, 폰(560px 이하)은 이용권을 짧게(D-남은 날, 3.12.1)
   const topBar = () => page.evaluate(() => {
     const vis = (e) => !!e && e.getClientRects().length > 0;
     const b = document.querySelector('.title b'), cs = getComputedStyle(b);
@@ -230,14 +230,16 @@ async function run(browser, label, device, results, wide = false) {
     renderLicenseBadge();
   }, lic);
   const top0 = await topBar();
-  await setLicense({ active: true, source: 'key', until: Date.now() + 30 * 86400e3, forever: false, sessions: 3 });
+  await setLicense({ active: true, source: 'license', until: Date.now() + 30 * 86400e3, forever: false, sessions: 3 });
   const top1 = await topBar();
+  await setLicense({ active: true, source: 'license', until: Date.now() + 365 * 86400e3, forever: false, sessions: 3 });
+  const top2 = await topBar();
   await setLicense({ active: true, source: 'open', until: null, forever: true, sessions: 0 });
   const small = await page.evaluate(() => innerWidth <= 560);
-  console.log('        위 줄', JSON.stringify(top0), '· 이용권 표시', JSON.stringify(top1));
+  console.log('        위 줄', JSON.stringify(top0), '· 이용권 표시', JSON.stringify(top1), JSON.stringify(top2));
   check('위 줄: 제목 한 줄(안 잘림), 낮게, 버튼이 화면 안', top0.lines === 1 && !top0.titleCut && top0.h <= 56 && top0.inside && top0.fits);
-  check('위 줄: 이용권 표시가 있어도 한 줄·버튼이 화면 안' + (small ? ', 폰은 짧게(~월.일)' : ''),
-    top1.lines === 1 && top1.h <= 56 && top1.inside && top1.fits && !!top1.lic && !top1.licCut && (!small || /^~\d{2}\.\d{2}$/.test(top1.lic)));
+  check('위 줄: 이용권 표시가 있어도 한 줄·제목 안 잘림·버튼이 화면 안, 남은 날' + (small ? '은 짧게(D-30·D-365)' : ''),
+    [[top1, 30], [top2, 365]].every(([x, n]) => x.lines === 1 && !x.titleCut && x.h <= 56 && x.inside && x.fits && !x.licCut && (small ? x.lic === `D-${n}` : x.lic.startsWith(`이용권 ${n}일 남음`))));
   // 한 칸 화면(폰·세로 태블릿)에서 서버를 보는 동안은 바닥글을 숨긴다 (서버 목록·로그인 화면에는 그대로)
   if (phone) check('한 칸 화면: 서버를 보는 동안 바닥글 숨김', !(await page.isVisible('#main > .foot')));
   // … 서버를 보던 중에 이용권이 끝나 이용권(구매) 화면이 서버 화면을 가리면 바닥글(공식 제품 아님·약관·사업자 정보)이 다시 보여야 한다 (3.6.2 마지막 검토)

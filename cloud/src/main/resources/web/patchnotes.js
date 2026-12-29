@@ -3,10 +3,12 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.12.0', d: '2026-12-25',
+    v: '3.12.1', d: '2026-12-29',
     better: [
-      ["잠수크래프트 앱을 폰 여러 대에 연결했으면, 이제 폰마다 따로 클라우드 잠수에 들어가고 나갑니다. 한 폰이 앱에서 나가도 다른 폰은 끊기지 않고 잠수가 계속됩니다 (앱 2.11.0부터). 웹 화면은 예전과 같습니다", "With the Jamsucraft app linked on several phones, each phone now joins and leaves cloud AFK on its own. When one phone leaves in the app, the others stay in and AFK keeps going (app 2.11.0 and later). The web works as before"],
-      ["앱 2.11.0부터는 웹이나 게임에서 켠 잠수에 앱이 저절로 들어가지 않습니다. 앱의 목록에 '클라우드에서 잠수 중'으로 보이고, [들어가기]를 누르면 들어갑니다. 웹의 [끊기]는 지금처럼 잠수를 끕니다", "From app 2.11.0, the app no longer enters AFK started on the web or in the game by itself. Its list shows 'AFK in the cloud' and you press [Join] to enter. [Disconnect] on the web still turns AFK off"],
+      ["웹 화면 맨 위에 이용권이 며칠 남았는지 바로 보입니다 (예전에는 끝나는 날짜). 끝나기 7일 전부터는 색이 바뀌고, 누르면 끝나는 날짜와 시각이 나옵니다", "The top of the web page now shows how many days are left on your licence (it used to show the end date). The colour changes for the last 7 days, and pressing it shows the exact end date and time"],
+    ],
+    fix: [
+      ["컴퓨터가 잠들었거나 인터넷이 끊긴 사이 이용 기간이 늘거나 끝나면, 웹을 새로고침하기 전까지 예전 이용권이 보이던 것을 고쳤습니다", "If your licence was extended or ended while your computer was asleep or offline, the web page no longer keeps showing the old licence until you reload"],
     ],
     how: [
       { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
@@ -37,6 +39,13 @@ export const NOTES = [
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.12.0', d: '2026-12-25',
+    better: [
+      ["잠수크래프트 앱을 폰 여러 대에 연결했으면, 이제 폰마다 따로 클라우드 잠수에 들어가고 나갑니다. 한 폰이 앱에서 나가도 다른 폰은 끊기지 않고 잠수가 계속됩니다 (앱 2.11.0부터). 웹 화면은 예전과 같습니다", "With the Jamsucraft app linked on several phones, each phone now joins and leaves cloud AFK on its own. When one phone leaves in the app, the others stay in and AFK keeps going (app 2.11.0 and later). The web works as before"],
+      ["앱 2.11.0부터는 웹이나 게임에서 켠 잠수에 앱이 저절로 들어가지 않습니다. 앱의 목록에 '클라우드에서 잠수 중'으로 보이고, [들어가기]를 누르면 들어갑니다. 웹의 [끊기]는 지금처럼 잠수를 끕니다", "From app 2.11.0, the app no longer enters AFK started on the web or in the game by itself. Its list shows 'AFK in the cloud' and you press [Join] to enter. [Disconnect] on the web still turns AFK off"],
     ],
   },
   {

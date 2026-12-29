@@ -138,6 +138,7 @@ export function onHello(d) {
   for (const id of [...state.sessions.keys()]) if (!seen.has(id)) state.sessions.delete(id);
   if (state.fresh) { state.fresh = false; openFirst(); startBack(); } // 로그인하고(새로고침하고) 처음 받은 목록
   else if (state.selected && !state.sessions.has(state.selected)) select(null);
+  if (JSON.stringify(d.license) !== JSON.stringify(state.license)) onLicense(d.license); // 끊긴 동안 이용 기간이 늘었거나 끝났다 (그대로면 다시 그리지 않는다 — 넣던 키가 지워지지 않게)
   renderAccount();
   renderList();
   renderSession();

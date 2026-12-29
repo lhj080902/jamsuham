@@ -483,8 +483,10 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 
 /* 이용권 화면·운영 화면 */
 .lic-badge { color: var(--accent); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 끝나기 7일 전부터 눈에 띄게 (3.12.1 — 운영 화면의 "곧 끝남" 과 같은 날수) */
+.lic-badge.soon { color: var(--text); background: color-mix(in srgb, var(--warn) 30%, transparent); }
 .lic-short { display: none; }
-/* 폰(560px 이하)의 위 줄 (3.6.2): 한 줄에 들어가게 — 여백·로고를 줄이고, 제목은 '잠수크래프트' 만, 이용권은 짧게(~월.일), 언어 단추는 뺀다(⚙ 설정에 언어가 있음) */
+/* 폰(560px 이하)의 위 줄 (3.6.2): 한 줄에 들어가게 — 여백·로고를 줄이고, 제목은 '잠수크래프트' 만, 이용권은 짧게(D-남은 날), 언어 단추는 뺀다(⚙ 설정에 언어가 있음) */
 @media (max-width: 560px) {
   .top { gap: 6px; padding: 8px 10px; }
   .logo { width: 28px; height: 28px; }

@@ -125,7 +125,9 @@ const BASE = 'http://127.0.0.1:18788/';
   await buyer.click('#license-pane .lic-redeem');
   await buyer.waitForSelector('#list-pane', { state: 'visible' });
   const firstBadge = await buyer.textContent('#lic');
-  check('키 넣기 → 서버 목록, 머리 줄에 기한', await buyer.isVisible('#list-pane') && firstBadge.includes('이용권 ~') && !(await buyer.isVisible('#license-pane')));
+  const longBadge = await textOf(buyer, '#lic .lic-long');
+  note('머리 줄', longBadge);
+  check('키 넣기 → 서버 목록, 머리 줄에 남은 날', await buyer.isVisible('#list-pane') && longBadge === '이용권 30일 남음 · 동시 0/2' && !(await buyer.isVisible('#license-pane')));
   await buyer.screenshot({ path: S + '/shots/buyer-licensed.png' });
   // 쓴 키는 목록에서 빠지고, 켜면 쓴 사람과 함께 나온다
   await admin.click('.admin-tab[data-tab=keys]');
@@ -146,6 +148,11 @@ const BASE = 'http://127.0.0.1:18788/';
     return d.scrollTop > 0 && s.getBoundingClientRect().top - d.getBoundingClientRect().top < 40;
   });
   check('#lic 를 누르면 계정 창의 이용권 칸이 보임', scrolled);
+  // 머리 줄에서 빠진 날짜(끝나는 때)는 계정 창과 마우스를 올렸을 때의 설명에 (3.12.1)
+  const endsAt = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format((await memberOf('WebBuyer')).until);
+  const period = [await textOf(buyer, '#lic-section .lic-status'), await buyer.getAttribute('#lic', 'title')];
+  note('이용권 칸·머리 줄의 설명', period);
+  check('계정 창과 머리 줄의 설명: 남은 날과 끝나는 때', period.every((x) => x === `이용 기간: 30일 남음 · ${endsAt} 까지 · 동시 잠수 2개`));
   check('옛 "프리미엄" 글 없음 (머리 줄·계정 창)', !(await buyer.textContent('#acct')).includes('프리미엄') && !(await buyer.textContent('.dialog')).includes('프리미엄'));
   await buyer.keyboard.press('Escape');
   await buyer.setViewportSize({ width: 1280, height: 800 });
@@ -425,6 +432,126 @@ const BASE = 'http://127.0.0.1:18788/';
   const endOf = (ms) => Date.parse(seoul(ms) + 'T23:59:59+09:00');
   const change = async (name, what, body) => (await papi(admin, 'POST', `admin/members/${(await memberOf(name)).id}/${what}`, { ref: `${what}-${name}-${Date.now()}`, ...body })).status;
   note('준비', await change('WebPhone', 'set', { until: endOf(Date.now()), sessions: 2 }), await change('WebStaff', 'set', { forever: true, until: null, sessions: 4 }), await change('WebStop', 'suspend', { reason: '환불 확인 중' }));
+
+  // ---- 머리 줄의 남은 날 (3.12.1): 폰은 짧게, 끝나기 7일 전부터(운영 화면의 "곧 끝남" 과 같은 날수) 눈에 띄게
+  const lastDay = await until(phone, () => document.getElementById('lic').innerText.trim() === 'D-DAY' && document.getElementById('lic').classList.contains('soon'));
+  note('폰의 머리 줄', await phone.evaluate(() => document.getElementById('lic').innerText));
+  await phone.screenshot({ path: S + '/shots/badge-last-day-390.png' });
+  check('운영자가 오늘까지로 정하면 그 회원의 폰 머리 줄이 바로 D-DAY', lastDay);
+  const badge = (lic) => buyer.evaluate(async ({ en, ...lic }) => {
+    const { state } = await import('/state.js');
+    const { renderLicenseBadge } = await import('/license.js');
+    const { setEnglish } = await import('/ui.js');
+    const was = state.license, b = document.getElementById('lic');
+    state.license = { active: true, source: 'license', until: null, forever: false, sessions: 0, ...lic };
+    setEnglish(!!en);
+    renderLicenseBadge();
+    const out = [b.querySelector('.lic-long').textContent, b.querySelector('.lic-short').textContent, b.classList.contains('soon') ? '곧' : ''].join('|');
+    state.license = was;
+    setEnglish(false);
+    renderLicenseBadge();
+    return out;
+  }, lic);
+  const inDays = (n) => endOf(Date.now() + n * 86400000);
+  const badges = [];
+  for (const lic of [{ until: inDays(8) }, { until: inDays(7) }, { until: inDays(0) }, { until: Date.now() - 3 * 86400000 }, { forever: true }, { source: 'free', until: inDays(12) }, { source: 'free', forever: true },
+    { en: true, until: inDays(23) }, { en: true, until: inDays(1) }, { en: true, until: inDays(0) }, { en: true, until: Date.now() - 1000 }]) badges.push(await badge(lic));
+  note('머리 줄의 글', badges);
+  check('머리 줄: 8일·7일·오늘·이미 지난 때(끝났다는 소식 전)·무기한·기한 있는 무료 이용·무료 이용·영어', badges.join('\n') === [
+    '이용권 8일 남음|D-8|', '이용권 7일 남음|D-7|곧', '이용권 오늘 끝남|D-DAY|곧', '이용권 끝남|끝남|곧', '무기한|무기한|', '무료 이용 12일 남음|D-12|', '무료 이용|무료 이용|',
+    'Licence: 23 days left|23d|', 'Licence: 1 day left|1d|곧', 'Licence: Ends today|Today|곧', 'Licence: Ended|Ended|곧'].join('\n'));
+  const enTitle = await buyer.evaluate(async (until) => {
+    const { state } = await import('/state.js');
+    const { renderLicenseBadge } = await import('/license.js');
+    const { setEnglish } = await import('/ui.js');
+    const was = state.license;
+    state.license = { active: true, source: 'license', until, forever: false, sessions: 2 };
+    setEnglish(true);
+    renderLicenseBadge();
+    const out = document.getElementById('lic').title;
+    state.license = was;
+    setEnglish(false);
+    renderLicenseBadge();
+    return out;
+  }, inDays(23));
+  note('영어 설명', enTitle);
+  check('영어 화면의 끝나는 때에 한국어가 섞이지 않음', /^Access: 23 days left · until [A-Z][a-z]{2} \d{1,2}, \d{4}, 11:59\sPM · 2 concurrent$/.test(enTitle));
+  // 여섯 색 모두에서 곧 끝난다는 바탕이 보이고 글이 읽힌다
+  const tints = [];
+  for (const look of ['classic-dark', 'classic-light', 'pixel-dark', 'pixel-light', 'clean-dark', 'clean-light']) {
+    await phone.evaluate((look) => { document.documentElement.dataset.look = look; }, look);
+    await phone.waitForTimeout(250);
+    tints.push(await phone.evaluate((look) => {
+      const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const mix = (...layers) => { c.clearRect(0, 0, 1, 1); for (const l of layers) { c.fillStyle = l; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const lum = (rgb) => rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const bar = getComputedStyle(document.querySelector('.top')).backgroundColor, s = getComputedStyle(document.getElementById('lic'));
+      const plain = mix(bar), tint = mix(bar, s.backgroundColor), [a, b] = [lum(mix(bar, s.backgroundColor, s.color)), lum(tint)];
+      return { look, contrast: Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 10) / 10, tint: Math.max(...plain.map((v, i) => Math.abs(v - tint[i]))) };
+    }, look));
+  }
+  note('곧 끝남의 색', tints);
+  check('곧 끝남: 여섯 색 모두 바탕이 눈에 띄고 글자의 대비가 4.5 이상', tints.every((x) => x.tint >= 30 && x.contrast >= 4.5));
+  // 폰 360px·영어·글자 "아주 크게": 이용권 표시가 있어도 제목이 안 잘린다 (위의 360px 시험은 이용권 표시가 숨는 주인의 화면이다)
+  await phone.setViewportSize({ width: 360, height: 740 });
+  await papi(phone, 'POST', 'settings', { lang: 'en', textScale: 'huge' });
+  await until(phone, () => document.documentElement.lang === 'en');
+  const titles = [];
+  for (const days of [0, 23, 365]) {
+    titles.push(await phone.evaluate(async (end) => {
+      const { state } = await import('/state.js');
+      const { renderLicenseBadge } = await import('/license.js');
+      state.license = { ...state.license, until: end };
+      renderLicenseBadge();
+      const b = document.querySelector('.title b');
+      return { text: document.getElementById('lic').innerText, cut: b.scrollWidth > b.clientWidth || [...document.querySelectorAll('.top button')].some((e) => e.getClientRects().length && (e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth)) };
+    }, inDays(days)));
+  }
+  await phone.screenshot({ path: S + '/shots/badge-360-en-huge.png' });
+  note('360px·영어·아주 크게', titles);
+  check('폰 360px·영어·글자 "아주 크게": 이용권 표시와 함께 제목·단추가 안 잘림', titles.every((x) => !x.cut) && titles.map((x) => x.text).join() === 'Today,23d,365d');
+  await papi(phone, 'POST', 'settings', { lang: 'system', textScale: 'normal' });
+  await until(phone, () => document.documentElement.lang === 'ko');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  // 끊긴 사이의 이용 기간 소식은 다시 오지 않는다: 예전 값을 든 화면이 다시 붙으면 서버의 지금 값으로 고친다 (브라우저의 setOffline 은 이미 열린 실시간 연결을 끊지 않는다)
+  const rejoin = (page, lic, slow = 0) => page.evaluate(async ([lic, slow]) => {
+    const { state } = await import('/state.js');
+    const { renderLicensePane } = await import('/license.js');
+    if (slow) { const real = Date.now; Date.now = () => real() - slow; }
+    state.license = lic;
+    renderLicensePane();
+    const before = document.querySelector('#lic .lic-long').textContent;
+    (await import('/session.js')).startStream();
+    return before;
+  }, [lic, slow]);
+  const stale = { active: true, source: 'license', until: Date.now() - 60000, forever: false, sessions: 2 };
+  const renewed = [await rejoin(phone, stale), await until(phone, () => document.querySelector('#lic .lic-long').textContent.startsWith('이용권 오늘 끝남'))];
+  const lapsed = [await rejoin(none, stale), await until(none, () => document.querySelector('#lic .lic-long').textContent === '이용권 없음' && !document.getElementById('license-pane').hidden)];
+  note('다시 연결', renewed, lapsed);
+  check('끊긴 사이 이용 기간이 늘었거나 끝났으면 다시 연결됐을 때 바로 맞춘다', [renewed, lapsed].every(([before, now]) => before.startsWith('이용권 끝남') && now));
+  // 넣다 만 키: 이용 기간이 그대로면 다시 연결돼도 이용권 화면을 다시 그리지 않는다
+  await none.fill('#license-pane input', 'JAMSU-AB');
+  await none.evaluate(async () => (await import('/session.js')).startStream());
+  await none.waitForTimeout(1200);
+  check('이용 기간이 그대로면 다시 연결돼도 넣던 키가 남음', (await none.inputValue('#license-pane input')) === 'JAMSU-AB');
+  // 하루 늦은 컴퓨터의 시계: 서버의 시각으로 센다
+  await rejoin(phone, stale, 86400000);
+  const slowClock = await until(phone, () => document.querySelector('#lic .lic-long').textContent.startsWith('이용권 오늘 끝남'));
+  note('하루 늦은 시계', await phone.evaluate(() => document.getElementById('lic').innerText));
+  check('컴퓨터의 시계가 하루 늦어도 남은 날은 서버와 같다', slowClock);
+  // 남은 날은 한국 날짜로 센다: 브라우저의 시간대가 달라도 서버의 셈(License.kt 의 daysLeft)과 같은 표
+  const abroad = await open(undefined, { timezoneId: 'America/Los_Angeles' });
+  await abroad.goto(BASE);
+  const counted = await abroad.evaluate(async () => {
+    const { daysLeft } = await import('/ui.js');
+    const kst = (x) => Date.parse(x + '+09:00');
+    return [['12-13T23:59:59', '12-13T12:00:00'], ['12-14T00:00:00', '12-13T12:00:00'], ['12-14T00:00:01', '12-13T12:00:00'], ['12-31T11:00:00', '12-13T12:00:00'], ['12-14T09:00:00', '12-13T23:59:00'], ['12-14T09:00:00', '12-14T00:01:00'], ['12-10T09:00:00', '12-13T12:00:00']]
+      .map(([end, now]) => daysLeft(kst('2026-' + end), kst('2026-' + now))).join();
+  }).catch((e) => e.message);
+  await abroad.context().close();
+  note('남은 날의 셈', counted);
+  check('남은 날의 셈: 밤 12시 정각에 끝나면 그 앞날까지, 지났으면 -1, 다른 나라에서 봐도 한국 날짜로', counted === '0,0,1,18,1,0,-1');
+
   await admin.click('.admin-tab[data-tab=members]');
   await admin.waitForSelector('#mem-list .mem-row');
   const listOf = (page) => page.evaluate(() => [...document.querySelectorAll('#mem-list .mem-row')].map((x) => { const q = (c) => (x.querySelector(c) || { textContent: '' }).textContent; return { name: (x.querySelector('.nm') || { firstChild: null }).firstChild?.textContent, left: q('.left'), cls: (x.querySelector('.left') || {}).className, more: q('.more'), role: q('.role') }; }));

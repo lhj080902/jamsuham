@@ -1,12 +1,11 @@
 // 운영 화면의 회원 탭(지금 사용 중도 여기)·회원 창·관리자 탭 (3.9.0).
 // 서버에서 온 글자(회원 이름·서버 이름·사유)는 모두 textContent 로만 넣는다.
-import { el, t, toast, day, endDay, longDay, dayTime, when, duration, dialog, loadingDialog, closeDialog, windowOpen, justOpened, actions, confirmBox } from './ui.js';
+import { el, t, toast, day, endDay, SOON_DAYS, leftText, longDay, dayTime, when, duration, dialog, loadingDialog, closeDialog, windowOpen, justOpened, actions, confirmBox } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { field, btn, num, text, newRef, guard, loader, running, addDays, pickFilter, showNumber, refreshAdminCount } from './admin.js';
 
 const FILTERS = [['', '전체', 'All'], ['using', '지금 사용 중', 'In use now'], ['active', '이용권 있음', 'Licensed'], ['soon', '곧 끝남', 'Ending soon'], ['suspended', '정지', 'Suspended'], ['none', '이용권 없음', 'No licence']];
-const SOON_DAYS = 7; // 서버의 "곧 끝남" 과 같은 날수
 
 /** 회원을 찾는 칸: 입력이 멈추면 [find] */
 function searchBox(id, find) {
@@ -38,7 +37,7 @@ function leftOf(m) {
   if (m.source !== 'license') return [t('무료 이용', 'Free access'), 'inf'];
   if (m.forever) return [t('무기한', 'Unlimited'), 'inf'];
   const n = m.daysLeft;
-  return [n ? t(`${n}일 남음`, `${n} day${n === 1 ? '' : 's'} left`) : t('오늘 끝남', 'Ends today'), n <= SOON_DAYS ? 'soon' : ''];
+  return [leftText(n), n <= SOON_DAYS ? 'soon' : ''];
 }
 
 /** 이용권이 없을 때: 끝난 날, 한 번도 없었으면 가입한 날 */
