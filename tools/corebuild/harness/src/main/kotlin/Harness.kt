@@ -177,13 +177,14 @@ fun main(args: Array<String>) {
             fun pos(n: String) = s.liveConnection?.let { c -> if (n == "x") c.currentX else c.currentZ } ?: Double.NaN
             val zs = CopyOnWriteArrayList<Double>()
             val t0 = System.currentTimeMillis()
-            while (System.currentTimeMillis() - t0 < 12_000 && lines.none { "걸음" in it }) { zs += pos("z"); Thread.sleep(50) }
-            Thread.sleep(500)
-            zs += pos("z")
+            while (System.currentTimeMillis() - t0 < 30_000 && lines.none { "걸음" in it }) { zs += pos("z"); Thread.sleep(50) }
+            // 미끄러짐이 끝날 때까지 — PC 가 바쁘면 틱이 밀려서 정해 둔 시간으로는 모자랄 수 있다
+            val t1 = System.currentTimeMillis()
+            do { val z = pos("z"); Thread.sleep(250); zs += pos("z") } while (z != zs.last() && System.currentTimeMillis() - t1 < 5_000)
             val start = zs.firstOrNull { !it.isNaN() && it != 0.0 } ?: Double.NaN
             val minZ = zs.filter { !it.isNaN() }.minOrNull() ?: Double.NaN
             println("RESULT walk start=$start minZ=$minZ end=${zs.last()} line=${lines.firstOrNull { "걸음" in it }}")
-            ok = lines.any { "걸음" in it } && start - minZ > 1.0 && kotlin.math.abs(zs.last() - start) < 0.3
+            ok = lines.any { "걸음" in it } && start - minZ > 1.0 && kotlin.math.abs(zs.last() - start) < 0.01
             s.stop(); Thread.sleep(500)
         }
         "world" -> {
@@ -453,6 +454,7 @@ fun main(args: Array<String>) {
         "physics" -> ok = physicsTest()
         "tape" -> ok = tapeTest()
         "tapewalk" -> ok = tapeWalkTest(args[1])
+        "steps" -> ok = stepsTest(args[1])
         "near" -> ok = nearTest()
         "walktrace" -> ok = walkTrace(args[1])
         "pilot" -> ok = pilotTest(args[1], args[2], args[3])

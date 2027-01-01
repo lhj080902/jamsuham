@@ -275,14 +275,14 @@ fun physicsTest(): Boolean {
         c.near("걷기: 조이스틱을 조금만 기울여도 같은 빠르기", b2.x - x2, 0.2158, 0.001)
     }
     run {
-        // 접속 때의 한두 걸음: 북 0.35초(7틱) → 남 0.35초. 방향을 바꾼 직후에도 잠깐 더 가므로 가장 멀리 간 곳을 잰다
+        // 접속 때의 한두 걸음: 북 8틱 → 남 8틱. 방향을 바꾼 직후에도 잠깐 더 가므로 가장 멀리 간 곳을 잰다
         val b = body(flatWorld(), 8.5, 8.5)
         var far = 0.0
-        repeat(7) { b.tick(0.0, -1.0, false); far = maxOf(far, 8.5 - b.z) }
-        repeat(7) { b.tick(0.0, 1.0, false); far = maxOf(far, 8.5 - b.z) }
+        repeat(8) { b.tick(0.0, -1.0, false); far = maxOf(far, 8.5 - b.z) }
+        repeat(8) { b.tick(0.0, 1.0, false); far = maxOf(far, 8.5 - b.z) }
         b.settle()
         c.check("접속 걸음: 1칸 넘게 갔다가 (${f(far)})", far > 1.0)
-        c.check("접속 걸음: 처음 자리 0.3 안으로 돌아옴 (${f(b.z - 8.5)})", kotlin.math.abs(b.z - 8.5) < 0.3)
+        c.check("접속 걸음: 딱 처음 자리로 돌아옴 (${f(b.z - 8.5)})", kotlin.math.abs(b.z - 8.5) < 0.01)
     }
 
     // ---- 점프

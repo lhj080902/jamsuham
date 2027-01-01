@@ -521,11 +521,6 @@ private fun leaving(c: Checks, port: Int, version: String) {
     same("그 뒤로 옮겨진 것은 죽은 것이 아님", after("go farm respawn"), "lobby>farm")
 
     same("걷지 않았으면 걸은 때도 없음", conn.walkedAt, null)
-    conn.movementInput = 1 // 접속 직후 한두 걸음이 쓰는 방향 비트
-    Thread.sleep(300)
-    conn.movementInput = 0
-    Thread.sleep(200)
-    same("접속 직후의 한두 걸음은 걸은 것이 아님", conn.walkedAt, null)
     val t0 = System.nanoTime() / 1_000_000
     conn.setStick(0f, 1f)
     Thread.sleep(300)

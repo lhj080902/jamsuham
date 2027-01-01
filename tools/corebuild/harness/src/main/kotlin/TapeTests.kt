@@ -20,6 +20,8 @@ import kr.jamsuham.core.world.World
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.abs
 
 private fun f(e: Int, s: Int, b: Int = 0) = TapeFrame(e, s, b)
@@ -337,6 +339,77 @@ fun tapeWalkTest(port: String): Boolean {
     s.stop(); Thread.sleep(500)
     c.check("끊으면 상태도 없음", conn.moveState == null && !conn.offerTape(name(), 0, listOf(f(1, 0)), false))
     runnerTape(c, port, f1, want.last())
+    return c.done()
+}
+
+/** 시험 서버 장면 `course` 에 붙은 접속 하나. 처음 자리 (10.5, 64, -3.5) */
+private class StepsScene(private val c: Checks, port: String) {
+    private val l = Lines()
+    val s = moveSession(port, l)
+    val done = AtomicInteger()
+    /** 가장 북쪽으로 간 곳 */
+    var north = -3.5
+
+    init { s.start() }
+    private val ready = waitFor(15_000) { l.has("READY") && s.liveConnection?.canWalk == true }
+    val conn = s.liveConnection ?: error("접속하지 못함 $ready")
+    val x get() = conn.currentX
+    val z get() = conn.currentZ
+
+    fun check(what: String, pass: Boolean) = synchronized(c) { c.check("$what (${"%.3f".format(x)}, ${"%.3f".format(z)}, 북 ${"%.2f".format(-3.5 - north)}칸, 끝 $done)", pass) }
+
+    /** 한두 걸음을 시작하고 [after] ms 뒤에 [then] 을 한 다음 다 멈출 때까지 */
+    fun steps(after: Long = 0, then: () -> Unit = {}) {
+        conn.stepAndBack { done.incrementAndGet() }
+        val t = System.currentTimeMillis()
+        var todo: (() -> Unit)? = then
+        while (System.currentTimeMillis() - t < 2_800) {
+            if (System.currentTimeMillis() - t >= after) { todo?.invoke(); todo = null }
+            north = minOf(north, z)
+            Thread.sleep(5)
+        }
+    }
+}
+
+/**
+ * 들어간 직후의 한두 걸음(`harness steps <포트>`, 시험 서버 장면 `course`): 딱 제자리로 돌아오고, 사용자가 걷기 시작하면 그쪽에 맡기고,
+ * 도중에 서버가 옮기면 옮겨진 자리로 돌아온다. 묶음마다 제 접속으로 한꺼번에.
+ */
+fun stepsTest(port: String): Boolean {
+    val c = Checks("steps")
+    val parts: List<StepsScene.() -> Unit> = listOf(
+        {
+            steps()
+            check("1칸 넘게 북쪽으로 갔다가 딱 제자리로, 끝은 한 번", -3.5 - north > 1.0 && abs(z + 3.5) < 0.01 && x == 10.5 && done.get() == 1)
+            check("사용자가 걸은 것으로 적지 않음", conn.walkedAt == null)
+        },
+        {
+            conn.stepAndBack { done.incrementAndGet() }
+            Thread.sleep(200)
+            steps()
+            check("걷는 중에 또 시작해도 처음 것 하나만", abs(z + 3.5) < 0.01 && done.get() == 1)
+        },
+        {
+            steps(250) { conn.offerTape("mine", 0, List(20) { f(100, 0) }, end = true) }
+            check("도중에 화면이 걷기 시작하면 그쪽에 맡김 — 20틱을 한 틱도 안 빼고", abs(x - 10.5 - 20 * 0.098 / 0.454) < 0.01 && -3.5 - z > 0.3 && done.get() == 0)
+        },
+        {
+            conn.setStick(0f, 1f)
+            Thread.sleep(200)
+            steps(500) { conn.setStick(0f, 0f) }
+            check("이미 걷고 있으면 하지 않음", north == -3.5 && z > -3.5 + 2 && done.get() == 0)
+        },
+        {
+            steps(150) { s.sendChat("tp 20.5 64 -3.5") }
+            check("가는 길에 서버가 옮기면 옮겨진 자리로", x == 20.5 && abs(z + 3.5) < 0.01 && done.get() == 1)
+        },
+        {
+            steps(620) { s.sendChat("tp 20.5 64 -3.5") }
+            check("오는 길에 서버가 옮겨도", x == 20.5 && abs(z + 3.5) < 0.01 && done.get() == 1)
+        },
+    )
+    parts.map { part -> thread { try { StepsScene(c, port).run { part(); s.stop() } } catch (t: Throwable) { synchronized(c) { c.check("멈춤: $t", false) } } } }.forEach { it.join() }
+    Thread.sleep(300)
     return c.done()
 }
 

@@ -1768,6 +1768,7 @@ class McConnection(
         // 누르던 문·NPC 는 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸·가방으로 옮긴 아이템은 되돌린다
         cancelDoorJob()
         endNpcJob(NpcUse.NO_NPC)
+        stepsBack = 0 // 걷던 중이었으면 이제 여기가 제자리다
         if (needPlayerLoaded) {
             needPlayerLoaded = false
             send(PlayOut.PLAYER_LOADED)
@@ -1958,6 +1959,42 @@ class McConnection(
 
     private var lastIdleSendMs = 0L
 
+    // ------------------------------------------------------------------ 들어간 직후의 한두 걸음
+
+    /** 더 갈 틱과 되돌아올 틱, 다 걸은 뒤에 할 일 (걷는 중이 아니면 null). 이벤트 루프에서만 */
+    private var stepsOut = 0
+    private var stepsBack = 0
+    private var stepsDone: (() -> Unit)? = null
+
+    /**
+     * 북쪽으로 약 1.3칸 갔다가 딱 제자리로 돌아오고 [done] 을 부른다 (이벤트 루프에서). 아무 스레드에서나.
+     * 시계가 아니라 틱으로 센다 — 시계로 누르고 떼면 틱 하나가 밀릴 때마다 0.2칸씩 어긋난다.
+     * 사용자가 걷고 있거나 이미 하는 중이면 하지 않고, 도중에 사용자가 걷기 시작하면 그쪽에 맡긴다 (그때는 [done] 도 부르지 않는다).
+     */
+    fun stepAndBack(done: () -> Unit) {
+        val ch = channel ?: return
+        ch.eventLoop().execute {
+            if (state != State.PLAY || stepsDone != null || tape.run != null || inputMoving()) return@execute
+            stepsOut = STEP_TICKS
+            stepsBack = 0
+            stepsDone = done
+            wakeTicks()
+        }
+    }
+
+    /** 이번 틱에 누를 방향 비트 (걷는 중이 아니면 0, 이벤트 루프에서만) */
+    private fun nextStep(): Int {
+        val done = stepsDone ?: return 0
+        when {
+            tape.run != null || inputMoving() -> stepsDone = null
+            !canWalk -> {} // 발밑 청크를 기다린다
+            stepsOut > 0 -> { stepsOut--; stepsBack++; return 1 }
+            stepsBack > 0 -> { stepsBack--; return 2 }
+            else -> { stepsDone = null; done() }
+        }
+        return 0
+    }
+
     /** 지금 걸을 수 있는지 (위치를 받았고, 발밑 청크와 블록 충돌 정보가 준비됨) */
     val canWalk: Boolean
         get() = hasPosition && Collision.loaded && world.isLoaded(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt())
@@ -2016,7 +2053,7 @@ class McConnection(
         }
     }
 
-    /** 사용자가 마지막으로 걷거나 점프한 때 ([tapeClock]). 접속 직후의 한두 걸음(방향 비트)은 빼고 */
+    /** 사용자가 마지막으로 걷거나 점프한 때 ([tapeClock]). 접속 직후의 한두 걸음([stepAndBack])은 빼고 */
     @Volatile var walkedAt: Long? = null
         private set
 
@@ -2029,8 +2066,8 @@ class McConnection(
     private fun tickMovement(): Boolean {
         // 가방을 쓰는 누르기 동안은 인벤토리를 연 사람처럼 움직이지 않는다 (남은 속도는 그대로 줄어든다)
         val frozen = doorJob?.stash != null
-        val input = if (frozen) 0 else movementInput
-        // 녹음은 틱마다 하나만 꺼낸다. 방향 비트(접속 직후 걷기)와 가방을 쓰는 누르기가 녹음보다 앞선다 — 그동안의 녹음 틱은 버린다
+        val input = if (frozen) 0 else nextStep() or movementInput
+        // 녹음은 틱마다 하나만 꺼낸다. 방향 비트와 가방을 쓰는 누르기가 녹음보다 앞선다 — 그동안의 녹음 틱은 버린다
         val polled = tape.poll(tapeClock())
         tapePressed = if (tape.run != null) tape.pressed else null
         val taped = !frozen && input and 0x0F == 0
@@ -2335,6 +2372,8 @@ class McConnection(
         private const val DOOR_COOLDOWN_MS = 200L
         /** 움직이는 NPC 를 겨눠 보는 횟수 */
         private const val NPC_TRIES = 3
+        /** 들어간 직후의 한두 걸음: 한쪽으로 걷는 틱 (0.4초에 약 1.3칸) */
+        private const val STEP_TICKS = 8
         /** 땅에 가만히 서 있을 때 깨어나는 간격 = 위치를 다시 보내는 간격 */
         const val IDLE_TICK_MS = 1000L
 

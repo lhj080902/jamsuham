@@ -53,8 +53,6 @@ data class SessionConfig(
  *  - 차단/화이트리스트 킥: 계속 두드리면 안 되므로 멈춘다.
  */
 private const val MENU_WAIT_MAX_MS = 120_000L
-/** 접속 걷기: 한쪽으로 걷는 시간 (걷기 시작할 때 가속이 있어서 0.4초에 약 1.3칸) */
-private const val WALK_STEP_MS = 400L
 
 class AfkSession(
     private val dataDir: File,
@@ -629,15 +627,10 @@ class AfkSession(
                 exec.schedule({ step() }, 500, TimeUnit.MILLISECONDS)
                 return
             }
-            if (!conn.canWalk || conn.movementInput != 0) return
-            conn.movementInput = 1 // 북
-            exec.schedule({
-                if (alive() && connection === conn && conn.movementInput == 1) conn.movementInput = 2 // 남 (되돌아오기)
-                exec.schedule({
-                    if (connection === conn && conn.movementInput == 2) conn.movementInput = 0
-                    if (alive()) line(LogLine.Kind.SYSTEM, tr("움직여야 하는 서버를 위해 한두 걸음 걸었다가 돌아왔습니다", "Took a step or two and came back, for servers that require movement"))
-                }, WALK_STEP_MS, TimeUnit.MILLISECONDS)
-            }, WALK_STEP_MS, TimeUnit.MILLISECONDS)
+            if (!conn.canWalk) return
+            conn.stepAndBack {
+                submit { if (alive()) line(LogLine.Kind.SYSTEM, tr("움직여야 하는 서버를 위해 한두 걸음 걸었다가 돌아왔습니다", "Took a step or two and came back, for servers that require movement")) }
+            }
         }
         exec.schedule({ step() }, 1500, TimeUnit.MILLISECONDS)
     }
