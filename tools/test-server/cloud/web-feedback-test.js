@@ -1,5 +1,6 @@
-// 웹의 건의·문의 시험 (3.13.0, Playwright): 회원이 글과 사진을 보내고, 답을 보고, 덧붙이는 화면.
+// 웹의 건의·문의 시험 (3.13.0, Playwright): 회원이 글과 사진을 보내고, 답을 보고, 덧붙이는 화면과 운영 화면의 탭.
 // 들어가는 곳 셋(이용권 화면·계정 창·바닥글)과 뒤로 가기, 쓰던 글, 사진 줄이기(긴 캡처·방향·투명·읽을 수 없는 것)·붙여넣기·안 올라간 사진만 다시, 소식이 와도 쓰던 칸 그대로, 새 답의 점, 정지, 폰 폭.
+// 운영 탭: 새 문의의 알림과 (n), 쓰던 답(새 문의·다른 운영자의 답·다른 탭), 답 → 처리중 → 처리완료 → 되돌리기, 기각하면서 막기, 못 고르는 것, 늦은 처리, 회원 창·사진, 폰 폭.
 // 먼저 띄울 것: 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=allowlist, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin — 답하고 정지하는 운영자)
 // 실행: node web-feedback-test.js <스크린샷 폴더>   → 끝줄 `RESULT feedback n/n`. 아이폰 사파리의 엔진으로: ENGINE=webkit (먼저 npx playwright install webkit)
@@ -172,6 +173,7 @@ function turned(jpg) {
     await fan.evaluate(() => { document.getElementById('fb-error').hidden = true; });
     await fan.click('#fb-send');
     const kindless = await until(fan, () => !document.getElementById('fb-error').hidden, null, 2000);
+    check('컴퓨터에서는 읽기 좋은 폭(640px)', await fan.evaluate(() => document.getElementById('fb-body').offsetWidth) === 640);
     check('빈 글이나 종류를 안 고른 것은 보내지 않고 까닭을 보임', blank && kindless && (await items(fan)).length === 1);
     await fan.fill('#fb-text', '');
 
@@ -243,6 +245,17 @@ function turned(jpg) {
     const white = await stored(pro, clear, 1);
     note('투명한 그림', white, '읽을 수 없는 것', why);
     check('투명한 곳은 흰색, 읽을 수 없는 파일은 이름과 까닭이 나오고 붙지 않음', white.size === '300x200' && white.left === 'red' && white.right === 'white' && why.includes('IMG_0001.heic') && await pics(pro, clear) === 1);
+
+    // ------------------------------------------------------------ 사진을 읽는 동안 화면을 닫았다 열기
+    await pro.evaluate(() => { const real = Image.prototype.decode; Image.prototype.decode = function () { Image.prototype.decode = real; return new Promise((ok) => setTimeout(ok, 1500)).then(() => real.call(this)); }; });
+    await attach(pro, file('slow.jpg', await picture(pro, 300, 200)));
+    await pro.click('#fb-back');
+    await visit(pro);
+    const held = await pro.evaluate(() => ['fb-pick', 'fb-send'].map((id) => document.getElementById(id).disabled));
+    const ready = await thumbs(pro, 1) && await pro.isEnabled('#fb-send');
+    note('읽는 동안 다시 열면', held, '다 읽은 뒤', ready);
+    check('사진을 읽는 동안 화면을 닫았다 열어도 [보내기] 는 다 읽은 뒤에', held.every(Boolean) && ready);
+    await pro.click('#fb-pics .fb-thumb button');
 
     // ------------------------------------------------------------ 붙여넣기
     if (ENGINE === 'chromium') {
@@ -349,6 +362,239 @@ function turned(jpg) {
     note('폰 폭', fits, '[보내기]', reach, '크게 보기', large);
     check('360px 폰·아주 크게·영어: 가로로 넘치는 것이 없고 [보내기] 를 누를 수 있음', fits.every(Boolean) && reach);
     check('사진을 누르면 크게, 뒤로 가면 보던 화면', large);
+
+    // ============================================================ 운영 화면의 탭
+    {
+      const row = (id, sel = '') => `#in-list .fb-item[data-id="${id}"] ${sel}`;
+      const rows = (pg) => pg.evaluate(() => [...document.querySelectorAll('#in-list .fb-item')].map((e) => e.dataset.id));
+      const has = (pg, id, yes = true) => until(pg, ([sel, yes]) => !!document.querySelector(sel) === yes, [row(id), yes]);
+      const list = async (pg, which) => { await pg.click(`#in-chips [data-status=${which}]`); return until(pg, (which) => document.querySelector('#in-chips .on').dataset.status === which, which); };
+      const inbox = async (pg) => { if (!await seen(pg, '#admin')) await pg.click('#btn-admin'); await pg.click('.admin-tab[data-tab=feedback]'); await pg.waitForSelector('#in-list', { state: 'attached' }); };
+      const unfold = async (pg, id) => { await has(pg, id); await pg.click(row(id, '.fb-head')); await pg.waitForSelector(row(id, '.fb-body:not([hidden])')); };
+      const write = async (pg, kind, text) => (await papi(pg, 'POST', 'feedback', { kind, text, about: '웹 3.13.0 · Chrome · Windows' })).json.item.id;
+      const api = async (id) => (await papi(boss, 'GET', 'admin/feedback/' + id)).json.item;
+      /** 화면의 수(머리 줄 (n) · 숫자 칸 · 볼 것 · 처리중)가 서버의 것과 같아질 때까지 */
+      const counted = async (pg) => {
+        const s = (await papi(pg, 'GET', 'admin/summary')).json, w = (await papi(pg, 'GET', 'admin/feedback?status=wait')).json;
+        const want = [s.pendingDeposits + s.waitingFeedback, s.waitingFeedback, w.waiting, w.working];
+        const shown = () => pg.evaluate(() => ['#admin-count', '#admin-sum [data-go=feedback] b', '#in-chips [data-status=wait]', '#in-chips [data-status=working]'].map((x) => Number((document.querySelector(x).textContent.match(/\d+/) || ['0'])[0])));
+        for (let i = 0; i < 20 && String(await shown()) !== String(want); i++) await sleep(100);
+        note('수', want, await shown());
+        return String(await shown()) === String(want);
+      };
+      const notice = (pg) => pg.evaluate(() => document.getElementById('toast').textContent);
+      const listed = (pg) => until(pg, () => !document.querySelector('#in-list .loading'));
+
+      // ------------------------------------------------------------ 새 문의
+      for (const pg of [fan, pro, phone]) await pg.context().close(); // 사파리의 엔진은 창을 모두 더해 한 주소에 연결 6개까지다 (창마다 실시간 연결 하나)
+      await main(boss);
+      const ann = await open('Ann', DESKTOP), bob = await open('Bob', DESKTOP), helper = await open('Helper', DESKTOP);
+      await papi(boss, 'POST', 'admin/staff', { member: await idOf(helper) });
+      const before = (await papi(boss, 'GET', 'admin/summary')).json.waitingFeedback;
+      const a1 = await write(ann, 'bug', '지도가 안 움직여요\n조이스틱을 눌러도 그대로예요');
+      const closed = await until(boss, (n) => document.getElementById('admin-count').textContent.trim() === `(${n})`, before + 1) && (await notice(boss)).includes('Ann');
+      await inbox(boss);
+      const firstSeen = await has(boss, a1);
+      await papi(ann, 'POST', 'license/deposit', { plan: 'm30', depositor: '앤' });
+      const a2 = await write(ann, 'pay', '입금했는데 안 들어와요');
+      const live = await until(boss, ([a, b]) => { const r = [...document.querySelectorAll('#in-list .fb-item')].map((e) => e.dataset.id); return r[0] === a && r[1] === b; }, [a2, a1]);
+      note('새 문의', closed, firstSeen, live, await boss.textContent(row(a1, '.fb-head')));
+      check('새 문의가 바로 뜸: 운영 화면이 닫혀 있어도 알림과 (n), 열어 둔 탭에는 맨 위에', closed && firstSeen && live);
+      check('(n) = 대기 입금 + 볼 문의', await counted(boss) && (await boss.textContent('#admin-count')).trim() === `(${before + 3})`);
+      const heads = await boss.textContent(row(a1, '.fb-head'));
+      check('접은 줄에 종류·상태·닉네임·이용권·버전·첫 글 (새로 온 것은 "접수됨" 이 그 표시)', ['버그', '접수됨', 'Ann', '이용권 없음', '웹 3.13.0', '지도가 안 움직여요'].every((x) => heads.includes(x)) && !heads.includes('Chrome') && !await seen(boss, row(a1, '.fb-new')));
+
+      // ------------------------------------------------------------ 답을 쓰는 중
+      await boss.setViewportSize({ width: 1280, height: 480 });
+      await unfold(boss, a1);
+      await boss.click(row(a1, '.in-reply'));
+      await boss.keyboard.type('확인해 볼게요');
+      await boss.keyboard.press('ArrowLeft');
+      await boss.evaluate((sel) => { const e = document.querySelector(sel); window.mine = e; window.spot = e.getBoundingClientRect().top; }, row(a1, '.in-reply'));
+      const typing = () => boss.evaluate((sel) => { const e = document.querySelector(sel); return !!e && { same: e === window.mine && document.activeElement === e, text: e.value, caret: e.selectionStart, moved: Math.round(e.getBoundingClientRect().top - window.spot) }; }, row(a1, '.in-reply'));
+      const b1 = await write(bob, 'ask', 'ㅋㅋㅋㅋ');
+      const above = await until(boss, (id) => (document.querySelector('#in-list .fb-item') || { dataset: {} }).dataset.id === id, b1);
+      const while1 = await typing();
+      note('새 문의가 온 뒤', while1, await rows(boss));
+      check('답을 쓰는 중에 새 문의가 와도: 쓰던 칸·커서·자리 그대로, 새 건은 위에', above && while1.same && while1.text === '확인해 볼게요' && while1.caret === 6 && Math.abs(while1.moved) <= 1);
+      await papi(helper, 'POST', 'admin/feedback/' + a1, { was: 'new', status: 'working', text: '제가 먼저 볼게요' });
+      const joined = await until(boss, (sel) => { const e = document.querySelector(sel); return !!e && e.textContent.includes('제가 먼저 볼게요') && e.textContent.includes('Helper'); }, row(a1));
+      const while2 = await typing();
+      note('다른 운영자가 답한 뒤', joined, while2, joined && await boss.textContent(row(a1, '.in-work')));
+      check('쓰는 사이 다른 운영자가 답하면: 쓰던 줄이 남고 그 답이 보임', joined && while2.same && while2.text === '확인해 볼게요' && (await boss.textContent(row(a1, '.in-work'))) === '답 보내기');
+      await boss.setViewportSize(DESKTOP.viewport);
+      await boss.click('.admin-tab[data-tab=deposits]');
+      await inbox(boss);
+      await listed(boss);
+      const gone1 = !(await rows(boss)).includes(a1);
+      await list(boss, 'working');
+      await unfold(boss, a1);
+      const drafted = await boss.inputValue(row(a1, '.in-reply'));
+      note('다른 탭에 다녀온 뒤', gone1, drafted);
+      check('쓰던 답은 다른 탭·다른 목록에 다녀와도 남음', gone1 && drafted === '확인해 볼게요');
+
+      // ------------------------------------------------------------ 답 → 처리완료 → 되돌리기
+      await visit(ann);
+      await head(ann, a1);
+      const told2 = (st, n) => until(ann, ([id, st, n]) => { const e = document.querySelector(`#fb-list .fb-item[data-id="${id}"]`); return e.querySelector('.fb-st').textContent === st && e.querySelectorAll('.msg.staff').length === n; }, [a1, st, n]);
+      await boss.click(row(a1, '.in-work'));
+      const replied = await told2('처리중', 2) && await until(boss, (sel) => document.querySelector(sel).value === '', row(a1, '.in-reply'));
+      await boss.click(row(a1, '.in-work'));
+      await sleep(300);
+      const blank = (await api(a1)).messages.length === 3 && await boss.evaluate((sel) => document.activeElement === document.querySelector(sel), row(a1, '.in-reply'));
+      const hidden = !(await ann.textContent(`#fb-list .fb-item[data-id="${a1}"]`)).match(/WebAdmin|Helper/);
+      check('답 보내기: 회원 화면에 바로 보이고(누가 썼는지는 안 보임) 쓰던 칸은 비고, 빈 답은 안 나감', replied && blank && hidden && await counted(boss));
+      await boss.fill(row(a1, '.in-reply'), '고쳤습니다');
+      await boss.click(row(a1, '.in-done'));
+      const done = [await has(boss, a1, false), await told2('처리완료', 3), await counted(boss), await list(boss, 'closed'), await has(boss, a1)];
+      await unfold(boss, a1);
+      const shut = !await seen(boss, row(a1, '.in-reply')) && !await seen(boss, row(a1, '.in-done')) && !await seen(boss, row(a1, '.in-reject'));
+      await boss.click(row(a1, '.in-work'));
+      done.push(await has(boss, a1, false), await told2('처리중', 3), await list(boss, 'working'), await has(boss, a1), await counted(boss));
+      note('처리완료 → 되돌리기', done, shut);
+      check('처리완료 → 되돌리기: 그때마다 목록·수·회원 화면이 맞음', done.every(Boolean) && shut);
+      await papi(ann, 'POST', `feedback/${a1}/messages`, { text: '아직도 안 돼요' });
+      const back2 = [await until(boss, (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; }, row(a1, '.fb-new')), await counted(boss), (await notice(boss)).includes('Ann'), await list(boss, 'wait'), await has(boss, a1)];
+      note('회원이 덧붙임', back2);
+      check('처리중인 것에 회원이 글을 덧붙이면 다시 볼 것', back2.every(Boolean));
+
+      // ------------------------------------------------------------ 기각하면서 막기
+      await list(boss, 'wait');
+      await unfold(boss, b1);
+      await boss.fill(row(b1, '.in-reply'), '장난은 받지 않습니다');
+      await license(bob); // 목록을 받은 뒤에 산 30일 — 이 목록에는 소식이 없다
+      const ask = async (id) => { await boss.click(row(id, '.in-reject')); await boss.waitForSelector('#dialog .in-why'); await sleep(400); };
+      await ask(b1);
+      await boss.keyboard.press('Escape');
+      // [기각…] 을 빨리 두 번: 창이 뜨는 순간 그 자리의 [기각] 이 눌려도 나가지 않는다
+      await boss.evaluate((sel) => new Promise((done) => {
+        new MutationObserver((_, o) => { const b = document.querySelector('#dialog .in-why') && document.querySelector('#dialog .actions .danger'); if (b) { o.disconnect(); b.click(); done(); } }).observe(document.getElementById('dialog'), { childList: true, subtree: true });
+        document.querySelector(sel).click();
+      }), row(b1, '.in-reject'));
+      await sleep(400);
+      const twice = await seen(boss, '#dialog .in-why') && (await api(b1)).status === 'new';
+      const asked = { why: await boss.inputValue('#dialog .in-why'), left: (await boss.textContent('#dialog')).includes('30일 남음'), go: [] };
+      for (const act of ['', 'suspend', 'end', '']) { await boss.check(`#dialog [name=in-act][value="${act}"]`); asked.go.push(await boss.textContent('#dialog .actions .danger')); }
+      await shot(boss, 'decline');
+      await boss.fill('#dialog .in-why', '  ');
+      await boss.click('#dialog .actions .danger');
+      await sleep(300);
+      const noWhy = await seen(boss, '#dialog .in-why') && (await api(b1)).status === 'new';
+      note('기각하는 창', asked, '까닭이 비면', noWhy);
+      check('기각하는 창: 쓰던 답이 까닭에, 남은 이용권은 새로 받은 값, 고른 것에 따라 단추 글 셋', asked.why === '장난은 받지 않습니다' && asked.left && asked.go.join() === '기각,기각하고 정지,기각하고 기간 없애기,기각');
+      check('까닭이 비었거나 [기각…] 을 빨리 두 번 누른 것으로는 기각이 안 나감', noWhy && twice);
+      await boss.fill('#dialog .in-why', '장난은 받지 않습니다');
+      await boss.check('#dialog [name=in-act][value=suspend]');
+      await boss.click('#dialog .actions .danger');
+      const cutOff = [await has(boss, b1, false), !await seen(boss, '#dialog'), await until(bob, () => { const e = document.getElementById('license-pane'); return !e.hidden && e.textContent.includes('장난은 받지 않습니다'); }), (await api(b1)).status === 'rejected', await counted(boss),
+        await until(boss, () => document.querySelector('#admin-sum [data-go=suspended] b').textContent === '1')];
+      note('기각 + 정지', cutOff);
+      check('기각 + 정지: 목록에서 빠지고 회원 화면에 정지와 까닭, 정지 숫자도', cutOff.every(Boolean));
+      await papi(boss, 'POST', `admin/members/${await idOf(bob)}/unsuspend`, { ref: 'web-feedback-' + ++refs });
+      const b2 = await write(bob, 'ask', '또 ㅋㅋㅋㅋ');
+      await unfold(boss, b2);
+      await ask(b2);
+      await boss.fill('#dialog .in-why', '되풀이');
+      await boss.check('#dialog [name=in-act][value=end]');
+      await boss.click('#dialog .actions .danger');
+      const ended = await has(boss, b2, false) && await until(bob, () => !document.getElementById('license-pane').hidden) && (await api(b2)).member.source === 'none';
+      check('기각 + 남은 기간 없애기: 회원은 이용권 화면으로', ended);
+
+      // ------------------------------------------------------------ 못 고르는 것·늦은 처리
+      const h1 = await write(helper, 'idea', '관리자가 보낸 것');
+      await unfold(boss, h1);
+      await ask(h1);
+      const picks = () => boss.evaluate(() => ({ off: [...document.querySelectorAll('#dialog [name=in-act]')].filter((x) => x.disabled).map((x) => x.value), on: document.querySelector('#dialog [name=in-act]:checked').value, text: document.getElementById('dialog').textContent }));
+      const own = await picks();
+      await boss.keyboard.press('Escape');
+      const f1 = await write(bob, 'idea', '무료 이용 회원이 보낸 것');
+      await boss.route('**/api/admin/feedback/' + f1, async (r) => { const a = await r.fetch(), j = await a.json(); j.item.member = { ...j.item.member, source: 'free', keeps: true }; await r.fulfill({ response: a, json: j }); });
+      await unfold(boss, f1);
+      await ask(f1);
+      const free = await picks();
+      await boss.keyboard.press('Escape');
+      await boss.unroute('**/api/admin/feedback/' + f1);
+      await ask(f1);
+      const none = await picks();
+      await boss.keyboard.press('Escape');
+      note('못 고르는 것', own.off, free.off, none.off);
+      check('관리자가 보낸 것은 기각만, 무료 이용이나 이용권이 없는 회원은 기간 없애기를 못 고름 (까닭이 보임)', own.off.join() === 'suspend,end' && own.text.includes('주인과 관리자') && free.off.join() === 'end' && free.text.includes('무료 이용 명단') && none.off.join() === 'end' && none.text.includes('없앨 기간') && [own, free, none].every((x) => x.on === ''));
+      await boss.fill(row(f1, '.in-reply'), '넣겠습니다');
+      await boss.route('**/api/admin/feedback/' + f1, async (r) => { if (r.request().method() === 'POST') await papi(helper, 'POST', 'admin/feedback/' + f1, { was: 'new', status: 'done', text: '이미 있습니다' }); await r.continue(); });
+      await boss.click(row(f1, '.in-done'));
+      const late = [await until(boss, () => document.getElementById('toast').textContent.includes('그 사이')), await until(boss, (sel) => { const e = document.querySelector(sel); return !!e && e.textContent.includes('이미 있습니다'); }, row(f1)), (await api(f1)).messages.length === 2, await boss.inputValue(row(f1, '.in-reply')) === '넣겠습니다'];
+      await boss.unroute('**/api/admin/feedback/' + f1);
+      note('다른 사람이 먼저', late, await notice(boss));
+      check('다른 사람이 먼저 처리함: 까닭이 알림으로, 그 답이 보이고 쓰던 글은 그대로, 두 번 처리되지 않음', late.every(Boolean));
+
+      const b3 = await write(bob, 'bug', '곧 지울 글');
+      await unfold(boss, b3);
+      await boss.fill(row(b3, '.in-reply'), '답을 쓰던 중');
+      await papi(bob, 'DELETE', 'feedback/' + b3);
+      const erased = [await has(boss, b3, false), (await notice(boss)).includes('없는 건의·문의')];
+      note('쓰는 사이 지움', erased, await notice(boss));
+      check('답을 쓰는 사이 보낸 사람이 지우면 줄이 사라지고 까닭을 알림', erased.every(Boolean));
+
+      // ------------------------------------------------------------ 끊긴 동안
+      await boss.context().setOffline(true);
+      await boss.evaluate(() => window.stop());
+      const h2 = await write(helper, 'idea', '끊긴 사이에 온 것');
+      await sleep(300);
+      const unseen = !(await rows(boss)).includes(h2);
+      await boss.context().setOffline(false);
+      const caughtUp = await until(boss, (sel) => !!document.querySelector(sel), row(h2), 15000);
+      note('끊긴 동안 온 문의', unseen, caughtUp);
+      check('다시 붙으면 끊긴 동안 온 문의가 보임', unseen && caughtUp && await counted(boss));
+
+      // ------------------------------------------------------------ 회원 창·사진
+      await inbox(boss);
+      const a3 = await write(ann, 'idea', '이렇게 해 주세요');
+      await ann.evaluate(async (id) => { const c = document.createElement('canvas'); c.width = 300; c.height = 200; c.getContext('2d').fillRect(0, 0, 300, 200); const b = await new Promise((r) => c.toBlob(r, 'image/jpeg')); await fetch(`/api/feedback/${id}/pics`, { method: 'POST', headers: { 'X-Jamsu': '1' }, body: b }); }, a3);
+      const tagged = await until(boss, (sel) => { const e = document.querySelector(sel); return !!e && e.textContent.includes('사진 1'); }, row(a3, '.fb-head'));
+      await unfold(boss, a3);
+      await unfold(boss, a2);
+      const warns = [await seen(boss, row(a3, '.in-note')), await seen(boss, row(a2, '.in-note'))];
+      check('이용권·입금이 아닌 것에만 "앱에서도 보입니다"', warns[0] && !warns[1]);
+      await boss.click(row(a3, '.in-name'));
+      const card = await until(boss, () => { const h = document.querySelector('#dialog h2'); return !!h && h.textContent.startsWith('Ann') && document.getElementById('dialog').textContent.includes('기간 늘리기'); });
+      await boss.keyboard.press('Escape');
+      check('닉네임을 누르면 회원 창', card);
+      const pic = await until(boss, (sel) => { const i = document.querySelector(sel); return !!i && i.naturalWidth === 300; }, row(a3, '.fb-shot img'));
+      await boss.click(row(a3, '.fb-shot'));
+      const big = await until(boss, () => { const i = document.querySelector('#dialog img'); return !!i && i.naturalWidth === 300; });
+      await boss.keyboard.press('Escape');
+      await shot(boss, 'inbox');
+      await boss.click(row(a3, '.in-clear'));
+      await boss.click('#dialog .actions .danger');
+      const wiped = await until(boss, (sel) => !document.querySelector(sel), row(a3, '.fb-shot')) && !await seen(boss, row(a3, '.in-clear')) && await pics(ann, a3) === 0;
+      note('사진', tagged, pic, big, wiped);
+      check('사진: 접은 줄에 몇 장인지, 누르면 크게, [사진 지우기] 로 사진만 지움', tagged && pic && big && wiped && (await rows(boss)).includes(a3));
+
+      // ------------------------------------------------------------ 폰의 운영 탭 (설정이 회원에게 붙으므로 맨 끝)
+      const a4 = await write(ann, 'bug', 'https://example.com/' + 'x'.repeat(160) + '\n' + '길게 적은 글 '.repeat(30));
+      const tiny = await open('WebAdmin', PHONE);
+      const tight = [];
+      for (const [lang, scale] of [['ko', 'normal'], ['ko', 'huge'], ['en', 'huge']]) {
+        await papi(tiny, 'POST', 'settings', { lang, textScale: scale });
+        await main(tiny);
+        await inbox(tiny);
+        await unfold(tiny, a4);
+        const over = () => tiny.evaluate(() => {
+          const out = [...document.querySelectorAll('#admin *, #dialog *')].filter((e) => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 0.5 || e.getBoundingClientRect().left < -0.5)).map((e) => e.className || e.tagName);
+          for (const e of document.querySelectorAll('.admin-tab, #admin-sum button, #admin-sum span, #in-list button:not(.fb-head), #in-chips button, #dialog button')) if (e.getClientRects().length && e.scrollWidth > e.clientWidth) out.push('잘림 ' + e.textContent);
+          for (const e of [document.documentElement, document.getElementById('admin-body'), document.getElementById('dialog')]) if (e.scrollWidth > e.clientWidth) out.push('폭 ' + (e.id || e.tagName) + ' ' + e.scrollWidth + '/' + e.clientWidth);
+          return out;
+        });
+        const bad = await over();
+        await shot(tiny, `inbox-${lang}-${scale}`);
+        await tiny.click(row(a4, '.in-reject'));
+        await tiny.waitForSelector('#dialog .in-why');
+        tight.push([lang, scale, bad, await over(), await tiny.evaluate(() => [document.querySelectorAll('.admin-tab').length, document.querySelectorAll('#admin-sum button').length, new Set([...document.querySelectorAll('.admin-tab')].map((e) => Math.round(e.getBoundingClientRect().top))).size].join())]);
+        await shot(tiny, `inbox-decline-${lang}-${scale}`);
+      }
+      note('360px 운영 탭', tight);
+      check('360px·아주 크게·영어: 탭 여섯(한 줄)·숫자 여섯·펼친 건·기각하는 창이 안 넘침', tight.every(([, , a, b, n]) => !a.length && !b.length && n === '6,6,1'));
+    }
 
     check('화면 오류 없음', problems.length === 0);
     if (problems.length) note(problems.slice(0, 5));

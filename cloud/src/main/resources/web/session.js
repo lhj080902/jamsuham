@@ -16,7 +16,7 @@ import { applyBlocks, isBlocked, confirmBlock, unblock } from './blocks.js';
 import { openReport } from './report.js';
 import { adopt, isLight, current, change } from './settings.js';
 import { syncBack, startBack, wasViewing } from './nav.js';
-import { onDeposit, onRole, catchUp } from './admin.js';
+import { onDeposit, onFeedbackNews, onRole, catchUp } from './admin.js';
 import { folds } from './fold.js';
 import { linked } from './link.js';
 import { onFeedback } from './feedback.js';
@@ -82,6 +82,7 @@ export function startStream() {
   on('settings', (d) => adopt(d.settings));
   on('deposit', onDeposit);
   on('feedback', onFeedback);
+  on('feedbackNews', onFeedbackNews);
   on('role', onRole);
   on('entry', (d) => {
     upsertSession(d.session); renderList(); if (d.session.entry.id === state.selected) renderSessionHead();
@@ -129,7 +130,7 @@ export function onHello(d) {
   state.clockAhead = d.serverTime - Date.now();
   adopt(d.member && d.member.settings); // 끊긴 동안 다른 기기에서 바꾼 화면 설정
   if (d.member) onRole(d.member); // 끊긴 동안 관리자에서 빠졌거나 추가됐을 수 있다
-  if (!state.fresh) catchUp(); // 끊긴 동안 온 입금 요청
+  if (!state.fresh) catchUp(); // 끊긴 동안 온 입금 요청과 문의
   onFeedback({ unread: d.feedbackUnread }); // 끊긴 동안 온 답
   state.account = d.account;
   state.accounts = d.accounts || [];

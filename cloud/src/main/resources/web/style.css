@@ -514,7 +514,7 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .fb-new { flex: none; font-size: calc(11px * var(--ts)); font-weight: 700; padding: 1px 7px; border-radius: calc(99px * var(--rs)); background: var(--accent); color: var(--on-accent); }
 #btn-account { position: relative; }
 #btn-account.new::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: calc(50% * var(--rs)); background: var(--err); }
-.fb { max-width: 668px; }
+#feedback { max-width: 668px; }
 #fb-text { min-height: 120px; margin: 10px 0 8px; display: block; }
 .fb-pics, .fb-shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .fb-pics:empty { display: none; }
@@ -545,13 +545,25 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .msg.staff { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .msg-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: calc(13px * var(--ts)); }
 .msg p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 운영 화면의 건의·문의 탭 (inbox.js). 보던 자리는 inbox.js 가 지킨다 (사파리에는 없는 기능이라 직접 — 같이 돌면 두 번 당김) */
+#in-list { overflow-anchor: none; }
+#in-list .fb-top > .grow { overflow-wrap: anywhere; }
+#in-list .fb-top b { color: var(--text); }
+.in-from { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-bottom: 6px; font-size: calc(13px * var(--ts)); overflow-wrap: anywhere; }
+.in-name { margin-left: -10px; color: var(--text); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.in-clear { display: block; margin: -2px 0 0 -10px; }
+.in-reply { display: block; margin-top: 8px; }
+.in-note { margin: 6px 0 0; }
+.fb-body .fb-tools { flex-wrap: wrap; }
+label.in-way { align-items: flex-start; margin: 12px 0 0; }
+label.in-way:has(input:disabled) { color: var(--muted); }
 .lic-dep-form { margin-top: 4px; }
 /* 운영 화면 (3.9.0): 컴퓨터에서는 내용을 가운데 900px 로 (928 = 900 + 양쪽 여백 14) */
 .admin { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 928px; margin: 0 auto; }
 .admin-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .admin-head b { font-size: calc(17px * var(--ts)); }
-/* 숫자 다섯 개: 누르면 그 목록. 지금 보는 것에 .sel, 0 은 흐리게 */
-.sum { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 14px 10px; background: var(--card); border-radius: var(--radius); overflow: hidden; }
+/* 숫자 여섯 개: 누르면 그 목록. 지금 보는 것에 .sel, 0 은 흐리게 */
+.sum { flex: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0 14px 10px; background: var(--card); border-radius: var(--radius); overflow: hidden; }
 .sum button { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 11px 6px; border-radius: 0; border-left: 1px solid var(--divider); font-size: calc(13px * var(--ts)); white-space: normal; word-break: keep-all; }
 .sum button:first-child { border-left: 0; }
 .sum button span { text-wrap: balance; }
@@ -624,10 +636,17 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .save-bar { position: sticky; bottom: -12px; z-index: 1; display: flex; justify-content: flex-end; margin: 12px -12px -12px; padding: 8px 12px 12px; background: var(--card); box-shadow: inset 2px 0 var(--stroke), inset -2px 0 var(--stroke), inset 0 -2px var(--stroke); }
 @media (max-width: 560px) {
   .sum { margin: 0 10px 8px; }
-  /* 숫자가 위, 이름이 아래 (두 줄까지) */
-  .sum button { flex-direction: column-reverse; align-items: center; justify-content: flex-end; gap: 1px; padding: 7px 2px; font-size: min(calc(12px * var(--ts)), 3.4vw); line-height: 1.25; }
+  /* 세 개씩 두 줄 (3.13.0 — 여섯이 한 줄이면 이름이 잘린다) */
+  .sum { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sum button { gap: 6px; padding: 7px 4px; font-size: min(calc(12px * var(--ts)), 3.4vw); line-height: 1.25; }
+  .sum button:nth-child(3n + 1) { border-left: 0; }
+  .sum button:nth-child(n + 4) { border-top: 1px solid var(--divider); }
+  .sum b { font-size: min(calc(17px * var(--ts)), 5.4vw); }
   .admin-tabs { gap: 4px; padding: 0 10px 8px; }
-  .admin-tab { padding: 8px 2px; font-size: min(calc(13px * var(--ts)), 4.4vw); }
+  .admin-tab { padding: 8px 2px; font-size: min(calc(13px * var(--ts)), 4.1vw); }
+  /* 접은 줄: 종류·상태가 위, 누가 보냈는지는 그 아래 줄을 다 쓴다 */
+  #in-list .fb-top > .grow { order: 1; flex-basis: 100%; }
+  #in-list .fb-st { margin-right: auto; }
   .admin-body { margin: 0 10px 10px; }
   .key-form { grid-template-columns: minmax(0, 1fr) 70px; }
   .key-form :is(.k-plan, .key-custom, #key-make) { grid-column: 1 / -1; }

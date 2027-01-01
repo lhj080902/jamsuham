@@ -12,7 +12,8 @@ export const KIND = { idea: () => t('건의', 'Suggestion'), bug: () => t('버�
 export const STATUS = { new: () => t('접수됨', 'Received'), working: () => t('처리중', 'In progress'), done: () => t('처리완료', 'Done'), rejected: () => t('기각', 'Declined') };
 const KEY = 'jamsu_feedback';
 // 서버의 한도와 같다 (Feedback.kt)
-const TEXT_MAX = 2000, PICS_MAX = 3, PIC_MAX = 2 * 1024 * 1024, PIC_SIDE = 4096;
+export const TEXT_MAX = 2000;
+const PICS_MAX = 3, PIC_MAX = 2 * 1024 * 1024, PIC_SIDE = 4096;
 
 let form = null; // 쓰던 글 { kind, text } — 이 브라우저에도 남긴다
 let picked = []; // 보내기 전의 사진 [{ blob, canvas }] — 새로고침하면 다시 고른다
@@ -392,19 +393,38 @@ const enlarge = (src) => dialog((d, close) => {
 });
 const image = (src, cls) => { const i = el('img', cls); i.src = src; i.alt = t('붙인 사진', 'Attached photo'); return i; };
 
-/** 내가 보낸 한 건: 접으면 두 줄(종류·상태·날짜 / 첫 글), 펼치면 주고받은 글과 덧붙이는 칸 */
-function card(first) {
+/** 접었다 펼치는 한 건의 틀: 접으면 종류·상태·[info] 와 첫 글, 펼치면 [body]. [mark] = 볼 것이 있다는 표시의 글. 누르면 펼치거나 접고 [redraw] — 그 안에서 draw(건) 을 부른다 */
+export function frame(first, mark, redraw) {
   const root = el('div', 'fb-item');
   root.dataset.id = first.id;
   const head = btn('', 'ghost fb-head', () => {
-    open = !open;
-    draw(cur);
-    if (open) root.scrollIntoView({ block: 'nearest' });
+    f.open = !f.open;
+    redraw();
+    if (f.open) root.scrollIntoView({ block: 'nearest' });
   });
-  const top = el('div', 'fb-top'), status = el('span'), fresh = el('span', 'fb-new', t('새 답', 'New reply')), chev = el('span', 'chev'), line = el('div', 'fb-line muted', first.messages[0].text);
-  top.append(el('b', null, KIND[first.kind]()), status, el('span', 'muted small-text grow', when(first.createdAt)), fresh, chev);
+  const top = el('div', 'fb-top'), status = el('span'), chev = el('span', 'chev'), line = el('div', 'fb-line muted', first.messages[0].text);
+  const f = { root, open: false, info: el('span', 'muted small-text grow'), fresh: el('span', 'fb-new', mark), body: el('div', 'fb-body') };
+  top.append(el('b', null, KIND[first.kind]()), status, f.info, f.fresh, chev);
   head.append(top, line);
-  const up = el('div', 'fb-up'), body = el('div', 'fb-body'), said = talk((m) => (m.staff ? t('운영자', 'Staff') : t('나', 'Me')));
+  root.append(head, f.body);
+  f.draw = (x) => {
+    root.classList.toggle('open', f.open);
+    head.setAttribute('aria-expanded', String(f.open));
+    chev.textContent = f.open ? '▲' : '▼';
+    status.className = 'fb-st ' + x.status;
+    status.textContent = STATUS[x.status]();
+    line.hidden = f.open;
+    f.body.hidden = !f.open;
+  };
+  return f;
+}
+
+/** 내가 보낸 한 건: 펼치면 주고받은 글과 덧붙이는 칸 */
+function card(first) {
+  let cur = first;
+  const f = frame(first, t('새 답', 'New reply'), () => draw(cur));
+  f.info.textContent = when(first.createdAt);
+  const up = el('div', 'fb-up'), said = talk((m) => (m.staff ? t('운영자', 'Staff') : t('나', 'Me')));
   const area = el('textarea', 'fb-add');
   area.maxLength = TEXT_MAX;
   area.placeholder = t('덧붙일 말', 'Add a message');
@@ -422,30 +442,23 @@ function card(first) {
   }, true));
   const tools = el('div', 'fb-tools');
   tools.append(del, el('span', 'grow'), more);
-  body.append(said.root, area, tools);
-  root.append(head, up, body);
+  f.body.append(said.root, area, tools);
+  f.body.before(up);
 
-  let cur = first, open = false;
   const draw = (x) => {
     cur = x;
-    root.classList.toggle('open', open);
-    head.setAttribute('aria-expanded', String(open));
-    chev.textContent = open ? '▲' : '▼';
-    status.className = 'fb-st ' + x.status;
-    status.textContent = STATUS[x.status]();
-    line.hidden = open;
-    body.hidden = !open;
+    f.draw(x);
     drawUpload(up, x.id);
-    if (open) {
+    if (f.open) {
       said.draw(x);
       // 쓰는 사이에 끝났으면 쓰던 글은 보이게 둔다 (누르면 서버가 까닭을 말한다)
       area.hidden = more.hidden = stopped() || (x.closed && !area.value);
       del.hidden = stopped() || x.status === 'rejected';
       if (x.unread && !document.hidden) api('POST', `feedback/${x.id}/seen`, {}).catch(() => {}); // 본 것으로 — 모든 화면의 점이 사라진다
     }
-    fresh.hidden = !x.unread || open;
+    f.fresh.hidden = !x.unread || f.open;
   };
-  return { root, draw: (x) => draw({ ...x, closed: x.status === 'done' || x.status === 'rejected' }) };
+  return { root: f.root, draw: (x) => draw({ ...x, closed: x.status === 'done' || x.status === 'rejected' }) };
 }
 
 /** 사진을 올리는 중이거나 올리지 못했을 때의 한 줄 */

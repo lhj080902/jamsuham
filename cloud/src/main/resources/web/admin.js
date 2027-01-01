@@ -1,13 +1,15 @@
-// 운영 화면: 위의 숫자 다섯 개 · 입금 확인 · 키 · 회원 · 판매 설정 · 관리자 (뒤의 둘은 주인만 — 서버도 막는다).
+// 운영 화면: 위의 숫자 여섯 개 · 입금 확인 · 건의·문의 · 키 · 회원 · 판매 설정 · 관리자 (뒤의 둘은 주인만 — 서버도 막는다).
 // 서버에서 온 글자(회원 이름·입금자·메모·사유)는 모두 textContent 로만 넣는다.
 import { $, el, t, toast, when, ago, endDay, dialog, loadingDialog, closeDialog, justOpened, actions, confirmBox, copyText, loading } from './ui.js';
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { renderLicensePane, won } from './license.js';
 import { tabMembers, tabStaff } from './members.js';
+import { KIND } from './feedback.js';
+import { tabFeedback } from './inbox.js';
 
 let tab = 'deposits';
-let filter = ''; // 회원 탭의 거르기 ('' = 전체, 나머지는 서버의 이름 그대로 — using·active·soon·suspended·none)
+let filter = ''; // 회원 탭의 거르기 ('' = 전체, 나머지는 서버의 이름 그대로 — using·active·soon·suspended·none), 건의·문의 탭의 목록 (wait·working·closed)
 let reload = () => {}; // 지금 탭의 목록을 새로 받는다
 const OWNER_ONLY = new Set(['site', 'staff']);
 
@@ -26,10 +28,14 @@ export function closeAdmin() {
 
 let sumSeq = 0; // 늦게 온 예전 답이 그 뒤의 소식을 덮지 않게
 
-/** 대기 입금 수: 머리 줄 [운영] 옆의 "(n)" 와 운영 화면의 첫 숫자 */
-function showPending(n) {
-  $('admin-count').textContent = n > 0 ? `(${n})` : '';
-  showNumber('deposits', n);
+const waiting = { deposits: 0, feedback: 0 }; // 사람을 기다리는 것: 대기 입금과 볼 건의·문의
+
+/** 기다리는 것의 수: 운영 화면의 그 숫자와, 둘을 더한 머리 줄 [운영] 옆의 "(n)" */
+function showWaiting(what, n) {
+  waiting[what] = n;
+  const all = waiting.deposits + waiting.feedback;
+  $('admin-count').textContent = all > 0 ? `(${all})` : '';
+  showNumber(what, n);
 }
 
 /** 위의 숫자 하나 ([go] = 그 단추의 이름. 숫자가 없는 거르기면 그대로) */
@@ -40,13 +46,14 @@ export function showNumber(go, n) {
   b.classList.toggle('zero', !n);
 }
 
-/** 숫자들을 새로 받는다 (운영 화면이 닫혀 있어도 [운영] 옆의 대기 입금 수는 보인다). 30초마다, 그리고 무엇을 처리할 때마다 */
+/** 숫자들을 새로 받는다 (운영 화면이 닫혀 있어도 [운영] 옆의 수는 보인다). 30초마다, 그리고 무엇을 처리할 때마다 */
 export async function refreshAdminCount() {
   if (!state.admin) return;
   const my = ++sumSeq;
   const s = await api('GET', 'admin/summary').catch(() => null);
   if (!s || my !== sumSeq) return;
-  showPending(s.pendingDeposits);
+  showWaiting('deposits', s.pendingDeposits);
+  showWaiting('feedback', s.waitingFeedback);
   showNumber('using', s.usingMembers);
   showNumber('active', s.activeMembers);
   showNumber('soon', s.soonMembers);
@@ -58,12 +65,15 @@ export function wireAdmin() {
   $('btn-admin').onclick = openAdmin;
   $('admin-back').onclick = closeAdmin;
   for (const b of document.querySelectorAll('.admin-tab')) b.onclick = () => showAdminTab(b.dataset.tab, { filter: '' });
-  for (const b of $('admin-sum').children) b.onclick = () => (b.dataset.go === 'deposits' ? showAdminTab('deposits') : showAdminTab('members', { filter: b.dataset.go }));
+  for (const b of $('admin-sum').children) {
+    const go = b.dataset.go;
+    b.onclick = () => (go === 'deposits' ? showAdminTab(go) : go === 'feedback' ? showAdminTab(go, { filter: 'wait' }) : showAdminTab('members', { filter: go }));
+  }
 }
 
-const TABS = { deposits: tabDeposits, keys: tabKeys, members: tabMembers, site: tabSite, staff: tabStaff };
+const TABS = { deposits: tabDeposits, feedback: (body, first) => { reload = tabFeedback(body, first); }, keys: tabKeys, members: tabMembers, site: tabSite, staff: tabStaff };
 
-/** [name] 탭을 연다 (없으면 지금 탭을 다시). [filter] = 회원 탭의 거르기 */
+/** [name] 탭을 연다 (없으면 지금 탭을 다시). [filter] = 회원 탭의 거르기, 건의·문의 탭의 목록 */
 export function showAdminTab(name = tab, { filter: f = filter } = {}) {
   tab = OWNER_ONLY.has(name) && !state.owner ? 'deposits' : name;
   filter = f;
@@ -74,7 +84,7 @@ export function showAdminTab(name = tab, { filter: f = filter } = {}) {
   TABS[tab](box, filter);
 }
 
-/** 회원 탭에서 거르기를 바꿨다: 다시 열어도 그 거르기로, 위의 숫자 표시도 맞춘다 */
+/** 회원 탭의 거르기나 건의·문의 탭의 목록을 바꿨다: 다시 열어도 그것으로, 위의 숫자 표시도 맞춘다 */
 export function pickFilter(f) {
   filter = f;
   markTabs();
@@ -90,18 +100,24 @@ function markTabs() {
 
 /** 실시간 소식: 입금 요청이 생겼거나 처리됨 (운영 화면을 쓰는 사람의 열려 있는 화면마다) */
 export function onDeposit(d) {
-  sumSeq++;
-  showPending(d.pending);
+  showWaiting('deposits', d.pending);
   if (d.deposit.status === 'pending') toast(t(`새 입금 요청: ${d.deposit.depositor} ${won(d.deposit.amount)}`, `New deposit request: ${d.deposit.depositor} ${won(d.deposit.amount)}`));
-  if (!state.adminOpen || deciding) return;
   refreshAdminCount();
-  if (tab === 'deposits') reload();
+  if (state.adminOpen && tab === 'deposits' && !deciding) reload();
 }
 
-/** 실시간 연결이 다시 붙음: 끊긴 동안의 입금 소식은 다시 오지 않으므로 숫자와 보던 입금 목록을 새로 받는다 */
+/** 실시간 소식: 건의·문의가 새로 왔거나(fresh — 덧붙인 것도) 사진이 붙었거나 누가 처리함 */
+export function onFeedbackNews(d) {
+  showWaiting('feedback', d.waiting);
+  if (d.fresh) toast(t(`${KIND[d.item.kind]()}: ${d.item.name} 의 새 글`, `${KIND[d.item.kind]()}: new message from ${d.item.name}`));
+  refreshAdminCount();
+  if (state.adminOpen && tab === 'feedback') reload(true);
+}
+
+/** 실시간 연결이 다시 붙음: 끊긴 동안의 입금·문의 소식은 다시 오지 않으므로 숫자와 보던 목록을 새로 받는다 */
 export function catchUp() {
   refreshAdminCount();
-  if (state.adminOpen && tab === 'deposits' && !deciding) reload(true);
+  if (state.adminOpen && (tab === 'feedback' || (tab === 'deposits' && !deciding))) reload(true);
 }
 
 /** 실시간 소식: 내 권한이 바뀜 (관리자로 추가됨·빠짐, 정지). 빠졌으면 보던 운영 화면을 창까지 닫는다 */

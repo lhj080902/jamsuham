@@ -31,7 +31,7 @@ function nameOf(m) {
 }
 
 /** 남은 기간 → [글, 색] */
-function leftOf(m) {
+export function leftOf(m) {
   if (m.suspended) return [t('정지됨', 'Suspended'), 'stop'];
   if (m.source === 'none') return [t('이용권 없음', 'No licence'), 'none'];
   if (m.source !== 'license') return [t('무료 이용', 'Free access'), 'inf'];
@@ -115,7 +115,7 @@ function memberRow(m, using, load) {
 
 // ------------------------------------------------------------ 회원 창
 /** 회원 창을 연다. 목록의 값은 받은 지 오래됐을 수 있어 새로 받는다 — 미리 보기가 실제로 늘어날 날과 같게 */
-async function openMember({ id, name }, load) {
+export async function openMember({ id, name }, load) {
   const still = loadingDialog(name);
   const r = await act(() => Promise.all([api('GET', 'admin/members?q=' + encodeURIComponent(id)), api('GET', `admin/members/${id}/ledger`)]));
   if (!still()) return;

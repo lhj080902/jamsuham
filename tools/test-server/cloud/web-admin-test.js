@@ -262,7 +262,7 @@ const BASE = 'http://127.0.0.1:18788/';
   await until(staff, noRows);
   const tabsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.admin-tab')].filter((x) => !x.hidden).map((x) => x.textContent));
   note('탭 — 주인', await tabsOf(admin), '· 관리자', await tabsOf(staff));
-  check('판매 설정·관리자 탭은 주인에게만', (await tabsOf(admin)).join() === '입금 확인,키,회원,판매 설정,관리자' && (await tabsOf(staff)).join() === '입금 확인,키,회원');
+  check('판매 설정·관리자 탭은 주인에게만', (await tabsOf(admin)).join() === '입금 확인,건의·문의,키,회원,판매 설정,관리자' && (await tabsOf(staff)).join() === '입금 확인,건의·문의,키,회원');
   // 남이 만든 키에는 만든 사람 이름 (내가 만든 키에는 없음)
   await staff.click('.admin-tab[data-tab=keys]');
   await staff.waitForSelector('#key-make');
@@ -335,7 +335,7 @@ const BASE = 'http://127.0.0.1:18788/';
   await admin.locator('.dialog .actions button', { hasText: /^거절하기$/ }).click();
   await until(admin, noRows, null, 2000);
 
-  // ---- 숫자 다섯 개: 값이 맞고, 누르면 그 목록
+  // ---- 숫자 여섯 개: 값이 맞고, 누르면 그 목록
   await papi(admin, 'POST', `admin/members/${(await memberOf('WebPhone')).id}/extend`, { days: 3, ref: 'phone-three-days-1' });
   await papi(admin, 'POST', `admin/members/${staffId}/suspend`, { reason: '숫자 시험', ref: 'staff-suspend-1' });
   await admin.click('#admin-back');
@@ -351,8 +351,8 @@ const BASE = 'http://127.0.0.1:18788/';
     go[name] = await admin.evaluate(() => ({ tab: document.querySelector('.admin-tab.on').dataset.tab, sel: [...document.querySelectorAll('#admin-sum .sel')].map((x) => x.dataset.go).join(), rows: document.querySelectorAll('#mem-list .mem-row').length, text: (document.getElementById('mem-list') || {}).textContent || '' }));
   }
   note('누르면', Object.entries(go).map(([k, v]) => [k, v.tab, v.sel, v.rows]));
-  check('숫자 다섯 개와 누르면 그 목록', JSON.stringify(shownSum) === JSON.stringify([['deposits', '입금 대기', 0], ['using', '지금 사용 중', sum.usingMembers], ['active', '이용권 있음', sum.activeMembers], ['soon', '곧 끝남', 1], ['suspended', '정지', 1]])
-    && go.deposits && go.deposits.tab === 'deposits' && ['using', 'active', 'soon', 'suspended'].every((k) => go[k].tab === 'members' && go[k].sel === k) && go.deposits.sel === 'deposits'
+  check('숫자 여섯 개와 누르면 그 목록', JSON.stringify(shownSum) === JSON.stringify([['deposits', '입금 대기', 0], ['feedback', '볼 문의', 0], ['using', '지금 사용 중', sum.usingMembers], ['active', '이용권 있음', sum.activeMembers], ['soon', '곧 끝남', 1], ['suspended', '정지', 1]])
+    && go.deposits && go.deposits.tab === 'deposits' && go.feedback.tab === 'feedback' && go.feedback.sel === 'feedback' && ['using', 'active', 'soon', 'suspended'].every((k) => go[k].tab === 'members' && go[k].sel === k) && go.deposits.sel === 'deposits'
     && go.using.rows === sum.usingMembers && go.active.rows === sum.activeMembers && go.soon.rows === 1 && go.soon.text.includes('WebPhone') && go.suspended.rows === 1 && go.suspended.text.includes('WebStaff'));
   // 정지된 관리자는 그동안 일을 멈춘다 → 열려 있던 운영 화면이 닫히고, 풀면 다시 [운영]
   const halted = await until(staff, () => document.getElementById('admin').hidden && document.getElementById('btn-admin').hidden, null, 1500);
