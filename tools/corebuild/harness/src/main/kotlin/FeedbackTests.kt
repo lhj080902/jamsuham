@@ -33,6 +33,7 @@ fun feedbackTest(): Boolean {
             rig.memberScenario(c)
             rig.phoneScenario(c)
             rig.leaveScenario(c)
+            rig.deskScenario(c)
         } finally {
             rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
         }
@@ -407,4 +408,97 @@ private fun LinkRig.leaveScenario(c: Checks) {
     racer.twin().call("DELETE", "account")
     val answers = listOf(text.finish(), photo.finish())
     c.check("탈퇴와 겹친 보내기: 남는 글과 사진이 없음 $answers", answers == listOf(401, 404) && app.feedback.all().map { it.id } == listOf("F1") && pics.list()!!.toList() == listOf("F1-1.jpg"))
+}
+
+/** 운영자: 목록·답·상태, 기각하면서 이용 막기 */
+private fun LinkRig.deskScenario(c: Checks) {
+    val admins = "admins=${offlineId("Boss")}\n"
+    val (app, base, runner) = launch("desk", admins, premiumMode = "allowlist")
+    File(app.config.dataDir, "premium.txt").writeText("Free\n")
+    val (boss, staff, mem, free) = listOf("Boss", "Staff", "Mem", "Free").map { user(base, it) }
+    val zed = user(base, "Zed")
+    fun idOf(name: String) = app.store.account(offlineId(name))!!.memberId!!
+    fun rec(name: String) = app.store.member(idOf(name))!!
+    boss.call("POST", "admin/staff", jsonOf("member" to idOf("Staff")))
+    val until = System.currentTimeMillis() + 30 * DAY - MINUTE
+    for (name in listOf("Mem", "Zed")) app.license.setLicense(idOf(name), until, 2, "admin:x", "admin:feedback-$name")
+    put(mem, "s1", "play.example.org")
+    start(mem, "s1")
+    val seen = mem.watch()
+    val desk = boss.watch()
+    waitFor(3000) { listOf(seen, desk).all { it.news("ready").isNotEmpty() } }
+    var made = 0
+    fun WebBrowser.decide(id: String, was: String, status: String, text: String = "", act: String? = null, ref: String? = "feedback-${made++}") =
+        call("POST", "admin/feedback/$id", jsonOf("was" to was, "status" to status, "text" to text, "act" to act, "ref" to ref))
+    fun WebBrowser.inbox(status: String) = call("GET", "admin/feedback?status=$status")
+    fun WebBrowser.Res.row(id: String) = json!!.getAsJsonArray("items").map { it.asJsonObject }.first { it.get("id").asString == id }
+    fun code(r: WebBrowser.Res) = if (r.status == 200) "200" else "${r.status} ${errorOf(r)}"
+
+    val a = mem.write("첫째").id()
+    val b = mem.write("입금했는데요", "pay").id()
+    val answered = staff.decide(b, "new", "working", "확인하고 있습니다")
+    c.check("목록 셋과 수", answered.status == 200 && boss.inbox("wait").let { it.ids() == listOf(a) && it.json!!.get("waiting").asInt == 1 && it.json.get("working").asInt == 1 } &&
+        staff.inbox("working").ids() == listOf(b) && boss.inbox("closed").ids().isEmpty() && boss.call("GET", "admin/summary").json!!.get("waitingFeedback").asInt == 1)
+    c.check("답: 보낸 사람 화면에 바로, 처리한 사람의 이름은 운영 화면에만", waitFor(3000) { seen.news("feedback").any { n -> n.get("unread").asInt == 1 && n.getAsJsonObject("item")?.let { it.get("id").asString == b && it.get("status").asString == "working" } == true } } &&
+        boss.inbox("working").row(b).getAsJsonArray("messages")[1].asJsonObject.let { it.get("byName").asString == "Staff" && it.get("text").asString == "확인하고 있습니다" } && mem.call("GET", "feedback").json.toString().let { it.contains("확인하고 있습니다") && !it.contains("Staff") })
+    mem.call("POST", "feedback/$b/messages", jsonOf("text" to "언제 되나요"))
+    c.check("처리중에 덧붙이면 볼 것에도, 마지막에 움직인 것이 위로", boss.inbox("wait").let { it.ids() == listOf(b, a) && it.json!!.get("waiting").asInt == 2 && it.row(b).get("waits").asBoolean } && boss.inbox("working").ids() == listOf(b))
+    c.check("보낸 사람의 이용권이 함께 보임", boss.inbox("wait").row(a).getAsJsonObject("member").let { it.get("name").asString == "Mem" && it.get("daysLeft").asInt in 29..30 && !it.get("keeps").asBoolean })
+    c.check("하나만 새로 받기", boss.call("GET", "admin/feedback/$a").let { it.item().get("id").asString == a && it.item().has("member") } && code(boss.call("GET", "admin/feedback/F99")) == "404 not_found")
+    c.check("운영자만", listOf(mem.inbox("wait"), mem.decide(a, "new", "done"), mem.call("DELETE", "admin/feedback/$a/pics"), mem.call("GET", "admin/feedback/$a")).all { code(it) == "403 forbidden" } && code(boss.inbox("other")) == "400 bad_request" && code(boss.call("POST", "admin/feedback")) == "404 not_found")
+
+    mem.photo(a)
+    val look = staff.exchange("GET", "feedback/$a/pics/1").statusCode() to free.exchange("GET", "feedback/$a/pics/1").statusCode()
+    val cleared = staff.call("DELETE", "admin/feedback/$a/pics")
+    c.check("사진: 운영자는 남의 것도 보고 지울 수 있음", look == 200 to 404 && cleared.item().getAsJsonArray("pics").isEmpty && staff.exchange("GET", "feedback/$a/pics/1").statusCode() == 404 && mem.call("GET", "feedback").json!!.getAsJsonArray("items").all { it.asJsonObject.getAsJsonArray("pics").isEmpty })
+    val news = desk.news("feedbackNews")
+    c.check("운영 화면의 소식: 새로 온 것과 덧붙인 것만 알림 줄", news.map { it.get("fresh").asBoolean } == listOf(true, true, false, true, false, false) && news[0].let { n -> n.get("waiting").asInt == 1 && n.getAsJsonObject("item").let { it.get("name").asString == "Mem" && it.get("kind").asString == "bug" } } &&
+        news.last().get("waiting").asInt == 2 && seen.news("feedbackNews").isEmpty())
+
+    val plain = mem.write("광고 1").id()
+    c.check("기각만: 이용권은 그대로", code(boss.decide(plain, "new", "rejected", "광고입니다")) == "200" && rec("Mem").let { !it.suspended && it.licenseUntil == until } && runner.runs.single().stops == 0 && boss.inbox("closed").ids() == listOf(plain))
+    val spam = mem.write("광고 2").id()
+    val odd = listOf(boss.decide(spam, "new", "done", "", "suspend"), boss.decide(spam, "new", "rejected", " ", "suspend"), boss.decide(spam, "new", "rejected", "까닭", "delete"), boss.decide(spam, "new", "rejected", "까닭", "suspend", ref = null), boss.decide(spam, "new", "gone")).map(::code)
+    c.check("잘못된 처리는 아무것도 바꾸지 않음 $odd", odd == listOf("400 bad_request", "400 bad_text", "400 bad_request", "400 bad_request", "400 bad_request") && !rec("Mem").suspended && app.feedback.find(spam)!!.status == "new")
+    val mine = listOf(staff.write("관리자의 글"), boss.write("주인의 글")).map { it.id() }
+    val guarded = listOf(boss.decide(mine[0], "new", "rejected", "까닭", "suspend"), staff.decide(mine[1], "new", "rejected", "까닭", "end"), boss.decide(mine[1], "new", "rejected", "까닭", "suspend")).map(::code)
+    c.check("주인·관리자가 보낸 것은 기각만 $guarded", guarded.all { it == "403 staff_target" } && !rec("Staff").suspended && !rec("Boss").suspended && code(staff.decide(mine[0], "new", "rejected", "까닭")) == "200")
+
+    val stopped = staff.decide(spam, "new", "rejected", "광고\n그만", "suspend", "feedback-once")
+    val why = "문의 $spam 기각: 광고 그만"
+    c.check("기각 + 정지: 잠수가 멈추고 까닭이 남음, 남은 기간은 그대로", code(stopped) == "200" && rec("Mem").let { it.suspended && it.suspendReason == why && it.licenseUntil == until } && runner.runs.single().stops == 1 &&
+        app.ledger.of(idOf("Mem"), 1).single().let { it.kind == "suspend" && it.note == why && it.by == "admin:${offlineId("Staff")}" } && waitFor(3000) { seen.news("license").lastOrNull()?.let { !it.get("active").asBoolean && it.get("reason").asString == why } == true && seen.news("role").isNotEmpty() })
+    c.check("같은 것을 다시 보내도 한 번만", code(staff.decide(spam, "new", "rejected", "광고\n그만", "suspend", "feedback-once")) == "409 changed" && app.ledger.entries().count { it.ref == "admin:feedback-once" } == 1)
+    boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-1"))
+    val back = boss.decide(spam, "rejected", "working")
+    val between = rec("Mem").suspended
+    c.check("되돌려도 이용권은 그대로이고, 다시 기각하면 다시 막힘", code(back) == "200" && !between && code(boss.decide(spam, "working", "rejected", "역시 광고", "suspend")) == "200" && rec("Mem").suspended)
+
+    boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-2"))
+    start(mem, "s1")
+    val last = mem.write("장난").id()
+    c.check("기각 + 기간 없애기: 잠수가 바로 멈춤", code(boss.decide(last, "new", "rejected", "장난", "end")) == "200" && rec("Mem").let { it.licenseUntil == null && !it.suspended && it.sessions == 2 } && runner.runs.size == 2 && runner.runs.last().stops == 1 &&
+        app.ledger.of(idOf("Mem"), 1).single().note == "문의 $last 기각: 장난" && !mem.call("GET", "me").json!!.getAsJsonObject("license").get("active").asBoolean)
+    val listed = free.write("무료 회원의 글").id()
+    c.check("무료 명단의 회원은 기간을 없앨 수 없음 (없애도 계속 쓴다)", boss.inbox("wait").row(listed).getAsJsonObject("member").get("keeps").asBoolean && code(boss.decide(listed, "new", "rejected", "까닭", "end")) == "409 keeps" && app.feedback.find(listed)!!.status == "new" &&
+        code(boss.decide(listed, "new", "rejected", "까닭", "suspend")) == "200" && rec("Free").suspended)
+
+    val race = zed.write("둘이 함께").id()
+    val both = listOf(boss, staff).mapIndexed { i, who -> java.util.concurrent.CompletableFuture.supplyAsync { code(who.decide(race, "new", "rejected", "까닭", "suspend", "feedback-race-$i")) } }.map { it.get() }.sorted()
+    c.check("늦은 처리는 거절: 둘이 함께 눌러도 한 번만 $both", both == listOf("200", "409 changed") && app.ledger.of(idOf("Zed"), 10).count { it.kind == "suspend" } == 1)
+    boss.call("POST", "admin/members/${idOf("Zed")}/unsuspend", jsonOf("ref" to "feedback-free-3"))
+    val erased = zed.write("지울 글").id()
+    zed.call("DELETE", "feedback/$erased")
+    c.check("그 사이 지운 것", code(boss.decide(erased, "new", "rejected", "까닭", "suspend")) == "404 not_found" && !rec("Zed").suspended)
+
+    // 이용권을 바꾼 기록을 쓴 직후 꺼졌다: 다시 켜고 같은 창에서 다시 누르면 이어서 기각된다
+    val cut = zed.write("꺼지는 사이").id()
+    app.license.crashAfterLedgerForTest = true
+    val crashed = boss.decide(cut, "new", "rejected", "까닭", "suspend", "feedback-crash").status
+    val kept = app.feedback.find(cut)!!.status
+    app.stop()
+    val (next, base2, _) = launch("desk", admins, premiumMode = "allowlist")
+    val again = WebBrowser(base2).also { it.ip = boss.ip; it.cookies.putAll(boss.cookies) }
+    c.check("이용권을 바꾼 직후 꺼졌어도 다시 누르면 이어짐 (이용권은 한 번만)", crashed == 500 && kept == "new" && code(again.decide(cut, "new", "rejected", "까닭", "suspend", "feedback-crash")) == "200" && next.feedback.find(cut)!!.status == "rejected" &&
+        next.store.member(next.store.account(offlineId("Zed"))!!.memberId!!)!!.suspended && next.ledger.entries().count { it.ref == "admin:feedback-crash" } == 1)
 }

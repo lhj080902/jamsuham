@@ -12,12 +12,12 @@ import kr.jamsuham.core.cloud.str
 
 // 운영자 경로 (/api/admin/…). 약관에 동의한 회원 가운데 주인(admins= 에 계정이 있는 회원)과 관리자(주인이 추가한 회원)만, 아니면 403 forbidden.
 // 관리자는 입금·키·회원만 다룬다: 판매 설정 바꾸기·관리자 목록·회원 대신 탈퇴시키기는 주인만(403 owner_only), 주인·관리자의 이용권에는 손대지 못한다(403 staff_target).
-// 기간을 바꾸는 요청(연장·지정·정지·풀기)은 화면이 만든 요청 번호(ref)를 붙인다: 같은 ref 를 다시 보내면 한 번만 반영되고 duplicate 로 답한다.
+// 기간을 바꾸는 요청(연장·지정·정지·풀기·기각하면서 막기)은 화면이 만든 요청 번호(ref)를 붙인다: 같은 ref 를 다시 보내면 한 번만 반영되고 duplicate 로 답한다.
 
 private val gson = Gson()
 private val REF = Regex("[A-Za-z0-9_-]{8,64}")
 
-private fun bad(message: String): Nothing = throw ApiError(400, "bad_request", message)
+internal fun bad(message: String): Nothing = throw ApiError(400, "bad_request", message)
 
 /** 요청한 운영자. [by] = 기록에 적을 "admin:<uuid>" (주인이면 admins= 에 있는 계정, 관리자면 로그인한 계정) */
 private class Operator(val who: Who, val role: Role, val by: String)
@@ -43,7 +43,7 @@ private fun HttpApi.touch(op: Operator, m: MemberRec?) {
 }
 
 /** 요청 번호: 모양이 맞아야 하고 기록의 근거는 admin:<번호> */
-private fun refOf(o: JsonObject): String {
+internal fun refOf(o: JsonObject): String {
     val ref = o.str("ref") ?: bad("요청 번호(ref)가 없습니다")
     if (!REF.matches(ref)) bad("요청 번호(ref)는 영문·숫자·-·_ 8~64자여야 합니다")
     return "admin:$ref"
@@ -81,7 +81,7 @@ private const val SOON_DAYS = 7
 private val FILTERS = setOf("using", "active", "soon", "suspended", "none")
 
 /** 회원 한 사람을 [at] 때의 값으로 본 것: 이용 가능 여부, 남은 날(null = 무기한이거나 쓸 수 없음), 지금 쓰고 있는 것(null = 안 씀) */
-private class MemberView(val m: MemberRec, val a: Allowance, val now: JsonObject?, at: Long) {
+internal class MemberView(val m: MemberRec, val a: Allowance, val now: JsonObject?, at: Long) {
     val daysLeft: Int? = a.until?.takeIf { a.active && !a.forever }?.let { daysLeft(it, at) }
     /** 켜 둔 잠수 수 */
     val playing: Int = now?.getAsJsonArray("servers")?.size() ?: 0
@@ -96,12 +96,12 @@ private class MemberView(val m: MemberRec, val a: Allowance, val now: JsonObject
     }
 }
 
-private fun HttpApi.viewOf(m: MemberRec, at: Long) = MemberView(m, license.allowance(m, at), sessions.nowOf(m.id), at)
+internal fun HttpApi.viewOf(m: MemberRec, at: Long) = MemberView(m, license.allowance(m, at), sessions.nowOf(m.id), at)
 
 /** 화면에 적을 권한 이름 (staff | owner), 보통 회원이면 null */
 private fun HttpApi.roleName(m: MemberRec): String? = roles.marked(m).takeIf { it != Role.NONE }?.name?.lowercase()
 
-private fun HttpApi.memberRow(v: MemberView): JsonObject {
+internal fun HttpApi.memberRow(v: MemberView): JsonObject {
     val m = v.m
     val accounts = accountList(m)
     val forever = m.licenseUntil == MemberRec.FOREVER
@@ -194,9 +194,12 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
             ok(
                 ex, "members" to all.size, "activeMembers" to all.count { it.fits("active") }, "soonMembers" to all.count { it.fits("soon") },
                 "suspendedMembers" to all.count { it.fits("suspended") }, "usingMembers" to all.count { it.fits("using") }, "usingSessions" to all.sumOf { it.playing },
-                "pendingDeposits" to deposits.list("pending", Int.MAX_VALUE).size,
+                "pendingDeposits" to deposits.list("pending", Int.MAX_VALUE).size, "waitingFeedback" to feedback.waiting(),
             )
         }
+
+        // ---- 건의·문의 (3.13.0, HttpFeedback.kt)
+        a == "feedback" -> adminFeedbackRoute(ex, by, who, seg.drop(1), method)
 
         a == "keys" && b == null && method == "GET" -> {
             val unused = queryOf(ex)["unused"] == "1"

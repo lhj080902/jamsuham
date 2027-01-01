@@ -401,8 +401,8 @@ class SessionManager(
         }
     }
 
-    /** 운영 화면을 쓰는 회원(주인·관리자)들의 열려 있는 화면과, 운영을 허용한 게임에 알림 하나를 보낸다 */
-    fun notifyStaff(type: String, data: JsonObject) {
+    /** 운영 화면을 쓰는 회원(주인·관리자)들의 열려 있는 화면과, 운영을 허용한 게임([games])에 알림 하나를 보낸다 */
+    fun notifyStaff(type: String, data: JsonObject, games: Boolean = true) {
         for ((id, h) in hubs) {
             if (h.subs.isEmpty() && h.controls.isEmpty()) continue
             val m = store.member(id) ?: continue
@@ -411,7 +411,7 @@ class SessionManager(
                 val e = Event(type, data.toString())
                 // 앱의 화면에는 보내지 않는다: 앱으로는 운영 화면을 볼 수 없다 (입금자 이름·금액이 들어 있다)
                 for (s in h.subs) if (store.tokenOf(s.tokenHash)?.kind == "web") s.offer(e)
-                for (s in h.controls) if (opsOf(s.tokenHash, m)) s.offer(e)
+                if (games) for (s in h.controls) if (opsOf(s.tokenHash, m)) s.offer(e)
             }
         }
     }

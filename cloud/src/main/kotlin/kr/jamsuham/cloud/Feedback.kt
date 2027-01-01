@@ -107,6 +107,10 @@ class Feedback(
     @Synchronized
     fun all(): List<FeedbackRec> = state.items.reversed()
 
+    /** 운영자가 볼 것의 수 */
+    @Synchronized
+    fun waiting(): Int = state.items.count { it.waits }
+
     @Synchronized
     fun create(member: String, kind: String, text: String, about: String): FeedbackRec {
         if (kind !in KINDS) throw ApiError(400, "bad_request", "종류를 골라 주세요")
