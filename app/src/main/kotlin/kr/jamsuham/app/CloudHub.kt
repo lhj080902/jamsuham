@@ -71,6 +71,8 @@ object CloudHub {
     /** 아직 웹에 못 올린 차단·해제: "+이름\tuuid" 또는 "-이름" */
     private const val BLOCKS = "blk"
     private const val DRAFT = "fbDraft"
+    /** 건의·문의에 붙이기로 하고 아직 다 올리지 못한 사진 ("건의 id 장수") */
+    private const val PICS = "fbPics"
     /** 화면에 안 보이는 동안 모아 두는 채팅 줄 수 (처음 붙을 때 서버가 주는 수와 같다) */
     private const val SPARE_LINES = 300
     /** 웹이 만든 웨이포인트 번호는 이보다 길지 않다 → 더 긴 것(폰이 만든 UUID 36자)은 아직 웹에 못 올린 것 */
@@ -102,7 +104,9 @@ object CloudHub {
         /** 이 프로세스에서 받은 마지막 줄 순번 (끊겼다 붙을 때 이어 받는 기준) */
         @Volatile var memSeq = 0L
         /** 건의·문의. 화면이 아니라 연결마다 하나라서, 화면을 닫아도 보내던 것이 이어진다 */
-        val feedback: FeedbackDesk = FeedbackDesk(client, back = ::background, main = { main.post(it) }, changed = { onFeedback?.invoke() }, lost = { if (conn === this) authLost() })
+        val feedback: FeedbackDesk = FeedbackDesk(client, back = ::background, main = { main.post(it) }, changed = { onFeedback?.invoke() }, lost = { if (conn === this) authLost() },
+            kept = ids(PICS).associate { it.substringBefore(' ') to (it.substringAfter(' ').toIntOrNull() ?: 0) },
+            keep = { now -> if (conn === this) sp.edit().putStringSet(PICS, now.map { (id, n) -> "$id $n" }.toSet()).apply() })
     }
 
     /** 웹의 서버 하나의 지금 모습: 붙을 때 통째로 받고(hello), 그 뒤로는 소식마다 고친다 */
@@ -295,7 +299,7 @@ object CloudHub {
         Questions.cancel("settings")
         Questions.cancel("share")
         val e = sp.edit()
-        for (key in listOf("token", "member", "fresh", DIRTY, GONE, UNDECIDED, ACCOUNT, OVER, OFFER, BLOCKS, DRAFT)) e.remove(key)
+        for (key in listOf("token", "member", "fresh", DIRTY, GONE, UNDECIDED, ACCOUNT, OVER, OFFER, BLOCKS, DRAFT, PICS)) e.remove(key)
         e.apply()
         boxes.clear()
         pushing.clear()

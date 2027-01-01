@@ -248,9 +248,11 @@ class FeedbackActivity : BaseActivity() {
             }
             if (draft.problem.isNotEmpty()) return draw()
             hideKeyboard()
-            desk.send(draft.kind, text, about(this@FeedbackActivity), draft.shots.map { it.jpeg }) { problem ->
+            val pics = draft.shots.map { it.jpeg }
+            desk.send(draft.kind, text, about(this@FeedbackActivity), pics) { problem ->
                 if (problem == null) draft.sent() else draft.problem = problem
-                if (problem == null) toast(tr("보냈습니다", "Sent"))
+                // 사진은 이제부터 올린다 — 다 갔다고 하면 앱을 꺼 버린다
+                if (problem == null) toast(if (pics.isEmpty()) tr("보냈습니다", "Sent") else tr("글을 보냈습니다. 사진은 올리는 중입니다", "Message sent. Your photos are still uploading"))
             }
         }
     }
@@ -358,17 +360,26 @@ class FeedbackActivity : BaseActivity() {
             val text = area.text.toString().trim()
             if (text.isEmpty()) return
             hideKeyboard()
-            desk.add(id, text) { problem -> if (problem == null) draft.adds -= id else toast(problem) }
+            desk.add(id, text) { problem ->
+                if (problem != null) return@add toast(problem)
+                draft.adds -= id
+                draft.save()
+            }
         }
     }
 
     // ------------------------------------------------------------ 사진 고르기
 
+    /** 고르는 화면이 떠 있다. 빨리 두 번 누르면 둘이 겹쳐 뜬다 */
+    private var picking = false
+
     private fun pickPhotos() {
+        if (picking) return
         val pick = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(pick, REQ_PHOTOS)
+            picking = true
         } catch (_: Throwable) {
             toast(tr("사진을 고르는 화면을 열 수 없습니다", "Couldn't open the photo picker"))
         }
@@ -378,7 +389,9 @@ class FeedbackActivity : BaseActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_PHOTOS || resultCode != RESULT_OK || data == null) return
+        if (requestCode != REQ_PHOTOS) return
+        picking = false
+        if (resultCode != RESULT_OK || data == null) return
         val picked = data.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
         CloudHub.feedback?.let { draftOf(it).take(applicationContext, picked) }
     }
@@ -474,16 +487,21 @@ class FeedbackActivity : BaseActivity() {
 
         /** 고른 사진을 뒤에서 하나씩 줄여 붙인다 */
         fun take(app: Context, picked: List<Uri>) {
-            val some = picked.take(FeedbackItem.PICS_MAX - shots.size)
+            val some = picked.take(FeedbackItem.room(shots.size + reading))
             problem = if (some.size < picked.size) tr("사진은 3장까지 붙일 수 있습니다", "You can add up to 3 photos") else ""
             reading += some.size
             val main = Handler(Looper.getMainLooper())
             Thread({
-                for (uri in some) {
+                val bad = ArrayList<Int>()
+                for ((i, uri) in some.withIndex()) {
                     val shot = Photos.shrink(app, uri)
+                    if (shot == null) bad += i + 1
+                    val which = bad.joinToString(", ")
                     main.post {
                         reading--
-                        if (shot != null) shots += shot else problem = tr("읽을 수 없는 사진입니다. 화면을 캡처해 붙여 주세요", "Can't read that photo. Please attach a screenshot of it")
+                        if (shot != null) shots += shot
+                        else problem = if (some.size == 1) tr("읽을 수 없는 사진입니다. 화면을 캡처해 붙여 주세요", "Can't read that photo. Please attach a screenshot of it")
+                        else tr("${some.size}장 가운데 ${which}번째는 읽을 수 없는 사진입니다. 화면을 캡처해 붙여 주세요", "Can't read photo $which of ${some.size}. Please attach a screenshot of it")
                         CloudHub.onFeedback?.invoke()
                     }
                 }

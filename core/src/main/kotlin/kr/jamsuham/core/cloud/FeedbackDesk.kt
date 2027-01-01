@@ -5,6 +5,7 @@ import kr.jamsuham.core.tr
 /**
  * 앱의 건의·문의 화면이 쓰는 판단 (웹 feedback.js 와 같은 규칙). 연결 하나에 하나라서, 화면을 닫았다 열어도 보내던 것이 그대로고 같은 글이 두 번 가지 않는다.
  * 모두 메인 스레드에서 부른다. 요청은 [back] 이 뒤에서 하고 결과는 [main] 으로 돌아온다. 보일 것이 바뀌면 [changed], 연결이 풀렸으면(401) 까닭 없이 [lost] 만.
+ * 사진은 메모리에만 있어서 올리는 동안 앱이 꺼지면 사라진다 → 사진을 붙이기로 한 건과 장수를 [keep] 으로 적어 두게 하고, 다음에 켤 때 [kept] 로 받아 못 올린 것을 말한다.
  */
 class FeedbackDesk(
     private val api: Api,
@@ -12,6 +13,8 @@ class FeedbackDesk(
     private val main: (() -> Unit) -> Unit,
     private val changed: () -> Unit,
     private val lost: () -> Unit,
+    kept: Map<String, Int> = emptyMap(),
+    private val keep: (Map<String, Int>) -> Unit = {},
 ) {
     /** 서버에 하는 요청 ([CloudClient]) */
     interface Api {
@@ -23,10 +26,11 @@ class FeedbackDesk(
         fun deleteFeedback(id: String)
     }
 
-    /** 글은 갔는데 아직 올리지 못한 사진들 */
-    class Upload internal constructor(internal val pics: List<ByteArray>) {
-        internal var sent = 0
-        val left: Int get() = pics.size - sent
+    /** 글은 갔는데 아직 올리지 못한 사진들. 앱이 꺼져서 사라진 사진이면 [pics] 가 비어 있다 */
+    class Upload internal constructor(internal val pics: List<ByteArray>, left: Int = pics.size) {
+        /** 못 올린 장수 */
+        var left = left
+            internal set
         var busy = false
             internal set
         /** 못 올린 까닭 */
@@ -51,6 +55,8 @@ class FeedbackDesk(
         private set
     private val adding = HashSet<String>()
     private val uploads = HashMap<String, Upload>()
+    /** 사진을 붙이기로 하고 아직 다 올리지 못한 건 → 장수 */
+    private val promised = HashMap(kept)
 
     private var loading = false
     private var again = false
@@ -77,6 +83,7 @@ class FeedbackDesk(
                 turn++
                 problem = null
                 unsupported = false
+                for ((id, n) in promised.toList()) if (id !in uploads) lostPics(id, n - (got.find { it.id == id }?.pics ?: n))
             }
             if (again || old) load()
         }
@@ -89,7 +96,11 @@ class FeedbackDesk(
         changed()
         val at = turn
         ask({ api.sendFeedback(kind, text, about) }, free = { sending = false }, bad = { done(why(it)) }) { item ->
-            if (pics.isNotEmpty()) uploads[item.id] = Upload(pics)
+            if (pics.isNotEmpty()) {
+                uploads[item.id] = Upload(pics)
+                promised[item.id] = pics.size
+                keep(HashMap(promised))
+            }
             put(item, at, fresh = true)
             done(null)
             sendPicsAgain(item.id)
@@ -103,21 +114,36 @@ class FeedbackDesk(
         u.why = null
         changed()
         val at = turn
-        val n = u.sent
+        val n = u.pics.size - u.left
         ask({ api.sendFeedbackPic(id, n + 1, u.pics[n]) }, free = { u.busy = false }, bad = { e ->
             u.why = why(e)
             u.over = e is CloudException && e.status in 400..499 && e.status != 429
         }) { item ->
-            u.sent++
+            u.left--
             put(item, at)
-            if (u.left == 0) uploads -= id else sendPicsAgain(id)
+            if (u.left == 0) settle(id) else sendPicsAgain(id)
         }
     }
 
     /** 받지 않는 사진의 까닭을 봤다 */
     fun forgetPics(id: String) {
-        uploads -= id
+        settle(id)
         changed()
+    }
+
+    /** 그 건의 사진은 끝났다: 다 올렸거나, 못 올린 까닭을 봤거나, 지웠다 */
+    private fun settle(id: String) {
+        uploads -= id
+        if (promised.remove(id) != null) keep(HashMap(promised))
+    }
+
+    /** 지난번에 올리던 건에 [left] 장이 없다 */
+    private fun lostPics(id: String, left: Int) {
+        if (left <= 0) return settle(id)
+        uploads[id] = Upload(emptyList(), left).apply {
+            over = true
+            why = tr("올리는 동안 앱이 꺼졌습니다. 사진이 필요하면 지우고 다시 보내 주세요", "the app was closed while uploading. If the photos matter, delete this and send it again")
+        }
     }
 
     fun add(id: String, text: String, done: (problem: String?) -> Unit) {
@@ -141,7 +167,7 @@ class FeedbackDesk(
 
     fun delete(id: String, done: (problem: String?) -> Unit) = ask({ api.deleteFeedback(id) }, bad = { done(why(it)) }) {
         items = items?.filter { it.id != id }
-        uploads -= id
+        settle(id)
         turn++
         done(null)
     }

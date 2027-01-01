@@ -18,6 +18,9 @@ data class FeedbackItem(val id: String, val kind: String, val status: String, va
         const val PICS_MAX = 3
         const val PIC_BYTES = 2 * 1024 * 1024
 
+        /** [have] 장이 있을 때 더 붙일 수 있는 사진 수 (읽는 중인 것도 있는 것이다) */
+        fun room(have: Int): Int = maxOf(0, PICS_MAX - have)
+
         /** 앱에서 고르는 종류. 웹에 있는 '이용권·입금' 은 앱 어디에도 없다 (서버도 앱에는 주지 않는다) */
         val KINDS = listOf("idea", "bug", "ask")
 

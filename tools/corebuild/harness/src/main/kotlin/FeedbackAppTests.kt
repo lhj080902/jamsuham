@@ -32,6 +32,7 @@ fun feedbackAppTest(): Boolean {
         val rig = LinkRig(root)
         try {
             rig.sending(c)
+            rig.restarted(c)
             rig.talking(c)
             rig.between(c)
             rig.trouble(c)
@@ -68,6 +69,7 @@ private fun itemRules(c: Checks) {
         listOf(true to true, true to true, false to true, false to false))
     c.check("종류와 상태의 이름 (이용권·입금은 종류에 없음)", FeedbackItem.KINDS.map(FeedbackItem::kindName) == listOf("건의", "버그", "문의") &&
         listOf("new", "working", "done", "rejected").map(FeedbackItem::statusName) == listOf("접수됨", "처리중", "처리완료", "기각") && FeedbackItem.kindName("x") == "x" && FeedbackItem.statusName("y") == "y")
+    c.check("사진은 모두 세 장까지, 넘게 있어도 0장 더", listOf(0, 2, 3, 6).map(FeedbackItem::room) == listOf(3, 1, 0, 0))
     c.check("사진을 줄이는 배율은 웹과 같음", listOf(4000 to 3000, 800 to 600, 1080 to 20000, 1080 to 5000, 1080 to 2400, 2400 to 1080, 12000 to 9000).map { (w, h) -> Math.round(FeedbackItem.scale(w, h) * 10_000) } ==
         listOf(4000L, 10_000L, 2048L, 6667L, 6667L, 6667L, 1333L))
 }
@@ -111,7 +113,7 @@ private class Wire(private val real: FeedbackDesk.Api) : FeedbackDesk.Api {
 }
 
 /** 앱처럼 요청은 뒤에서, 나머지는 한 스레드에서 하는 폰 */
-private class DeskApp(base: String, token: String?) {
+private class DeskApp(private val base: String, private val token: String?, @Volatile var kept: Map<String, Int> = emptyMap()) {
     private val one = Executors.newSingleThreadExecutor { r -> Thread(r, "desk-main").apply { isDaemon = true } }
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "desk-ask").apply { isDaemon = true } }
     private val jobs = AtomicInteger()
@@ -124,7 +126,11 @@ private class DeskApp(base: String, token: String?) {
         main = { f -> one.execute { f() } },
         changed = { drawn.incrementAndGet() },
         lost = { lost.incrementAndGet() },
+        kept = kept,
+        keep = { kept = it },
     )
+    /** 앱이 꺼졌다 켜짐: 적어 둔 것만 남는다 */
+    fun restarted() = DeskApp(base, token, kept)
     fun <T> on(f: (FeedbackDesk) -> T): T = one.submit<T> { f(desk) }.get(5, TimeUnit.SECONDS)
     fun until(f: (FeedbackDesk) -> Boolean) = waitFor(4000) { on(f) }
     /** 시킨 일이 모두 끝날 때까지 (그 일이 시킨 일까지) */
@@ -212,6 +218,53 @@ private fun LinkRig.sending(c: Checks) {
     f.line.down = false
     c.check("목록을 못 받은 채 보내도 지난 것까지 함께 보임", offline && failed && app.feedback.create(member("Fay"), "idea", "웹에서 보낸 것", "").id.isNotEmpty() && f.send("bug", "이제 됨") == null && f.quiet() &&
         f.items()!!.map { it.messages.first().text } == listOf("이제 됨", "웹에서 보낸 것") && f.on { it.problem } == null)
+}
+
+/** 사진을 올리는 동안 앱이 꺼진다 — 사진은 메모리에만 있었으니 못 올렸다는 말이라도 해야 한다 */
+private fun LinkRig.restarted(c: Checks) {
+    val (app, base, _) = launch("restart")
+    val one = jpeg()
+
+    val (_, a) = phone(base, "Ann")
+    a.load()
+    a.send("idea", "사진 없이")
+    c.check("사진이 없거나 다 올렸으면 적어 둔 것이 없음", a.quiet() && a.kept.isEmpty() && a.send("idea", "다 올림", one, one) == null && a.quiet() && a.top().pics == 2 && a.kept.isEmpty())
+
+    a.line.pics += listOf("", "before")
+    val cut = a.send("bug", "올리다 꺼짐", one, one, one).let { a.top().id }
+    val b = a.also { it.quiet() }.restarted()
+    val before = b.on { it.uploadOf(cut) }
+    c.check("올리는 동안 꺼졌으면 켠 뒤에 못 올린 장수를 말함, 글과 올린 사진은 그대로", before == null && b.load()!!.first().let { it.id == cut && it.pics == 1 } &&
+        b.on { it.uploadOf(cut) }?.let { it.left == 2 && it.over && !it.busy && it.why!!.startsWith("올리는 동안 앱이 꺼졌습니다") } == true)
+    c.check("다시 받아도, 또 꺼졌다 켜져도 [확인] 전까지는 말함", b.load() != null && b.on { it.uploadOf(cut) }?.left == 2 && b.restarted().let { it.load() != null && it.on { d -> d.uploadOf(cut) }?.left == 2 })
+    b.on { it.forgetPics(cut) }
+    c.check("[확인] 뒤에는 말하지 않음", b.load() != null && b.on { it.uploadOf(cut) } == null && b.restarted().let { it.load() != null && it.on { d -> d.uploadOf(cut) } == null })
+
+    a.line.pics += listOf("", "after")
+    val late = a.send("bug", "마지막 답만 못 받고 꺼짐", one, one).let { a.top().id }
+    val d = a.also { it.quiet() }.restarted()
+    c.check("다 들어갔으면 말하지 않음", d.kept[late] == 2 && d.load()!!.first().pics == 2 && d.on { it.uploadOf(late) } == null && late !in d.kept)
+
+    val (_, e) = phone(base, "Eve")
+    e.load()
+    e.line.pics += "before"
+    val gone = e.send("bug", "지운 것", one).let { e.top().id }
+    val f = e.also { it.quiet() }.restarted()
+    app.feedback.delete(gone)
+    c.check("그 사이 지운 것은 잊음", f.kept == mapOf(gone to 1) && f.load()!!.isEmpty() && f.on { it.uploadOf(gone) } == null && f.kept.isEmpty())
+    e.line.pics += "before"
+    val own = e.send("bug", "앱에서 지움", one).let { e.top().id }
+    c.check("지우면 적어 둔 것도 지움", e.quiet() && e.kept == mapOf(gone to 1, own to 1) && e.delete(own) == null && e.kept == mapOf(gone to 1))
+
+    // 이번에 올리는 중인 것은 꺼진 것이 아니다
+    e.load()
+    val during = e.during("pic 1", { it.send("bug", "올리는 중", ABOUT, listOf(one, one)) {} }) {
+        app.feedback.create(app.store.account(offlineId("Eve"))!!.memberId!!, "idea", "웹에서 보낸 것", "")
+        e.on { it.load() }
+        e.until { it.items!!.size == 2 }
+    }
+    val up = e.items()!!.last()
+    c.check("올리는 중에 목록을 받아도 그대로 올림", during && e.items()!!.size == 2 && up.pics == 2 && e.on { it.uploadOf(up.id) } == null && up.id !in e.kept)
 }
 
 private fun LinkRig.talking(c: Checks) {
