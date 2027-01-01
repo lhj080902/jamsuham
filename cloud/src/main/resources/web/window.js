@@ -411,7 +411,11 @@ function tap(x, y, touch) {
     return;
   }
   const b = targetOf(placed, hit);
-  if (touch && tooSmall(b.y1 - b.y0, v.fit, v.view.z)) { zoom(TAP_ZOOM, x, y, true); return; }
+  if (touch && tooSmall(b.y1 - b.y0, v.fit, v.view.z)) {
+    zoom(TAP_ZOOM, x, y, true);
+    v.since = now; // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
+    return;
+  }
   // 답(0.3~1초)이 오기 전에 눌렸다는 것을 알 수 있게 그 단추에 테두리를 잠깐
   const k = v.fit * v.view.z, mark = el('div', 'win-mark');
   Object.assign(mark.style, { left: v.view.x + (b.x0 - v.area.x0) * k + 'px', top: v.view.y + (b.y0 - v.area.y0) * k + 'px', width: (b.x1 - b.x0) * k + 'px', height: (b.y1 - b.y0) * k + 'px' });

@@ -636,11 +636,11 @@ class ChatPanel(
     }
 
     /**
-     * 메뉴를 무엇으로 보여 줄까: null = 게임 화면 같은 그림(받는 중이기도 하다), 그 밖 = 버튼 목록 ("" 상자 메뉴, "wanted" 사람이 고름, 나머지는 까닭 — [windowWhy]).
+     * 메뉴를 무엇으로 보여 줄까: null = 게임 화면 같은 그림(받는 중이기도 하다), 그 밖 = 버튼 목록 ("" 상자 메뉴나 본문 없이 단추만 있는 창, "wanted" 사람이 고름, 나머지는 까닭 — [windowWhy]).
      * 그릴 수 있으면 그리기도 시킨다 (결과는 [onPainted]). 웹 window.js 의 planWindow 와 같은 규칙
      */
     private fun planMenu(): String? {
-        val w = SessionHub.window(serverId) ?: return ""
+        val w = SessionHub.window(serverId)?.takeIf { it.why != "empty" } ?: return ""
         w.why?.let { return it }
         if (AppSettings.windowList) return "wanted"
         val packs = SessionHub.packStates(serverId)

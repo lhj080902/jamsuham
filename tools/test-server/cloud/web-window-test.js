@@ -178,6 +178,10 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
       await show(pc, what);
       check(`그릴 수 없으면 목록과 까닭 (${what})`, await until(pc, (text) => ((document.querySelector('#dialog .win-why') || {}).textContent || '').includes(text), text) && await list(pc), await reason(pc));
     }
+    await show(pc, 'bare');
+    check('본문 없이 단추만 있는 창은 까닭 없이 목록으로 (그리면 까만 빈 화면이다)', await until(pc, () => !document.querySelector('#dialog .win-why') && [...document.querySelectorAll('#dialog .items.dlg button.item')].some((b) => b.textContent.includes('첫째'))) && await list(pc) && !await pc.locator('#dialog button', { hasText: '그림으로' }).count(), await reason(pc));
+    await pc.locator('#dialog .items.dlg button.item', { hasText: '둘째' }).click();
+    check('그 목록에서 누르기', await lines(pc, 'CLICK bare:둘째'));
     await show(pc, 'main');
     check('그릴 수 있는 창이 오면 다시 그림', await picture(pc));
 
@@ -312,6 +316,12 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
       await dbl(SHOP.empty);
       check('폰: 다시 두 번 누르면 2.5배', await until(ph, () => Math.round(document.querySelector('.win canvas').getBoundingClientRect().width) === 900), await size(ph));
       await dbl(SHOP.empty);
+      await until(ph, () => Math.round(document.querySelector('.win canvas').getBoundingClientRect().width) === 360);
+      await calm();
+      await dbl([156, 112]); // [교환하기] 위. 커진 뒤에는 같은 자리에 [-] 가 온다
+      await sleep(800);
+      check('폰: 작은 단추를 이어서 두 번 눌러도 커지기만 함 (커진 자리에 온 다른 단추가 눌리지 않게)', await count(ph, 'CLICK') === 2 && (await size(ph))[0] === 900, [await count(ph, 'CLICK'), await size(ph)]);
+      await ph.locator('#dialog button', { hasText: '전체 보기' }).tap();
       await until(ph, () => Math.round(document.querySelector('.win canvas').getBoundingClientRect().width) === 360);
       const hold = await at(ph, SHOP.buy);
       await touch('touchStart', hold);

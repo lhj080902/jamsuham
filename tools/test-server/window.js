@@ -4,7 +4,7 @@
 // 그림의 자리: 본문 폭 256·줄 14, 모든 줄의 폭이 240 이라 왼쪽 끝이 본문의 8칸. 상품 셋은 줄 3·5·7(높이 18), 수량 [−][+] 는 줄 9(12×9), [교환하기]·[취소] 는 줄 11(60×18).
 // 받은 것을 채팅으로: 누르기 "CLICK 무엇 새것|옛것 N"(새것 = 마지막으로 보낸 번호), 명령 "CMD /명령어", 상자 "CHEST 칸", 상자 닫기 "CLOSE 창"
 // 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, stop (다시 보내기를 멈춤),
-//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘),
+//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘),
 //   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
 const fs = require('fs')
 const path = require('path')
@@ -101,6 +101,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     many: () => base(Array.from({ length: 201 }, () => [{ text: 'a', ...act('x') }]), 'esc'),
     real: () => ({ ...base([line([20, { text: '진짜 단추가 있는 창' }])], 'esc'), type: 'minecraft:multi_action', title: '단추 창', columns: 2,
       actions: [['하나', 'a'], ['둘', 'b'], ['셋', 'c']].map(([label, a]) => ({ label: { text: label, color: 'aqua' }, width: 100, tooltip: label + ' 단추', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|real:${a}` } } })) }),
+    bare: () => ({ type: 'minecraft:multi_action', title: '단추만 있는 창', after_action: 'none', columns: 1, actions: ['첫째', '둘째'].map((label) => ({ label, action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|bare:${label}` } } })) }),
     ask: () => ({ type: 'minecraft:confirmation', title: '묻는 창', after_action: 'close', body: { type: 'minecraft:plain_message', contents: '정말 할까요?' },
       yes: { label: '예', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|yes` } } }, no: { label: '아니요', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|no` } } } }),
     input: () => ({ type: 'minecraft:notice', title: '쓰는 창', body: { type: 'minecraft:plain_message', contents: '이름을 쓰세요' }, inputs: [{ type: 'minecraft:text', key: 'name', label: '이름' }],

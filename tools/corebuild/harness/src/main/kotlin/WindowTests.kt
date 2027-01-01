@@ -73,7 +73,7 @@ private fun readChecks(c: Checks) {
     val legacy = WindowReader.read(talk("""{"text":"가§c§l나§a다§r라§k마§x바§","bold":true,"color":"gold"}""")).window
     c.check("§ 코드: 색은 꾸밈을 풀고 §r 은 그 조각의 모양으로, 모르는 코드와 끝의 § 는 지움 (${legacy.text()})", legacy.text() == listOf("가나다라마바") &&
         legacy.styleOf("나").let { it.color == 0xFF5555 && it.bold } && legacy.styleOf("다").let { it.color == 0x55FF55 && !it.bold } && legacy.styleOf("라").let { it.color == 0xFFAA00 && it.bold })
-    c.check("빈 글은 줄이 없고, 끝의 줄바꿈은 빈 줄 하나", WindowReader.read(talk("\"\"")).window.body[0].lines.isEmpty() && WindowReader.read(talk("\"a\\n\"")).window.text() == listOf("a", "") && WindowReader.read(talk("\"\\n\\na\"")).window.text() == listOf("", "", "a"))
+    c.check("빈 글은 줄이 없고, 끝의 줄바꿈은 빈 줄 하나", WindowReader.read(dialogOf("""{"type":"minecraft:dialog_list","title":"창","dialogs":[],"body":[{"type":"minecraft:plain_message","contents":""},{"type":"minecraft:plain_message","contents":"a"}]}""")).window.body[0].lines.isEmpty() && WindowReader.read(talk("\"a\\n\"")).window.text() == listOf("a", "") && WindowReader.read(talk("\"\\n\\na\"")).window.text() == listOf("", "", "a"))
     val shadow = WindowReader.read(talk("""["",{"text":"가","shadow_color":0},{"text":"나","shadow_color":[0.9999,0.5,0.0001,0.5]},"다",{"text":"라","font":"minecraft:default"},{"text":"마","font":"uniform"}]""")).window
     c.check("그림자 색: 정수, 네 실수(빨강·초록·파랑·진하기)", shadow.styleOf("가").shadow == 0 && shadow.styleOf("나").shadow == 0x7FFE7F00 && shadow.styleOf("다").shadow == null)
     c.check("글꼴 이름: 기본은 null, minecraft: 를 붙임", shadow.styleOf("라").font == null && shadow.styleOf("마").font == "minecraft:uniform")
@@ -104,11 +104,13 @@ private fun readChecks(c: Checks) {
     c.check("진짜 단추: 이름·폭·줄 수·설명, 번호는 본문 다음부터", mw.columns == 3 && mw.buttons.map { Triple(it.label.plain, it.width, it.press) } == listOf(Triple("하나", 100, 1), Triple("둘", 150, 2)) && mw.buttons[0].label.spans[0].color == 0xFF5555 &&
         mw.hovers[mw.buttons[0].hover].single().single().text == "도움말" && mw.buttons[1].hover == -1)
     c.check("닫기 단추와 닫을 수 있는지", mw.exit?.let { it.label.plain == "닫기" && it.width == 80 && it.press == 3 } == true && !mw.canClose && w.canClose && multi.targets.size == 4 && multi.targets[1].widget is Button && multi.targets[0].widget == null)
-    val yn = WindowReader.read(dialogOf("""{"type":"minecraft:confirmation","title":"t","yes":{"label":"예"},"no":{"label":"아니요"}}""")).window
+    val yn = WindowReader.read(dialogOf("""{"type":"minecraft:confirmation","title":"t","body":{"type":"minecraft:plain_message","contents":"할까요?"},"yes":{"label":"예"},"no":{"label":"아니요"}}""")).window
     c.check("예·아니요는 한 줄에 둘", yn.columns == 2 && yn.buttons.map { it.label.plain } == listOf("예", "아니요") && yn.exit == null)
 
     fun why(d: Dialog) = WindowReader.read(d).window.let { if (it.body.isEmpty() && it.styles.isEmpty() && it.hovers.isEmpty()) it.why else "내용이 남음" }
     c.check("입력칸이 있으면 그리지 않음", why(dialogOf("""{"type":"minecraft:notice","title":"t","body":{"type":"minecraft:plain_message","contents":"글"},"inputs":[{"type":"minecraft:text","key":"k","label":"이름"}]}""")) == "input")
+    c.check("본문이 비었으면(단추만 있는 창) 그리지 않음 — 까만 빈 화면이 된다", why(dialogOf("""{"type":"minecraft:confirmation","title":"t","yes":{"label":"예"},"no":{"label":"아니요"}}""")) == "empty" &&
+        why(talk("\"  \\n \"")) == "empty" && WindowReader.read(talk("\"  \\n .\"")).window.why == null)
     val many = { n: Int, one: (Int) -> String -> talk((0 until n).joinToString(",", "[\"\",", "]", transform = one)) }
     c.check("한도: 줄 200", WindowReader.read(talk("\"" + "a\\n".repeat(199) + "\"")).window.why == null && why(talk("\"" + "a\\n".repeat(200) + "\"")) == "big")
     c.check("한도: 글자 20,000", WindowReader.read(talk("\"" + "a".repeat(20_000) + "\"")).window.why == null && why(talk("\"" + "a".repeat(20_001) + "\"")) == "big")
@@ -120,7 +122,7 @@ private fun readChecks(c: Checks) {
     var deep = "\"끝\""
     repeat(100) { deep = """{"text":"a","extra":[$deep]}""" }
     val t0 = System.nanoTime()
-    c.check("한도: 깊이 48, 조각 20,000", why(talk(deep)) == "big" && WindowReader.read(many(19_000) { "{\"text\":\"\"}" }).window.why == null && why(many(20_001) { "{\"text\":\"\"}" }) == "big" && why(many(50_000) { "{\"text\":\"가\"}" }) == "big")
+    c.check("한도: 깊이 48, 조각 20,000", why(talk(deep)) == "big" && WindowReader.read(many(19_000) { "{\"text\":\"${if (it == 0) "가" else ""}\"}" }).window.why == null && why(many(20_001) { "{\"text\":\"\"}" }) == "big" && why(many(50_000) { "{\"text\":\"가\"}" }) == "big")
     val huge = many(15_000) { """{"text":"b","click_event":{"action":"custom","id":"t:x","payload":{"n":"${"z".repeat(50)}"}},"hover_event":{"action":"show_text","value":"${"설".repeat(50)}"}}""" }
     val hw = WindowReader.read(huge).window
     var bomb = """{"translate":"no.such","fallback":"%1\u0024s%1\u0024s%1\u0024s%1\u0024s%1\u0024s%1\u0024s%1\u0024s%1\u0024s","with":["a"]}"""
@@ -169,7 +171,7 @@ private fun deskChecks(c: Checks) {
     m.refresh(win(piece("\ue001", "2|a"), piece("\ue003", "2|c")), 450)
     c.check("이름 없는 단추는 차례로 붙인 이름(버튼 3)이 밀려도 같은 것으로", sent(m.find(m1.id, 1, 2, 500)) == "2|c" && m.find(m1.id, 1, 1, 500).result == "changed")
     val g = WindowDesk()
-    fun act(cmd: String) = WindowReader.read(dialogOf("""{"type":"minecraft:multi_action","title":"t","actions":[{"label":"가기","action":{"type":"minecraft:run_command","command":"$cmd"}}],"exit_action":{"label":"닫기"}}"""))
+    fun act(cmd: String) = WindowReader.read(dialogOf("""{"type":"minecraft:multi_action","title":"t","body":{"type":"minecraft:plain_message","contents":"글"},"actions":[{"label":"가기","action":{"type":"minecraft:run_command","command":"$cmd"}}],"exit_action":{"label":"닫기"}}"""))
     val g1 = g.open(act("/a"), 0)
     c.check("진짜 단추도 같은 규칙", g.find(g1.id, 1, 0, 1).let { it.result == "sent" && it.target?.widget is Button } && g.refresh(act("/a"), 1) == null && g.refresh(act("/b"), 2)?.rev == 2 && g.find(g1.id, 1, 0, 3).result == "changed" && g.find(g1.id, 1, 1, 3).result == "sent")
 }

@@ -58,7 +58,8 @@ const check = (name, ok, extra = '') => { if (ok) pass++; else fail++; console.l
   check('고른 다이얼로그가 창으로 이어서 뜸', h2b === '도스 메뉴', String(h2b));
   await page.waitForTimeout(400);
   await page.screenshot({ path: OUT + '/menu-' + W + '.png' });
-  await page.locator('.dialog .items >> text=둘째 버튼').first().click();
+  // 본문이 있는 창은 게임 화면처럼 그리고 진짜 단추는 그 아래에 (3.16.0)
+  await page.locator('.dialog .win-btns button, .dialog .items button', { hasText: '둘째 버튼' }).first().click();
   const closed = await page.waitForFunction(() => !document.querySelector('.dialog h2') || document.getElementById('s-menu').hidden, null, { timeout: 8000 }).then(() => true, () => false);
   check('버튼을 누르면 창이 닫힘', closed);
   // 서버가 보낸 다이얼로그(명령으로)도 알림 줄 → 열기
@@ -76,6 +77,11 @@ const check = (name, ok, extra = '') => { if (ok) pass++; else fail++; console.l
     await page.waitForFunction(() => document.getElementById('s-menu-text').textContent.includes('그림 메뉴'), null, { timeout: 8000 }).catch(() => {});
     await page.click('#btn-menu');
     const g2 = await page.waitForFunction(() => (document.querySelector('.dialog h2') || {}).textContent === '그림 메뉴', null, { timeout: 8000 }).then(() => true, () => false);
+    const list = page.locator('.dialog .actions button', { hasText: '목록으로' });
+    check('본문이 있는 창은 그림으로', await list.waitFor({ timeout: 9000 }).then(() => true, () => false) && !!(await page.locator('.dialog .win canvas').count()));
+    await page.screenshot({ path: OUT + '/picture-' + W + '.png' });
+    await list.click().catch(() => {});
+    await page.waitForSelector('.dialog .items.dlg', { timeout: 4000 }).catch(() => {});
     const names = g2 ? await page.locator('.dialog .items .item').allTextContents() : [];
     check('누르는 글자가 버튼으로', names.some((t) => t.includes('항목 3')), JSON.stringify(names.slice(0, 6)));
     // 서버 창(3.9.6): 창의 글은 버튼이 아닌 글로, 칸 번호·자동 클릭 추가 없음, 한 쪽에 45개, 쪽 넘기기는 한국어

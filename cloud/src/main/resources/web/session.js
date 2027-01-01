@@ -551,7 +551,7 @@ function wantList(on) {
 /** 메뉴 창을 무엇으로 보여 줄까: {plan 그림(또는 받는 중), why 그림 대신 목록인 까닭, key 이것이 같으면 틀을 다시 만들지 않는다} */
 function menuLook(sid, s) {
   const w = s.window;
-  if (!w) return { key: 'list' };
+  if (!w || w.why === 'empty') return { key: 'list' }; // 상자 메뉴, 또는 본문 없이 단추만 있는 서버 창
   if (!w.why && listWanted()) return { key: 'list wanted' };
   const plan = planWindow(sid, s);
   return plan.why ? { why: plan.why, key: 'list ' + plan.why } : { plan, key: 'picture ' + JSON.stringify([w.buttons, w.cols, w.exit, w.close]) };

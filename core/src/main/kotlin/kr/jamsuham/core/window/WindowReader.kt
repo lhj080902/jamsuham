@@ -51,7 +51,9 @@ object WindowReader {
         val title = ChatText.fromTag(dialog.title())
         fun none(why: String) = WindowReading(ServerWindow(0, 0, title, emptyList(), emptyList(), emptyList(), emptyList(), 1, null, dialog.canCloseWithEscape(), why), emptyList())
         return try {
-            Read(dialog, title).run() ?: none("input")
+            val r = Read(dialog, title).run() ?: return none("input")
+            // 단추만 있는 창(서버 메뉴의 목록 등)은 그리면 까만 빈 화면이다
+            if (r.window.body.all { b -> b.lines.all { l -> l.all { it.text.isBlank() } } }) none("empty") else r
         } catch (_: TooBig) {
             none("big")
         }

@@ -96,6 +96,14 @@ shot "09-real"
 tap "둘"
 clicked phone "real:b"
 tap "숨기기"; sleep 1
+# 본문 없이 단추만 있는 창은 까만 빈 그림 대신 까닭 없는 목록
+say "bare"
+see "첫째"
+unseen "보여 드립니다"
+shot "09-bare"
+tap "둘째"
+clicked phone "bare:둘째"
+tap "숨기기"; sleep 1
 # 그릴 수 없는 창은 목록과 까닭
 say "input"
 see "글을 쓰거나 고르는 칸이 있는 창이라"

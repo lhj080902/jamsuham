@@ -36,7 +36,7 @@ data class WindowButton(val label: ChatText, val width: Int, val press: Int, val
  * 서버 창(1.21.6+ 다이얼로그)을 게임처럼 그리는 데 드는 것 (3.16.0 / 앱 2.14.0). 설계 docs/superpowers/specs/2026-12-29-ingame-windows-design.md.
  * 누르면 나가는 값은 여기에 없다 — 화면은 [id]·[rev]·누르는 번호만 돌려보내고 엔진이 지금 창에서 같은 것을 찾는다 ([WindowDesk]).
  * [id] 창을 열 때마다 새 번호, [rev] 보이는 것이나 누르는 곳이 달라질 때마다 +1. [hovers] = 설명마다 줄들.
- * [why] 그릴 수 없는 까닭: "input" 입력칸이 있음, "big" 너무 큼 (그때는 내용이 비어 있고 화면은 버튼 목록을 보여 준다)
+ * [why] 그릴 수 없는 까닭: "input" 입력칸이 있음, "big" 너무 큼, "empty" 본문 없이 단추만 있음 (그때는 내용이 비어 있고 화면은 버튼 목록을 보여 준다 — "empty" 면 까닭을 적지 않고)
  */
 data class ServerWindow(
     val id: Int,

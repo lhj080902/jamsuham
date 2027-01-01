@@ -74,7 +74,7 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
     private var zoom = WindowZoom()
     private var glide: ValueAnimator? = null
     private var glideFrom = zoom
-    /** 이 창을 기다리기 시작한 때와, 이 창이 보인 때 */
+    /** 이 창을 기다리기 시작한 때와, 이 창이 보인 때(작은 단추를 키웠으면 키운 때) */
     private var askedAt = 0L
     private var since = 0L
     private var tip: Tip? = null
@@ -435,6 +435,7 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
         val b = s.placed.target(hit)
         if (WindowZoom.tooSmall(b.y1 - b.y0, fit, zoom.z)) {
             zoomTo(WindowZoom.TAP, at.x, at.y, true)
+            since = now // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
             return
         }
         // 답(0.3~1초)이 오기 전에 눌렸다는 것을 알 수 있게 그 단추에 테두리를 잠깐
