@@ -3,12 +3,13 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.12.1', d: '2026-12-29',
-    better: [
-      ["웹 화면 맨 위에 이용권이 며칠 남았는지 바로 보입니다 (예전에는 끝나는 날짜). 끝나기 7일 전부터는 색이 바뀌고, 누르면 끝나는 날짜와 시각이 나옵니다", "The top of the web page now shows how many days are left on your licence (it used to show the end date). The colour changes for the last 7 days, and pressing it shows the exact end date and time"],
+    v: '3.13.0', d: '2027-01-01',
+    add: [
+      ["건의·문의가 생겼습니다 — 화면 맨 아래의 [건의·문의]나 계정 창에서 버그, 건의, 궁금한 것, 이용권·입금 이야기를 사진과 함께 보낼 수 있습니다. 이용권이 없어도 됩니다", "Feedback is here — from [Feedback] at the bottom of the page or in the Account window, send bugs, suggestions, questions and licence or payment matters, with photos if you like. You don't need a licence"],
+      ["보낸 것의 처리 상태(접수됨·처리중·처리완료·기각)와 답을 같은 화면에서 볼 수 있습니다. 새 답이 오면 위 줄의 [계정]에 점이 켜집니다", "See the status (received, in progress, done or declined) and the replies on the same screen. When a new reply arrives, a dot appears on [Account] at the top"],
     ],
     fix: [
-      ["컴퓨터가 잠들었거나 인터넷이 끊긴 사이 이용 기간이 늘거나 끝나면, 웹을 새로고침하기 전까지 예전 이용권이 보이던 것을 고쳤습니다", "If your licence was extended or ended while your computer was asleep or offline, the web page no longer keeps showing the old licence until you reload"],
+      ["아이폰에서 창을 아래로 내린 채 그 안의 단추로 다른 창을 열면, 새 창이 중간부터 보이기도 하던 것을 고쳤습니다", "On iPhone, a window opened from a button inside another window that you had scrolled down no longer starts partway down"],
     ],
     how: [
       { t: ["마인크래프트에 모드 넣기", "Install the mod"], steps: [
@@ -39,6 +40,15 @@ export const NOTES = [
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.12.1', d: '2026-12-29',
+    better: [
+      ["웹 화면 맨 위에 이용권이 며칠 남았는지 바로 보입니다 (예전에는 끝나는 날짜). 끝나기 7일 전부터는 색이 바뀌고, 누르면 끝나는 날짜와 시각이 나옵니다", "The top of the web page now shows how many days are left on your licence (it used to show the end date). The colour changes for the last 7 days, and pressing it shows the exact end date and time"],
+    ],
+    fix: [
+      ["컴퓨터가 잠들었거나 인터넷이 끊긴 사이 이용 기간이 늘거나 끝나면, 웹을 새로고침하기 전까지 예전 이용권이 보이던 것을 고쳤습니다", "If your licence was extended or ended while your computer was asleep or offline, the web page no longer keeps showing the old licence until you reload"],
     ],
   },
   {

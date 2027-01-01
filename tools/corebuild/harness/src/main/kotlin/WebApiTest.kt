@@ -1881,7 +1881,7 @@ private fun leavePage(c: Checks, base: String) {
     val leaveLinks = Regex("""<a\s[^>]*href="([^"]*)"""").findAll(leave.body()).map { it.groupValues[1] }.toList()
     c.check(
         "회원 탈퇴 안내: 로그인 없이, 한국어·영어, 지우는 법·지워지는 것·남는 것, 사이트로 가는 링크 없음 ($leaveLinks)",
-        leave.statusCode() == 200 && listOf("잠수크래프트", "[회원 탈퇴]", "지워지는 것", "남는 것", "5년", "이용 기간을 바꾼 기록", "서버 기록(로그)", "Jamsucraft", "[Delete membership]", "What is deleted", "What is kept", "5 years", "Access period history", "Server logs", "everything the app stored", "jamsucraft@naver.com").all { it in leave.body() } &&
+        leave.statusCode() == 200 && listOf("잠수크래프트", "[회원 탈퇴]", "지워지는 것", "건의·문의", "Feedback", "남는 것", "5년", "이용 기간을 바꾼 기록", "서버 기록(로그)", "Jamsucraft", "[Delete membership]", "What is deleted", "What is kept", "5 years", "Access period history", "Server logs", "everything the app stored", "jamsucraft@naver.com").all { it in leave.body() } &&
             leaveLinks == listOf("#en") && !leave.body().contains("legal.js"),
     )
 }
