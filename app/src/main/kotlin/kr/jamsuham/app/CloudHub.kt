@@ -39,6 +39,7 @@ import kr.jamsuham.core.cloud.npcRef
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.net.CommandSuggestions
+import kr.jamsuham.core.window.ServerWindow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +119,7 @@ object CloudHub {
         var players: PlayerList = PlayerList.EMPTY
         var vitals: Vitals? = null
         var menu: Menu? = null
+        var window: ServerWindow? = null
         var inventory: Inventory = Inventory.EMPTY
         /** 버리기를 잠근 칸 */
         var locked: Set<Int> = emptySet()
@@ -374,6 +376,19 @@ object CloudHub {
         mine.start()
     }
 
+    private var rejoinedAt = 0L
+
+    /** 소식이 이어지지 않는다: 다시 붙어서 지금 모습(hello)을 통째로 받는다. 10초에 한 번까지 */
+    private fun rejoin(c: Conn): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - rejoinedAt < 10_000) return false
+        rejoinedAt = now
+        c.stream?.stop()
+        c.stream = null
+        listen()
+        return true
+    }
+
     private fun heard(c: Conn, type: String, d: JsonObject) {
         when (type) {
             "hello" -> return hello(c, d)
@@ -432,6 +447,13 @@ object CloudHub {
             "menu" -> {
                 b.menu = Wire.parseMenu(d.get("menu"))
                 id?.let { SessionHub.remoteMenu(it, b.menu) }
+            }
+            "window" -> {
+                val e = d.get("window")
+                b.window = Wire.readWindow(b.window, e)
+                // 바뀐 줄만 온 소식인데 앞 모습이 달라 잇지 못했다: 다시 붙어서 통째로 받는다
+                if (b.window == null && (e as? JsonObject)?.has("from") == true && rejoin(c)) return
+                id?.let { SessionHub.remoteWindow(it, b.window) }
             }
             "inventory" -> {
                 b.inventory = Wire.parseInventory(d.obj("inventory"))
@@ -549,6 +571,7 @@ object CloudHub {
         b.players = Wire.parsePlayers(o.obj("players"))
         b.vitals = Wire.parseVitals(o.get("vitals"))
         b.menu = Wire.parseMenu(o.get("menu"))
+        b.window = Wire.readWindow(null, o.get("window"))
         b.inventory = Wire.parseInventory(o.obj("inventory"))
         b.locked = slots(o)
         b.door = o.str("door")
@@ -935,7 +958,7 @@ object CloudHub {
         if (!SessionHub.isRemote(id) && (SessionHub.isActive(id) || (!s.cloud && !b.status.state.isActive()))) return
         begin(id, b)
         SessionHub.remoteStatus(id, local(b.status))
-        SessionHub.remoteState(id, b.players, b.vitals, b.menu, b.inventory)
+        SessionHub.remoteState(id, b.players, b.vitals, b.window, b.menu, b.inventory)
         SessionHub.remoteDeath(id, b.death)
         SessionHub.remoteTraffic(id, b.traffic)
         SessionHub.remotePacks(id, b.packs)
@@ -1088,15 +1111,18 @@ object CloudHub {
         Questions.tell(tr("클라우드에서 시작하지 못했습니다", "Couldn't start in the cloud"), why(e))
     }
 
-    /** 클라우드 잠수에 시키는 일 하나 (보낸 차례대로). 되면 [done], 실패하면 그 서버의 채팅에 적는다 */
-    private fun run(serverId: String, what: String, done: () -> Unit = {}, job: (CloudClient, String) -> Unit): Boolean {
+    /** 클라우드 잠수에 시키는 일 하나 (보낸 차례대로). 되면 [done], 실패하면 까닭을 [tell] 로 (보통은 그 서버의 채팅에 적는다) */
+    private fun run(
+        serverId: String, what: String, done: () -> Unit = {}, tell: (String) -> Unit = { SessionHub.note(serverId, it, LogLine.Kind.ERROR) },
+        job: (CloudClient, String) -> Unit,
+    ): Boolean {
         val c = conn ?: return false
         val web = store.server(serverId)?.cloudId ?: return false
         io.execute {
             val failed = attempt { job(c.client, web) }
             main.post {
                 if (conn !== c) return@post
-                if (failed == null) done() else if (!lost(failed)) SessionHub.note(serverId, "$what: ${why(failed)}", LogLine.Kind.ERROR)
+                if (failed == null) done() else if (!lost(failed)) tell("$what: ${why(failed)}")
             }
         }
         return true
@@ -1126,7 +1152,13 @@ object CloudHub {
 
     fun clickMenu(serverId: String, slot: Int) = run(serverId, tr("메뉴를 누르지 못했습니다", "Menu click failed")) { c, web -> c.menuClick(web, slot) }
 
-    fun closeMenu(serverId: String) = run(serverId, tr("메뉴를 닫지 못했습니다", "Couldn't close the menu")) { c, web -> c.menuClose(web) }
+    /** 서버 창의 그림에서 누르기. [done] = sent·changed·closed·no_answer. 실패는 잠깐 뜨는 글로 (그림 창이 채팅을 가린다 — [closeMenu] 도) */
+    fun pressWindow(serverId: String, window: ServerWindow, press: Int, done: (String) -> Unit): Boolean {
+        var result = ""
+        return run(serverId, tr("메뉴를 누르지 못했습니다", "Menu click failed"), { done(result) }, ::say) { c, web -> result = c.pressWindow(web, window.id, window.rev, press) }
+    }
+
+    fun closeMenu(serverId: String) = run(serverId, tr("메뉴를 닫지 못했습니다", "Couldn't close the menu"), tell = ::say) { c, web -> c.menuClose(web) }
 
     fun openServerMenu(serverId: String) = run(serverId, tr("서버 메뉴를 열지 못했습니다", "Couldn't open the server menu")) { c, web -> c.openServerMenu(web) }
 

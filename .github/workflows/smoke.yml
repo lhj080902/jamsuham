@@ -5,6 +5,7 @@ name: Smoke test (emulator)
 #   versions : 다른 버전 시험 서버(1.8.8·26.1)에 접속 — 버전 변환이 R8 뒤에도 되는지 (tools/screenshots/smoke-versions.sh). 아티팩트 smoke-versions
 #   insets   : 화면 끝까지 그리기(v2.8.2) — API 26~36 에뮬레이터에서 상태바·내비게이션바·키보드 만큼 띄우는지, 바 아이콘이 보이는지 (tools/screenshots/insets.sh). 아티팩트 insets-apk, insets-<API>
 #   link     : 웹·게임 연결(v2.10.0) — 시험용 클라우드에 코드로 연결하고, 앱에서 만든 코드로 게임을 잇고, 클라우드 잠수를 앱에서 걷고, 폰·웹·게임이 자리를 주고받는지 (tools/screenshots/link.sh). 아티팩트 link-shots
+#   window   : 서버 창을 게임 화면처럼 보고 누르기(v2.14.0) — 폰 잠수와 클라우드 잠수 (tools/screenshots/window.sh). 아티팩트 window-shots
 # R8 규칙(app/proguard-rules.pro)이나 라이브러리 버전을 바꾸면 돌려 볼 것. 하나만 돌리기: gh workflow run smoke.yml --ref <브랜치> -f only=link
 on:
   workflow_dispatch:
@@ -12,7 +13,7 @@ on:
       only:
         description: "하나만 돌리기 (비우면 모두)"
         type: choice
-        options: ["", smoke, versions, insets, link]
+        options: ["", smoke, versions, insets, link, window]
         default: ""
   # play-review 브랜치에 올리면 바로 돈다 (main 에 올리지 않고 고쳐 가며 시험할 때)
   push:
@@ -128,8 +129,13 @@ jobs:
           name: smoke-versions
           path: shots/versions/
 
+  # 둘은 짓는 것과 PC 쪽이 같다: 눌러 보는 스크립트만 다르다
   link:
-    if: ${{ !inputs.only || inputs.only == 'link' }}
+    if: ${{ !inputs.only || inputs.only == 'link' || inputs.only == 'window' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["link", "window"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -163,7 +169,7 @@ jobs:
         run: |
           sudo ip addr add 10.0.2.2/32 dev lo
           (cd tools/test-server && npm install --no-audit --no-fund)
-          bash tools/screenshots/link-host.sh /tmp/link
+          bash tools/screenshots/link-host.sh /tmp/link ${{ matrix.part }}
 
       - name: Enable KVM
         run: |
@@ -171,7 +177,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Link
+      - name: Link (${{ matrix.part }})
         # 에뮬레이터가 멈춰도 그때까지의 그림과 기록은 올라가게 작업의 한도보다 짧게
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
@@ -182,20 +188,20 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash tools/screenshots/link.sh
+          script: bash tools/screenshots/${{ matrix.part }}.sh
 
       - name: Server logs
         if: always()
         run: |
-          mkdir -p shots/link
-          cp /tmp/link/*.log shots/link/ || true
+          mkdir -p shots/${{ matrix.part }}
+          cp /tmp/link/*.log shots/${{ matrix.part }}/ || true
           tail -n 60 /tmp/link/cloud.log || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: link-shots
-          path: shots/link/
+          name: ${{ matrix.part }}-shots
+          path: shots/${{ matrix.part }}/
 
   # 화면 끝까지 그리기(edge-to-edge, v2.8.2 Ui.setupWindow)를 안드로이드 버전마다 본다 (tools/screenshots/insets.sh).
   # APK 는 insets-apk 가 한 번 만들어 넘긴다 — 아티팩트 insets-apk (Play 판 release APK·R8 맵핑·의존 버전), 버전마다의 그림은 insets-<API>

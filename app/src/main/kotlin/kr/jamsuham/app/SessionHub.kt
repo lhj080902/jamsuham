@@ -21,6 +21,7 @@ import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.text.Whispers
+import kr.jamsuham.core.window.ServerWindow
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.DoorUseResult
 import kr.jamsuham.core.world.NpcUse
@@ -37,6 +38,8 @@ object SessionHub {
         fun onLine(serverId: String, line: LogLine) {}
         fun onPlayers(serverId: String, list: PlayerList) {}
         fun onMenu(serverId: String, menu: Menu?) {}
+        /** 메뉴로 보여 주는 서버 창(다이얼로그)을 게임처럼 그릴 정보. 열릴 때도 닫힐 때도 [onMenu] 보다 먼저 온다 */
+        fun onWindow(serverId: String, window: ServerWindow?) {}
         fun onInventory(serverId: String, inventory: Inventory) {}
         fun onVitals(serverId: String, vitals: Vitals?) {}
         /** 사망했을 때, 또는 사망 알림을 지웠을 때(null) */
@@ -62,6 +65,7 @@ object SessionHub {
         val lines = ArrayDeque<LogLine>()
         var players: PlayerList = PlayerList.EMPTY
         var menu: Menu? = null
+        var window: ServerWindow? = null
         var inventory: Inventory = Inventory.EMPTY
         var notifiedMenuWindow = -1
         var vitals: Vitals? = null
@@ -126,10 +130,20 @@ object SessionHub {
 
     fun menu(serverId: String): Menu? = entries[serverId]?.menu
 
+    /** 지금 메뉴가 서버 창(다이얼로그)이면 게임처럼 그릴 정보 */
+    fun window(serverId: String): ServerWindow? = entries[serverId]?.window
+
     fun clickMenu(serverId: String, slot: Int): Boolean {
         val e = entries[serverId] ?: return false
         if (e.remote) return e.menu != null && CloudHub.clickMenu(serverId, slot)
         return e.session?.clickMenu(slot) ?: false
+    }
+
+    /** 서버 창의 그림에서 [press] 번 자리를 누른다. [done] = sent·changed·closed·no_answer (보내지 못했으면 부르지 않고 채팅에 적는다) */
+    fun pressWindow(serverId: String, window: ServerWindow, press: Int, done: (String) -> Unit) {
+        val e = entries[serverId] ?: return
+        if (e.remote) CloudHub.pressWindow(serverId, window, press, done)
+        else e.session?.pressWindow(window.id, window.rev, press) { result -> main.post { done(result) } }
     }
 
     /** 인벤토리 아이템 사용. 보냈으면 true, 되면 [done] (클라우드 잠수는 웹의 답이 온 뒤) */
@@ -337,6 +351,7 @@ object SessionHub {
     private fun empty(serverId: String, e: Entry) {
         e.vitals = null
         e.menu = null
+        e.window = null
         e.inventory = Inventory.EMPTY
         e.players = PlayerList.EMPTY
         for (o in observers.toList()) {
@@ -417,6 +432,15 @@ object SessionHub {
                             e.notifiedMenuWindow = menu.windowId
                             MenuNotifier.show(appContext, serverId, menu.title.plain)
                         }
+                    }
+                }
+            }
+
+            override fun onWindow(window: ServerWindow?) {
+                main.post {
+                    if (e.token === myToken) {
+                        e.window = window
+                        for (o in observers.toList()) o.onWindow(serverId, window)
                     }
                 }
             }
@@ -509,6 +533,7 @@ object SessionHub {
             e.session = null
             e.players = PlayerList.EMPTY
             e.menu = null
+            e.window = null
             e.inventory = Inventory.EMPTY
             if (::appContext.isInitialized) MenuNotifier.cancel(appContext, id)
             if (e.status.state.isActive()) publishStatus(id, e.status.copy(state = SessionState.STOPPED, message = tr("꺼짐", "Off"), onlineSinceMs = null))
@@ -593,6 +618,7 @@ object SessionHub {
             e.players = PlayerList.EMPTY
             e.vitals = null
             e.menu = null
+            e.window = null
             e.inventory = Inventory.EMPTY
             e.lastDeath = null
             for (o in observers.toList()) {
@@ -612,7 +638,7 @@ object SessionHub {
     fun remoteEnd(serverId: String, message: String = tr("꺼짐", "Off")) {
         val e = entries[serverId] ?: return
         if (!e.remote) return
-        remoteState(serverId, PlayerList.EMPTY, null, null, Inventory.EMPTY)
+        remoteState(serverId, PlayerList.EMPTY, null, null, null, Inventory.EMPTY)
         e.remote = false
         e.remoteTraffic = null
         e.token = Any()
@@ -639,9 +665,10 @@ object SessionHub {
     }
 
     /** 접속자·체력·메뉴·인벤토리를 한꺼번에 맞춘다 (바뀌지 않은 것은 그대로 두려면 remotePlayers 등 개별 함수를 쓴다) */
-    fun remoteState(serverId: String, players: PlayerList, vitals: Vitals?, menu: Menu?, inventory: Inventory) {
+    fun remoteState(serverId: String, players: PlayerList, vitals: Vitals?, window: ServerWindow?, menu: Menu?, inventory: Inventory) {
         remotePlayers(serverId, players)
         remoteVitals(serverId, vitals)
+        remoteWindow(serverId, window)
         remoteMenu(serverId, menu)
         remoteInventory(serverId, inventory)
     }
@@ -669,6 +696,13 @@ object SessionHub {
             e.notifiedMenuWindow = -1
             if (::appContext.isInitialized) MenuNotifier.cancel(appContext, serverId)
         }
+    }
+
+    fun remoteWindow(serverId: String, window: ServerWindow?) {
+        val e = entries[serverId] ?: return
+        if (!e.remote) return
+        e.window = window
+        for (o in observers.toList()) o.onWindow(serverId, window)
     }
 
     fun remoteInventory(serverId: String, inventory: Inventory) {

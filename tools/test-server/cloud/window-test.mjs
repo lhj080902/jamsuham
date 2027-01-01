@@ -29,7 +29,7 @@ const placed = (p) => ({
   hits: p.hits.map((h) => [h.x0, h.y0, h.x1, h.y1, h.press, h.hover]),
 });
 
-const bad = { letters: 0, place: 0, target: 0, point: 0, tip: 0, news: 0 };
+const bad = { letters: 0, zoom: 0, place: 0, target: 0, point: 0, tip: 0, news: 0 };
 let first = null;
 function expect(kind, n, actual, expected) {
   if (same(actual, expected)) return;
@@ -47,6 +47,14 @@ for await (const line of readline.createInterface({ input: fs.createReadStream(p
   if (n++ < 0) {
     c.letters.forEach((l, cp) => expect('letters', cp, letter(font.letter(cp)), l));
     c.more.forEach((l, i) => expect('letters', 0x10000 + i * 7, letter(font.letter(0x10000 + i * 7)), l));
+    c.zooms.forEach(([w, h, rw, rh, scale, z, x, y, want, px, py, center, high, ...answer], i) => {
+      const room = { w: rw, h: rh };
+      const fit = fitScale({ w, h, roomW: rw, roomH: rh, touch: true });
+      const pic = { w: w * fit, h: h * fit };
+      const inside = keepInside({ z, x, y }, pic, room);
+      const next = zoomAt(inside, want, px, py, pic, room, center === 1);
+      expect('zoom', i, [fit, drawScale(scale, w, h), inside.x, inside.y, next.z, next.x, next.y, tooSmall(high, fit, z) ? 1 : 0], answer);
+    });
     continue;
   }
   if (c.pack) { set = mergeTables([{ id: 'p', gen: 1, table: c.pack }]); cells = c.cells; }
@@ -67,6 +75,7 @@ for await (const line of readline.createInterface({ input: fs.createReadStream(p
 check('엔진과 같은 글자 (폭·모양)', bad.letters, 0);
 check(`엔진과 같은 자리 (창 ${n}개, 그릴 수 있는 것 ${drawn}개)`, [bad.place, n > 9000, drawn > 3000], [0, true, true]);
 check('한 단추의 범위', bad.target, 0);
+check('앱과 같은 크기·키우기 (무작위 2천 개)', bad.zoom, 0);
 check(`누르는 것·설명 (눌리는 자리 ${presses}곳)`, [bad.point, presses > 3000], [0, true]);
 check('설명 상자', bad.tip, 0);
 check(`바뀐 줄 잇기 (조각 ${patches}개)`, [bad.news, patches > 3000], [0, true]);

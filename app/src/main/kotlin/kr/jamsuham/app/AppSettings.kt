@@ -72,6 +72,8 @@ object AppSettings {
     @Volatile var keepScreenOn = false; private set
     /** 채팅 줄 앞에 시간 표시 */
     @Volatile var chatTimestamps = true; private set
+    /** 서버 창(다이얼로그)을 게임 화면 같은 그림 대신 버튼 목록으로 (그 창의 [목록으로]·[그림으로] 가 바꾼다) */
+    @Volatile var windowList = false; private set
     /** 데이터 절약 모드 */
     @Volatile var dataSaver = DataSaver.OFF; private set
     private var appContext: Context? = null
@@ -92,6 +94,7 @@ object AppSettings {
         deathAlerts = sp.getBoolean("death_alerts", true)
         keepScreenOn = sp.getBoolean("keep_screen_on", false)
         chatTimestamps = sp.getBoolean("chat_timestamps", true)
+        windowList = sp.getBoolean("window_list", false)
         dataSaver = enumOr(sp.getString("data_saver", null), DataSaver.OFF)
         appContext = context.applicationContext
         kr.jamsuham.core.Lang.english = english
@@ -121,6 +124,8 @@ object AppSettings {
     fun setNotifyDataUsage(v: Boolean) { notifyDataUsage = v; sp.edit().putBoolean("notify_data_usage", v).apply(); changed() }
     fun setWhisperAlerts(v: Boolean) { whisperAlerts = v; sp.edit().putBoolean("whisper_alerts", v).apply(); changed() }
     fun setDeathAlerts(v: Boolean) { deathAlerts = v; sp.edit().putBoolean("death_alerts", v).apply(); changed() }
+    /** 열린 화면을 다시 만들 일이 아니라서 [changed] 는 부르지 않는다 */
+    fun setWindowList(v: Boolean) { windowList = v; sp.edit().putBoolean("window_list", v).apply() }
     fun setKeepScreenOn(v: Boolean) { keepScreenOn = v; sp.edit().putBoolean("keep_screen_on", v).apply(); changed() }
     fun setDataSaver(v: DataSaver) { dataSaver = v; sp.edit().putString("data_saver", v.name).apply(); changed() }
 

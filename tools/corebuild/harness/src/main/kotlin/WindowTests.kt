@@ -12,6 +12,7 @@ import kr.jamsuham.core.window.WindowLayout
 import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowReader
 import kr.jamsuham.core.window.WindowStyle
+import kr.jamsuham.core.window.WindowZoom
 
 /** 서버 창을 게임처럼 그리기 (`harness window`): 글꼴 자료·창 읽기·누르기 판단·놓는 규칙 — 서버 없이. 설계 docs/superpowers/specs/2026-12-29-ingame-windows-design.md */
 fun windowTest(): Boolean {
@@ -20,6 +21,7 @@ fun windowTest(): Boolean {
     readChecks(c)
     deskChecks(c)
     layoutChecks(c)
+    zoomChecks(c)
     windowWireChecks(c)
     windowFeedChecks(c)
     return c.done()
@@ -206,6 +208,25 @@ private fun one(text: String, st: WindowStyle = WindowStyle(), width: Int = 200)
 private fun Placed.xs() = marks.map { it.x }
 /** 접힌 줄들의 글 (글자를 놓은 높이로 묶음) */
 private fun Placed.rows() = marks.groupBy { it.y }.toSortedMap().values.map { r -> r.joinToString("") { String(Character.toChars(it.cp)) } }
+
+/** 폰에서 그림을 놓고 키우는 계산. 웹과 같은지는 window-test.mjs 가 무작위 값 2천 개로 견준다 */
+private fun zoomChecks(c: Checks) {
+    val got = listOf(WindowZoom.fit(402, 217, 360.0, 600.0), WindowZoom.fit(402, 217, 740.0, 290.0), WindowZoom.fit(50, 20, 360.0, 600.0))
+    c.check("폰: 폭에 꼭 맞게, 높이도 넘지 않게, 한 칸 3까지 ($got)", got == listOf(360 / 402.0, 290 / 217.0, 3.0))
+    val scales = listOf(WindowZoom.drawScale(3.0, 402, 217), WindowZoom.drawScale(2.0, 402, 217), WindowZoom.drawScale(2.69, 402, 217), WindowZoom.drawScale(0.9, 402, 217), WindowZoom.drawScale(3.0, 1024, 1024), WindowZoom.drawScale(6.0, 1024, 100))
+    c.check("그림판: 정수 배면 그 배수의 짝수, 아니면 작지 않은 짝수, 한 변 4,096까지 ($scales)", scales == listOf(6, 2, 4, 2, 3, 4))
+    val room = WindowZoom.Size(360.0, 500.0)
+    val pic = WindowZoom.Size(360.0, 195.0)
+    val home = WindowZoom(1.0, 99.0, 99.0).inside(pic, room)
+    c.check("들어가면 가운데 ($home)", home == WindowZoom(1.0, 0.0, 152.5))
+    val big = home.to(2.5, 180.0, 250.0, pic, room, center = true)
+    c.check("누른 자리를 가운데로 2.5배 ($big)", big.z == 2.5 && big.x + 180 * 2.5 == 180.0 && big.y + (250 - 152.5) * 2.5 == 250.0)
+    c.check("구석을 키우면 끝에 맞춤", home.to(2.5, 5.0, 155.0, pic, room, center = true) == WindowZoom(2.5, 0.0, (500 - 195 * 2.5) / 2))
+    val held = big.to(4.0, 100.0, 300.0, pic, room, center = false)
+    c.check("손가락 아래의 점은 그대로 ($held)", Math.abs((100 - held.x) / held.z - (100 - big.x) / big.z) < 1e-9 && Math.abs((300 - held.y) / held.z - (300 - big.y) / big.z) < 1e-9)
+    c.check("1배 아래·6배 위로는 안 됨", home.to(0.2, 9.0, 9.0, pic, room, false).z == 1.0 && home.to(50.0, 9.0, 9.0, pic, room, false).z == 6.0)
+    c.check("작은 단추: 높이 28 아래이고 아직 덜 키웠을 때만", listOf(18f to 1.0, 36f to 1.0, 18f to 1.5, 18f to 2.5, 8f to 2.5).map { (h, z) -> WindowZoom.tooSmall(h, 0.9, z) } == listOf(true, false, true, false, false))
+}
 
 private fun layoutChecks(c: Checks) {
     val n = WindowStyle()

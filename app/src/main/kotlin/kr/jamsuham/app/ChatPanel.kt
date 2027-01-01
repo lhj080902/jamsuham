@@ -44,6 +44,7 @@ import kr.jamsuham.core.cloud.PhonesIn
 import kr.jamsuham.core.text.ChatSearch
 import kr.jamsuham.core.text.ReadingAnchor
 import kr.jamsuham.core.text.SearchHits
+import kr.jamsuham.core.window.ServerWindow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,8 +73,20 @@ class ChatPanel(
     private val clockView: TextView
     private val menuBanner: LinearLayout
     private val menuBannerText: TextView
-    private var menuDialog: android.app.AlertDialog? = null
+    private var menuDialog: android.app.Dialog? = null
+    /** 떠 있는 메뉴 창이 버튼 목록이면 그 칸, 게임 화면 같은 그림이면 그 틀 */
     private var menuDialogBox: LinearLayout? = null
+    private var menuFrame: WindowFrame? = null
+    /** 그림 대신 목록인 까닭 ([planMenu]) */
+    private var menuWhy: String? = null
+    /** 그림을 다 그리면 띄우려고 기다리는 중 */
+    private var menuSoon = false
+    /** 이 메뉴 창의 그림과 마지막으로 그려 본 결과. 목록으로 보여 주는 동안에도 새 모습이 오면 그려 본다 — 그릴 수 있게 되면 그림으로 */
+    private var windowView: WindowView? = null
+    private var windowFail: String? = null
+    /** 그림을 기다리는 창: 이때([until])까지는 받는 중이라고, 그 뒤에는 목록으로 */
+    private class WindowWait(val id: Int, val until: Long, val why: String)
+    private var windowWait: WindowWait? = null
     private var lastMenuWindow = -1
     /** 이때까지 새로 열린 메뉴는 자동 클릭 규칙이 있어도 바로 보여 준다 — [서버 메뉴] 버튼을 눌렀거나, 보고 있던 메뉴를 서버가 닫고 다시 열 때(다이얼로그의 목록 → 고른 창) */
     private var showNextMenuUntil = 0L
@@ -447,11 +460,14 @@ class ChatPanel(
         main.removeCallbacks(ticker)
         main.removeCallbacks(suggestTask)
         main.removeCallbacks(searchTask)
+        menuSoon = false
         syncSearchBack()
     }
 
     override fun onDetachedFromWindow() {
         pause()
+        // 화면이 닫히거나 다른 서버의 채팅으로 바뀌면 메뉴 창도 닫는다 (태블릿을 돌릴 때는 뗐다가 곧바로 다시 붙이므로 조금 뒤에 본다)
+        if (activity.isDestroyed) endMenuDialog() else main.post { if (!isAttachedToWindow && !activity.isDestroyed) endMenuDialog() }
         super.onDetachedFromWindow()
     }
 
@@ -591,15 +607,15 @@ class ChatPanel(
         if (serverId != this.serverId) return
         if (menu == null) {
             menuBanner.visibility = GONE
-            if (menuDialog?.isShowing == true) showNextMenuUntil = System.currentTimeMillis() + 1500
-            menuDialog?.dismiss()
-            menuDialog = null
+            if (menuSoon || menuDialog?.isShowing == true) showNextMenuUntil = System.currentTimeMillis() + 1500
+            endMenuDialog()
             lastMenuWindow = -1
             return
         }
         menuBannerText.setTextIfChanged(tr("서버 메뉴: ", "Server menu: ") + menu.title.plain.ifBlank { tr("(제목 없음)", "(untitled)") })
         menuBanner.visibility = VISIBLE
         if (menuDialog?.isShowing == true) {
+            refreshMenuDialog()
             fillMenu(menu)
         } else if (menu.windowId != lastMenuWindow && isShown &&
             (store.server(serverId)?.autoClickRules.isNullOrEmpty() || System.currentTimeMillis() < showNextMenuUntil)
@@ -611,23 +627,125 @@ class ChatPanel(
         lastMenuWindow = menu.windowId
     }
 
+    override fun onWindow(serverId: String, window: ServerWindow?) {
+        if (serverId != this.serverId || menuDialog == null) return
+        // 창이 닫혔다는 소식은 메뉴가 닫혔다는 소식보다 먼저 온다 → 닫히는 사이에 버튼 목록이 번쩍하지 않게 잠깐 두고 본다
+        if (window != null) refreshMenuDialog() else main.postDelayed({ refreshMenuDialog() }, 300)
+    }
+
+    /**
+     * 메뉴를 무엇으로 보여 줄까: null = 게임 화면 같은 그림(받는 중이기도 하다), 그 밖 = 버튼 목록 ("" 상자 메뉴, "wanted" 사람이 고름, 나머지는 까닭 — [windowWhy]).
+     * 그릴 수 있으면 그리기도 시킨다 (결과는 [onPainted]). 웹 window.js 의 planWindow 와 같은 규칙
+     */
+    private fun planMenu(): String? {
+        val w = SessionHub.window(serverId) ?: return ""
+        w.why?.let { return it }
+        if (AppSettings.windowList) return "wanted"
+        val packs = SessionHub.packStates(serverId)
+        if (packs.any { it.skipped }) return "off"
+        val view = windowView ?: WindowView(ui, ::onPainted, ::pressWindow).also { windowView = it }
+        val failed = packs.any { it.error != null }
+        if (failed || packs.none { it.glyphs == null || it.deferred }) {
+            if (!failed) view.show(w, SessionHub.glyphs(serverId) ?: kr.jamsuham.core.pack.PackFonts.FontSet.EMPTY)
+            val why = if (failed) "image" else windowFail
+            // 못 받아서 목록인 창은 다시 받아 보는 동안에도 목록 그대로
+            windowWait = if (why == "image") WindowWait(w.id, 0L, why) else null
+            return why
+        }
+        view.show(w, null)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val wait = windowWait?.takeIf { it.id == w.id } ?: WindowWait(w.id, now + 5000, "slow").also {
+            windowWait = it
+            main.postDelayed({ refreshMenuDialog() }, 5050)
+        }
+        return if (now < wait.until) null else wait.why
+    }
+
+    private fun onPainted(why: String?) {
+        windowFail = why
+        if (menuSoon) showMenuDialog() else refreshMenuDialog()
+    }
+
+    private fun pressWindow(window: ServerWindow, press: Int) = SessionHub.pressWindow(serverId, window, press) { result ->
+        val news = when (result) {
+            "changed" -> tr("그사이 창이 바뀌어 누르지 않았습니다. 다시 눌러 주세요", "The window changed, so nothing was pressed. Please press again")
+            "closed" -> tr("이미 닫힌 창이라 누르지 않았습니다", "That window is already closed, so nothing was pressed")
+            "no_answer" -> tr("눌렀지만 답이 없습니다. 잠시 뒤 다시 해 주세요", "No reply to the press. Please try again shortly")
+            else -> null
+        }
+        if (news != null) Toast.makeText(activity, news, Toast.LENGTH_SHORT).show()
+    }
+
+    /** 창 소식·그림이 왔다: 보여 주는 방법이 바뀌었으면 창을 바꿔 띄우고, 그림이면 제목과 단추를 맞춘다 */
+    private fun refreshMenuDialog() {
+        if (!live || menuDialog?.isShowing != true || SessionHub.menu(serverId) == null) return
+        if (planMenu() != menuWhy) showMenuDialog() else showWindowFrame()
+    }
+
+    private fun showWindowFrame() {
+        val title = SessionHub.menu(serverId)?.title ?: return
+        menuFrame?.show(if (title.plain.isBlank()) tr("서버 메뉴", "Server menu") else spans(title), SessionHub.window(serverId) ?: return)
+    }
+
+    private fun wantWindowList(on: Boolean) {
+        AppSettings.setWindowList(on)
+        showMenuDialog()
+    }
+
+    /** 서버가 띄운 메뉴 창을 보여 준다. 서버 창(다이얼로그)이면 게임 화면처럼 그리고, 그릴 수 없으면 버튼 목록으로 */
     private fun showMenuDialog() {
         val menu = SessionHub.menu(serverId) ?: return
-        val box = ui.vertical().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4)) }
-        menuDialogBox = box
-        val scroll = android.widget.ScrollView(activity).apply { addView(box) }
-        menuDialog = android.app.AlertDialog.Builder(activity)
-            .setTitle(menu.title.plain.ifBlank { tr("서버 메뉴", "Server menu") })
-            .setView(scroll)
-            .setPositiveButton(tr("숨기기", "Hide"), null)
-            .setNegativeButton(tr("메뉴 닫기", "Close menu")) { _, _ -> SessionHub.closeMenu(serverId) }
-            .show()
+        val why = planMenu()
+        // 곧 다 그린다: 빈 창이 번쩍하지 않게 그때([onPainted]) 띄운다. 오래 걸리면 기다리지 않고
+        if (why == null && menuDialog == null && !menuSoon && windowView?.ready != true) {
+            menuSoon = true
+            main.postDelayed({ if (menuSoon) showMenuDialog() }, 300)
+            return
+        }
+        menuSoon = false
+        menuWhy = why
+        val old = menuDialog
+        menuFrame = null
+        menuDialogBox = null
+        (windowView?.parent as? ViewGroup)?.removeView(windowView)
+        val d = if (why == null) {
+            WindowFrame(ui, windowView!!, ::spans, ::pressWindow, list = { wantWindowList(true) }, close = { SessionHub.closeMenu(serverId) }).also { menuFrame = it }
+        } else {
+            val box = ui.vertical().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4)) }
+            menuDialogBox = box
+            android.app.AlertDialog.Builder(activity)
+                .setTitle(menu.title.plain.ifBlank { tr("서버 메뉴", "Server menu") })
+                .setView(android.widget.ScrollView(activity).apply { addView(box) })
+                .setPositiveButton(tr("숨기기", "Hide"), null)
+                .setNegativeButton(tr("메뉴 닫기", "Close menu")) { _, _ -> SessionHub.closeMenu(serverId) }
+                .apply { if (why == "wanted") setNeutralButton(tr("그림으로", "Picture")) { _, _ -> wantWindowList(false) } }
+                .create()
+        }
+        menuDialog = d
+        d.setOnDismissListener { if (menuDialog === d) endMenuDialog() }
+        showWindowFrame()
         fillMenu(menu)
+        d.show()
+        old?.dismiss()
+    }
+
+    private fun endMenuDialog() {
+        val d = menuDialog
+        menuDialog = null
+        menuFrame = null
+        menuDialogBox = null
+        menuSoon = false
+        windowView?.close()
+        windowView = null
+        windowFail = null
+        windowWait = null
+        d?.dismiss()
     }
 
     private fun fillMenu(menu: Menu) {
         val box = menuDialogBox ?: return
         box.removeAllViews()
+        menuWhy?.takeIf { it != "" && it != "wanted" }?.let { box.addView(ui.hint(windowWhy(it))) }
         if (menu.dialog) {
             box.addView(ui.hint(tr("서버 창입니다. 버튼을 누르면 바로 누릅니다. 길게 누르면 설명을 봅니다.", "Server window. Tap a button to press it; long-press to see details.")))
         } else {
@@ -829,6 +947,7 @@ class ChatPanel(
         adapter.notifyDataSetChanged()
         playerPanel.show(SessionHub.players(serverId))
         if (page == 2) invPanel.show(SessionHub.inventory(serverId))
+        refreshMenuDialog()
         SessionHub.menu(serverId)?.let { if (menuDialog?.isShowing == true) fillMenu(it) }
         if (page == 4) refreshStatus(SessionHub.vitals(serverId))
     }

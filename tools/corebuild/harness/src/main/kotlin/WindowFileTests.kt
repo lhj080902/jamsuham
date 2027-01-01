@@ -13,11 +13,12 @@ import kr.jamsuham.core.window.WindowFont
 import kr.jamsuham.core.window.WindowLayout
 import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowStyle
+import kr.jamsuham.core.window.WindowZoom
 import java.io.File
 import kotlin.random.Random
 
 // 서버 창을 놓는 규칙은 두 벌이다: core 의 WindowLayout·WindowFont·Wire 와 웹 windowrules.js. `harness window <파일>` 이 무작위 창의 입력과 이쪽의 답을 적고
-// tools/test-server/cloud/window-test.mjs 가 웹 쪽의 답과 견준다. 한 줄에 하나: 첫 줄 = 글자·팩 표, 그다음 = 창
+// tools/test-server/cloud/window-test.mjs 가 웹 쪽의 답과 견준다. 한 줄에 하나: 첫 줄 = 글자 표와 크기·키우기(WindowZoom), 그다음 = 창
 
 private val FONTS = listOf("minecraft:default", "t:u", "t:v", "t:plain", "t:hole", "minecraft:uniform", "t:none")
 private const val MAX_IMAGE = 12
@@ -136,6 +137,27 @@ private fun nextOf(r: Random, w: ServerWindow): ServerWindow {
     return w.copy(rev = w.rev + 1, body = body, styles = if (r.nextInt(5) == 0) w.styles + WindowStyle(bold = true) else w.styles)
 }
 
+/** 크기·키우기 하나: 넣은 값 열셋과 답 여덟 */
+private fun JsonWriter.zoom(r: Random) {
+    fun d(from: Double, to: Double) = r.nextDouble(from, to)
+    val w = r.nextInt(1, 1025)
+    val h = r.nextInt(1, 1025)
+    val room = WindowZoom.Size(d(50.0, 1400.0), d(50.0, 1400.0))
+    val scale = if (r.nextInt(3) == 0) r.nextInt(0, 12).toDouble() else d(0.1, 14.0)
+    val fit = WindowZoom.fit(w, h, room.w, room.h)
+    val pic = WindowZoom.Size(w * fit, h * fit)
+    val from = WindowZoom(d(1.0, 6.0), d(-3000.0, 900.0), d(-3000.0, 900.0))
+    val (want, px, py) = Triple(d(0.2, 9.0), d(0.0, room.w), d(0.0, room.h))
+    val center = r.nextBoolean()
+    val high = r.nextInt(1, 90) / 2f
+    val inside = from.inside(pic, room)
+    val next = inside.to(want, px, py, pic, room, center)
+    numbers(
+        w, h, room.w, room.h, scale, from.z, from.x, from.y, want, px, py, if (center) 1 else 0, high,
+        fit, WindowZoom.drawScale(scale, w, h), inside.x, inside.y, next.z, next.x, next.y, if (WindowZoom.tooSmall(high, fit, from.z)) 1 else 0,
+    )
+}
+
 fun windowFile(path: String): Boolean {
     val r = Random(20270102)
     var drawn = 0
@@ -147,6 +169,8 @@ fun windowFile(path: String): Boolean {
             for (cp in 0..0xFFFF) letter(WindowFont.letter(cp))
             endArray().name("more").beginArray()
             for (cp in 0x10000..0x1FFFF step 7) letter(WindowFont.letter(cp))
+            endArray().name("zooms").beginArray()
+            repeat(2000) { zoom(Random(it)) }
             endArray().endObject()
         }
         var pack = randomPack(r)

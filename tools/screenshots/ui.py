@@ -125,7 +125,7 @@ def main():
         root = dump()
         for n in (root.iter("node") if root is not None else []):
             m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
-            if m and match(n.get("text") or ""):
+            if m and match(n.get("content-desc" if os.environ.get("UI_DESC") == "1" else "text") or ""):
                 print(" ".join(m.groups()))
                 return 0
         print(f"찾지 못함: {sys.argv[2]}")

@@ -153,6 +153,17 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await button(pc, '메뉴 닫기').click();
     check('[메뉴 닫기] 는 게임의 ESC: 위 창이 이어서 뜸', await lines(pc, 'CLICK back') && await picture(pc) && await becomes(pc, TILE.link, BLUE));
 
+    // 누르고 있는 사이 다른 창으로 바뀌면, 떼는 자리에 있는 새 창의 단추는 눌리지 않는다
+    await pc.mouse.move(...await at(pc, SHOP.plus));
+    await pc.mouse.down();
+    const was = await count(pc, 'CLICK');
+    await say(pc, 'shop');
+    await becomes(pc, SHOP.cancel, [90, 90, 90]);
+    await calm();
+    await pc.mouse.up();
+    await sleep(700);
+    check('누르고 있는 사이 바뀐 창은 떼도 눌리지 않음', await count(pc, 'CLICK') === was);
+
     // 진짜 단추·닫을 수 없는 창
     await show(pc, 'real');
     check('진짜 단추는 그림 아래에', await until(pc, () => document.querySelectorAll('#dialog .win-btns button').length === 3) && await pc.evaluate(() => { const [a, b, c] = [...document.querySelectorAll('.win-btns button')].map((x) => x.getBoundingClientRect()); return a.top === b.top && c.top > a.top && a.top > document.querySelector('.win').getBoundingClientRect().bottom - 1; }));

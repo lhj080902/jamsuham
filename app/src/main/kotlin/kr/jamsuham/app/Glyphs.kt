@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -26,6 +27,7 @@ import kr.jamsuham.core.pack.GlyphRuns
 import kr.jamsuham.core.pack.PackFonts
 import kr.jamsuham.core.text.ChatSpan
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.window.Cell
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -44,6 +46,8 @@ object Glyphs {
     private const val SHEET_CACHE_BYTES = 64 * 1024 * 1024
     private const val CELL_CACHE_BYTES = 24 * 1024 * 1024
     private const val RUN_CACHE_BYTES = 8 * 1024 * 1024
+    /** 서버 창 하나에 드는 그림 칸의 합계 한도이기도 하다 ([WindowPaint]) */
+    const val TILE_CACHE_BYTES = 64 * 1024 * 1024
     /** 글자 한 칸의 화소 수 상한 (2048×2048). 이보다 크면 그리지 않는다 — 큰 그림 한 장을 글자 하나로 쓰는 것은 칭호·아이콘이 아니다 */
     private const val MAX_CELL_PIXELS = 2048L * 2048
 
@@ -120,6 +124,8 @@ object Glyphs {
         bitmaps.evictAll()
         cells.evictAll()
         runImages.evictAll()
+        measured.evictAll()
+        tiles.evictAll()
         noCell.clear()
         // 다시 읽은 팩은 번호가 새로 붙는다 — 예전 번호로 적어 둔 것은 쓸모가 없다
         broken.clear()
@@ -154,6 +160,8 @@ object Glyphs {
         bitmaps.evictAll()
         cells.evictAll()
         runImages.evictAll()
+        measured.evictAll()
+        tiles.evictAll()
         noCell.clear()
         File(context.filesDir, "packfonts").deleteRecursively()
     }
@@ -290,34 +298,78 @@ object Glyphs {
 
     /** [cell] 의 실제 일: 그림을 풀고 그 글자의 칸을 잘라 낸다 */
     private fun cut(set: PackFonts.FontSet, g: PackFonts.Glyph, key: String, sheetKey: String): Bitmap? {
-        val sheet = bitmaps.get(sheetKey) ?: run {
-            if (sheetKey in broken) return null
-            val bytes = set.images[g.image] ?: return null
-            // 보호된 팩은 PNG 검사값을 망가뜨려 둔다: 안드로이드가 못 읽으면 고쳐서 다시 읽는다
-            val bmp = decode(bytes) ?: PackFonts.repairPng(bytes)?.let { decode(it) }
-            if (bmp == null) {
-                markBroken(sheetKey)
-                return null
-            }
-            bmp.also { bitmaps.put(sheetKey, it) }
+        val sheet = sheet(set, g, sheetKey) ?: return null
+        val r = cellRect(sheet, g) ?: return skipCell(key)
+        val w = trimWidth(sheet, r)
+        if (w <= 0) return skipCell(key)
+        return Bitmap.createBitmap(sheet, r.left, r.top, w, r.height()).also { cells.put(key, it) }
+    }
+
+    /** 그 글자의 그림 파일을 푼 것. 읽지 못하면 null */
+    private fun sheet(set: PackFonts.FontSet, g: PackFonts.Glyph, sheetKey: String): Bitmap? {
+        bitmaps.get(sheetKey)?.let { return it }
+        if (sheetKey in broken) return null
+        val bytes = set.images[g.image] ?: return null
+        // 보호된 팩은 PNG 검사값을 망가뜨려 둔다: 안드로이드가 못 읽으면 고쳐서 다시 읽는다
+        val bmp = decode(bytes) ?: PackFonts.repairPng(bytes)?.let { decode(it) }
+        if (bmp == null) {
+            markBroken(sheetKey)
+            return null
         }
+        return bmp.also { bitmaps.put(sheetKey, it) }
+    }
+
+    /** 글자의 칸이 그림의 어디인지. 너무 크거나 그림 밖이면 null */
+    private fun cellRect(sheet: Bitmap, g: PackFonts.Glyph): Rect? {
         val cw = sheet.width / g.cols
         val ch = sheet.height / g.rows
-        if (cw <= 0 || ch <= 0) return null
-        if (cw.toLong() * ch > MAX_CELL_PIXELS) return skipCell(key)
         val x0 = g.col * cw
         val y0 = g.row * ch
-        if (x0 + cw > sheet.width || y0 + ch > sheet.height) return null
-        // 오른쪽 끝의 투명한 열은 버린다 (글자 폭)
-        var w = cw
+        return if (cw > 0 && ch > 0 && cw.toLong() * ch <= MAX_CELL_PIXELS && x0 + cw <= sheet.width && y0 + ch <= sheet.height) Rect(x0, y0, x0 + cw, y0 + ch) else null
+    }
+
+    /** 칸에서 오른쪽 끝의 투명한 열을 뺀 폭 (글자 폭) */
+    private fun trimWidth(sheet: Bitmap, r: Rect): Int {
+        val column = IntArray(r.height())
+        var w = r.width()
         while (w > 0) {
-            var any = false
-            for (y in 0 until ch) if (Color.alpha(sheet.getPixel(x0 + w - 1, y0 + y)) != 0) { any = true; break }
-            if (any) break
+            sheet.getPixels(column, 0, 1, r.left + w - 1, r.top, 1, column.size)
+            if (column.any { it ushr 24 != 0 }) break
             w--
         }
-        if (w <= 0) return skipCell(key)
-        return Bitmap.createBitmap(sheet, x0, y0, w, ch).also { cells.put(key, it) }
+        return w
+    }
+
+    // ------------------------------------------------------------ 서버 창 ([WindowView] 의 그리는 스레드가 부른다)
+
+    /** 잰 칸: "그림|열|행" → 크기 */
+    private val measured = LruCache<String, Cell>(8192)
+    /** 창에 그릴 칸: "그림|열|행|진하기" → 그림 */
+    private val tiles = object : LruCache<String, Bitmap>(TILE_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
+
+    /** 서버 창의 그림 칸의 크기. 채팅과 달리 모두 투명한 칸도 알려 준다 — 보이지 않아도 자리는 차지한다. 읽지 못하는 그림이면 null */
+    fun windowCell(set: PackFonts.FontSet, g: PackFonts.Glyph): Cell? {
+        val sheetKey = set.imageKey(g.image)
+        val key = "$sheetKey|${g.col}|${g.row}"
+        measured.get(key)?.let { return it }
+        val sheet = sheet(set, g, sheetKey) ?: return null
+        val r = cellRect(sheet, g) ?: return null
+        return Cell(r.width(), r.height(), trimWidth(sheet, r)).also { measured.put(key, it) }
+    }
+
+    /** 그 칸의 그림 (투명한 열은 빼고). [alpha] = 칠할 때 곱할 진하기(0~255). 게임처럼 곱한 진하기가 0.1 이 안 되는 점은 지운다 — 누르는 자리로만 쓰는 거의 투명한 띠가 보이지 않게 */
+    fun windowTile(set: PackFonts.FontSet, g: PackFonts.Glyph, alpha: Int): Bitmap? {
+        val sheetKey = set.imageKey(g.image)
+        val key = "$sheetKey|${g.col}|${g.row}|$alpha"
+        tiles.get(key)?.let { return it }
+        val c = windowCell(set, g)?.takeIf { it.trim > 0 } ?: return null
+        val sheet = sheet(set, g, sheetKey) ?: return null
+        val px = IntArray(c.trim * c.h)
+        sheet.getPixels(px, 0, c.trim, g.col * c.w, g.row * c.h, c.trim, c.h)
+        for (i in px.indices) if ((px[i] ushr 24) * alpha < 25.5 * 255) px[i] = 0
+        return Bitmap.createBitmap(px, c.trim, c.h, Bitmap.Config.ARGB_8888).also { tiles.put(key, it) }
     }
 
     /**

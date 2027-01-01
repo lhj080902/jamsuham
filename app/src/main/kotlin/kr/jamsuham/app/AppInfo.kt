@@ -34,6 +34,7 @@ object AppInfo {
         Triple("Gson", "Apache-2.0", "Apache-2.0.txt"),
         Triple("Guava", "Apache-2.0", "Apache-2.0.txt"),
         Triple("Firebase Cloud Messaging (Google)", "Apache-2.0", "Apache-2.0.txt"),
+        Triple("GNU Unifont", "SIL OFL 1.1", "unifont-license.txt"),
         Triple(tr("Kotlin 표준 라이브러리", "Kotlin standard library"), "Apache-2.0", "Apache-2.0.txt"),
     )
 
