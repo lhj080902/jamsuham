@@ -11,6 +11,8 @@
 //   node link-web.js in <id> <수>       그 클라우드 잠수에 들어와 있는 폰이 그 수가 될 때까지 30초 기다리고 이름을 찍는다
 //   node link-web.js at <id>            그 잠수의 자리 "x z" (소수 첫째 자리까지)
 //   node link-web.js game <id> <초> [quit]  모드를 넣은 게임이 그 서버에 들어가 <초> 동안 있다가 나온 뒤 잠수를 다시 켜 달라고 한다 (quit = 켜 달라고 하지 않음)
+//   node link-web.js feedback <첫 글> [글자]  웹에서 보이는 그 건의·문의의 한 줄 "<번호> <종류> <상태> 사진 <수>장 새 답|본 것 <함께 보낸 것>" (없으면 "없음") 에 그 글자가 나올 때까지 30초 기다린다
+//   node link-web.js reply <번호> <상태> <글>  운영자(시험 닉네임 WebAdmin)가 상태를 바꾸고 답한다
 // 환경 변수: LINK_STATE (토큰을 둘 파일), LINK_HOST (서버 주소의 앞부분, 기본 10.0.2.2 = 에뮬레이터에서 본 PC)
 const fs = require('fs');
 const BASE = 'http://127.0.0.1:18787/api/';
@@ -131,6 +133,24 @@ async function game(sid, seconds, back) {
     case 'at': {
       const { view } = await web('POST', `servers/${id}/map`, { r: 4 });
       console.log(`${view.x} ${view.z}`);
+      break;
+    }
+    case 'feedback': {
+      let row;
+      for (const end = Date.now() + 30000; Date.now() < end; await sleep(500)) {
+        const f = (await web('GET', 'feedback')).items.find((x) => x.messages[0].text.startsWith(id));
+        row = f ? `${f.id} ${f.kind} ${f.status} 사진 ${f.pics.length}장 ${f.unread ? '새 답' : '본 것'} ${f.about}` : '없음';
+        if (row.includes(arg || '')) { console.log(row); return; }
+      }
+      console.log(`기다렸지만 ${row}`);
+      process.exitCode = 1;
+      break;
+    }
+    case 'reply': {
+      const { token } = await call('POST', 'login/dev', { name: 'WebAdmin', client: 'app' });
+      await call('POST', 'terms', { version: (await call('GET', 'info')).termsVersion, age: 'adult' }, token);
+      const { item } = await call('GET', 'admin/feedback/' + id, null, token);
+      await call('POST', 'admin/feedback/' + id, { was: item.status, status: arg, text: how }, token);
       break;
     }
     case 'game': await game(id, Number(arg), how !== 'quit'); break;

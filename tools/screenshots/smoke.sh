@@ -339,6 +339,23 @@ shot "20e-wide-back"
 adb shell settings put system user_rotation 0; sleep 4
 tap "Disconnect"; sleep 2
 
+# ---------------------------------------------------------------- 10b. 건의·문의: 웹과 연결하지 않은 폰은 메일로 (7번에서 꺼 둔 메일 앱을 다시 켠다)
+adb shell pm enable com.google.android.gm > /dev/null 2>&1; sleep 2
+tap "About"; sleep 2
+find_tap "Feedback"; sleep 2
+shot "20f-feedback"
+present "Link this phone with the web"
+absent "Nothing sent yet"
+tap "Send by email"; sleep 4
+shot "20g-feedback-mail"
+case "$(focus)" in
+  *com.google.android.gm*) note "메일 화면 확인: $(focus)";;
+  *) note "실패: 건의·문의에서 메일 앱이 열리지 않음: $(focus)";;
+esac
+back_to_app
+tap "←"; sleep 1
+maybe "Close"; sleep 1
+
 # 앱이 죽은 적이 있는지 (여기까지의 기록으로 판정한다. 아래 11번은 일부러 죽인다)
 adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
 

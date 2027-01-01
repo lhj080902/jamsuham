@@ -284,6 +284,72 @@ list
 row "블록 미니게임" "끊기"
 web wait "$NPCS" -
 
+# ---------------------------------------------------------------- 2-3. 건의·문의: 사진과 함께 보내기 → 운영자의 답 → 목록 위의 한 줄에서 보기 → 지우기
+desc() { # desc <설명>: 그림의 설명에 그 글자가 있는지
+  if UI_DESC=1 $UI texts | grep -q -- "$1"; then note "있음 확인: 그림 '$1'"; else note "실패: 보여야 하는 그림이 없음 '$1'"; fi
+}
+pick_photo() { # 사진 고르는 화면(기기의 것이라 생김새가 다를 수 있다)에서 넣어 둔 사진을 고른다
+  local how out
+  shot "12j-picker"
+  for how in "0 ~feedback-test" "1 ~feedback-test" "1 ^Photo taken"; do
+    if out=$(UI_DESC=${how%% *} UI_TRIES=2 $UI tap "${how#* }"); then
+      note "$out"; sleep 2
+      # 여러 장을 고르는 화면이면 [추가] 까지
+      if UI_TRIES=1 $UI tap "^Add" > /dev/null; then sleep 2; fi
+      return 0
+    fi
+  done
+  note "실패: 고를 사진을 찾지 못함. 설명: $(UI_DESC=1 $UI texts)"
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+}
+adb exec-out screencap -p > /tmp/feedback-test.png
+adb push /tmp/feedback-test.png /sdcard/Pictures/feedback-test.png > /dev/null
+adb shell content call --uri content://media --method scan_volume --arg external_primary > /dev/null
+tap "⚙ 설정"; sleep 2
+find_tap "건의·문의 보내기"
+see "아직 보낸 것이 없습니다."
+tap "보내기"
+see "위에서 종류를 골라 주세요"
+tap "버그"
+tap "^있으면 좋겠는 것"; sleep 1
+adb shell input text "map%sstops%swhen%sI%swalk"; sleep 1
+shot "12i-feedback"
+tap "사진 붙이기"; sleep 4
+# 사진을 고르는 동안 앱이 꺼졌다 와도 쓰던 글은 그대로여야 한다
+adb shell am kill $PKG; sleep 2
+note "사진을 고르는 동안 앱을 끔: pid '$(adb shell pidof $PKG | tr -d '\r\n ')'"
+pick_photo
+see "map stops when I walk"
+desc "붙인 사진"
+# 화면이 다시 만들어져도 (밝게 ↔ 어둡게) 글과 사진이 그대로
+adb shell cmd uimode night yes > /dev/null; sleep 4
+see "map stops when I walk"
+desc "붙인 사진"
+shot "12k-feedback-dark"
+adb shell cmd uimode night no > /dev/null; sleep 4
+tap "보내기"
+see "버그 · 접수됨"
+web feedback "map stops" "사진 1장"
+unseen "붙이지 못했습니다"
+shot "12l-feedback-sent"
+TICKET=$($WEB feedback "map stops" | cut -d' ' -f1)
+list
+web reply "$TICKET" done "Fixed in 2.12.0"
+see "건의·문의에 답이 왔습니다"
+shot "12m-feedback-reply"
+tap "보기"
+see "새 답"
+tap "^버그 · 처리완료"
+see "Fixed in 2.12.0"
+shot "12n-feedback-open"
+web feedback "map stops" "본 것"
+tap "지우기"; sleep 1
+taplast "지우기"
+web feedback "map stops" "없음"
+see "아직 보낸 것이 없습니다."
+list
+unseen "건의·문의에 답이 왔습니다"
+
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
 row "바다마을 야생" "시작"
 see "서버에 들어갔습니다" 60

@@ -12,6 +12,8 @@ port=18787
 bind=127.0.0.1
 premiumMode=open
 allowPrivateTargets=true
+# 건의·문의에 답하는 운영자: 시험 닉네임 WebAdmin (link-web.js reply)
+admins=50776f19-f0ac-31b6-a819-3ca65b299bb5
 P
 cd "$HERE/tools/test-server"
 HOST=0.0.0.0 nohup node server.js 1.21.4 25565 walk > "$OUT/srv-pair.log" 2>&1 &

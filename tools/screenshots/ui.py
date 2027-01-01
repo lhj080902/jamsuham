@@ -10,7 +10,8 @@
   ui.py bounds <글자>   그 글자가 있는 첫 항목의 네모 "x1 y1 x2 y2" 를 출력 (그 자리를 손가락으로 끌 때)
 
 환경 변수: UI_NOCASE=1 이면 대소문자를 가리지 않는다 (안드로이드 기본 창의 버튼은 대문자로 바뀌어 보인다),
-          UI_TRIES=<번> 찾아보는 횟수 (기본 8, 한 번에 약 1초)
+          UI_TRIES=<번> 찾아보는 횟수 (기본 8, 한 번에 약 1초),
+          UI_DESC=1 이면 글자 대신 그림의 설명(content-desc)에서 찾는다
 
 화면이 계속 바뀌는 중이면 uiautomator 가 실패할 수 있어 몇 번 다시 시도한다.
 """
@@ -47,7 +48,7 @@ def dump():
 
 def nodes(root):
     for n in root.iter("node"):
-        text = n.get("text") or ""
+        text = n.get("content-desc" if os.environ.get("UI_DESC") == "1" else "text") or ""
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
         if text and m:
             x1, y1, x2, y2 = map(int, m.groups())
