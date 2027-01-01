@@ -12,6 +12,7 @@ import kr.jamsuham.core.window.WindowFont
 import kr.jamsuham.core.window.WindowLayout
 import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowReader
+import kr.jamsuham.core.window.WindowReading
 import kr.jamsuham.core.window.WindowStyle
 import kr.jamsuham.core.window.WindowZoom
 
@@ -168,6 +169,9 @@ private fun deskChecks(c: Checks) {
     val k1 = k.open(win(piece("\ue001", "1|buy"), piece("\ue001", "2|buy")), 0)
     val k2 = k.refresh(win(piece("\ue001", "2|buy"), piece("\ue001", "3|buy")), 450)
     c.check("창 안의 앞 번호가 서로 다르면 차례 번호가 아니라 상품 번호다", k2?.rev == 2 && k.find(k1.id, 1, 0, 500).result == "changed" && sent(k.find(k1.id, 1, 1, 500)) == "2|buy")
+    fun after(a: WindowReading, b: WindowReading, k: Int) = WindowDesk().let { x -> val id = x.open(a, 0).id; x.refresh(b, 450); sent(x.find(id, 1, k, 500)) }
+    c.check("앞 번호가 없거나 상품마다 다르면 적힌 글이 달라져도 같은 것은 누름", after(win("\"공지\"", piece("취소", "cancel")), win("\"다른 글\"", piece("취소", "cancel")), 0) == "cancel" &&
+        after(win("\"빵 물약\"", piece("\ue001", "1|buy"), piece("\ue002", "2|buy")), win("\"물약 검\"", piece("\ue002", "2|buy"), piece("\ue003", "3|buy")), 1) == "2|buy")
     /** 앞 번호가 차례 번호인 것을 이미 본 연결 */
     fun counted() = WindowDesk().also { it.open(win(piece("x", "1|x")), 0); it.refresh(win(piece("x", "2|x")), 0) }
     val m = counted()
@@ -214,6 +218,21 @@ private fun deskChecks(c: Checks) {
     z.refresh(win(piece("[구매]", "6|buy", "물약 2")), 450)
     z.refresh(win(piece("[구매]", "7|buy", "물약 2"), "\"다른 글\""), 900)
     c.check("이름이 숫자만 다른 상품으로 바뀐 것도 아직 모르는 것", z.find(z1.id, 2, 0, 950).result == "changed")
+    // 수량을 이어서 올릴 때: 답으로 온 창은 번호와 함께 적힌 수와 값(설명)도 달라진다 (쉼표가 생기고 소수점이 없어지기도)
+    fun count(n: Int, no: Int) = win("\"럭키박스 ${n}개 ${"%,d".format(n * 960)}P ${listOf("99.5", "100")[n - 1]}%\"", piece("\ue001", "$no|q+1", "1개 늘립니다"), piece("\ue002", "$no|buy", "${n * 960}P로 교환합니다"))
+    val w = WindowDesk()
+    val w1 = w.open(count(1, 1), 0)
+    w.refresh(count(2, 2), 450)
+    c.check("적힌 글이 수 말고는 그대로면 차례 번호인지 몰라도 누름 (수량 올리기를 이어서)", sent(w.find(w1.id, 1, 0, 500)) == "2|q+1")
+    c.check("그래도 값이 바뀐 [교환]은 누르지 않음", w.find(w1.id, 1, 1, 500).result == "changed")
+    // 실제 도스온라인: 창 맨 위의 움직이는 그림 글자가 다시 올 때마다 다음 장으로 바뀐다 (526조각 가운데 하나, 2027-01-02 받아 둔 창으로 확인)
+    fun moving(frame: String, seq: Int) = win("\"상점 $frame\"", """{"text":"$frame","font":"a:ui"}""", piece("럭키박스", "$seq|s0"), piece("닫기", "$seq|close"))
+    for ((what, frames) in listOf("기본 평면" to listOf("\ue4e9", "\ue4ea"), "15번 평면" to listOf("\udb80\udc01", "\udb80\udc02"))) {
+        val x = WindowDesk()
+        val x1 = x.open(moving(frames[0], 4), 0)
+        x.refresh(moving(frames[1], 5), 450)
+        c.check("움직이는 그림만 바뀌며 번호가 오르는 것도 차례 번호 ($what)", sent(x.find(x1.id, 1, 0, 500)) == "5|s0" && sent(x.find(x1.id, 1, 1, 500)) == "5|close")
+    }
 
     // 제목이 같아도 다른 화면이면 새 창 (도스온라인은 제목이 모두 비어 있다)
     val v = counted()

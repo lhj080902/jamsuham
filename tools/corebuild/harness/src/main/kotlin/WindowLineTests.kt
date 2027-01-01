@@ -148,6 +148,8 @@ private fun windowLine(c: Checks, l: Watch, s: AfkSession) {
 
     // ---- 0.45초마다 다시 보내는 창
     c.check("시계가 가면 rev 만 오르고 창 번호는 그대로", l.window!!.id.let { id -> until { l.window!!.rev >= 3 } && l.window!!.id == id })
+    val moving = l.window!!
+    c.check("다시 올 때마다 그림이 바뀌는 창도 앞 모습에서 누른 것이 눌림", until { l.window!!.rev >= moving.rev + 2 } && press(moving, moving.pressOf("\uE013")) == "sent" && until { answers("minus").size == 1 })
     say("freeze") { l.has("OK freeze") }
     Thread.sleep(700)
     val still = l.window!!

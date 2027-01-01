@@ -9,7 +9,7 @@ export const NOTES = [
       ["글을 쓰는 칸이 있는 창처럼 그림으로 그릴 수 없는 창은 전처럼 버튼 목록으로 나오고, 까닭을 한 줄로 알려 드립니다", "Windows that can't be drawn, such as ones with text fields, still open as a button list with a short reason"],
     ],
     better: [
-      ["누르려는 순간 창이 바뀌어 다른 상품이 그 자리에 오면 누르지 않고 알려 드립니다", "If the window changes just as you press and another item takes that spot, nothing is pressed and you are told"],
+      ["누르려는 순간 창이 바뀌어도 보고 누른 것이 눌립니다. 그것이 없어졌으면 누르지 않고 알려 드립니다", "If the window changes just as you press, what you saw is still what gets pressed. If it is gone, nothing is pressed and you are told"],
     ],
     fix: [
       ["서버 창이 열린 채 다른 월드나 서버로 옮겨지면 그 뒤로 서버 창이 뜨지 않던 것을 고쳤습니다", "After moving to another world or server with a server window open, later windows no longer fail to appear"],

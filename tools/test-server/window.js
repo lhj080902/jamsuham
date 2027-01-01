@@ -1,11 +1,11 @@
 // 서버 창(1.21.6+ 다이얼로그) 장면 (server.js 의 window): node server.js 1.21.8 <포트> window  (26.1.2 도 됨). 설계 docs/superpowers/specs/2026-12-29-ingame-windows-design.md
 // 도스온라인처럼 창 전체를 그림 글자로 그리고(그림은 PACK_URL 의 window.zip — pack/make.py) 누르는 곳은 글자의 click_event 로만 두며,
-// 열어 두는 동안 창을 다시 보내면서(처음 값 450ms) 누르는 값 앞의 차례 번호를 올린다.
+// 열어 두는 동안 창을 다시 보내면서(처음 값 450ms) 누르는 값 앞의 차례 번호를 올리고 그림 하나를 다음 장으로 바꾼다.
 // 그림의 자리: 본문 폭 256·줄 14, 모든 줄의 폭이 240 이라 왼쪽 끝이 본문의 8칸. 상품 셋은 줄 3·5·7(높이 18), 수량 [−][+] 는 줄 9(12×9), [교환하기]·[취소] 는 줄 11(60×18).
 // 받은 것을 채팅으로: 누르기 "CLICK 무엇 새것|옛것 N"(새것 = 마지막으로 보낸 번호), 명령 "CMD /명령어", 상자 "CHEST 칸", 상자 닫기 "CLOSE 창"
 // 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, slide (상품을 한 줄씩 밂), more (real 의 글도 눌리게 — 진짜 단추의 번호가 밀린다), stop (다시 보내기를 멈춤),
 //   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), ask2 (이어지는 다른 물음), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘), broken (누르면 깨진 창을 여는 단추),
-//   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
+//   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N [M] (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로, M 까지면 받은 간격대로 이어서 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
 const fs = require('fs')
 const path = require('path')
 const nbt = require('prismarine-nbt')
@@ -69,6 +69,8 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
   const act = (what, more) => ({ click_event: { action: 'custom', id: 'test:window', payload: { a: `${seq}|${what}` } }, ...more })
   const tip = (s) => ({ hover_event: { action: 'show_text', value: s } })
   const clock = () => frozen ?? new Date(Date.now() - started).toISOString().slice(14, 19)
+  /** 도스온라인 메인 메뉴의 배경처럼 창을 보낼 때마다 다음 장으로 바뀌는 그림 (시계를 멈추면 함께 멈춘다) */
+  const moving = () => [150, pic(ICONS[frozen ? 0 : seq % 3]), 17]
   const base = (lines, exit) => ({
     type: 'minecraft:dialog_list', title: '', dialogs: [], after_action: 'none', pause: false,
     exit_action: { label: '', width: 1, action: { type: 'minecraft:dynamic/custom', id: 'test:window', additions: { a: `${seq}|${exit}` } } },
@@ -78,7 +80,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     shop: () => {
       const rows = Array.from({ length: 14 }, () => line())
       rows[0] = line([0, pic(BG), 241])
-      rows[1] = line([12, { text: '시험 상점', bold: true }, width('시험 상점') + 4.5], [200, { text: clock(), color: 'gray' }])
+      rows[1] = line([12, { text: '시험 상점', bold: true }, width('시험 상점') + 4.5], moving(), [200, { text: clock(), color: 'gray' }])
       shop.goods.forEach(([name, price], i) => {
         const press = act(`pick:${name}`, { hover_event: { action: 'show_item', id: 'minecraft:paper', components: { 'minecraft:custom_name': { text: name, color: 'gold', italic: false }, 'minecraft:lore': [{ text: `${price}P`, color: 'yellow' }, '눌러서 고르기'] } } })
         rows[3 + i * 2] = line(...(shop.picked === name ? [[10, pic(PICKED), 121]] : []), [10, pic(STRIP, press), 121], [14, pic(ICONS[i], press), 17], [36, { text: name, ...press }], [100, { text: String(price), color: '#FFD24A', ...press }])
@@ -91,7 +93,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     main: () => {
       const rows = Array.from({ length: 14 }, () => line())
       rows[0] = line([0, pic(BG), 241])
-      rows[1] = line([12, { text: '메인 메뉴', bold: true }, width('메인 메뉴') + 4.5])
+      rows[1] = line([12, { text: '메인 메뉴', bold: true }, width('메인 메뉴') + 4.5], moving())
       const tile = (x, what, name) => [x, pic(TILE, act(what, tip(name))), 65]
       rows[3] = line(tile(12, 'open:shop', '상점'), tile(88, 'go', '다른 월드로'), [164, pic(TILE, { click_event: { action: 'open_url', url: 'https://example.com/shop' }, ...tip('홈페이지') }), 65])
       rows[8] = line(tile(12, 'nothing', '아무 일 없음'), [88, pic(TILE, { click_event: { action: 'run_command', command: '/warp farm' }, ...tip('명령어') }), 65])
@@ -179,8 +181,12 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     if (cmd === 'file') {
       shut()
       const dir = process.env.WINDOW_DIR
-      const packet = Buffer.from(/^bytes=(.*)$/m.exec(fs.readFileSync(path.join(dir, fs.readdirSync(dir).sort()[a]), 'utf8'))[1], 'base64')
-      show({}, packet.subarray(packet[0] & 0x80 ? 3 : 2)) // 앞은 패킷 번호와 "번호가 아니라 내용"
+      const files = fs.readdirSync(dir).sort().slice(a, Number(b ?? a) + 1)
+      const time = (f) => Number(f.split('-')[1])
+      for (const f of files) {
+        const packet = Buffer.from(/^bytes=(.*)$/m.exec(fs.readFileSync(path.join(dir, f), 'utf8'))[1], 'base64')
+        setTimeout(() => { if (!gone) show({}, packet.subarray(packet[0] & 0x80 ? 3 : 2)) }, time(f) - time(files[0])) // 앞은 패킷 번호와 "번호가 아니라 내용"
+      }
     }
     if (windows[cmd]) return open(cmd, a === undefined ? undefined : Number(a))
     if (cmd === 'freeze') frozen = clock()
