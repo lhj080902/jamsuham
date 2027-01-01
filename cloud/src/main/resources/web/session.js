@@ -77,6 +77,7 @@ export function startStream() {
   on('inventory', (d) => { const s = state.sessions.get(d.sid); if (s) { s.inventory = d.inventory; s.locked = d.locked || []; if (d.sid === state.selected && shown('inv')) renderInventory(); } });
   on('waypoints', (d) => { const s = state.sessions.get(d.sid); if (s) { s.waypoints = d.waypoints || []; if (d.sid === state.selected) { renderMap(); refreshWaypointList(); } } });
   on('door', (d) => { const s = state.sessions.get(d.sid); if (s) { s.door = d.door || null; if (d.sid === state.selected) renderDoor(); } });
+  on('npc', (d) => { const s = state.sessions.get(d.sid); if (s) { s.npc = d.npc || null; if (d.sid === state.selected) { renderDoor(); renderMap(); } } });
   on('pack', (d) => { const s = state.sessions.get(d.sid); if (s) { s.packs = d.packs || []; setPacks(d.sid, s.packs); if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('blocks', (d) => applyBlocks(d.blocks));
   on('settings', (d) => adopt(d.settings));
@@ -110,6 +111,7 @@ export function upsertSession(snap) {
   s.inventory = snap.inventory || null;
   s.locked = snap.locked || [];
   s.door = snap.door || null;
+  s.npc = snap.npc || null;
   s.waypoints = snap.waypoints || [];
   s.packs = snap.packs || [];
   s.packGlyphs = snap.packGlyphs !== false;
@@ -495,16 +497,19 @@ export function renderMenuNotice() {
 /** 이때까지 새로 열린 메뉴는 알림 줄만이 아니라 메뉴 창으로 바로 보여 준다 */
 let showNext = { sid: null, until: 0 };
 
+/** 메뉴를 열려고 눌렀다(☰·NPC): 5초 안에 열린 메뉴는 창으로. 누르지 못했으면 on = false 로 없던 일로 */
+export function expectMenu(sid, on) { showNext = { sid, until: on ? Date.now() + 5000 : 0 }; }
+
 /** 서버 메뉴 (3.9.5) — 1.21.6+ 서버의 빠른 동작·일시 정지 화면 다이얼로그를 메뉴 창으로 연다 */
 export function openServerMenu() {
   const sid = state.selected;
   if (!sid) return;
-  showNext = { sid, until: Date.now() + 5000 };
+  expectMenu(sid, true);
   act(async () => {
     try {
       await api('POST', `servers/${sid}/menu/open`, {});
     } catch (e) {
-      showNext.until = 0;
+      expectMenu(sid, false);
       throw e;
     }
   });

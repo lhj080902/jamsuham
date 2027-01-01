@@ -111,10 +111,13 @@ const f3 = (p) => p.map((v) => v.toFixed(3)).join(' ');
       return { at: [v('x'), v('y'), v('z')], n: v('n'), max: v('max') };
     };
     let busiest = 0;
-    await boss.waitForFunction(async (ids) => {
+    // waitForFunction 은 async 함수를 기다려 주지 않는다(돌려준 약속이 곧 참) → 화면 안에서 기다린다
+    await boss.evaluate(async (ids) => {
       const { state } = await import('/state.js');
-      return ids.every((id) => state.sessions.get(id) && state.sessions.get(id).status.state === 'ONLINE');
-    }, Object.values(sids), { timeout: 30000 });
+      for (const end = performance.now() + 30000; !ids.every((id) => state.sessions.get(id) && state.sessions.get(id).status.state === 'ONLINE'); await new Promise((r) => setTimeout(r, 50))) {
+        if (performance.now() > end) throw new Error('30초 안에 접속하지 못했습니다');
+      }
+    }, Object.values(sids));
     await sleep(2000);
 
     const inPage = {

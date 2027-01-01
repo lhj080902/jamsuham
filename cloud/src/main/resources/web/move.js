@@ -1,4 +1,4 @@
-// 이동·웅크리기·문
+// 이동·웅크리기·문·NPC
 // 방향·점프 (3.7.0): 누르는 즉시 이 화면이 먼저 걷고(steer.js), 그동안의 입력을 0.1초마다 보낸다. 노트북은 같은 입력을 그대로 따라 걷고
 // 결과를 motion 소식으로 알린다. 서서 웅크리기: 켜 둔 동안 0.45초마다 보낸다.
 // 어느 쪽이든 노트북은 1.5초 동안 소식이 없으면 스스로 멈춘다 (탭을 닫거나 연결이 끊겨도 혼자 계속 걸어가지 않게).
@@ -9,6 +9,7 @@ import { api } from './api.js';
 import { showLogin } from './login.js';
 import { pilot } from './steer.js';
 import { renderMap, nearbyCount, currentWorld, shownPos, moved, wake } from './map.js';
+import { expectMenu } from './session.js';
 
 /** 이 창의 조종 (창마다 다른 글자 — 두 창이 같이 움직여도 녹음 번호가 겹치지 않게) */
 export const steer = pilot(Math.random().toString(36).slice(2, 10));
@@ -120,22 +121,23 @@ function renderSneak() {
   b.textContent = (sneaking() ? t('웅크리는 중', 'Sneaking') : t('웅크리기', 'Sneak')) + (keyboardMode() ? ' (Shift)' : '');
 }
 
-// 문 버튼: 손이 닿는 문(클라우드의 door 소식)에 따라. 문이 없으면 흐리게 (앱의 지도 탭과 같은 글자)
+// 문·NPC 버튼: 손이 닿는 것 가운데 누를 것 하나에 따라 글이 바뀐다. 클라우드의 npc 소식이 있으면 NPC, 없으면 door 소식의 문, 둘 다 없으면 흐리게 (앱의 지도 탭과 같은 글자)
 const DOOR_LABEL = { open: ['문 열기', 'Open door'], close: ['문 닫기', 'Close door'], ironOpen: ['철문 열기', 'Open iron door'], ironClose: ['철문 닫기', 'Close iron door'] };
 export function renderDoor() {
   const s = state.sessions.get(state.selected);
-  const aim = s && s.status.state === 'ONLINE' ? s.door : null;
-  const l = DOOR_LABEL[aim] || DOOR_LABEL.open;
+  const l = online() ? (s.npc ? ['NPC 누르기', 'Use NPC'] : DOOR_LABEL[s.door]) : null;
   const b = $('btn-door');
-  b.textContent = t(l[0], l[1]) + (keyboardMode() ? ' (F)' : '');
-  b.disabled = !DOOR_LABEL[aim];
+  b.textContent = (l ? t(l[0], l[1]) : t('문 · NPC', 'Door · NPC')) + (keyboardMode() ? ' (F)' : '');
+  b.disabled = !l;
 }
 
-// 문을 누른 결과 (앱 MapPanel.pressDoor 와 같은 문구). SENT·BUSY 는 따로
-const DOOR_MSG = {
+// 누르지 못한 까닭 (앱 MapPanel 과 같은 문구). SENT·BUSY 는 따로
+const USE_MSG = {
   NOT_READY: ['아직 주변 정보를 받는 중입니다', 'Still loading the surroundings'],
-  MENU_OPEN: ['서버 메뉴가 열려 있어 문을 누를 수 없습니다', "Can't use a door while a server menu is open"],
-  NO_DOOR: ['손이 닿는 곳에 문이 없습니다', 'No door within reach'],
+  MENU_OPEN: ['서버 메뉴가 열려 있어 누를 수 없습니다', "Can't click while a server menu is open"],
+  NO_DOOR: ['손이 닿는 곳에 문이나 NPC가 없습니다', 'No door or NPC within reach'],
+  NO_NPC: ['손이 닿는 곳에 NPC가 없습니다', 'No NPC within reach'],
+  MOVED: ['NPC가 움직여서 누르지 못했습니다', "The NPC moved — couldn't click it"],
   SNEAK_OFFHAND: ['웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다',
     "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked"],
   NO_EMPTY_SLOT: ['핫바와 가방에 빈칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)',
@@ -148,23 +150,40 @@ const DOOR_MSG = {
   NO_ANSWER: ['서버가 답하지 않았습니다', "The server didn't answer"],
 };
 
-/** 손이 닿는 문 우클릭 (문 버튼·F). 보냈으면 클라우드가 1.5초 뒤 확인까지 해서 답한다 */
-export async function pressDoor() {
-  const sid = state.selected;
-  const s = state.sessions.get(sid);
-  if (!s || s.status.state !== 'ONLINE') return;
+/** 우클릭을 보낸다 (path = door·npc) → 클라우드의 답. 누르지 못한 까닭은 여기서 알린다 (연결이 안 되면 null) */
+async function use(path, body) {
   let r;
   try {
     // 화면이 노트북보다 앞서 걷는 중이면 차례를 붙인다 — 노트북은 누른 순간의 자리까지 걸은 뒤에 누른다
-    r = await api('POST', `servers/${sid}/door`, steer.spot() || undefined);
+    r = await api('POST', `servers/${state.selected}/${path}`, { ...body, ...steer.spot() });
   } catch (e) {
-    if (e.status === 401) { showLogin(); return; }
-    toast(e.message);
-    return;
+    if (e.status === 401) showLogin(); else toast(e.message);
+    return null;
   }
-  const m = DOOR_MSG[r.result];
-  if (m) { toast(t(m[0], m[1])); return; }
-  if (r.result !== 'SENT') return; // BUSY = 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
+  const m = USE_MSG[r.result];
+  if (m) toast(t(m[0], m[1]));
+  return r; // BUSY = 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
+}
+
+/** 문·NPC 버튼과 F: 지금 버튼에 적힌 것을 누른다 */
+function press() {
+  if (!online()) return;
+  const s = state.sessions.get(state.selected);
+  if (s.npc) pressNpc(state.selected, s.npc); else pressDoor();
+}
+
+/** NPC 우클릭. 그것이 연 메뉴는 창으로 바로 보인다 */
+async function pressNpc(sid, npc) {
+  expectMenu(sid, true); // 메뉴 소식이 답보다 먼저 올 수 있어서 누르기 전에
+  const r = await use('npc', { id: npc.id });
+  if (r && r.result === 'SENT') toast(t(`${npc.n} — 눌렀습니다`, `${npc.n} — clicked`));
+  else if (!r || r.result !== 'BUSY') expectMenu(sid, false); // BUSY 면 앞의 누르기가 곧 메뉴를 연다
+}
+
+/** 손이 닿는 문 우클릭. 보냈으면 클라우드가 1.5초 뒤 확인까지 해서 답한다 */
+async function pressDoor() {
+  const r = await use('door');
+  if (!r || r.result !== 'SENT') return;
   if (r.check === 'stash_failed') {
     toast(t('손에 든 아이템을 가방으로 옮기지 못해 누르지 않았어요 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있어요',
       "Couldn't move the held item into the backpack, so the door wasn't clicked (blocked or no answer) — free a hotbar slot"));
@@ -256,7 +275,7 @@ export function wireMove() {
     mv.sneakOn = !mv.sneakOn;
     mvApply();
   });
-  $('btn-door').addEventListener('click', pressDoor);
+  $('btn-door').addEventListener('click', press);
 
   // 키보드: 어느 탭에서든. 글을 쓰는 중(입력칸)·창이 열려 있을 때·한글 조합 중에는 빼고, 서버 화면이 보일 때만.
   // 키는 글자(ev.key)가 아니라 자리(ev.code)로 본다 — 맥의 한글 입력 상태(W 자리가 'ㅈ')나 다른 자판에서도 같은 자리이고,
@@ -270,7 +289,7 @@ export function wireMove() {
     if (!usable(ev)) return;
     if (k === 'KeyF') {
       ev.preventDefault();
-      if (!ev.repeat) pressDoor();
+      if (!ev.repeat) press();
       return;
     }
     if (!KEYS.has(k)) return;

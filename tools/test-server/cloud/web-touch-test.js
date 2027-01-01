@@ -448,7 +448,13 @@ async function run(browser, label, device, results, wide = false) {
   await page.waitForTimeout(500);
   console.log('        웅크리기 켠 동안 보낸 수', sneakSends, '·', sneakLabel);
   check('웅크리기 버튼: 켜 둔 동안 다시 보내고 다시 누르면 끔', sneakSends >= 3 && sneakLabel.includes('웅크리는 중') && moves.length > 0 && moves[moves.length - 1].sneak === false);
-  check('문 버튼: 손이 닿는 문이 없으면 흐리게', (await page.isVisible('#btn-door')) && (await page.isDisabled('#btn-door')));
+  check('문·NPC 버튼: 손이 닿는 것이 없으면 흐리게', (await page.isVisible('#btn-door')) && (await page.isDisabled('#btn-door')) && (await page.textContent('#btn-door')) === '문 · NPC');
+  // 이 버튼에 나오는 글은 모두 안 잘린다 (3.14.0 — 문과 NPC 가 번갈아, 영어의 "Close iron door" 가 가장 길다)
+  const cutTexts = await page.evaluate(() => { const b = document.getElementById('btn-door'), old = b.textContent;
+    const cut = ['문 · NPC', 'NPC 누르기', '철문 닫기', 'Door · NPC', 'Use NPC', 'Close iron door'].filter((s) => { b.textContent = s; return b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1; });
+    b.textContent = old; return cut; });
+  console.log('        잘린 글', JSON.stringify(cutTexts));
+  check('문·NPC 버튼: 나올 수 있는 글이 모두 안 잘림', cutTexts.length === 0);
 
   // 세로로 든 큰 태블릿(834px, iPad Pro 11)도 한 칸: 3단이면 오른쪽 칸이 260px 안팎이라 웅크리기·문 단추 글자가 잘렸다 (3.6.2)
   if (label === '태블릿') {

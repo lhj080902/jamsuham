@@ -14,6 +14,7 @@ import { GRID_MARGIN, SNAP, NEW_CLOCK, gridDrift, serverClock, track, turn } fro
 
 const CELL_KEY = 'jamsu_map_cell';
 const OTHER = '#4DABF7'; // 다른 플레이어 (앱과 같은 색)
+const NPC = '#FF922B'; // NPC (앱과 같은 색)
 /** 내 자리를 아는 길이 바뀔 때(걷기 시작·끝) 보이던 자리와의 차이를 없애는 시간 */
 const EASE_MS = 200;
 /** 노트북의 소식이 이만큼 없었으면(지도를 안 보던 동안) 이어 그리지 않고, 늘 오는 pos 소식의 자리를 쓴다 */
@@ -412,9 +413,9 @@ function draw() {
     g.drawImage(terrain(grid, k), sx(grid.x0), sy(grid.z0), grid.size * cell, grid.size * cell);
   }
 
-  // 손이 닿는 문 (문 버튼이 누를 칸) — 강조색 테두리
+  // 손이 닿는 문 (문·NPC 버튼이 누를 칸) — 강조색 테두리. NPC 를 누를 차례면 그쪽에만
   const v = m.view;
-  if (v.door && s.door) {
+  if (v.door && s.door && !s.npc) {
     g.strokeStyle = accent;
     g.lineWidth = 2;
     g.strokeRect(sx(v.door.x), sy(v.door.z), cell, cell);
@@ -444,6 +445,24 @@ function draw() {
     const text = pt.inside ? wp.name : `${wp.name} ${dist}m`;
     const ly = y - r - 4 < edge ? y + r + 12 : y - r - 4;
     label(g, text, Math.min(Math.max(x, 40), w - 40), ly, light ? '#1B2430' : '#FFFFFF', light, dpr);
+  }
+
+  // NPC (3.14.0, 이것도 위아래 5칸 안): 사람과 헷갈리지 않게 네모로. 버튼이 누를 것은 바깥에 강조색 테두리 하나 더(강조색이 주황에 가까운 디자인이 있어서
+  // 흰 테두리 밖에). 월드를 막 옮겼으면 옛 월드의 답은 안 그린다
+  g.lineWidth = 2;
+  for (const n of (v.world === world && v.npcs) || []) {
+    const nx = sx(n.x), nz = sy(n.z);
+    if (nx < -20 || nz < -20 || nx > w + 20 || nz > h + 20) continue;
+    const mine = !!s.npc && s.npc.id === n.id;
+    g.fillStyle = NPC;
+    g.fillRect(nx - 4.5, nz - 4.5, 9, 9);
+    g.strokeStyle = '#FFFFFF';
+    g.strokeRect(nx - 4.5, nz - 4.5, 9, 9);
+    if (mine) {
+      g.strokeStyle = accent;
+      g.strokeRect(nx - 6.5, nz - 6.5, 13, 13);
+    }
+    label(g, n.n, nx, nz - (mine ? 11 : 9), NPC, light, dpr);
   }
 
   // 다른 플레이어 (클라우드가 내 발 높이 위아래 5칸 안만 보낸다)

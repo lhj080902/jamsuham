@@ -291,7 +291,8 @@ button.fold-head:active:not(:disabled), button.mem2:active:not(:disabled) { tran
 .jump { width: 64px; height: 64px; border-radius: 50%; padding: 0; font-weight: 700; font-size: calc(15px * var(--ts)); touch-action: none; user-select: none; flex: none; }
 .jump.on { background: var(--accent); color: var(--on-accent); }
 .act-row { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.act-row button { height: 34px; padding: 0 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 긴 글(영어 "Close iron door")은 말줄임 대신 두 줄로 — 옆의 조이스틱(150px)보다 낮아서 지도 크기는 그대로 */
+.act-row button { min-height: 34px; padding: 2px 8px; min-width: 0; overflow: hidden; line-height: 1.1; white-space: normal; }
 #btn-sneak.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .keys-only { display: none; }
 /* 세로 자리가 모자라면(폰·가로 태블릿) 터치 안내는 뺀다 — 지도의 "N ↑" 와 버튼 글자가 같은 것을 알려 준다 */

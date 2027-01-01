@@ -1,6 +1,7 @@
 // 클라우드 서버의 웹 화면 시험 (Playwright). 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 25570 stay`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true)
 // 실행: node web-test.js <스크린샷 폴더> [walk 시나리오 MC 서버 포트 — 주면 이동도 시험] [pack 시나리오 MC 서버 포트 — 주면 그림 글자도 시험 (팩 주소 PACK_URL=http://127.0.0.1:25580/pack.zip)]
+//   [npc 시나리오 MC 서버 포트 — 주면 지도의 NPC 와 누르기도 시험]
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -8,6 +9,7 @@ const zlib = require('zlib');
 const S = process.argv[2];
 const WALK_PORT = process.argv[3];
 const PACK_PORT = process.argv[4];
+const NPC_PORT = process.argv[5];
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ko-KR', deviceScaleFactor: 1 });
@@ -286,7 +288,7 @@ const PACK_PORT = process.argv[4];
   await blur();
   await page.keyboard.press('f');
   check('F: 문이 없으면 알림', await page.waitForFunction(() => { const e = document.getElementById('toast');
-    return !e.hidden && /손이 닿는 곳에 문이 없습니다|아직 주변 정보를 받는 중입니다/.test(e.textContent); }, null, { timeout: 6000 }).then(() => true, () => false));
+    return !e.hidden && /손이 닿는 곳에 문이나 NPC가 없습니다|아직 주변 정보를 받는 중입니다/.test(e.textContent); }, null, { timeout: 6000 }).then(() => true, () => false));
   // 인벤토리 탭 (시험 서버가 보낸 인벤토리: 핫바 1 다이아몬드 검 등). 잠그면 잠김 표시·버리기 버튼 숨김, 풀면 돌아옴
   await page.click('[data-side=inv]');
   await page.waitForSelector('#p-inv .inv-row', { timeout: 8000 }).catch(() => {});
@@ -1214,6 +1216,186 @@ const PACK_PORT = process.argv[4];
     const stayFail = await statusHas('불러오지 못함', '• 실패: ', 'http://127.0.0.1:9/pack.zip');
     if (!stayFail) console.log('        stay 상태 칸', JSON.stringify(await statusTail()));
     check('stay 서버 상태 칸: 리소스팩 실패 글(127.0.0.1:9)', stayFail);
+  }
+
+  // ---------- NPC (3.14.0, 사용자 요청 "npc 상호작용 ( 우클릭 )을 문 상호작용버튼이랑 번갈아가며 … 위치에 따라, 보는 방향에 따라", "npc 위치도 플레이어 위치마냥 뜨게"):
+  // 지도에 주황 네모와 이름, 단추 하나가 누를 것에 따라 바뀐다. 시험 MC 서버 `node server.js 1.21.4 <NPC_PORT> npc` — 처음 자리 (8.5, 64, 8.5), 북쪽을 봄
+  if (NPC_PORT) {
+    await page.click('#btn-add');
+    await page.waitForSelector('.dialog input');
+    const nf = page.locator('.dialog input:not([type=checkbox])');
+    await nf.nth(0).fill('NPC 서버');
+    await nf.nth(1).fill('127.0.0.1:' + NPC_PORT);
+    await page.locator('.dialog input[type=checkbox]').nth(2).uncheck(); // 들어가면 한두 걸음 걷기 끔
+    await page.click('.dialog .actions .primary');
+    await page.waitForFunction(() => document.getElementById('s-name').textContent === 'NPC 서버', null, { timeout: 8000 });
+    const npcSid = await page.evaluate(async () => (await import('/state.js')).state.selected);
+    await page.click('#btn-toggle');
+    const chatCount = (re) => page.evaluate((re) => [...document.querySelectorAll('#chat .line')].filter((l) => new RegExp(re).test(l.textContent)).length, re);
+    const chatMore = (re, n, timeout = 5000) => page.waitForFunction(([re, n]) => [...document.querySelectorAll('#chat .line')].filter((l) => new RegExp(re).test(l.textContent)).length >= n, [re, n], { timeout }).then(() => true, () => false);
+    /** 장면의 채팅 명령을 보내고 답 줄(명령 이름의 대문자)까지 */
+    const scene = async (line) => {
+      const re = line.split(' ')[0].toUpperCase() + '$', n = await chatCount(re);
+      await papi(page, 'POST', `servers/${npcSid}/chat`, { text: line });
+      if (!await chatMore(re, n + 1)) console.log('        장면의 답이 없음: ' + line);
+    };
+    const button = (text, off = false, timeout = 4000) => page.waitForFunction(([text, off]) => { const b = document.getElementById('btn-door'); return b.textContent === text && b.disabled === off; }, [text, off], { timeout }).then(() => true, () => false);
+    const toasted = (text) => page.waitForFunction((text) => { const e = document.getElementById('toast'); return !e.hidden && e.textContent === text; }, text, { timeout: 6000 }).then(() => true, () => false);
+    await chatMore('READY$', 1, 30000);
+    await page.waitForFunction(() => document.getElementById('pos').textContent.startsWith('X '), null, { timeout: 20000 });
+    for (let i = 0; i < 4 && await page.evaluate(() => Number(localStorage.getItem('jamsu_map_cell') || 6)) < 10; i++) await page.click('#map-in'); // 한 칸 = 10px
+    await page.evaluate(() => { document.activeElement.blur();
+      const P = CanvasRenderingContext2D.prototype, text = P.fillText; window.__names = []; P.fillText = function (s, ...a) { window.__names.push(s + ' ' + this.fillStyle); return text.call(this, s, ...a); }; });
+    // 블록 좌표 (x, z) 둘레 17×13 화소(위쪽은 이름 글자라 뺌): 주황 화소의 수와 그것이 차지한 폭·높이, 흰 화소, 강조색 화소. 가장자리는 섞인 색이라 세지 않는다
+    const mark = (x, z) => page.evaluate(async ([x, z]) => {
+      const p = (await import('/map.js')).shownPos();
+      const c = document.getElementById('map'), cell = Number(localStorage.getItem('jamsu_map_cell')), dpr = c.width / c.clientWidth;
+      const copy = document.createElement('canvas'); copy.width = c.width; copy.height = c.height;
+      const g = copy.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0);
+      const cx = Math.round((c.clientWidth / 2 + (x - p.x) * cell) * dpr), cy = Math.round((c.clientHeight / 2 + (z - p.z) * cell) * dpr);
+      const d = g.getImageData(cx - 8, cy - 4, 17, 13).data;
+      const accent = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().slice(1), 16);
+      const xs = [], ys = [], r = { orange: 0, w: 0, h: 0, white: 0, accent: 0 };
+      for (let i = 0; i < 17 * 13; i++) {
+        const v = (d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2];
+        if (v === 0xFF922B) { r.orange++; xs.push(i % 17); ys.push(Math.floor(i / 17)); } else if (v === 0xFFFFFF) r.white++; else if (v === accent) r.accent++;
+      }
+      if (r.orange) { r.w = Math.max(...xs) - Math.min(...xs) + 1; r.h = Math.max(...ys) - Math.min(...ys) + 1; }
+      return r;
+    }, [x, z]);
+    const markIs = async (x, z, ok, timeout = 4000) => { let m = null; for (const end = Date.now() + timeout; ;) { m = await mark(x, z); if (ok(m) || Date.now() > end) return m; await page.waitForTimeout(100); } };
+    const isSquare = (m) => m.orange === m.w * m.h && m.w >= 6 && m.h >= 6; // 동그라미면 귀퉁이가 비어 폭×높이보다 적다
+
+    const idle = await button('문 · NPC (F)', true);
+    const keys = (await page.textContent('#p-move .keys-only')).replace(/\u00a0/g, ' ').replace(/\u2060/g, '');
+    console.log('        누를 것이 없을 때', JSON.stringify(await page.textContent('#btn-door')), '·', keys);
+    check('NPC 단추: 누를 것이 없으면 흐린 [문 · NPC], 키 안내도 F 문·NPC', idle && keys.includes('F 문·NPC'));
+
+    await scene('put villager 101 10 64 6.5 상점');
+    await scene('put villager 102 13.5 64 2.5 멀리');
+    const npcShown = await button('NPC 누르기 (F)');
+    const far = await markIs(13.5, 2.5, (m) => m.orange > 0), close = await markIs(10, 6.5, (m) => m.accent > 0);
+    const names = await page.evaluate(() => window.__names);
+    await page.screenshot({ path: S + '/shots/31-npc.png' });
+    console.log('        지도의 NPC', JSON.stringify({ far, close }), '·', names.filter((n) => n.endsWith('#ff922b')).join(), '·', (await page.textContent('#pos')).split('\n')[1]);
+    check('지도: NPC 는 주황 네모와 이름(사람은 파란 동그라미), "주변 N명" 에는 안 셈', isSquare(far) && far.white > 20 && names.includes('멀리 #ff922b') && names.includes('상점 #ff922b') && (await page.textContent('#pos')).includes('주변 0명'));
+    check('지도: 손이 닿아 누를 것만 바깥에 강조색 테두리, 단추는 [NPC 누르기]', npcShown && isSquare(close) && close.white > 20 && close.accent > 20 && far.accent === 0);
+
+    // 누르기: 단추와 F. 서버는 눈에서 고개 방향으로 곧게 본 것이 그 NPC 일 때만 ok 를 적는다
+    const bodies = [];
+    const onNpcReq = (r) => { if (r.method() === 'POST' && r.url().endsWith('/npc')) bodies.push(JSON.parse(r.postData() || '{}')); };
+    page.on('request', onNpcReq);
+    await page.click('#btn-door');
+    const told = await toasted('상점 — 눌렀습니다');
+    const pressed = await chatMore('USE 101 0 false$', 1);
+    await page.waitForTimeout(400); // 누른 뒤 0.2초는 받지 않는다
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('f');
+    const again = await chatMore('USE 101 0 false$', 2);
+    await page.waitForTimeout(700);
+    const counts = [await chatCount('AT 101 .* ok$'), await chatCount('AT 101 '), await chatCount('USE 101 ')];
+    console.log('        누름', told, pressed, again, '· AT(바로 봄)·AT·USE', counts.join(), '· 보낸 것', JSON.stringify(bodies));
+    check('NPC 누르기: 단추·F 마다 바라보고 한 번씩, "<이름> — 눌렀습니다"', told && pressed && again && counts.join() === '2,2,2' && bodies.length === 2 && bodies.every((b) => b.id === 101 && b.run === undefined));
+
+    // 문과 번갈아: 북쪽 앞에 문, 남쪽 뒤에 NPC — 바라보는 쪽의 것
+    await scene('gone 101');
+    await scene('gone 102');
+    await scene('block 8 64 6 4688;8 65 6 4680'); // 닫힌 참나무 문
+    await scene('put villager 103 8.5 64 11.5 남쪽 상인');
+    const door1 = await button('문 열기 (F)');
+    const south = await markIs(8.5, 11.5, (m) => m.orange > 0), ahead = await markIs(8.5, 6.5, (m) => m.accent > 0);
+    await page.waitForTimeout(1100); // 가만히 있으면 1초마다 다시 본다
+    const door2 = await button('문 열기 (F)', false, 100);
+    await page.keyboard.down('s');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('s');
+    const npc1 = await button('NPC 누르기 (F)');
+    await page.waitForTimeout(700); // 다 미끄러진 뒤
+    const south2 = await markIs(8.5, 11.5, (m) => m.accent > 0), behind = await mark(8.5, 6.5);
+    const both = await page.evaluate(async () => { const { state } = await import('/state.js'); const s = state.sessions.get(state.selected); return { door: s.door, npc: s.npc }; });
+    console.log('        북쪽을 봄', door1, door2, JSON.stringify({ south, ahead }), '→ 남쪽을 봄', npc1, JSON.stringify({ south2, behind, both }));
+    check('문과 NPC 가 함께 닿으면 바라보는 쪽: 단추 글과 지도의 테두리가 함께 바뀜', door1 && door2 && south.accent === 0 && ahead.accent > 20 && npc1 && south2.accent > 20 && behind.accent === 0);
+    check('NPC 가 먼저여도 문 소식은 예전 그대로 (새로고침하지 않은 예전 화면은 문을 계속 쓴다)', both.door === 'open' && !!both.npc && both.npc.id === 103 && both.npc.n === '남쪽 상인');
+
+    // NPC 가 연 메뉴는 알림 줄만이 아니라 창으로 (두 번 눌러도 — 둘째 것은 "누르는 중"이라고 거절된다). 누르지 않았는데 열린 메뉴는 예전처럼 알림 줄만
+    await scene('onuse menu');
+    await page.keyboard.press('f');
+    await page.keyboard.press('f');
+    const shop = await page.waitForFunction(() => document.getElementById('shade').hidden === false && document.querySelector('#dialog h2').textContent === '상점', null, { timeout: 5000 }).then(() => true, () => false);
+    if (shop) await page.locator('.dialog .actions button', { hasText: '메뉴 닫기' }).click();
+    else await papi(page, 'POST', `servers/${npcSid}/menu/close`, {});
+    const shut = await chatMore('CLOSE 7$', 1);
+    await page.waitForFunction(() => document.getElementById('s-menu').hidden, null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => document.activeElement.blur());
+    await scene('menu');
+    const notice = await page.waitForFunction(() => !document.getElementById('s-menu').hidden, null, { timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(300);
+    const quiet = await page.isHidden('#shade');
+    await page.keyboard.press('f');
+    const menuOpen = await toasted('서버 메뉴가 열려 있어 누를 수 없습니다');
+    await papi(page, 'POST', `servers/${npcSid}/menu/close`, {});
+    await page.waitForFunction(() => document.getElementById('s-menu').hidden, null, { timeout: 5000 }).catch(() => {});
+    console.log('        NPC 가 연 메뉴', shop, shut, '· 그냥 열린 메뉴', notice, quiet, '· 메뉴가 열린 채 누름', menuOpen);
+    check('NPC 를 눌러 열린 메뉴는 바로 창으로, 그냥 열린 메뉴는 알림 줄만', shop && shut && notice && quiet);
+    check('서버 메뉴가 열려 있으면 누르지 않고 알림', menuOpen);
+
+    // 걷는 도중 누르면 누른 순간의 차례를 붙인다 (노트북이 그 자리까지 걸은 뒤에 누르게)
+    await scene('tp 8.5 64 8.5 0'); // 남쪽을 보고
+    await button('NPC 누르기 (F)');
+    bodies.length = 0;
+    await page.keyboard.down('s');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('f');
+    await page.waitForTimeout(100);
+    await page.keyboard.up('s');
+    await page.waitForTimeout(900);
+    console.log('        걷는 도중 보낸 것', JSON.stringify(bodies));
+    check('걷는 도중 누르면 누른 차례(run·tick)도 보냄', bodies.length === 1 && bodies[0].id === 103 && Number.isInteger(bodies[0].tick) && !!bodies[0].run);
+
+    // 못 누른 까닭. 누르지 못했으면 그 뒤에 열린 메뉴를 창으로 띄우지 않는다
+    const said = [];
+    for (const [result, text] of [['NO_NPC', '손이 닿는 곳에 NPC가 없습니다'], ['MOVED', 'NPC가 움직여서 누르지 못했습니다'], ['NO_ANSWER', '서버가 답하지 않았습니다'], ['NOT_READY', '아직 주변 정보를 받는 중입니다']]) {
+      const mock = (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
+      await page.route('**/api/servers/*/npc', mock);
+      await page.keyboard.press('f');
+      said.push(await toasted(text));
+      await page.unroute('**/api/servers/*/npc', mock);
+    }
+    await scene('menu');
+    await page.waitForFunction(() => !document.getElementById('s-menu').hidden, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const noPop = await page.isHidden('#shade') && await page.isVisible('#s-menu');
+    await papi(page, 'POST', `servers/${npcSid}/menu/close`, {});
+    console.log('        못 누른 까닭', said.join(), '· 그 뒤의 메뉴는 알림 줄만', noPop);
+    check('못 누르면 까닭을 알리고, 그 뒤에 열린 메뉴는 창으로 띄우지 않음', said.every(Boolean) && noPop);
+
+    // 월드를 옮긴 직후: 지도 답이 아직 옛 월드의 것이어도 옛 NPC 는 바로 사라진다 (같은 자리에 선 새 월드에서 옛 상점을 누르러 가지 않게)
+    await scene('tp 8.5 64 8.5');
+    const before = await markIs(8.5, 11.5, (m) => m.orange > 0);
+    const hold = (route) => route.abort();
+    await page.route('**/api/servers/*/map', hold);
+    await scene('world nether');
+    await page.waitForFunction(() => document.getElementById('pos').textContent.includes('nether'), null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    const after = await mark(8.5, 11.5), moved = await page.textContent('#pos');
+    await page.unroute('**/api/servers/*/map', hold);
+    const errs = problems.length; // 일부러 끊은 지도 요청은 브라우저가 오류로 적는다
+    for (let i = problems.length - 1; i >= 0; i--) if (/ERR_FAILED/.test(problems[i])) problems.splice(i, 1);
+    console.log('        월드를 옮김', JSON.stringify({ before, after }), JSON.stringify(moved), '· 걸러 낸 오류', errs - problems.length);
+    check('월드를 옮기면 새 지도를 받기 전에도 옛 NPC 를 안 그림', before.orange > 0 && moved.includes('nether') && after.orange === 0);
+    const gone = await button('문 · NPC (F)', true);
+    check('월드를 옮기면 단추도 흐린 [문 · NPC]', gone);
+
+    page.off('request', onNpcReq);
+    await page.click('#btn-toggle');
+    await page.click('.dialog .actions .primary');
+    await page.waitForFunction(() => document.getElementById('btn-toggle').textContent === '시작', null, { timeout: 10000 });
+    await page.click('#btn-edit');
+    await page.click('.dialog .actions .danger');
+    await page.click('.dialog .actions .danger');
+    await page.waitForFunction(() => document.querySelectorAll('.server').length === 1);
+    await page.click('.server');
+    await page.waitForSelector('#session:not([hidden])');
   }
 
   // ---------- 채팅 (3.3.0): "나: …" 줄·비밀번호 명령어·누르는 채팅·1만 줄과 읽던 자리·다시 연결 (찾기는 브라우저의 Ctrl+F — 사용자 결정)

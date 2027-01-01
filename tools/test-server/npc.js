@@ -215,7 +215,10 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
         sendFlatChunks(client)
         at(8.5, 64, 8.5)
       },
-      menu: () => client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text('상점') }),
+      menu: () => {
+        client.write('open_window', { windowId: 7, inventoryType: 2, windowTitle: text('상점') })
+        client.write('window_items', { windowId: 7, stateId: 1, items: Array(63).fill({ itemCount: 0 }), carriedItem: { itemCount: 0 } })
+      },
       trade: () => {
         client.write('open_window', { windowId: 9, inventoryType: 19, windowTitle: text('주민') })
         client.write('trade_list', { windowId: 9, trades: [], villagerLevel: 1, experience: 0, isRegularVillager: true, canRestock: true })
