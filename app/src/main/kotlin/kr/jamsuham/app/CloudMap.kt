@@ -10,6 +10,7 @@ import kr.jamsuham.core.cloud.CloudWalk
 import kr.jamsuham.core.cloud.MapGrid
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.Motion
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.Wire
 import java.io.IOException
@@ -63,6 +64,9 @@ class CloudMap(override val serverId: String, private val wake: () -> Unit) : Cl
 
     /** 손이 닿는 문 (open·close·ironOpen·ironClose) */
     val door: String? get() = if (online) CloudHub.door(serverId) else null
+
+    /** 문 버튼이 누를 NPC (문이 먼저거나 없으면 null) */
+    val npc: NpcRef? get() = if (online) CloudHub.npc(serverId) else null
 
     /** 지도에 겹쳐 보일 안내 */
     val trouble: String? get() = if (walk.failed) tr("지도를 받지 못했습니다. 다시 시도합니다", "Couldn't get the map. Retrying") else refused
@@ -131,6 +135,13 @@ class CloudMap(override val serverId: String, private val wake: () -> Unit) : Cl
         val spot = walk.spot
         var door: CloudClient.Door? = null
         ask({ c, web -> door = c.door(web, spot) }) { e -> done(door, e?.let(CloudHub::explain)) }
+    }
+
+    /** [id] NPC 를 누른다. [done] = 결과의 이름 또는 실패한 까닭 (연결이 풀려 이미 알렸으면 둘 다 null) */
+    fun pressNpc(id: Int, done: (String?, String?) -> Unit) {
+        val spot = walk.spot
+        var result: String? = null
+        ask({ c, web -> result = c.npc(web, id, spot) }) { e -> done(result, e?.let(CloudHub::explain)) }
     }
 
     // ------------------------------------------------------------ 소식

@@ -25,11 +25,14 @@ import android.widget.Toast
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudWalk
+import kr.jamsuham.core.cloud.MapNpc
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.world.BlockColors
 import kr.jamsuham.core.world.DoorAim
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.Doors
+import kr.jamsuham.core.world.NpcUse
 import kr.jamsuham.core.world.World
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -43,12 +46,13 @@ import kotlin.math.sin
 /**
  * 미니맵 + 이동 버튼 + 웨이포인트. 지도는 위가 북쪽.
  *  - 블록은 위에서 내려다본 색 (내 머리 높이 아래에서 가장 위 블록). 높을수록 밝고 낮을수록 어둡다
- *  - 노란 화살표 = 나, 파란 점 = 다른 플레이어, 마름모 = 웨이포인트 (같은 월드에 있는 것만)
+ *  - 노란 화살표 = 나, 파란 점 = 다른 플레이어, 주황 네모 = NPC, 마름모 = 웨이포인트 (같은 월드에 있는 것만)
  *  - 지도를 누르거나 길게 누르면 그 자리에 웨이포인트를 만든다 (가까운 웨이포인트를 누르면 수정)
- *  - 강조색 테두리 칸 = 문 버튼이 누를 문 (손이 닿는 가장 가까운 문)
+ *  - 강조색 테두리 = 문 버튼이 누를 문이나 NPC (손이 닿는 것 가운데 하나)
  * 폰 잠수는 연결([SessionHub.live])에서 바로 읽고, 클라우드 잠수는 [CloudMap] 이 받아 온 것을 그린다.
+ * [expectMenu] = NPC 를 눌러 열리는 메뉴를 창으로 바로 보여 달라 (누르지 못했으면 false 로 없던 일로)
  */
-class MapPanel(private val activity: Activity, private val ui: Ui, private val serverId: String) : LinearLayout(activity) {
+class MapPanel(private val activity: Activity, private val ui: Ui, private val serverId: String, private val expectMenu: (Boolean) -> Unit) : LinearLayout(activity) {
 
     private val p = ui.p
     private val store = Store(activity)
@@ -63,8 +67,10 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
     /** 웅크리기 버튼에 지금 보이는 상태 */
     private var sneakShown = false
     private val doorButton: Button
-    /** 문 버튼에 지금 보이는 글자 (null = 손이 닿는 문이 없어 흐리게) */
+    /** 문 버튼에 지금 보이는 글자 (null = 손이 닿는 것이 없어 흐리게) */
     private var doorShown: String? = ""
+    /** 문 버튼이 누를 NPC (null = 문) */
+    private var npcShown: NpcRef? = null
     private var mask = 0
 
     init {
@@ -103,9 +109,9 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 showSneak(SessionHub.sneaking(serverId))
             }
         }
-        // 문: 손이 닿는(서바이벌 리치) 가장 가까운 문을 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다.
+        // 문·NPC: 손이 닿는(서바이벌 리치) 것 가운데 하나를 우클릭한다. 대상은 지도를 그릴 때마다 다시 본다.
         // 웅크리기 옆에 반씩 나란히 둔다 — 한 줄을 더 쓰면 폰에서 지도가 그만큼 작아진다
-        doorButton = ui.button(tr("문 열기", "Open door"), "plain") { pressDoor() }
+        doorButton = ui.button("", "plain") { press() }
         val buttons = ui.horizontal()
         buttons.addView(ui.fit(sneakButton), ui.lp(0, ui.dp(40), 1f))
         buttons.addView(ui.fit(doorButton), ui.lp(0, ui.dp(40), 1f).apply { leftMargin = ui.dp(6) })
@@ -113,7 +119,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         showDoor(null)
         grid.addView(right, ui.lp(0, Ui.WRAP, 1f))
         pad.addView(grid)
-        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱은 자동으로 올라가고, 웅크리기를 켜면 천천히 걸으며 모서리에서 떨어지지 않습니다. 문 버튼은 손이 닿는 문(지도에 테두리)을 우클릭합니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less are climbed automatically; with Sneak on you walk slowly and don't fall off edges. The door button right-clicks the door within reach (outlined on the map). Use items in the Inventory tab.")))
+        pad.addView(ui.hint(tr("조이스틱을 누른 채 끌면 그 방향으로 걷습니다 (위 = 북쪽, 지도와 같음). 0.6칸 이하 턱은 자동으로 올라가고, 웅크리기를 켜면 천천히 걸으며 모서리에서 떨어지지 않습니다. 문 버튼은 손이 닿는 문이나 NPC(지도에 테두리)를 우클릭합니다. 아이템 사용은 인벤 탭에서 합니다.", "Hold and drag the joystick to walk that way (up = north, same as the map). Steps of 0.6 blocks or less are climbed automatically; with Sneak on you walk slowly and don't fall off edges. The door button right-clicks the door or NPC within reach (outlined on the map). Use items in the Inventory tab.")))
         addView(pad, ui.lp().apply { topMargin = ui.dp(8) })
     }
 
@@ -129,11 +135,12 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
     }
 
     /**
-     * 문 버튼을 지금 대상에 맞춘다: 나무·구리 문 "문 열기"·"문 닫기", 철문 "철문 열기"·"철문 닫기" ([kind] 는 클라우드의 문 소식과 같은 이름).
-     * 손이 닿는 문이 없거나 접속 전이면 흐리게(누를 수 없음)
+     * 문 버튼을 지금 누를 것에 맞춘다: [npc] 가 있으면 "NPC 누르기", 나무·구리 문 "문 열기"·"문 닫기", 철문 "철문 열기"·"철문 닫기"
+     * ([kind] 는 클라우드의 문 소식과 같은 이름). 손이 닿는 것이 없거나 접속 전이면 흐린 "문 · NPC"(누를 수 없음)
      */
-    private fun showDoor(kind: String?) {
-        val label = when (kind) {
+    private fun showDoor(kind: String?, npc: NpcRef? = null) {
+        npcShown = npc
+        val label = if (npc != null) tr("NPC 누르기", "Use NPC") else when (kind) {
             "open" -> tr("문 열기", "Open door")
             "close" -> tr("문 닫기", "Close door")
             "ironOpen" -> tr("철문 열기", "Open iron door")
@@ -142,14 +149,40 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         }
         if (label == doorShown) return
         doorShown = label
-        if (label != null) doorButton.text = label
+        doorButton.text = label ?: tr("문 · NPC", "Door · NPC")
         doorButton.isEnabled = label != null
         doorButton.alpha = if (label != null) 1f else 0.4f
     }
 
     private fun kindOf(aim: DoorAim?): String? = aim?.door?.let { if (it.byHand) (if (it.open) "close" else "open") else if (it.open) "ironClose" else "ironOpen" }
 
-    /** 문 버튼: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함. 클라우드 잠수면 클라우드가 봐 준다) */
+    /** 문 버튼: 지금 버튼에 적힌 것을 누른다 */
+    private fun press() {
+        val npc = npcShown
+        if (npc != null) pressNpc(npc) else pressDoor()
+    }
+
+    /** NPC 우클릭 (무슨 일이 일어날지는 서버가 정함). 그것이 연 메뉴는 창으로 바로 보인다 */
+    private fun pressNpc(npc: NpcRef) {
+        expectMenu(true) // 메뉴가 답보다 먼저 올 수 있어서 누르기 전에
+        if (remote) cloud.pressNpc(npc.id) { r, failed -> npcPressed(npc, r, failed) }
+        else SessionHub.useNpc(serverId, npc.id) { npcPressed(npc, it.name, null) }
+    }
+
+    /** [r] = 엔진 [NpcUse] 의 이름 (클라우드는 + NOT_ONLINE·NO_ANSWER), [failed] = 보내지 못한 까닭 */
+    private fun npcPressed(npc: NpcRef, r: String?, failed: String?) {
+        if (r != NpcUse.SENT.name && r != NpcUse.BUSY.name) expectMenu(false) // BUSY 면 앞의 누르기가 곧 메뉴를 연다
+        val s = failed ?: when (r) {
+            null -> null
+            NpcUse.SENT.name -> tr("${npc.name} — 눌렀습니다", "${npc.name} — clicked")
+            NpcUse.NO_NPC.name -> tr("손이 닿는 곳에 NPC가 없습니다", "No NPC within reach")
+            NpcUse.MOVED.name -> tr("NPC가 움직여서 누르지 못했습니다", "The NPC moved — couldn't click it")
+            else -> refusal(r)
+        }
+        s?.let { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 문 우클릭: 보내지 않았으면 이유를 알리고, 보냈으면 1.5초 뒤 문이 그대로인지 본다 (열지 말지는 서버가 정함. 클라우드 잠수면 클라우드가 봐 준다) */
     private fun pressDoor() {
         if (remote) return cloud.pressDoor { r, failed -> (failed ?: r?.let(::doorText))?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() } }
         val pressedAt = System.currentTimeMillis()
@@ -163,8 +196,8 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         DoorUse.SENT -> null
         DoorUse.BUSY -> null // 연달아 누름: 앞의 누르기가 끝나기 전에는 조용히 넘긴다
         DoorUse.NOT_READY -> tr("아직 주변 정보를 받는 중입니다", "Still loading the surroundings")
-        DoorUse.MENU_OPEN -> tr("서버 메뉴가 열려 있어 문을 누를 수 없습니다", "Can't use a door while a server menu is open")
-        DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이 없습니다", "No door within reach")
+        DoorUse.MENU_OPEN -> tr("서버 메뉴가 열려 있어 누를 수 없습니다", "Can't click while a server menu is open")
+        DoorUse.NO_DOOR -> tr("손이 닿는 곳에 문이나 NPC가 없습니다", "No door or NPC within reach")
         DoorUse.SNEAK_OFFHAND -> tr("웅크린 채 왼손에 아이템이 있으면 문 대신 그 아이템이 쓰여서 누르지 않았습니다",
             "While sneaking with an item in your off hand, the item would be used instead, so the door wasn't clicked")
         DoorUse.NO_EMPTY_SLOT -> tr("핫바와 가방에 빈칸이 없어 누르지 않았습니다 (손에 든 아이템이 대신 쓰이지 않게 빈손으로 누릅니다)",
@@ -183,9 +216,14 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             "not_opened" -> doorStuck(wasOpen = false, iron = r.iron)
             else -> null
         }
+        else -> refusal(r.result)
+    }
+
+    /** 누르지 않은 까닭을 이름으로 (문과 NPC 가 같이 쓰는 것 + 클라우드의 NOT_ONLINE·NO_ANSWER) */
+    private fun refusal(name: String): String? = when (name) {
         "NOT_ONLINE" -> tr("접속 중일 때만 쓸 수 있습니다", "Only available while connected")
         "NO_ANSWER" -> tr("서버가 답하지 않았습니다", "The server didn't answer")
-        else -> DoorUse.values().firstOrNull { it.name == r.result }?.let(::doorText)
+        else -> DoorUse.values().firstOrNull { it.name == name }?.let(::doorText)
     }
 
     private fun stashFailed() = tr("손에 든 아이템을 가방으로 옮기지 못해 누르지 않았어요 (서버가 막았거나 답이 없음) — 핫바 한 칸을 비우면 누를 수 있어요",
@@ -497,6 +535,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
         private val rect = RectF()
         private val colGap = if (p.dark) 0xFF101720.toInt() else 0xFFE9EEF4.toInt()
         private val colOther = 0xFF4DABF7.toInt()
+        private val colNpc = 0xFFFF922B.toInt()
 
         // 위에서 본 색을 1블록 = 1픽셀 비트맵으로 만들어 두고 확대해서 그린다
         private var bmp: Bitmap? = null
@@ -720,9 +759,12 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 drawTerrain(canvas, f.me)
             }
             val door = cloud.door
-            showDoor(door)
+            val npc = cloud.npc
+            showDoor(door, npc)
             val v = cloud.view
-            drawOver(canvas, f.me, v?.doorX.takeIf { door != null }, v?.doorZ, f.players, f.yaw)
+            // 월드를 막 옮겼으면 옛 월드의 NPC 는 그리지 않는다
+            val npcs = v?.npcs?.takeIf { v.world == f.me.world } ?: emptyList()
+            drawOver(canvas, f.me, v?.doorX.takeIf { door != null && npc == null }, v?.doorZ, npcs, npc?.id, f.players, f.yaw)
             cloud.trouble?.let { message(canvas, it, height - ui.dp(8).toFloat()) }
             if (f.moving) postInvalidateOnAnimation() else again(250)
         }
@@ -753,10 +795,12 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             val me = Wire.Pos(px, py, pz, conn.worldName)
             drawTerrain(canvas, me)
             val door = conn.doorTarget()
-            showDoor(kindOf(door))
-            // 다른 플레이어는 내 발 높이에서 위아래 5칸 안에 있는 사람만
+            val npc = conn.npcTarget()?.npc
+            showDoor(kindOf(door), npc?.let { NpcRef(it.id, it.name) })
+            val npcs = world.npcs.near(px, py, pz).map { MapNpc(it.id, it.name, it.x, it.z) }
+            // 다른 플레이어는 내 발 높이에서 위아래 5칸 안에 있는 사람만 (NPC 도 같음)
             val near = world.players.values.filter { abs(it.y - py) <= 5.0 }.map { CloudWalk.Dot(it.uuid.toString(), it.x, it.z) }
-            drawOver(canvas, me, door?.x, door?.z, near, conn.currentYaw.toDouble())
+            drawOver(canvas, me, door?.x.takeIf { npc == null }, door?.z, npcs, npc?.id, near, conn.currentYaw.toDouble())
             showSneak(SessionHub.sneaking(serverId))
             again(100)
         }
@@ -770,8 +814,8 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             canvas.restore()
         }
 
-        /** 지형 위에: 손이 닿는 문([doorX], [doorZ]), 웨이포인트, 다른 플레이어, 나, 북쪽 표시. 그리고 지도 아래의 좌표 줄 */
-        private fun drawOver(canvas: Canvas, me: Wire.Pos, doorX: Int?, doorZ: Int?, near: List<CloudWalk.Dot>, yaw: Double) {
+        /** 지형 위에: 누를 문([doorX], [doorZ]), 웨이포인트, NPC([npc] = 누를 것의 번호), 다른 플레이어, 나, 북쪽 표시. 그리고 지도 아래의 좌표 줄 */
+        private fun drawOver(canvas: Canvas, me: Wire.Pos, doorX: Int?, doorZ: Int?, npcs: List<MapNpc>, npc: Int?, near: List<CloudWalk.Dot>, yaw: Double) {
             val w = width.toFloat()
             val h = height.toFloat()
             val cx = w / 2
@@ -779,7 +823,7 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
             val px = me.x
             val pz = me.z
 
-            // 손이 닿는 문 (문 버튼이 누를 칸) — 강조색 테두리
+            // 문 버튼이 누를 문 — 강조색 테두리
             if (doorX != null && doorZ != null) {
                 val sx = cx + ((doorX - px).toFloat()) * cell
                 val sy = cy + ((doorZ - pz).toFloat()) * cell
@@ -818,6 +862,29 @@ class MapPanel(private val activity: Activity, private val ui: Ui, private val s
                 text.setShadowLayer(ui.dp(2).toFloat(), 0f, 0f, if (p.dark) Color.BLACK else Color.WHITE)
                 val ly = if (sy - r - ui.dp(4) < edge) sy + r + ui.dp(12) else sy - r - ui.dp(4)
                 canvas.drawText(label, sx.coerceIn(ui.dp(40).toFloat(), w - ui.dp(40)), ly, text)
+                text.clearShadowLayer()
+            }
+
+            // NPC: 사람과 헷갈리지 않게 네모로. 버튼이 누를 것은 흰 테두리 밖에 강조색 테두리 하나 더 (웹 map.js 와 같은 모양)
+            for (n in npcs) {
+                val sx = cx + ((n.x - px).toFloat()) * cell
+                val sy = cy + ((n.z - pz).toFloat()) * cell
+                if (sx < -20 || sy < -20 || sx > w + 20 || sy > h + 20) continue
+                val r = ui.dp(9) / 2f
+                val edgeWidth = ui.dp(2).toFloat()
+                rect.set(sx - r, sy - r, sx + r, sy + r)
+                dot.color = colNpc
+                canvas.drawRect(rect, dot)
+                stroke.color = Color.WHITE
+                canvas.drawRect(rect, stroke)
+                if (n.id == npc) {
+                    rect.inset(-edgeWidth, -edgeWidth)
+                    stroke.color = p.accent
+                    canvas.drawRect(rect, stroke)
+                }
+                text.color = colNpc
+                text.setShadowLayer(edgeWidth, 0f, 0f, if (p.dark) Color.BLACK else Color.WHITE)
+                canvas.drawText(n.name, sx, rect.top - ui.dp(4), text)
                 text.clearShadowLayer()
             }
 

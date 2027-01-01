@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 웹·게임 연결 눌러 보기 (앱 2.10.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 앱에서 만든 코드로 게임 잇기 →
-# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 다른 폰과 따로 들어가고 나가기 (2.11.0) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
+# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 다른 폰과 따로 들어가고 나가기 (2.11.0) → 지도에서 NPC 누르기 (2.12.0, 클라우드 잠수와 폰 잠수) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
 # GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
 # 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 Play 판 release APK (R8 을 거친 것)
 #                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
@@ -242,6 +242,47 @@ tap "←"
 see "화면만 닫기"
 tap "잠수 끄기"
 web wait web -
+
+# ---------------------------------------------------------------- 2-2. NPC: 지도의 문 버튼이 앞에 있는 NPC 를 누르고, NPC 가 연 메뉴는 창으로
+say() { # say <글>: 채팅 탭에서 보낸다 (빈칸은 %s)
+  tap "채팅"; sleep 1
+  tap "채팅 또는 /명령어"; sleep 1
+  adb shell input text "$1"; sleep 1
+  tap "전송"
+}
+press_npc() { # press_npc <그림 이름> <번호>: 지금 보는 잠수의 2칸 앞에 그 번호의 주민을 세우고 누른다 (장면 tools/test-server/npc.js)
+  say "put%svillager%s$2%s8.5%s64%s6.5%sShop"
+  say "onuse%smenu"
+  tap "지도"
+  see "NPC 누르기"
+  sleep 2
+  shot "$1"
+  tap "NPC 누르기"
+  see "메뉴 닫기"
+  shot "$1-menu"
+  tap "메뉴 닫기"; sleep 1
+  say "gone%s$2"
+  see "USE $2"
+  tap "지도"
+  see "문 · NPC"
+}
+NPCS=$($WEB servers | grep "블록 미니게임" | cut -d' ' -f1)
+web start "$NPCS"
+web wait "$NPCS" cloud
+list
+row "블록 미니게임" "들어가기"
+see "READY"
+press_npc "12g-npc-cloud" 101
+web stop "$NPCS"
+web wait "$NPCS" -
+list
+row "블록 미니게임" "시작"
+web wait "$NPCS" app
+see "READY" 60
+press_npc "12h-npc-phone" 102
+list
+row "블록 미니게임" "끊기"
+web wait "$NPCS" -
 
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
 row "바다마을 야생" "시작"

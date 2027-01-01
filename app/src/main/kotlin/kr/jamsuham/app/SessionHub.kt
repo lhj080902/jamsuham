@@ -22,6 +22,7 @@ import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.DoorUseResult
+import kr.jamsuham.core.world.NpcUse
 import java.util.ArrayDeque
 
 /**
@@ -505,7 +506,7 @@ object SessionHub {
         }
     }
 
-    /** 이동 버튼 입력 (이동·웅크리기·문·[live] 는 폰 잠수만 — 클라우드 잠수는 [CloudMap]) */
+    /** 이동 버튼 입력 (이동·웅크리기·문·NPC·[live] 는 폰 잠수만 — 클라우드 잠수는 [CloudMap]) */
     fun setMovement(serverId: String, mask: Int) {
         entries[serverId]?.session?.setMovement(mask)
     }
@@ -528,6 +529,12 @@ object SessionHub {
         val e = entries[serverId]
         if (e == null || e.remote) return DoorUseResult(DoorUse.NOT_READY, null)
         return e.session?.useDoor() ?: DoorUseResult(DoorUse.NOT_READY, null)
+    }
+
+    /** [id] NPC 우클릭 (무슨 일이 일어날지는 서버가 정함). 결과는 [done] 으로 꼭 한 번, 메인 스레드로 */
+    fun useNpc(serverId: String, id: Int, done: (NpcUse) -> Unit) {
+        val s = entries[serverId]?.takeIf { !it.remote }?.session ?: return done(NpcUse.NOT_READY)
+        s.useNpc(id) { r -> main.post { done(r) } }
     }
 
     /** 미니맵용: 지금 접속 중인 연결 (위치·주변 블록·다른 플레이어) */

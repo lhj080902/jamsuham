@@ -281,7 +281,7 @@ class ChatPanel(
         searchBar.addView(ui.button("✕", "ghost") { closeSearch() }, ui.lp(ui.dp(42), ui.dp(46)).apply { leftMargin = ui.dp(2) })
         chatPage.addView(searchBar, ui.lp().apply { bottomMargin = ui.dp(6) })
         chatPage.addView(logCard, ui.lp(Ui.MATCH, 0, 1f))
-        mapPage = MapPanel(activity, ui, serverId)
+        mapPage = MapPanel(activity, ui, serverId, ::expectMenu)
         playerPanel = PlayerPanel(activity, ui)
         playerPanel.selfName = selfName()
         playerPanel.onBlock = { player -> confirmBlock(player.name, player.uuid) }
@@ -877,10 +877,15 @@ class ChatPanel(
         if (serverMenuButton.visibility != menuVis) serverMenuButton.visibility = menuVis
     }
 
+    /** 메뉴를 열려고 눌렀다(☰·NPC): 5초 안에 열린 메뉴는 자동 클릭 규칙이 있어도 창으로. 누르지 못했으면 false 로 없던 일로 */
+    private fun expectMenu(on: Boolean) {
+        showNextMenuUntil = if (on) System.currentTimeMillis() + 5000 else 0L
+    }
+
     private fun openServerMenu() {
-        showNextMenuUntil = System.currentTimeMillis() + 5000
+        expectMenu(true)
         if (!SessionHub.openServerMenu(serverId)) {
-            showNextMenuUntil = 0L
+            expectMenu(false)
             Toast.makeText(activity, tr("지금은 서버 메뉴를 열 수 없습니다", "Can't open the server menu right now"), Toast.LENGTH_SHORT).show()
         }
     }

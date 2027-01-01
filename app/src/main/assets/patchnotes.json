@@ -1,14 +1,20 @@
 [
   {
-    "v": "2.11.0", "d": "2026-12-25",
-    "better": [
-      ["클라우드 잠수에 폰마다 따로 들어가고 나갑니다 — 다른 폰이나 웹에서 켠 잠수는 목록에 보이기만 하고, [들어가기]를 눌러야 이 폰도 들어갑니다", "Each phone now joins and leaves cloud AFK on its own — AFK started on another phone or the web only shows up in the list, and this phone enters when you press [Join]"],
-      ["다른 폰도 들어와 있으면 나갈 때 [이 폰만 나가기]와 [잠수 끄기] 가운데 고릅니다. 마지막 폰이 나가면 잠수가 꺼집니다", "When another phone is in too, leaving lets you choose [Leave on this phone] or [Turn off AFK]. AFK turns off when the last phone leaves"]
+    "v": "2.12.0", "d": "",
+    "add": [
+      ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
+      ["지도의 문 버튼으로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 버튼이 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다", "The door button on the map can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door"],
+      ["NPC를 눌러서 열린 서버 메뉴는 창으로 바로 보입니다", "A server menu opened by clicking an NPC pops up right away"]
     ],
     "fix": [
-      ["폰 두 대를 연결해 쓸 때 한 폰에서 끊으면 다른 폰의 클라우드 잠수까지 끊기던 것", "With two phones linked, disconnecting on one also disconnected cloud AFK on the other"]
+      ["서버에 들어간 뒤 한두 걸음 걷고 나서 처음 자리에서 조금 어긋나던 것을 고쳤습니다", "After joining a server and taking a step or two, your character now ends up exactly where it started"]
     ],
     "how": [
+      {"t": ["NPC 누르기", "Click an NPC"], "steps": [
+        ["잠수 중인 서버의 지도 탭에서 주황 네모가 NPC입니다. 조이스틱으로 3칸 안까지 걸어갑니다", "On the Map tab of a server you are AFK on, the orange squares are NPCs. Walk to within 3 blocks of one with the joystick"],
+        ["버튼이 [NPC 누르기]로 바뀌고, 누를 NPC에는 테두리가 하나 더 생깁니다. 다른 것이 잡히면 원하는 쪽으로 살짝 움직여 방향을 바꿉니다", "The button turns into [Use NPC] and the NPC it will click gets an extra border. If it picks something else, move slightly towards the one you want to face it"],
+        ["버튼을 누릅니다. NPC가 메뉴를 열면 창으로 나옵니다", "Press the button. If the NPC opens a menu, it pops up as a window"]
+      ]},
       {"t": ["웹과 연결하기 (한 번만)", "Link with the web (once)"], "steps": [
         ["웹(jamsucraft.com)에 로그인해 계정 → '게임·앱 연결' → [연결 코드 만들기]를 누릅니다. 코드는 5분 안에 한 번만 쓸 수 있습니다", "Sign in on the web (jamsucraft.com) and open Account → 'Link the game or app' → [Create a link code]. A code works once, within 5 minutes"],
         ["이 앱의 설정 → '웹·게임 연결'에 코드를 적고 [연결]을 누릅니다", "In this app, enter the code under Settings → 'Link the web and game' and press [Link]"],
@@ -30,6 +36,16 @@
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["클라우드 잠수는 당분간 도스온라인(dose.kr)에서만 되고, 이용 기간이 있는 회원만 쓸 수 있습니다. 폰으로 하는 잠수는 지금처럼 어느 서버에서나 됩니다", "For now, cloud AFK works only on dose.kr and only for members with an active access period. AFK from the phone works on any server, as before"]
       ]}
+    ]
+  },
+  {
+    "v": "2.11.0", "d": "2026-12-25",
+    "better": [
+      ["클라우드 잠수에 폰마다 따로 들어가고 나갑니다 — 다른 폰이나 웹에서 켠 잠수는 목록에 보이기만 하고, [들어가기]를 눌러야 이 폰도 들어갑니다", "Each phone now joins and leaves cloud AFK on its own — AFK started on another phone or the web only shows up in the list, and this phone enters when you press [Join]"],
+      ["다른 폰도 들어와 있으면 나갈 때 [이 폰만 나가기]와 [잠수 끄기] 가운데 고릅니다. 마지막 폰이 나가면 잠수가 꺼집니다", "When another phone is in too, leaving lets you choose [Leave on this phone] or [Turn off AFK]. AFK turns off when the last phone leaves"]
+    ],
+    "fix": [
+      ["폰 두 대를 연결해 쓸 때 한 폰에서 끊으면 다른 폰의 클라우드 잠수까지 끊기던 것", "With two phones linked, disconnecting on one also disconnected cloud AFK on the other"]
     ]
   },
   {

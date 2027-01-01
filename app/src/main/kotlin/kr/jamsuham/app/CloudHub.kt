@@ -23,6 +23,7 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.ListSync
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.PhoneIn
 import kr.jamsuham.core.cloud.PhoneSeat
 import kr.jamsuham.core.cloud.PhonesIn
@@ -31,6 +32,7 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
+import kr.jamsuham.core.cloud.npcRef
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.net.CommandSuggestions
@@ -111,6 +113,8 @@ object CloudHub {
         var locked: Set<Int> = emptySet()
         /** 손이 닿는 문 (open·close·ironOpen·ironClose, 없으면 null) */
         var door: String? = null
+        /** 손이 닿는 것 가운데 누를 것이 NPC 면 그것 (문이 먼저거나 없으면 null. 예전 서버는 보내지 않는다) */
+        var npc: NpcRef? = null
         var death: DeathInfo? = null
         /** 이번 접속에서 서버가 보낸 리소스팩 (주소, SHA-1) */
         var packs: List<Pair<String, String>> = emptyList()
@@ -417,6 +421,7 @@ object CloudHub {
             }
             "pos" -> b.pos = Wire.parsePos(d.get("pos"))
             "door" -> b.door = d.str("door")
+            "npc" -> b.npc = npcRef(d.get("npc"))
         }
         if (id != null) for (e in ears.toList()) if (e.serverId == id) e.heard(type, d)
     }
@@ -499,6 +504,7 @@ object CloudHub {
         b.inventory = Wire.parseInventory(o.obj("inventory"))
         b.locked = slots(o)
         b.door = o.str("door")
+        b.npc = npcRef(o.get("npc"))
         b.death = Wire.parseDeath(o.get("death"))
         b.packs = packs(o)
         b.traffic = traffic(o.obj("traffic"))
@@ -1104,7 +1110,7 @@ object CloudHub {
 
     // ------------------------------------------------------------ 지도 ([CloudMap])
 
-    /** 지도 화면이 듣는 것: 그 서버의 소식(motion·pos·door·status)과, 웹과의 연결이 살아 있는지. 메인 스레드에서 부른다 */
+    /** 지도 화면이 듣는 것: 그 서버의 소식(motion·pos·door·npc·status)과, 웹과의 연결이 살아 있는지. 메인 스레드에서 부른다 */
     interface Ear {
         val serverId: String
         fun heard(type: String, d: JsonObject)
@@ -1141,6 +1147,9 @@ object CloudHub {
 
     /** 손이 닿는 문 (open·close·ironOpen·ironClose). 없으면 null */
     fun door(serverId: String): String? = boxOf(serverId)?.door
+
+    /** 문 버튼이 누를 NPC. 문이 먼저거나 없으면 null */
+    fun npc(serverId: String): NpcRef? = boxOf(serverId)?.npc
 
     /** 지도 화면이 보낸 요청이 실패한 까닭. 연결이 풀려서면 정리하고 null */
     fun explain(e: Exception): String? = if (lost(e)) null else why(e)
