@@ -30,7 +30,7 @@ private class DLines : SessionListener {
 
 /**
  * 1.21.6+ 다이얼로그 (`harness dialog <포트>`) — 실제 바닐라 서버(26.4.1 등)에 시험 데이터팩(`test:notice`·`test:menu`·`test:pause`,
- * 빠른 동작 태그에 menu, 일시 정지 화면 태그에 pause)을 넣고 Tester 를 op 로 띄운다. 띄우는 법은 CLAUDE.md "실제 바닐라 서버 시험".
+ * 빠른 동작 태그에 menu, 일시 정지 화면 태그에 pause)을 넣고 Tester 를 op 로 띄운다. 띄우는 법은 docs/notes/build-and-tests.md "실제 바닐라 서버 시험".
  */
 fun dialogTest(port: String): Boolean {
     val c = Checks("dialog")

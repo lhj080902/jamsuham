@@ -313,7 +313,7 @@ val ONLINE_TEST_UUID: UUID = UUID.fromString("6a0f1e2d-3c4b-4a59-8687-9a8b7c6d5e
 
 /**
  * 실제 바닐라 서버에 붙어 보기 (`harness vanilla <포트> <online|offline> [기대 버전]`) — 시험 서버(node)로는 못 보는 26.4+ 를 위해.
- * 서버는 모장의 server.jar 를 평평한 땅·Tester op 로 띄운다 (CLAUDE.md 의 "실제 바닐라 서버 시험").
+ * 서버는 모장의 server.jar 를 평평한 땅·Tester op 로 띄운다 (docs/notes/build-and-tests.md 의 "실제 바닐라 서버 시험").
  * online: 가짜 인증 서버(`tools/test-server/fake-session.js`)를 보게 띄우고, 이 프로그램에는 JAVA_OPTS=-Djamsuham.sessionServer=… —
  * 세션 서버에 들어간 값이 26.4+ 는 base32hex 40자(authenticationDigest), 26.3 이하는 16진수(SHA-1)인지도 본다.
  * 확인: 들어감·버전·청크·채팅·문 열기(우클릭)·아이템 버리기(창 클릭)·걷기(서버가 되돌리지 않음)·NPC([vanillaNpcs])·끝까지 접속 유지
