@@ -1,6 +1,6 @@
 [
   {
-    "v": "2.12.0", "d": "",
+    "v": "2.12.0", "d": "2027-01-02",
     "add": [
       ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
       ["지도의 문 버튼으로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 버튼이 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다", "The door button on the map can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door"],

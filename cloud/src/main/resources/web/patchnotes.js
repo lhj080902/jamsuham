@@ -3,7 +3,7 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.14.0', d: '2027-01-01',
+    v: '3.14.0', d: '2027-01-02',
     add: [
       ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
       ["문 단추로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 단추가 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다. 키보드는 둘 다 F입니다", "The door button can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door. On a keyboard, both are F"],
@@ -49,7 +49,7 @@ export const NOTES = [
     ],
   },
   {
-    v: '3.13.0', d: '2027-01-01',
+    v: '3.13.0', d: '2027-01-02',
     add: [
       ["건의·문의가 생겼습니다 — 화면 맨 아래의 [건의·문의]나 계정 창에서 버그, 건의, 궁금한 것, 이용권·입금 이야기를 사진과 함께 보낼 수 있습니다. 이용권이 없어도 됩니다", "Feedback is here — from [Feedback] at the bottom of the page or in the Account window, send bugs, suggestions, questions and licence or payment matters, with photos if you like. You don't need a licence"],
       ["보낸 것의 처리 상태(접수됨·처리중·처리완료·기각)와 답을 같은 화면에서 볼 수 있습니다. 새 답이 오면 위 줄의 [계정]에 점이 켜집니다", "See the status (received, in progress, done or declined) and the replies on the same screen. When a new reply arrives, a dot appears on [Account] at the top"],
