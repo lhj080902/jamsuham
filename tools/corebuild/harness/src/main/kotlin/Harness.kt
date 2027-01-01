@@ -436,6 +436,7 @@ fun main(args: Array<String>) {
         "chatlog" -> ok = chatLogTest()
         "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()
+        "feedback" -> ok = feedbackTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
