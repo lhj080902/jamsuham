@@ -5,6 +5,7 @@ import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.window.Cell
 import kr.jamsuham.core.window.Placed
 import kr.jamsuham.core.window.ServerWindow
+import kr.jamsuham.core.window.WindowAim
 import kr.jamsuham.core.window.WindowBody
 import kr.jamsuham.core.window.WindowDesk
 import kr.jamsuham.core.window.WindowFont
@@ -22,6 +23,7 @@ fun windowTest(): Boolean {
     deskChecks(c)
     layoutChecks(c)
     zoomChecks(c)
+    aimChecks(c)
     windowWireChecks(c)
     windowFeedChecks(c)
     return c.done()
@@ -151,11 +153,11 @@ private fun deskChecks(c: Checks) {
     c.check("지난 화면은 바뀐 뒤 3초까지", sent(d.find(a.id, 2, 2, 4_350)) == "8|cancel" && d.find(a.id, 2, 2, 4_351).result == "changed" && sent(d.find(a.id, 3, 1, 9_999_999)) == "8|cancel")
     val price = d.refresh(win(piece("새것", "9|buy:9", "새로 200P"), piece("취소", "9|cancel")), 10_000_000)
     c.check("설명(값)이 바뀌면 같은 상품이어도 누르지 않음", price?.rev == 4 && d.find(a.id, 3, 0, 10_000_001).result == "changed")
-    c.check("다른 창 번호는 닫힘", d.find(a.id + 1, 4, 0, 10_000_001).result == "closed" && d.find(a.id - 1, 4, 0, 10_000_001).result == "closed")
+    c.check("다른 창 번호는 바뀜", d.find(a.id + 1, 4, 0, 10_000_001).result == "changed" && d.find(a.id - 1, 4, 0, 10_000_001).result == "changed")
     d.close()
     c.check("닫은 뒤에는 닫힘", d.find(a.id, 4, 0, 10_000_002).result == "closed")
     val e = d.open(win(piece("x", "1|1")), 20_000_000)
-    c.check("새 창은 새 번호, 예전 창의 누르기는 닫힘", e.id != a.id && e.rev == 1 && d.find(a.id, 4, 0, 20_000_001).result == "closed")
+    c.check("새 창은 새 번호, 예전 창의 누르기는 바뀜", e.id != a.id && e.rev == 1 && d.find(a.id, 4, 0, 20_000_001).result == "changed")
     c.check("서로 다른 곳의 창 번호도 겹치지 않음", WindowDesk().open(win("\"a\""), 0).id != e.id)
 
     val n = WindowDesk()
@@ -218,7 +220,7 @@ private fun deskChecks(c: Checks) {
     val v1 = v.open(win(piece("상점", "1|shop"), piece("순위", "1|rank"), piece("닫기", "1|close")), 0)
     v.refresh(win("\"새 글\"", piece("상점", "1|shop"), piece("순위", "1|rank"), piece("닫기", "1|close")), 100)
     val v2 = v.refresh(win(piece("럭키박스", "2|s0"), piece("다이아검", "2|s1"), piece("닫기", "2|close")), 450)
-    c.check("누르는 곳이 절반도 안 남으면 다른 화면: 새 번호, 앞 화면의 누르기는 닫힘", v2 != null && v2.id != v1.id && v2.rev == 1 && v.find(v1.id, 1, 2, 500).result == "closed" && sent(v.find(v2.id, 1, 0, 500)) == "2|s0")
+    c.check("누르는 곳이 절반도 안 남으면 다른 화면: 새 번호, 앞 화면의 누르기는 바뀜", v2 != null && v2.id != v1.id && v2.rev == 1 && v.find(v1.id, 1, 2, 500).result == "changed" && sent(v.find(v2.id, 1, 0, 500)) == "2|s0")
     val v3 = v.refresh(win(piece("럭키박스", "3|s0"), piece("다이아검", "3|s1"), piece("닫기", "3|close"), piece("하나 더", "3|q+1"), piece("교환", "3|buy")), 900)
     c.check("누르는 곳이 늘어난 것은 같은 화면, 첫 모습에서 누른 것도 그대로", v3 != null && v3.id == v2?.id && v3.rev == 2 && sent(v.find(v3.id, 1, 0, 950)) == "3|s0")
     val v4 = v.refresh(win("\"글만\""), 1_350)
@@ -281,6 +283,22 @@ private fun zoomChecks(c: Checks) {
     c.check("손가락 아래의 점은 그대로 ($held)", Math.abs((100 - held.x) / held.z - (100 - big.x) / big.z) < 1e-9 && Math.abs((300 - held.y) / held.z - (300 - big.y) / big.z) < 1e-9)
     c.check("1배 아래·6배 위로는 안 됨", home.to(0.2, 9.0, 9.0, pic, room, false).z == 1.0 && home.to(50.0, 9.0, 9.0, pic, room, false).z == 6.0)
     c.check("작은 단추: 높이 28 아래이고 아직 덜 키웠을 때만", listOf(18f to 1.0, 36f to 1.0, 18f to 1.5, 18f to 2.5, 8f to 2.5).map { (h, z) -> WindowZoom.tooSmall(h, 0.9, z) } == listOf(true, false, true, false, false))
+}
+
+/** 무엇을 보고 눌렀나: 0.35초 전에 떠 있던 그림 */
+private fun aimChecks(c: Checks) {
+    val a = WindowAim<String>()
+    c.check("아무것도 안 떴으면 없음", a.pick(1_000) == null)
+    a.show("가", 1_000)
+    c.check("막 뜬 그림은 0.35초 동안 눌리지 않음", a.pick(1_000) == null && a.pick(1_349) == null && a.pick(1_350) == "가" && a.pick(99_000) == "가")
+    a.show("나", 5_000)
+    c.check("막 바뀐 그림을 누르면 그 앞의 그림을 보고 누른 것", a.pick(5_060) == "가" && a.pick(5_349) == "가" && a.pick(5_350) == "나")
+    for ((i, p) in listOf("다", "라", "마", "바").withIndex()) a.show(p, 5_100 + i * 100L) // 0.35초보다 자주 바뀐다
+    c.check("자주 바뀌어도 0.35초 전의 것", listOf(5_400L, 5_449, 5_450, 5_550, 5_749, 5_750).map { a.pick(it) } == listOf("나", "나", "다", "라", "마", "바"))
+    a.clear()
+    c.check("비우면 다시 0.35초", a.pick(9_000) == null)
+    a.show("바", 9_000)
+    c.check("… 뒤부터", a.pick(9_349) == null && a.pick(9_350) == "바")
 }
 
 private fun layoutChecks(c: Checks) {

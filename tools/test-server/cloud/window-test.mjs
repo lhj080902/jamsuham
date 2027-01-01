@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { mergeTables } from '../../../cloud/src/main/resources/web/glyphrules.js';
 import {
-  makeFont, readWindow, placeWindow, placeTip, pressAt, hoverAt, targetOf, fitScale, drawScale, keepInside, zoomAt, tooSmall,
+  makeFont, readWindow, placeWindow, placeTip, pressAt, hoverAt, targetOf, fitScale, drawScale, keepInside, zoomAt, tooSmall, makeAim,
 } from '../../../cloud/src/main/resources/web/windowrules.js';
 
 const results = [];
@@ -29,7 +29,7 @@ const placed = (p) => ({
   hits: p.hits.map((h) => [h.x0, h.y0, h.x1, h.y1, h.press, h.hover]),
 });
 
-const bad = { letters: 0, zoom: 0, place: 0, target: 0, point: 0, tip: 0, news: 0 };
+const bad = { letters: 0, zoom: 0, aim: 0, place: 0, target: 0, point: 0, tip: 0, news: 0 };
 let first = null;
 function expect(kind, n, actual, expected) {
   if (same(actual, expected)) return;
@@ -41,7 +41,7 @@ function expect(kind, n, actual, expected) {
     first = `${kind} ${n} (${i}번째 글자부터)\n        기대: …${e.slice(Math.max(0, i - 120), i + 120)}\n        실제: …${a.slice(Math.max(0, i - 120), i + 120)}`;
   }
 }
-let n = -1, drawn = 0, presses = 0, patches = 0, set = null, cells = null;
+let n = -1, asked = 0, drawn = 0, presses = 0, patches = 0, set = null, cells = null;
 for await (const line of readline.createInterface({ input: fs.createReadStream(process.argv[2] || 'window.json', 'utf8') })) {
   const c = JSON.parse(line);
   if (n++ < 0) {
@@ -54,6 +54,15 @@ for await (const line of readline.createInterface({ input: fs.createReadStream(p
       const inside = keepInside({ z, x, y }, pic, room);
       const next = zoomAt(inside, want, px, py, pic, room, center === 1);
       expect('zoom', i, [fit, drawScale(scale, w, h), inside.x, inside.y, next.z, next.x, next.y, tooSmall(high, fit, z) ? 1 : 0], answer);
+    });
+    c.aims.forEach((steps, n) => {
+      const aim = makeAim();
+      for (let i = 0; i < steps.length; i += 3) {
+        const [now, what, answer] = steps.slice(i, i + 3);
+        if (what === 0) aim.show(i / 3, now);
+        else if (what === 1) aim.clear();
+        else { asked += answer >= 0; expect('aim', n, aim.pick(now) ?? -1, answer); }
+      }
     });
     continue;
   }
@@ -76,6 +85,7 @@ check('엔진과 같은 글자 (폭·모양)', bad.letters, 0);
 check(`엔진과 같은 자리 (창 ${n}개, 그릴 수 있는 것 ${drawn}개)`, [bad.place, n > 9000, drawn > 3000], [0, true, true]);
 check('한 단추의 범위', bad.target, 0);
 check('앱과 같은 크기·키우기 (무작위 2천 개)', bad.zoom, 0);
+check(`앱과 같이 0.35초 전의 그림 (${asked}번)`, [bad.aim, asked > 5000], [0, true]);
 check(`누르는 것·설명 (눌리는 자리 ${presses}곳)`, [bad.point, presses > 3000], [0, true]);
 check('설명 상자', bad.tip, 0);
 check(`바뀐 줄 잇기 (조각 ${patches}개)`, [bad.news, patches > 3000], [0, true]);

@@ -1,4 +1,6 @@
 import com.google.gson.stream.JsonWriter
+import java.io.File
+import kotlin.random.Random
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.pack.PackFonts
 import kr.jamsuham.core.text.ChatText
@@ -7,6 +9,7 @@ import kr.jamsuham.core.window.Cell
 import kr.jamsuham.core.window.Letter
 import kr.jamsuham.core.window.Placed
 import kr.jamsuham.core.window.ServerWindow
+import kr.jamsuham.core.window.WindowAim
 import kr.jamsuham.core.window.WindowBody
 import kr.jamsuham.core.window.WindowButton
 import kr.jamsuham.core.window.WindowFont
@@ -14,8 +17,6 @@ import kr.jamsuham.core.window.WindowLayout
 import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowStyle
 import kr.jamsuham.core.window.WindowZoom
-import java.io.File
-import kotlin.random.Random
 
 // 서버 창을 놓는 규칙은 두 벌이다: core 의 WindowLayout·WindowFont·Wire 와 웹 windowrules.js. `harness window <파일>` 이 무작위 창의 입력과 이쪽의 답을 적고
 // tools/test-server/cloud/window-test.mjs 가 웹 쪽의 답과 견준다. 한 줄에 하나: 첫 줄 = 글자 표와 크기·키우기(WindowZoom), 그다음 = 창
@@ -158,6 +159,23 @@ private fun JsonWriter.zoom(r: Random) {
     )
 }
 
+/** 그림이 뜨고 비워지는 차례 하나: [때, 무엇(0 뜸·1 비움·2 물어봄), 답(-1 = 없음)] 들을 이어서. 뜬 그림의 이름은 차례 번호 */
+private fun JsonWriter.aim(r: Random) {
+    val a = WindowAim<Int>()
+    var now = r.nextLong(0, 100_000)
+    beginArray()
+    repeat(60) { i ->
+        now += listOf(0, 1, 60, 250, 349, 350, 450, 2_000).random(r)
+        val what = listOf(0, 0, 0, 2, 2, 2, 2, 1).random(r)
+        when (what) {
+            0 -> a.show(i, now)
+            1 -> a.clear()
+        }
+        value(now).value(what).value(if (what == 2) a.pick(now) ?: -1 else -1)
+    }
+    endArray()
+}
+
 fun windowFile(path: String): Boolean {
     val r = Random(20270102)
     var drawn = 0
@@ -171,6 +189,8 @@ fun windowFile(path: String): Boolean {
             for (cp in 0x10000..0x1FFFF step 7) letter(WindowFont.letter(cp))
             endArray().name("zooms").beginArray()
             repeat(2000) { zoom(Random(it)) }
+            endArray().name("aims").beginArray()
+            repeat(500) { aim(Random(it)) }
             endArray().endObject()
         }
         var pack = randomPack(r)

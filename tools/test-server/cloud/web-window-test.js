@@ -1,5 +1,5 @@
 // 웹: 서버 창(1.21.6+ 다이얼로그)을 게임 화면처럼 그리고 누르기 (3.16.0, Playwright). 창은 시험 서버의 window 장면(../window.js)이 도스온라인처럼 그림 글자로 만들어 0.45초마다 다시 보낸다.
-// 컴퓨터: 정수 배·자리·색, 설명과 손 모양, 누르기, 목록↔그림 기억, 진짜 단추, 그릴 수 없는 창의 까닭, 그림을 못 받음·늦게 받음, 진짜 상자, 닫기.
+// 컴퓨터: 정수 배·자리·색, 설명과 손 모양, 누르기, 막 밀린 줄·막 바뀐 창 누르기, 목록↔그림 기억, 진짜 단추, 그릴 수 없는 창의 까닭, 그림을 못 받음·늦게 받음, 진짜 상자, 닫기.
 // 폰: 폭에 맞춤, 작은 단추는 먼저 커짐, 다시 와도 키운 자리 그대로, 전체 보기, 두 손가락·끌기·두 번(크로미움만), 길게 누르면 설명, 가로로, 뒤로 가기.
 // 먼저 띄울 것: 팩 서버 `node ../pack/serve.js 25580 ../pack/window.zip`, `PACK_URL=http://127.0.0.1:25580/window.zip node server.js 1.21.8 <포트> window`,
 // 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true)
@@ -80,13 +80,28 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
   };
   const button = (pg, text) => pg.locator('#dialog .actions button', { hasText: text });
   const calm = () => sleep(450); // 막 바뀐 창은 잠깐 눌리지 않는다
+  /** 시계를 멈춘다: 그 뒤에 뜬 그림은 모두 '막 바뀐 것' 이다 */
+  const freeze = (pg) => pg.evaluate(() => { const t = performance.now(); performance.now = () => t; });
+  const thaw = (pg) => pg.evaluate(() => { delete performance.now; });
+  /** 화면이 가진 창이 [ok] 일 때까지, 그리고 그것이 그려질 때까지 */
+  const drawn = async (pg, ok) => {
+    for (const t = Date.now(); Date.now() - t < 4000; await sleep(40)) {
+      const w = await pg.evaluate(async () => { const { state } = await import('/state.js'); return [...state.sessions.values()].map((s) => s.window)[0]; });
+      if (w && ok(w)) { await sleep(100); return true; }
+    }
+    return false;
+  };
+  /** 상품 [a] 가 [b] 보다 위일 때까지 */
+  const order = (pg, a, b) => drawn(pg, (w) => { const s = JSON.stringify(w.body); return s.includes(a) && s.indexOf(a) < s.indexOf(b); });
+  /** 진짜 단추의 누르는 번호가 [n] 부터일 때까지 */
+  const from = (pg, n) => drawn(pg, (w) => w.buttons.length > 0 && w.buttons[0].p === n);
   const leave = async (pg) => { await papi(pg, 'POST', `servers/${pg.sid}/stop`, {}); await pg.context().close(); };
   const shut = async (pg) => { await say(pg, 'clear'); await closed(pg); await until(pg, () => document.getElementById('s-menu').hidden); };
 
   // ------------------------------------------------------------ 컴퓨터
   async function computer() {
     const pc = await open('Pc', DESKTOP);
-    await pc.evaluate(() => { const t = performance.now(); performance.now = () => t; }); // 시계를 멈춰 '막 뜬 창'으로
+    await freeze(pc);
     await show(pc, 'main');
     check('창이 그림으로 뜸', await picture(pc, 12000), await reason(pc));
     const s1 = await size(pc);
@@ -105,7 +120,7 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await press(pc, TILE.shop);
     await sleep(600);
     check('막 뜬 창은 눌리지 않음', await count(pc, 'CLICK') === 0);
-    await pc.evaluate(() => { delete performance.now; });
+    await thaw(pc);
     await calm();
     await press(pc, TILE.shop);
     const marked = await until(pc, () => !!document.querySelector('.win-mark'), null, 1000);
@@ -164,12 +179,93 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await sleep(700);
     check('누르고 있는 사이 바뀐 창은 떼도 눌리지 않음', await count(pc, 'CLICK') === was);
 
+    // 줄이 밀리면 보던 상품이 나간다: 럭키박스·다이버 인형·항공권 → 항공권·럭키박스·다이버 인형 → 다이버 인형·항공권·럭키박스
+    const dolls = await count(pc, 'CLICK pick:다이버 인형');
+    await pc.mouse.move(...await at(pc, SHOP.second));
+    await pc.mouse.down();
+    await say(pc, 'slide');
+    const slid = await order(pc, '항공권', '럭키박스');
+    await calm();
+    await pc.mouse.up();
+    check('누르고 있는 사이 줄이 밀려도 손가락을 댈 때 보던 상품', slid && await lines(pc, 'CLICK pick:다이버 인형', dolls + 1) && await count(pc, 'CLICK pick:럭키박스') === 0);
+    await calm();
+    await freeze(pc);
+    await say(pc, 'slide');
+    const slid2 = await order(pc, '다이버 인형', '항공권');
+    const bought = async () => [await count(pc, 'CLICK pick:럭키박스'), await count(pc, 'CLICK pick:항공권')];
+    const had = await bought();
+    await press(pc, SHOP.second);
+    await sleep(700);
+    const now = await bought();
+    check('막 밀린 줄을 누르면 밀리기 전에 그 자리에서 보던 상품', slid2 && now[0] === had[0] + 1 && now[1] === had[1], [had, now]);
+    await thaw(pc);
+
+    // 이어서 두 번 누른 [상점] 의 둘째가, 그 자리에 온 상점의 상품을 사지 않는다 (제목이 같은 창)
+    await show(pc, 'main');
+    await becomes(pc, TILE.link, BLUE);
+    await calm();
+    const before = await count(pc, 'CLICK');
+    await freeze(pc);
+    await press(pc, [52, 58]);
+    await becomes(pc, SHOP.cancel, [90, 90, 90]);
+    await press(pc, [52, 58]);
+    await sleep(700);
+    check('이어서 두 번 눌러도 막 바뀐 창의 것은 눌리지 않음', await count(pc, 'CLICK open:shop') >= 1 && await count(pc, 'CLICK') === before + 1 && await pc.isHidden('#toast'), await count(pc, 'CLICK') - before);
+    // 그림의 크기나 자리가 막 바뀌었으면 어디를 보고 눌렀는지 알 수 없다
+    await thaw(pc);
+    await calm();
+    await freeze(pc);
+    await pc.setViewportSize({ width: 1000, height: 640 });
+    await sleep(200);
+    await press(pc, SHOP.plus);
+    await sleep(700);
+    check('그림의 크기가 막 바뀌었으면 눌리지 않음', await count(pc, 'CLICK') === before + 1 && (await size(pc))[0] === W * 2, await size(pc));
+    await thaw(pc);
+    const plus = await at(pc, SHOP.plus);
+    await pc.setViewportSize(DESKTOP.viewport);
+    await sleep(600);
+    await pc.mouse.move(...plus);
+    await pc.mouse.down();
+    await pc.setViewportSize({ width: 1000, height: 640 });
+    await sleep(600);
+    await pc.mouse.up();
+    await sleep(700);
+    check('누르고 있는 사이 그림의 크기가 바뀌어도 눌리지 않음', await count(pc, 'CLICK') === before + 1 && JSON.stringify(await at(pc, SHOP.plus)) === JSON.stringify(plus), [await at(pc, SHOP.plus), plus]);
+    await pc.setViewportSize(DESKTOP.viewport);
+
     // 진짜 단추·닫을 수 없는 창
     await show(pc, 'real');
     check('진짜 단추는 그림 아래에', await until(pc, () => document.querySelectorAll('#dialog .win-btns button').length === 3) && await pc.evaluate(() => { const [a, b, c] = [...document.querySelectorAll('.win-btns button')].map((x) => x.getBoundingClientRect()); return a.top === b.top && c.top > a.top && a.top > document.querySelector('.win').getBoundingClientRect().bottom - 1; }));
+    check('단추의 자리만큼 그림이 작아져 화면 안에', await until(pc, (w) => { const d = document.getElementById('dialog'), r = d.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && d.scrollHeight <= d.clientHeight + 1 && document.querySelector('.win canvas').getBoundingClientRect().width === w; }, W * 3) , [await size(pc), await pc.evaluate(() => [innerHeight, document.getElementById('dialog').getBoundingClientRect().height])]);
     await shot(pc, 'real');
+    await calm();
     await pc.locator('#dialog .win-btns button', { hasText: '둘' }).click();
     check('진짜 단추 누르기', await lines(pc, 'CLICK real:b'));
+    await pc.evaluate(() => { window.kept = [...document.querySelectorAll('#dialog .win-btns button')]; });
+    await calm();
+    await freeze(pc);
+    await say(pc, 'more');
+    check('누르는 번호가 밀려도 진짜 단추는 그대로 두고', await from(pc, 1) && await pc.evaluate(() => window.kept.length === 3 && window.kept.every((b) => b.isConnected)));
+    await pc.locator('#dialog .win-btns button', { hasText: '둘' }).click();
+    check('… 막 밀렸을 때 눌러도 그 단추', await lines(pc, 'CLICK real:b', 2) && await count(pc, 'CLICK real:a') === 0);
+    await thaw(pc);
+    await calm();
+    await pc.locator('#dialog .win-btns button', { hasText: '둘' }).click();
+    check('… 그 뒤에 눌러도 그 단추', await lines(pc, 'CLICK real:b', 3) && await count(pc, 'CLICK real:a') === 0);
+    // 이어지는 물음의 단추가 앞 물음과 똑같이 생겼어도 (이어서 두 번 누른 [예] 가 다음 물음에도 [예] 하지 않게)
+    await show(pc, 'ask');
+    await pc.waitForSelector('#dialog .win-btns button:has-text("예")');
+    await calm();
+    await freeze(pc);
+    await show(pc, 'ask2');
+    const asked = await drawn(pc, (w) => JSON.stringify(w.body).includes('다른 것도'));
+    await pc.locator('#dialog .win-btns button', { hasText: '예' }).click();
+    await sleep(700);
+    check('막 뜬 다음 창의 진짜 단추도 눌리지 않음', asked && await count(pc, 'CLICK yes') === 0 && await pc.isHidden('#toast'));
+    await thaw(pc);
+    await calm();
+    await pc.locator('#dialog .win-btns button', { hasText: '예' }).click();
+    check('… 조금 뒤에는 눌림', await lines(pc, 'CLICK yes2') && await count(pc, 'CLICK yes') === 1);
     await show(pc, 'stuck');
     check('닫을 수 없는 창은 [메뉴 닫기] 가 흐림', await until(pc, () => [...document.querySelectorAll('#dialog .actions button')].some((b) => b.textContent === '메뉴 닫기' && b.disabled)) && await picture(pc));
 
@@ -243,6 +339,8 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await pc.goto(BASE);
     await pc.waitForSelector('.server');
     await show(pc, 'real');
+    await pc.waitForSelector('#dialog .win-btns button');
+    await calm();
     await pc.locator('#dialog .win-btns button', { hasText: '둘' }).click();
     check('받는 동안에도 진짜 단추는 눌림', await lines(pc, 'CLICK real:b') && await pc.evaluate(() => document.querySelector('#dialog .win canvas').hidden));
     font();
@@ -265,6 +363,22 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await show(pc, 'main');
     check(`붐벼서 거절된 그림은 곧 다시 받음`, await picture(pc, 9000), await reason(pc));
     await pc.unroute('**/img/*');
+    await shut(pc);
+
+    // 색을 입혀 둔 그림이 한도(여기서는 낮춰서)를 넘으면 비운다: 설명 상자 때문에 비워졌어도 창은 다시 그려진다
+    await pc.route('**/window.js*', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replace('64 * 1024 * 1024', '142_000') }); });
+    await pc.goto(BASE);
+    await pc.waitForSelector('.server');
+    await show(pc, 'main 0');
+    await picture(pc);
+    await say(pc, 'shop 0');
+    await becomes(pc, SHOP.cancel, [90, 90, 90]);
+    await pc.mouse.move(...await at(pc, SHOP.first));
+    await pc.waitForSelector('.win-tip');
+    await pc.setViewportSize({ width: 1000, height: 640 });
+    await sleep(300);
+    check('그림 칸을 비운 뒤에도 다시 그림', near(await color(pc, SHOP.cancel), [90, 90, 90]) && near(await color(pc, [200, 20]), BG) && (await size(pc))[0] === W * 2, [await color(pc, SHOP.cancel), await size(pc), problems]);
+    await pc.unroute('**/window.js*');
     await leave(pc);
   }
 
@@ -332,8 +446,38 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
       check('폰: 길게 누르면 설명만', held && await count(ph, 'CLICK') === 2 && await ph.evaluate(() => { const r = (document.querySelector('.win-tip') || document.body).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0; }));
       await tap(ph, SHOP.empty);
       check('폰: 다른 곳을 누르면 설명이 없어짐', await until(ph, () => !document.querySelector('.win-tip')));
+
+      await show(ph, 'real');
+      await until(ph, () => document.querySelectorAll('#dialog .win-btns button').length === 3);
+      await calm();
+      const middle = await ph.evaluate(() => { const r = document.querySelector('.win').getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 20]; });
+      await ph.touchscreen.tap(...middle);
+      await ph.touchscreen.tap(...middle);
+      await until(ph, () => !document.querySelector('#dialog .win-foot button').hidden);
+      await sleep(250);
+      const wide = await size(ph);
+      await say(ph, 'more');
+      check('폰: 진짜 단추의 번호가 밀려도 키운 그대로', await from(ph, 1) && wide[0] > 400 && JSON.stringify(await size(ph)) === JSON.stringify(wide), [wide, await size(ph)]);
+      await show(ph, 'shop');
+      await becomes(ph, SHOP.cancel, [90, 90, 90]);
+      check('폰: 다른 창으로 바뀌면 처음 크기로', (await size(ph))[0] === 360, await size(ph));
+      await calm();
+      await dbl(SHOP.empty);
+      await until(ph, () => Math.round(document.querySelector('.win canvas').getBoundingClientRect().width) === 900);
+      await touch('touchStart', mid);
+      await touch('touchMove', [mid[0] + 20, mid[1]]);
+      await show(ph, 'main');
+      await becomes(ph, TILE.link, BLUE);
+      await touch('touchMove', [mid[0] + 60, mid[1]]);
+      await touch('touchEnd');
+      check('폰: 끄는 사이 다른 창으로 바뀌면 앞 창의 키운 자리로 돌아가지 않음', (await size(ph))[0] === 360, await size(ph));
     }
 
+    await show(ph, 'real');
+    await until(ph, () => document.querySelectorAll('#dialog .win-btns button').length === 3);
+    check('폰: 진짜 단추가 생기면 그림은 남은 자리의 가운데에', await until(ph, () => { const r = document.querySelector('.win canvas').getBoundingClientRect(), w = document.querySelector('.win').getBoundingClientRect(); return Math.abs(r.top - w.top - (w.bottom - r.bottom)) <= 1.5; }), await ph.evaluate(() => [...document.querySelectorAll('.win canvas, .win')].map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; })));
+    await show(ph, 'shop');
+    await becomes(ph, SHOP.cancel, [90, 90, 90]);
     await ph.setViewportSize({ width: 740, height: 360 });
     check('폰: 가로로 돌리면 높이에 맞춰 커짐', await until(ph, () => { const r = document.querySelector('.win canvas').getBoundingClientRect(); const w = document.querySelector('.win').getBoundingClientRect(); return r.width > 500 && r.top >= w.top - 1 && r.bottom <= w.bottom + 1 && r.left >= 0 && r.right <= innerWidth; }) && await whole(ph), await size(ph));
     await shot(ph, 'phone-wide');

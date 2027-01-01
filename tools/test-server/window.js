@@ -3,8 +3,8 @@
 // 열어 두는 동안 창을 다시 보내면서(처음 값 450ms) 누르는 값 앞의 차례 번호를 올린다.
 // 그림의 자리: 본문 폭 256·줄 14, 모든 줄의 폭이 240 이라 왼쪽 끝이 본문의 8칸. 상품 셋은 줄 3·5·7(높이 18), 수량 [−][+] 는 줄 9(12×9), [교환하기]·[취소] 는 줄 11(60×18).
 // 받은 것을 채팅으로: 누르기 "CLICK 무엇 새것|옛것 N"(새것 = 마지막으로 보낸 번호), 명령 "CMD /명령어", 상자 "CHEST 칸", 상자 닫기 "CLOSE 창"
-// 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, stop (다시 보내기를 멈춤),
-//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘), broken (누르면 깨진 창을 여는 단추),
+// 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, slide (상품을 한 줄씩 밂), more (real 의 글도 눌리게 — 진짜 단추의 번호가 밀린다), stop (다시 보내기를 멈춤),
+//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), ask2 (이어지는 다른 물음), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘), broken (누르면 깨진 창을 여는 단추),
 //   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
 const fs = require('fs')
 const path = require('path')
@@ -63,6 +63,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
   let seq = 0
   let started = Date.now()
   let frozen = null // 멈춘 시계의 글
+  let more = false
   const shop = { picked: null, count: 1, goods: [['럭키박스', 960], ['다이버 인형', 20000], ['항공권', 360]] }
 
   const act = (what, more) => ({ click_event: { action: 'custom', id: 'test:window', payload: { a: `${seq}|${what}` } }, ...more })
@@ -83,7 +84,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
         rows[3 + i * 2] = line(...(shop.picked === name ? [[10, pic(PICKED), 121]] : []), [10, pic(STRIP, press), 121], [14, pic(ICONS[i], press), 17], [36, { text: name, ...press }], [100, { text: String(price), color: '#FFD24A', ...press }])
       })
       const price = (shop.goods.find((g) => g[0] === shop.picked) || [0, 0])[1] * shop.count
-      rows[9] = line([150, pic(SMALL, act('minus')), 13], [168, { text: `${shop.count}개` }], [196, pic(SMALL, act('plus')), 13])
+      rows[9] = line([150, pic(SMALL, act('minus', tip('하나 빼기'))), 13], [168, { text: `${shop.count}개` }], [196, pic(SMALL, act('plus', tip('하나 더'))), 13])
       rows[11] = line([110, pic(BUY, act('buy', tip(`교환하기\n${price}P 로 바꿉니다`))), 61], [176, pic(CANCEL, act('cancel', tip('취소'))), 61])
       return base(rows, 'back')
     },
@@ -99,11 +100,12 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     },
     hole: () => base([line([20, { text: '\uE001', font: 'test:hole' }, 17], [60, { text: '모르는 글꼴', ...act('x') }])], 'esc'),
     many: () => base(Array.from({ length: 201 }, () => [{ text: 'a', ...act('x') }]), 'esc'),
-    real: () => ({ ...base([line([20, { text: '진짜 단추가 있는 창' }])], 'esc'), type: 'minecraft:multi_action', title: '단추 창', columns: 2,
+    real: () => ({ ...base([line([0, pic(BG), 241]), line([20, { text: '진짜 단추가 있는 창', ...(more ? act('real:글') : {}) }]), ...Array.from({ length: 12 }, () => line())], 'esc'), type: 'minecraft:multi_action', title: '단추 창', columns: 2,
       actions: [['하나', 'a'], ['둘', 'b'], ['셋', 'c']].map(([label, a]) => ({ label: { text: label, color: 'aqua' }, width: 100, tooltip: label + ' 단추', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|real:${a}` } } })) }),
     bare: () => ({ type: 'minecraft:multi_action', title: '단추만 있는 창', after_action: 'none', columns: 1, actions: ['첫째', '둘째'].map((label) => ({ label, action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|bare:${label}` } } })) }),
-    ask: () => ({ type: 'minecraft:confirmation', title: '묻는 창', after_action: 'close', body: { type: 'minecraft:plain_message', contents: '정말 할까요?' },
-      yes: { label: '예', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|yes` } } }, no: { label: '아니요', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|no` } } } }),
+    ask: (n = '') => ({ type: 'minecraft:confirmation', title: '묻는 창', after_action: 'close', body: { type: 'minecraft:plain_message', contents: n ? '다른 것도 할까요?' : '정말 할까요?' },
+      yes: { label: '예', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|yes${n}` } } }, no: { label: '아니요', action: { type: 'minecraft:custom', id: 'test:window', payload: { a: `${seq}|no${n}` } } } }),
+    ask2: () => windows.ask(2),
     input: () => ({ type: 'minecraft:notice', title: '쓰는 창', body: { type: 'minecraft:plain_message', contents: '이름을 쓰세요' }, inputs: [{ type: 'minecraft:text', key: 'name', label: '이름' }],
       action: { label: '보내기', action: { type: 'minecraft:dynamic/custom', id: 'test:window', additions: { a: `${seq}|input` } } } }),
     wait: () => ({ ...base([line([20, { text: '누르면 기다림', ...act('wait') }])], 'esc'), after_action: 'wait_for_response' }),
@@ -141,7 +143,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     if (what === 'open:shop') open('shop')
     if (what === 'back') open('main')
     if (what === 'again') open('again')
-    if (what === 'esc' || what === 'yes' || what === 'no') shut()
+    if (what === 'esc' || /^(yes|no)2?$/.test(what)) shut()
     if (what === 'go') { shut(); client.write('clear_dialog', {}); hop() }
     if (what === 'wait') { shut(); setTimeout(() => safe(() => open('main')), 1500) }
   }))
@@ -185,12 +187,14 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     if (cmd === 'thaw') frozen = null
     if (cmd === 'drop') shop.goods = shop.goods.filter((g) => !g[0].startsWith(a))
     if (cmd === 'price') shop.goods = shop.goods.map((g) => (g[0].startsWith(a) ? [g[0], Number(b)] : g))
+    if (cmd === 'slide') { shop.goods.unshift(shop.goods.pop()); send() }
+    if (cmd === 'more') { more = true; send() }
     if (cmd === 'stop') { clearInterval(timer); timer = null }
     if (cmd === 'clear') { shut(); client.write('clear_dialog', {}) }
     if (cmd === 'chest') openPackMenu(client, '진짜 상자')
     if (cmd === 'hop') { shut(); hop() }
     if (cmd === 'move') move()
-    if (['freeze', 'thaw', 'drop', 'price', 'stop'].includes(cmd)) say('OK ' + cmd)
+    if (['freeze', 'thaw', 'drop', 'price', 'slide', 'more', 'stop'].includes(cmd)) say('OK ' + cmd)
   }))
 
   sendLogin(client)

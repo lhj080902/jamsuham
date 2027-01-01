@@ -22,7 +22,7 @@ import kotlin.random.Random
  * - 제목이 같아도 누르는 곳이 절반도 안 남으면 다른 화면이라 새 번호를 준다 (도스온라인은 제목이 모두 비어 있다. 화면은 새 번호의 창이 뜬 직후에는 누르지 않는다)
  */
 class WindowDesk {
-    /** [result] = "sent" | "changed" | "closed" */
+    /** [result] = "sent" | "changed"(다른 모습이나 다른 창으로 바뀌어 누르지 않음) | "closed"(떠 있는 창이 없음) */
     class Found(val result: String, val target: WindowTarget? = null)
 
     /**
@@ -68,8 +68,8 @@ class WindowDesk {
 
     /** 화면이 창 [id] 의 [rev] 번째 모습에서 [k] 번을 눌렀다 */
     fun find(id: Int, rev: Int, k: Int, now: Long): Found {
-        val w = window
-        if (w == null || w.id != id) return Found("closed")
+        val w = window ?: return Found("closed")
+        if (w.id != id) return Found("changed")
         if (rev == w.rev) return targets.getOrNull(k)?.let { Found("sent", it) } ?: Found("changed")
         val seen = old.firstOrNull { it.rev == rev && it.until >= now }?.face ?: return Found("changed")
         val i = seen.keys.getOrNull(k)?.let { face.keys.indexOf(it) } ?: -1

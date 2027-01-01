@@ -328,3 +328,21 @@ export function zoomAt(v, z, px, py, pic, room, center) {
 /** 손가락으로 누르기엔 낮은 단추인가 ([h] 칸, 한 칸 [fit] px). 한 번 키운 뒤에는 그대로 눌린다 */
 export const tooSmall = (h, fit, z) => z < TAP_ZOOM && h * fit * z < MIN_TAP;
 export { TAP_ZOOM };
+
+// ------------------------------------------------------------ 무엇을 보고 눌렀나
+
+const LOOK_MS = 350;
+
+/**
+ * 사람은 누르기 0.35초쯤 전의 그림을 보고 손을 뻗는다. 서버는 창을 1초에 두 번도 바꾸므로, 누른 순간의 그림에서 찾으면 막 밀려 온 다른 상품을 사게 된다.
+ * 그래서 뜬 그림을 차례로 적어 두고(show) 그때 떠 있던 것을 돌려준다(pick) — 그것의 누르는 번호를 보내면 엔진이 지금 창에서 같은 것을 찾는다.
+ * 다른 창이 떴거나 그림의 자리·크기가 바뀌었으면 비운다(clear) — 앞 그림의 어디를 보았는지 알 수 없으니 0.35초 동안은 누르지 않는다. 앱은 core 의 WindowAim
+ */
+export function makeAim() {
+  let seen = [];
+  return {
+    show(pic, now) { while (seen.length > 1 && seen[1].now <= now - LOOK_MS) seen.shift(); seen.push({ pic, now }); },
+    clear() { seen = []; },
+    pick(now) { return seen.filter((s) => s.now <= now - LOOK_MS).pop()?.pic; },
+  };
+}

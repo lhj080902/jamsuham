@@ -27,7 +27,7 @@ import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.window.Box
 import kr.jamsuham.core.window.Placed
 import kr.jamsuham.core.window.ServerWindow
-import kr.jamsuham.core.window.WindowButton
+import kr.jamsuham.core.window.WindowAim
 import kr.jamsuham.core.window.WindowLayout
 import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowZoom
@@ -74,9 +74,11 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
     private var zoom = WindowZoom()
     private var glide: ValueAnimator? = null
     private var glideFrom = zoom
-    /** 이 창을 기다리기 시작한 때와, 이 창이 보인 때(작은 단추를 키웠으면 키운 때) */
+    /** 이 창을 기다리기 시작한 때 */
     private var askedAt = 0L
-    private var since = 0L
+    /** 뜬 그림들(무엇을 보고 눌렀나)과, 그것들이 놓인 자리와 크기를 정하는 것 */
+    private val seen = WindowAim<Shown>()
+    private var spot: List<Any>? = null
     private var tip: Tip? = null
     private var mark: Box? = null
 
@@ -171,7 +173,6 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
             if (old?.win?.id != out.win.id) {
                 zoom = WindowZoom()
                 glide?.cancel()
-                since = SystemClock.uptimeMillis()
                 lastTap = null
                 tip = null
                 mark = null
@@ -200,13 +201,21 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
     private fun closeUp() = zoom.takeIf { it.z > 1 }
 
     private fun refit() {
-        val all = shown?.whole?.at ?: return
+        val s = shown ?: return
+        val all = s.whole.at
         val room = room()
         val was = size.w
         fit = WindowZoom.fit(all.w, all.h, room.w, room.h)
         size = WindowZoom.Size(all.w * fit, all.h * fit)
         if (was > 0 && was != size.w) zoom = WindowZoom(zoom.z, zoom.x * size.w / was, zoom.y * size.w / was)
         moveTo(zoom.inside(size, room))
+        val now = listOf(s.win.id, all, room)
+        if (now != spot) {
+            spot = now
+            seen.clear()
+            aimed = null
+        }
+        seen.show(s, SystemClock.uptimeMillis())
     }
 
     private fun moveTo(z: WindowZoom) {
@@ -348,7 +357,7 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
     private var touchId = 0
     private var moved = false
     private var held = false
-    /** 손가락이 닿았을 때 보이던 창. 떼는 사이에 창이 바뀌어도 이것에서 고른다 (엔진이 새 창에서 같은 것을 찾고, 없으면 누르지 않는다) */
+    /** 지금 닿은 손가락이 보고 누른 그림. 떼는 사이에 창이 바뀌어도 이것에서 고른다 (엔진이 지금 창에서 같은 것을 찾고, 없으면 누르지 않는다) */
     private var aimed: Shown? = null
     /** 움직임의 시작: 그때의 손가락 자리(둘까지)와 그림의 자리 */
     private var grabbed: List<At> = emptyList()
@@ -373,7 +382,7 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
                 touchId++
                 moved = false
                 held = false
-                aimed = shown
+                aimed = seen.pick(e.eventTime)
                 tip = null
                 invalidate()
                 main.postDelayed(hold, HOLD_MS)
@@ -418,10 +427,9 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
 
     /** 한 번 누르기: 작은 단추는 먼저 키우고, 빈 곳을 두 번 누르면 키우거나 되돌린다 */
     private fun tap(at: At) {
-        val s = aimed ?: return
+        val s = aimed ?: return // 막 뜬 창이거나, 누르고 있는 사이에 다른 창으로 바뀌었다
         val now = SystemClock.uptimeMillis()
-        // 창이 막 바뀐 동안에는 누르지 않는다 — 앞 창을 누르던 손가락에 다른 단추가 눌리지 않게
-        if (now - since < CALM_MS || s.win.id != want?.win?.id) return
+        if (s.win.id != want?.win?.id) return // 다음 창을 그리는 중이다
         val hit = s.placed.pressAt(cellX(s, at.x), cellY(s, at.y))
         if (hit == null) {
             val before = lastTap
@@ -435,7 +443,8 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
         val b = s.placed.target(hit)
         if (WindowZoom.tooSmall(b.y1 - b.y0, fit, zoom.z)) {
             zoomTo(WindowZoom.TAP, at.x, at.y, true)
-            since = now // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
+            seen.clear() // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
+            shown?.let { seen.show(it, now) }
             return
         }
         // 답(0.3~1초)이 오기 전에 눌렸다는 것을 알 수 있게 그 단추에 테두리를 잠깐
@@ -448,7 +457,6 @@ class WindowView(ui: Ui, private val painted: (String?) -> Unit, private val pre
     private companion object {
         val painter = Executors.newSingleThreadExecutor { Thread(it, "jamsuham-window").apply { isDaemon = true } }
         const val BACK = 0xFF0F0F12.toInt()
-        const val CALM_MS = 350L
         const val HOLD_MS = 450L
         const val DOUBLE_MS = 300L
         const val MARK_MS = 300L
@@ -486,9 +494,9 @@ class WindowFrame(private val ui: Ui, private val picture: WindowView, private v
     private val closeButton = ui.button(tr("메뉴 닫기", "Close menu"), "plain", close)
     private val footButtons = listOf(ui.button(tr("목록으로", "List"), "plain", list), closeButton, ui.button(tr("숨기기", "Hide"), "plain") { dismiss() })
     private var wide: Boolean? = null
-    /** 지금 보여 주는 창과, 그 진짜 단추를 만든 것 */
-    private var win: ServerWindow? = null
-    private var made: List<Any?>? = null
+    /** 진짜 단추를 무엇으로 만들었나와, 그것이 바뀌지 않은 동안 온 창들 */
+    private var made: List<Any>? = null
+    private val windows = WindowAim<ServerWindow>()
 
     init {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -536,27 +544,33 @@ class WindowFrame(private val ui: Ui, private val picture: WindowView, private v
         root.addView(side, if (w) ui.lp(ui.dp(150), Ui.MATCH) else ui.lp())
     }
 
-    /** 제목과 진짜 단추를 지금 창의 것으로 (그림은 [picture] 가 스스로 바꾼다) */
+    private fun buttonsOf(win: ServerWindow) = win.buttons + listOfNotNull(win.exit)
+
+    /** 제목과 진짜 단추를 지금 창의 것으로 (그림은 [picture] 가 스스로 바꾼다). 단추에 보이는 것이 그대로면 두고, 누르는 번호는 누를 때 찾는다 — 그림의 상품 수가 바뀌면 번호만 밀린다 */
     fun show(name: CharSequence, win: ServerWindow) {
-        this.win = win
         title.setTextIfChanged(name)
-        val now = listOf(win.id, win.buttons, win.columns, win.exit, win.canClose)
-        if (now == made) return
-        made = now
         closeButton.isEnabled = win.canClose // ESC 로 닫을 수 없는 창은 닫아도 바로 다시 열린다
         closeButton.alpha = if (win.canClose) 1f else 0.4f
-        rows.removeAllViews()
-        // 한 줄에 놓는 수와 폭의 비율은 게임과 같게. 폭이 몇 칸뿐인 것은 게임에서도 안 보이는 단추다
-        for (r in win.buttons.chunked(maxOf(1, win.columns)) + listOfNotNull(win.exit?.let { listOf(it) })) {
-            val row = ui.horizontal()
-            for (b in r.filter { it.width >= 10 }) row.addView(button(win, b), ui.lp(ui.dp(b.width * 8 / 5), ui.dp(40), b.width.toFloat()).apply { setMargins(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3)) })
-            if (row.childCount > 0) rows.addView(row, ui.lp(Ui.WRAP, Ui.WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val all = buttonsOf(win)
+        val tips = all.map { if (it.hover >= 0) windowText(win.hovers[it.hover]) else "" }
+        val now = listOf(win.id, win.columns, win.buttons.size, all.map { it.label to it.width }, tips)
+        if (now != made) {
+            made = now
+            windows.clear()
+            rows.removeAllViews()
+            // 한 줄에 놓는 수와 폭의 비율은 게임과 같게. 폭이 몇 칸뿐인 것은 게임에서도 안 보이는 단추다
+            for (r in win.buttons.indices.chunked(maxOf(1, win.columns)) + listOf(win.buttons.size until all.size)) {
+                val row = ui.horizontal()
+                for (i in r) if (all[i].width >= 10) row.addView(button(i, label(all[i].label), tips[i]), ui.lp(ui.dp(all[i].width * 8 / 5), ui.dp(40), all[i].width.toFloat()).apply { setMargins(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3)) })
+                if (row.childCount > 0) rows.addView(row, ui.lp(Ui.WRAP, Ui.WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            }
         }
+        windows.show(win, SystemClock.uptimeMillis())
     }
 
-    private fun button(win: ServerWindow, b: WindowButton) = ui.button("", "plain") { this.win?.let { press(it, b.press) } }.apply {
-        text = label(b.label)
+    private fun button(i: Int, name: CharSequence, tip: String) = ui.button("", "plain") { windows.pick(SystemClock.uptimeMillis())?.let { press(it, buttonsOf(it)[i].press) } }.apply {
+        text = name
         ui.fit(this)
-        if (b.hover >= 0) tooltipText = windowText(win.hovers[b.hover])
+        if (tip.isNotEmpty()) tooltipText = tip
     }
 }

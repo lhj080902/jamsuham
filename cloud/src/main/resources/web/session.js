@@ -554,7 +554,7 @@ function menuLook(sid, s) {
   if (!w || w.why === 'empty') return { key: 'list' }; // 상자 메뉴, 또는 본문 없이 단추만 있는 서버 창
   if (!w.why && listWanted()) return { key: 'list wanted' };
   const plan = planWindow(sid, s);
-  return plan.why ? { why: plan.why, key: 'list ' + plan.why } : { plan, key: 'picture ' + JSON.stringify([w.buttons, w.cols, w.exit, w.close]) };
+  return plan.why ? { why: plan.why, key: 'list ' + plan.why } : { plan, key: 'picture ' + w.close };
 }
 
 /** 창 소식·그림이 왔다: 떠 있는 메뉴 창이 그림이면 이어서 그리고, 목록이면 보여 주는 방법이 바뀔 때만 다시 만든다 (누르던 단추가 사라지지 않게) */
@@ -602,7 +602,7 @@ export function openMenu(ready) {
     menuTitle(h, m);
     d.append(h);
     if (look.plan) {
-      d.append(...buildPicture(sid, s.window));
+      d.append(...buildPicture(sid));
       footer(d, [t('목록으로', 'List'), 'plain apart', () => wantList(true)]);
       return;
     }

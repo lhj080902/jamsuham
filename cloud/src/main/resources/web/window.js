@@ -5,14 +5,13 @@ import { el, t, toast } from './ui.js';
 import { api, act } from './api.js';
 import { appendSpans } from './chat.js';
 import { glyphSetOf, tableState, windowCell, windowPixels } from './glyphs.js';
-import { makeFont, placeWindow, placeTip, pressAt, hoverAt, targetOf, fitScale, drawScale, keepInside, zoomAt, tooSmall, TAP_ZOOM } from './windowrules.js';
+import { makeFont, placeWindow, placeTip, pressAt, hoverAt, targetOf, fitScale, drawScale, keepInside, zoomAt, tooSmall, makeAim, TAP_ZOOM } from './windowrules.js';
 
 /** session.js 가 채운다: 기다리던 그림·글꼴이 왔거나 다시 봐야 할 때가 됐다 */
 export const windowHooks = { changed: () => {} };
 
 const WAIT_MS = 5000; // 그림을 이만큼 기다려도 다 안 오면 버튼 목록으로 (오면 그때 그림으로)
 const FONT_RETRY_MS = 30_000;
-const CALM_MS = 350; // 창이 막 바뀐 동안에는 누르지 않는다 — 앞 창을 누르던 손가락에 다른 단추가 눌리지 않게
 const HOLD_MS = 450, DOUBLE_MS = 300, SLOP = 8, MARK_MS = 300;
 const TIP_WIDTH = 320; // 설명 상자의 글을 접는 폭 (칸)
 const TILE_BYTES = 64 * 1024 * 1024; // 색을 입혀 둔 그림 칸의 합계
@@ -202,13 +201,14 @@ function cellsOf(placed) {
 
 /**
  * 떠 있는 그림 하나 (메뉴 창은 하나뿐이다). win = 지금 보이는 창, plan = 그 그림(받는 중이면 null), area = 그린 칸의 범위, fit = 배율 1 일 때 한 칸의 px, pic = 그때의 크기, room = 보이는 칸의 크기, space = 그림을 놓을 수 있는 자리(한 번 재어 둔 것),
- * view = {z 키운 배율, x, y 그림 왼쪽 위의 자리}, since = 이 창이 보인 때, fingers = 닿아 있는 손가락, mouse = 마우스가 있는 자리
+ * view = {z 키운 배율, x, y 그림 왼쪽 위의 자리}, spot = 그림이 놓인 자리와 크기, seen = 뜬 그림들(무엇을 보고 눌렀나), aimed = 그 가운데 지금 닿은 손가락이 보고 누른 것, fingers = 닿아 있는 손가락, mouse = 마우스가 있는 자리,
+ * buttons = 진짜 단추의 칸, made = 그것을 무엇으로 만들었나, windows = 진짜 단추가 바뀌지 않은 동안 온 창들
  */
 let v = null;
 export const pictureUp = () => !!v && v.root.isConnected;
 
 /** 그림 칸과 그 아래 줄·진짜 단추를 만든다. 내용은 [showPicture] 가 */
-export function buildPicture(sid, win) {
+export function buildPicture(sid) {
   const root = el('div', 'win');
   const canvas = el('canvas');
   canvas.setAttribute('role', 'img');
@@ -221,53 +221,65 @@ export function buildPicture(sid, win) {
   whole.onclick = () => zoom(1, 0, 0);
   const foot = el('div', 'win-foot');
   foot.append(hint, whole);
-  v = { sid, root, canvas, note, hint, whole, win, plan: null, touch: false, area: null, fit: 1, pic: null, room: null, space: null, view: { z: 1, x: 0, y: 0 }, since: 0, fingers: new Map(), mouse: null, tip: null, hold: 0, moved: false, held: false, grab: null, lastTap: null };
+  const buttons = el('div', 'win-btns');
+  v = { sid, root, canvas, note, hint, whole, win: null, plan: null, touch: false, area: null, fit: 1, pic: null, room: null, space: null, view: { z: 1, x: 0, y: 0 }, spot: '', seen: makeAim(), aimed: null, fingers: new Map(), mouse: null, tip: null, hold: 0, moved: false, held: false, grab: null, lastTap: null, buttons, made: '', windows: makeAim() };
   root.addEventListener('pointerdown', down);
   root.addEventListener('pointermove', move);
   root.addEventListener('pointerup', up);
   root.addEventListener('pointercancel', (e) => up(e, true));
   root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { v.mouse = null; hover(); } });
   root.addEventListener('contextmenu', (e) => e.preventDefault()); // 길게 누르기
-  return [root, foot, realButtons(win)];
+  return [root, foot, buttons];
 }
 
-/** 다이얼로그의 진짜 단추: 그림 아래에, 한 줄에 놓는 수와 폭의 비율은 게임과 같게. 폭이 몇 칸뿐인 것은 게임에서도 안 보이는 단추다 */
-function realButtons(win) {
-  const box = el('div', 'win-btns');
-  const rows = [];
-  win.buttons.forEach((b, i) => { if (i % win.cols === 0) rows.push([]); rows[rows.length - 1].push(b); });
-  if (win.exit) rows.push([win.exit]);
-  for (const r of rows) {
-    const row = el('div');
-    for (const b of r.filter((x) => x.w >= 10)) {
+const buttonsOf = (win) => (win.exit ? [...win.buttons, win.exit] : win.buttons);
+
+/**
+ * 다이얼로그의 진짜 단추를 [win] 의 것으로: 그림 아래에, 한 줄에 놓는 수와 폭의 비율은 게임과 같게. 폭이 몇 칸뿐인 것은 게임에서도 안 보이는 단추다.
+ * 보이는 것이 그대로면 누르던 단추가 사라지지 않게 두고, 누르는 번호는 누를 때 찾는다 — 그림의 상품 수가 바뀌면 번호만 밀린다
+ */
+function showButtons(win) {
+  const all = buttonsOf(win);
+  const title = (b) => (b.h === undefined ? '' : tipText(win.hovers[b.h]));
+  const made = JSON.stringify([win.id, win.cols, win.buttons.length, all.map((b) => [b.t, b.w, title(b)])]);
+  if (made !== v.made) {
+    v.made = made;
+    v.windows.clear();
+    v.space = null;
+    v.buttons.replaceChildren();
+    let row = null;
+    all.forEach((b, i) => {
+      if (i % win.cols === 0 || b === win.exit) v.buttons.append((row = el('div')));
+      if (b.w < 10) return;
       const e = el('button', 'plain');
       e.type = 'button';
       e.style.flexBasis = b.w * 1.6 + 'px';
       appendSpans(e, b.t);
-      if (b.h !== undefined) e.title = tipText(win.hovers[b.h]);
-      e.onclick = () => send(b.p);
+      e.title = title(b);
+      e.onclick = () => { const w = v.windows.pick(performance.now()); if (w) send(w, buttonsOf(w)[i].p); };
       row.append(e);
-    }
-    if (row.childElementCount) box.append(row);
+    });
+    for (const r of [...v.buttons.children]) if (!r.childElementCount) r.remove();
   }
-  return box;
+  v.windows.show(win, performance.now());
 }
 
 /** 떠 있는 그림에 [plan] 을 보여 준다. 같은 창이 다시 온 것이면 키운 자리와 손가락은 그대로 */
 export function showPicture(plan, win) {
   const same = v.plan && v.win.id === win.id;
-  if (plan.wait && same) return; // 새로 필요한 그림이 올 때까지 보던 그림 그대로 (누르면 그 그림의 차례로 나간다)
+  if (plan.wait && same) return; // 새로 필요한 그림이 올 때까지 보던 그림 그대로 (누르면 그 그림의 번호로 나간다)
   v.win = win;
   v.plan = plan.wait ? null : plan;
   v.note.hidden = !plan.wait;
   v.canvas.hidden = !!plan.wait;
   if (!same) {
     v.view = { z: 1, x: 0, y: 0 };
-    v.since = performance.now();
-    v.lastTap = null;
+    v.aimed = v.lastTap = null;
+    grab(); // 앞 창을 키워 보던 자리로 이어서 끌리지 않게
     clearTimeout(v.hold);
     hideTip();
   }
+  showButtons(win);
   if (v.plan) fit();
 }
 
@@ -286,6 +298,9 @@ function fit() {
   v.view = keepInside(v.view, v.pic, v.room);
   place();
   draw();
+  const r = v.root.getBoundingClientRect(), spot = [v.win.id, a.x0, a.y0, a.w, a.h, v.fit, r.left, r.top, v.room.w, v.room.h].join();
+  if (spot !== v.spot) { v.spot = spot; v.seen.clear(); v.aimed = null; }
+  v.seen.show(v.plan, performance.now());
   hover();
 }
 
@@ -320,6 +335,7 @@ function place(glide = false) {
 }
 
 function draw() {
+  if (paintTiles(v.plan.placed.marks) !== 'ok') return; // 설명 상자의 그림을 만드느라 비웠을 수 있다
   const { x0, y0, w, h } = v.area;
   paint(v.canvas, v.plan.placed.marks, drawScale(v.fit * v.view.z * (window.devicePixelRatio || 1), w, h), x0, y0, w, h);
 }
@@ -391,9 +407,8 @@ const NEWS = {
   no_answer: () => t('눌렀지만 답이 없습니다. 잠시 뒤 다시 해 주세요', 'No reply to the press. Please try again shortly'),
 };
 
-/** 지금 보이는 그림의 [k] 번을 누른다. 그사이 창이 바뀌었으면 엔진이 새 창에서 같은 것을 찾고, 없으면 누르지 않는다 */
-async function send(k) {
-  const { id, rev } = v.win;
+/** 창 [win] 의 [k] 번을 누른다. 그사이 창이 바뀌었으면 엔진이 지금 창에서 같은 것을 찾고, 없으면 누르지 않는다 */
+async function send({ id, rev }, k) {
   const r = await act(() => api('POST', `servers/${v.sid}/window/press`, { id, rev, k }));
   if (r && NEWS[r.result]) toast(NEWS[r.result]());
 }
@@ -401,8 +416,8 @@ async function send(k) {
 /** 한 번 누르기. 폰이면 작은 단추는 먼저 키우고, 빈 곳을 두 번 누르면 키우거나 되돌린다 */
 function tap(x, y, touch) {
   const now = performance.now();
-  if (!v.plan || now - v.since < CALM_MS) return;
-  const { placed } = v.plan;
+  if (!v.aimed) return; // 막 뜬 창이거나, 누르고 있는 사이에 다른 창으로 바뀌었다
+  const { win, placed } = v.aimed;
   const hit = pressAt(placed, ...cellAt(x, y));
   if (!hit) {
     const last = v.lastTap;
@@ -413,7 +428,8 @@ function tap(x, y, touch) {
   const b = targetOf(placed, hit);
   if (touch && tooSmall(b.y1 - b.y0, v.fit, v.view.z)) {
     zoom(TAP_ZOOM, x, y, true);
-    v.since = now; // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
+    v.seen.clear(); // 습관처럼 이어서 두 번 눌렀을 때, 커진 그림에서 그 자리에 온 다른 단추가 눌리지 않게
+    v.seen.show(v.plan, now);
     return;
   }
   // 답(0.3~1초)이 오기 전에 눌렸다는 것을 알 수 있게 그 단추에 테두리를 잠깐
@@ -421,7 +437,7 @@ function tap(x, y, touch) {
   Object.assign(mark.style, { left: v.view.x + (b.x0 - v.area.x0) * k + 'px', top: v.view.y + (b.y0 - v.area.y0) * k + 'px', width: (b.x1 - b.x0) * k + 'px', height: (b.y1 - b.y0) * k + 'px' });
   v.root.append(mark);
   setTimeout(() => mark.remove(), MARK_MS);
-  send(hit.press);
+  send(win, hit.press);
 }
 
 const middle = ([a, b]) => (b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : a);
@@ -436,7 +452,7 @@ function down(e) {
   if (e.button !== 0) return;
   const touch = e.pointerType !== 'mouse';
   v.root.setPointerCapture(e.pointerId);
-  if (!v.fingers.size) { v.moved = v.held = false; if (touch) hideTip(); }
+  if (!v.fingers.size) { v.moved = v.held = false; v.aimed = v.seen.pick(performance.now()); if (touch) hideTip(); }
   v.fingers.set(e.pointerId, [e.clientX, e.clientY]);
   clearTimeout(v.hold);
   grab();
