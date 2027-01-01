@@ -25,6 +25,7 @@ import kr.jamsuham.core.text.Whisper
  */
 object Push {
     private const val PREFS = "jamsuham_push"
+    private const val ANSWER_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
     private val sp: SharedPreferences get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -107,6 +108,14 @@ object Push {
     private fun register(s: PushServer) {
         if (registering || !open(s)) return
         registering = true
+        // 구글 플레이 서비스가 아예 답하지 않는 폰이 있다 (예전 판) → 준비하는 중이라고 계속 적어 두지 않는다. 늦게라도 답이 오면 그것을 따른다
+        main.postDelayed({
+            if (registering) {
+                registering = false
+                trouble = tr("구글 플레이 서비스가 답하지 않음", "Google Play services didn't answer")
+                onChange?.invoke()
+            }
+        }, ANSWER_MS)
         try {
             FirebaseMessaging.getInstance().register().addOnCompleteListener { t ->
                 main.post {

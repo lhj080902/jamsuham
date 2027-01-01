@@ -389,7 +389,7 @@ list
 tap "⚙ 설정"; sleep 2
 find_see "시험 알림 보내기"
 adb shell dumpsys package com.google.android.gms | grep -m 1 versionName > "$OUT/gms.txt" 2>&1
-see "구글 푸시에 등록하지 못해" 150
+see "구글 푸시에 등록하지 못해" 90
 shot "12p-alerts-no-google"
 home
 adb shell am force-stop $PKG
@@ -469,7 +469,7 @@ shot "12u-phone-alert"
 list
 row "블록 미니게임" "블록 미니게임"
 see "받은 귓속말: hi"
-no_alert "^whisper"
+no_alert "^whisper.(Alex|Bob)" # 앞에서 누른 시험 알림은 그대로 남아 있다
 list
 row "블록 미니게임" "끊기"
 web wait "$NPCS" -
