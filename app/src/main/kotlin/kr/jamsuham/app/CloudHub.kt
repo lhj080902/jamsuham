@@ -22,6 +22,8 @@ import kr.jamsuham.core.cloud.CloudClient
 import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
+import kr.jamsuham.core.cloud.FeedbackDesk
+import kr.jamsuham.core.cloud.FeedbackItem
 import kr.jamsuham.core.cloud.ListSync
 import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.PhoneIn
@@ -68,6 +70,7 @@ object CloudHub {
     private const val OFFER = "offer"
     /** 아직 웹에 못 올린 차단·해제: "+이름\tuuid" 또는 "-이름" */
     private const val BLOCKS = "blk"
+    private const val DRAFT = "fbDraft"
     /** 화면에 안 보이는 동안 모아 두는 채팅 줄 수 (처음 붙을 때 서버가 주는 수와 같다) */
     private const val SPARE_LINES = 300
     /** 웹이 만든 웨이포인트 번호는 이보다 길지 않다 → 더 긴 것(폰이 만든 UUID 36자)은 아직 웹에 못 올린 것 */
@@ -98,6 +101,8 @@ object CloudHub {
         var skew = 0L
         /** 이 프로세스에서 받은 마지막 줄 순번 (끊겼다 붙을 때 이어 받는 기준) */
         @Volatile var memSeq = 0L
+        /** 건의·문의. 화면이 아니라 연결마다 하나라서, 화면을 닫아도 보내던 것이 이어진다 */
+        val feedback: FeedbackDesk = FeedbackDesk(client, back = ::background, main = { main.post(it) }, changed = { onFeedback?.invoke() }, lost = { if (conn === this) authLost() })
     }
 
     /** 웹의 서버 하나의 지금 모습: 붙을 때 통째로 받고(hello), 그 뒤로는 소식마다 고친다 */
@@ -249,6 +254,24 @@ object CloudHub {
         }
     }
 
+    /** 건의·문의 ([FeedbackActivity]). 연결돼 있지 않으면 null */
+    val feedback: FeedbackDesk? get() = conn?.feedback
+
+    /** 아직 안 본 답이 있는 건의·문의의 수 */
+    var feedbackUnread = 0
+        private set
+
+    /** 건의·문의 화면이 보이는 동안: 보일 것이 바뀌었다고 듣는다 */
+    var onFeedback: (() -> Unit)? = null
+
+    /** 건의·문의 화면에서 쓰던 글 (앱이 꺼져도 남게). 연결이 풀리면 지운다 */
+    var feedbackDraft: String?
+        get() = sp.getString(DRAFT, null)
+        set(v) = sp.edit().putString(DRAFT, v).apply()
+
+    /** 운영자가 이 회원의 이용을 막았다 */
+    val suspended: Boolean get() = license?.suspended == true
+
     /** 이 폰의 연결만 끊는다. 웹에 있는 서버와 클라우드 잠수는 그대로다 */
     fun unlink() {
         val c = conn ?: return
@@ -272,7 +295,7 @@ object CloudHub {
         Questions.cancel("settings")
         Questions.cancel("share")
         val e = sp.edit()
-        for (key in listOf("token", "member", "fresh", DIRTY, GONE, UNDECIDED, ACCOUNT, OVER, OFFER, BLOCKS)) e.remove(key)
+        for (key in listOf("token", "member", "fresh", DIRTY, GONE, UNDECIDED, ACCOUNT, OVER, OFFER, BLOCKS, DRAFT)) e.remove(key)
         e.apply()
         boxes.clear()
         pushing.clear()
@@ -281,6 +304,8 @@ object CloudHub {
         webAccounts = emptyMap()
         holders = emptyList()
         license = null
+        feedbackUnread = 0
+        onFeedback?.invoke()
         // 함께 쓰던 표시(cloudId)는 남겨 둔다 — 같은 회원에 다시 연결하면 그대로 이어진다. 그동안은 이 폰에서 잠수하는 서버
         for (s in store.servers()) {
             if (SessionHub.isRemote(s.id)) SessionHub.remoteEnd(s.id)
@@ -350,8 +375,10 @@ object CloudHub {
             }
             "license" -> {
                 license = license(d)
+                onFeedback?.invoke()
                 return
             }
+            "feedback" -> return feedbackNews(c, d)
             "settings" -> return settings(d.obj("settings"))
             "blocks" -> return takeBlocks(d)
             "newDevice" -> return onGame?.takeIf { d.str("kind") == "game" }?.invoke(d.str("label") ?: "?") ?: say(tr("웹에 새 기기가 연결되었습니다: ${d.str("label") ?: "?"} (본인이 아니면 웹의 계정 창에서 로그아웃시키세요)", "A new device was linked on the web: ${d.str("label") ?: "?"} (if this wasn't you, sign it out in the web's Account window)"))
@@ -442,6 +469,8 @@ object CloudHub {
             settings(m.obj("settings"))
         }
         license = d.obj("license")?.let(::license)
+        feedbackUnread = d.int("feedbackUnread") ?: 0
+        if (onFeedback != null) c.feedback.load()
         webAccounts = d.arr("accounts").mapNotNull { it as? JsonObject }.mapNotNull { a -> a.str("uuid")?.let { WebAccount(it, a.str("name") ?: "?") } }.associateBy { plain(it.uuid) }
         holders = CloudClient.parseHolders(d)
         val before = HashMap(boxes)
@@ -461,6 +490,15 @@ object CloudHub {
         for (s in store.servers()) show(s.id)
         for (e in ears.toList()) e.live(true)
         askFirst()
+    }
+
+    /** 내 건의·문의가 바뀌었다: 답이 왔거나([item][FeedbackItem]), 웹이나 다른 폰에서 보내거나 봤다 */
+    private fun feedbackNews(c: Conn, d: JsonObject) {
+        feedbackUnread = d.int("unread") ?: 0
+        if (onFeedback != null) c.feedback.load()
+        val item = d.obj("item") ?: return
+        val what = FeedbackItem.kindName(item.str("kind").orEmpty()) + " · " + FeedbackItem.statusName(item.str("status").orEmpty())
+        say(tr("건의·문의에 새 답이 있습니다 ($what)", "There is a new reply to your feedback ($what)"))
     }
 
     private fun line(c: Conn, d: JsonObject) {

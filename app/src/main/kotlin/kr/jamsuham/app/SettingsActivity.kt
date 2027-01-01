@@ -20,6 +20,7 @@ class SettingsActivity : BaseActivity() {
 
     private lateinit var ui: Ui
     private lateinit var accounts: AccountsSection
+    private lateinit var feedback: TextView
     /** 스크롤 위치를 다시 만든 뒤에도 유지 */
     private var scroll: ScrollView? = null
 
@@ -29,6 +30,13 @@ class SettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         build(savedInstanceState?.getInt(KEY_SCROLL) ?: 0)
     }
+
+    override fun onResume() {
+        super.onResume()
+        feedback.setTextIfChanged(feedbackLabel())
+    }
+
+    private fun feedbackLabel() = CloudHub.feedbackUnread.let { if (it > 0) tr("새 답 ${it}개 보기", "New replies ($it)") else tr("건의·문의 보내기", "Send feedback") }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -53,6 +61,14 @@ class SettingsActivity : BaseActivity() {
 
         // ---------------------------------------------------------------- 웹·게임 연결
         body.addView(CloudSection(this, ui).card, ui.gap(10))
+
+        // ---------------------------------------------------------------- 건의·문의
+        val talk = ui.card()
+        talk.addView(ui.section(tr("건의·문의", "Feedback")))
+        talk.addView(ui.text(tr("있으면 좋겠는 것, 잘 안 되는 것, 궁금한 것을 보내 주세요.", "Tell us what you would like, what is not working, or what you want to know."), 13f, p.muted))
+        feedback = ui.button(feedbackLabel()) { startActivity(Intent(this, FeedbackActivity::class.java)) }
+        talk.addView(feedback, ui.gap(10).apply { height = ui.dp(44) })
+        body.addView(talk, ui.gap(10))
 
         // ---------------------------------------------------------------- 화면
         val look = ui.card()

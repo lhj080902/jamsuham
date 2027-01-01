@@ -48,9 +48,12 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
     private var playStage = UpdatePrompt.Stage.NONE
     private var playDecision: UpdatePrompt.Decision? = null
 
+    /** 배너에 적은 건의·문의의 새 답 수 */
+    private var shownReplies = 0
     private val ticker = object : Runnable {
         override fun run() {
             renderList()
+            if (CloudHub.feedbackUnread != shownReplies) renderBanners()
             main.postDelayed(this, 1000)
         }
     }
@@ -400,6 +403,14 @@ class MainActivity : BaseActivity(), SessionHub.Observer {
 
     private fun renderBanners() {
         bannerBox.removeAllViews()
+        shownReplies = CloudHub.feedbackUnread
+        if (shownReplies > 0) {
+            bannerBox.addView(banner(
+                tr("건의·문의에 답이 왔습니다", "There is a reply to your feedback"),
+                tr("새 답 ${shownReplies}개", "$shownReplies new"),
+                tr("보기", "View"),
+            ) { startActivity(Intent(this, FeedbackActivity::class.java)) }, ui.gap(10))
+        }
         // 알림을 꺼 두면 잠수 중 고정 알림(끊기 버튼)과 서버 메뉴 알림이 아무 표시 없이 사라진다
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         if (!nm.areNotificationsEnabled()) {

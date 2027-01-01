@@ -51,6 +51,7 @@ object AppInfo {
         box.addView(ui.button(tr("이름·아이콘 이용 안내", "Name and icon usage"), "plain") { showDocument(activity, ui, tr("이름·아이콘 이용 안내", "Name and icon usage"), "trademark.md") }, ui.gap(6))
 
         box.addView(ui.label(tr("문제 알리기", "Report a problem")))
+        box.addView(ui.button(tr("건의·문의", "Feedback"), "plain") { activity.startActivity(Intent(activity, FeedbackActivity::class.java)) })
         box.addView(ui.hint(tr("앱에서 난 오류 내용을 메일로 개발자에게 보냅니다. 보내기 전에 내용을 그대로 볼 수 있습니다.", "Send error details from the app to the developer by email. You can read them before sending.")))
         box.addView(ui.button(tr("오류 보내기", "Send error report"), "plain") { ErrorReports.show(activity, ui) }, ui.gap(4))
 
