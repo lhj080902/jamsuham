@@ -110,7 +110,7 @@ private fun readChecks(c: Checks) {
     fun why(d: Dialog) = WindowReader.read(d).window.let { if (it.body.isEmpty() && it.styles.isEmpty() && it.hovers.isEmpty()) it.why else "내용이 남음" }
     c.check("입력칸이 있으면 그리지 않음", why(dialogOf("""{"type":"minecraft:notice","title":"t","body":{"type":"minecraft:plain_message","contents":"글"},"inputs":[{"type":"minecraft:text","key":"k","label":"이름"}]}""")) == "input")
     c.check("본문이 비었으면(단추만 있는 창) 그리지 않음 — 까만 빈 화면이 된다", why(dialogOf("""{"type":"minecraft:confirmation","title":"t","yes":{"label":"예"},"no":{"label":"아니요"}}""")) == "empty" &&
-        why(talk("\"  \\n \"")) == "empty" && WindowReader.read(talk("\"  \\n .\"")).window.why == null)
+        why(talk("\"  \\n \"")) == "empty" && listOf("\"  \\n .\"", """[" ",{"text":"글","color":"red"}]""").all { WindowReader.read(talk(it)).window.why == null })
     val many = { n: Int, one: (Int) -> String -> talk((0 until n).joinToString(",", "[\"\",", "]", transform = one)) }
     c.check("한도: 줄 200", WindowReader.read(talk("\"" + "a\\n".repeat(199) + "\"")).window.why == null && why(talk("\"" + "a\\n".repeat(200) + "\"")) == "big")
     c.check("한도: 글자 20,000", WindowReader.read(talk("\"" + "a".repeat(20_000) + "\"")).window.why == null && why(talk("\"" + "a".repeat(20_001) + "\"")) == "big")
