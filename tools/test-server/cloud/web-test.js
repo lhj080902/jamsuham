@@ -684,7 +684,9 @@ const PACK_PORT = process.argv[4];
     const waitPxAt = async (dx, dz, want, ms = 4000) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await pxAt(dx, dz); if (v === want) break; await page.waitForTimeout(150); } return v; };
     const listRows = async () => { await page.click('#btn-wps'); await page.waitForSelector('.dialog .wp-list');
       const rows = await page.locator('.dialog .wp-row').allInnerTexts(); return rows.map((r) => r.replace(/\s+/g, ' ').trim()); };
-    const closeDialogNow = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' }); };
+    // 창을 닫으면 화면이 방문 기록도 하나 되돌린다(history.go) — 그게 끝나기 전에 새로고침하면 새로고침이 끊긴다
+    const closeDialogNow = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#shade', { state: 'hidden' });
+      await page.waitForFunction(() => !((history.state || {}).back || []).includes('window')); };
 
     await tapMap(5, 0); // 블록 (15, -4) — 땅(y 63) 위 = 64
     const newTitle = await page.waitForSelector('.dialog h2', { timeout: 3000 }).then((h) => h.textContent(), () => null);
