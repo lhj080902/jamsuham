@@ -25,10 +25,11 @@ object Whispers {
     /** 귓말의 모양이지만 내게 온 것이 아님 (내가 보낸 것, 안내) — 다른 모양으로 더 보지 않는다 */
     private object No : Found
 
-    fun read(plain: String, me: String?, players: Collection<String> = emptyList()): Whisper? {
+    /** [me] = 내 닉네임, [known] = 접속자 목록에 있는 이름인지 (이름일 수 있는 낱말이 여럿일 때만 묻는다) */
+    fun read(plain: String, me: String?, known: (String) -> Boolean = { false }): Whisper? {
         val line = clean(plain)
         if (line.length < 4) return null
-        val r = Reader(me?.takeIf { it.isNotBlank() }, players)
+        val r = Reader(me?.takeIf { it.isNotBlank() }, known)
         return ((r.arrow(line) ?: r.phrase(line) ?: r.tag(line)) as? Yes)?.whisper
     }
 
@@ -108,7 +109,7 @@ object Whispers {
     private val WHO_SAYS = Regex("^([^:|»>]{1,40}?)\\s*[:|»>]\\s*(.+)$")
     private val BARE_MARK = Regex("^(?:귓속말|귓말|✉)\\s*[|:>»-]?\\s*")
 
-    private class Reader(val me: String?, val players: Collection<String>) {
+    private class Reader(val me: String?, val known: (String) -> Boolean) {
 
         /** [s] 가 '나'(내 닉네임 포함)로 시작하면 그 길이, 아니면 0 */
         private fun meAt(s: String): Int {
@@ -243,7 +244,7 @@ object Whispers {
             var s = noGroups(segment).trim()
             if (s.isEmpty()) s = GROUP.findAll(segment).lastOrNull()?.value?.drop(1)?.dropLast(1)?.trim().orEmpty()
             val words = NAME.findAll(s).map { it.value }.filter { w -> w.length >= 3 && w.any { it.isLetter() } && !LEVEL.matches(w) && w.lowercase() !in NOT_NAMES }.toList()
-            (words.firstOrNull { w -> players.any { it.equals(w, ignoreCase = true) } } ?: words.lastOrNull())?.let { return it }
+            (words.takeIf { it.size > 1 }?.firstOrNull(known) ?: words.lastOrNull())?.let { return it }
             s = s.trim { !it.isLetterOrDigit() }.removeSuffix("님").trim()
             if (s.isEmpty() || s.lowercase() in NOT_NAMES || s.none { it.isLetter() }) return null
             if (isMe(s)) return s

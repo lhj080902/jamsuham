@@ -25,11 +25,13 @@ import kr.jamsuham.core.cloud.NEAR_KEY
 import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.TapeSpot
+import kr.jamsuham.core.cloud.PushNote
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.net.AddressResolver
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatAuthor
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.text.Whispers
 import kr.jamsuham.core.text.CommandPrivacy
 import kr.jamsuham.core.text.ItemNames
 import java.net.InetAddress
@@ -227,6 +229,8 @@ class SessionManager(
     private val packs: Packs? = null,
     /** 건의·문의 (3.13.0): 보낸 사람의 새 답 수를 센다 */
     private val feedback: Feedback? = null,
+    /** 폰 알림 (3.15.0): 귓말과 사망 */
+    private val push: Push? = null,
 ) {
     /** 누가 운영 화면을 쓰는가 (주인·관리자) */
     val roles = Roles(config, store)
@@ -666,6 +670,8 @@ class SessionManager(
             "blocks" to blocksJson(member.id),
             "license" to allowanceJson(usable(member.id)),
             "feedbackUnread" to feedbackUnread(member.id, sub),
+            // 앱에만: 구글에 등록할 때 쓰는 값과 이 폰의 지금 등록 (3.15.0)
+            "push" to store.tokenOf(sub.tokenHash)?.takeIf { it.kind == "app" }?.let { push?.helloJson(it.push) },
         )
     }
 
@@ -1325,7 +1331,9 @@ class SessionManager(
 
         val listener = object : SessionListener {
             override fun onStatus(status: SessionStatus) = mine { setStatus(h, box, status) }
-            override fun onLine(line: LogLine) = mine { addLine(h, box, line) }
+            override fun onLine(line: LogLine) = mine {
+                if (addLine(h, box, line) && line.kind == LogLine.Kind.CHAT) pushWhisper(h, box, line)
+            }
             override fun onPlayers(list: PlayerList) = mine { box.players = list; box.playersDirty = true }
             override fun onVitals(vitals: Vitals?) = mine { box.vitals = vitals; box.vitalsDirty = true }
             override fun onInventory(inventory: Inventory) = mine { box.inventory = inventory; box.inventoryDirty = true }
@@ -1336,6 +1344,7 @@ class SessionManager(
             override fun onDeath(death: DeathInfo) = mine {
                 box.death = death
                 publish(h, "death", jsonOf("sid" to id, "death" to Wire.death(death)))
+                push?.send(h.memberId, phonesIn(h, id), PushNote("death", id, box.entry.name, death = death, atMs = death.atMs)) { it.death }
             }
             override fun onResourcePack(url: String, hash: String) = mine {
                 // 지금 보이는 것과 같은 팩을 다시 보내면 아무것도 안 한다 (받는 동안 다시 보내도 받기·알림은 한 번)
@@ -1440,9 +1449,9 @@ class SessionManager(
      * hub 잠금 안에서 부른다. 차단한 사람의 채팅 줄은 보내지도, 버퍼·채팅 기록에 남기지도 않는다 (안내·오류 줄은 거르지 않음).
      * 쓴 사람은 줄 앞 [AUTHOR_SCAN] 자로만 판단한다 — 악의적인 서버가 보낸 수만 자짜리 줄 때문에 네트워크 스레드가 붙잡히지 않게 (3.3.0 검토 C1)
      */
-    private fun addLine(h: MemberHub, box: SessionBox, line: LogLine) {
+    private fun addLine(h: MemberHub, box: SessionBox, line: LogLine): Boolean {
         val chat = if (line.kind == LogLine.Kind.CHAT) line.text.plain.take(AUTHOR_SCAN) else null
-        if (chat != null && blockedBy(chat, h.blocked)) return
+        if (chat != null && blockedBy(chat, h.blocked)) return false
         if (box.chatLog) chatLogs.append(h.memberId, box.entry.id, line.timeMs, line.kind, line.text.plain)
         val seq = h.nextSeq()
         var o = Wire.line(line, seq)
@@ -1462,6 +1471,14 @@ class SessionManager(
             val e = Event("line", json, seq)
             for (s in h.subs) s.offer(e)
         }
+        return true
+    }
+
+    /** 내게 온 귓말이면 폰으로 (3.15.0). 채팅 줄마다 부른다 → 받을 폰이 없는 서버(열쇠 없음)에서는 줄을 보지 않는다 */
+    private fun pushWhisper(h: MemberHub, box: SessionBox, line: LogLine) {
+        val p = push?.takeIf { it.on } ?: return
+        val w = Whispers.read(line.text.plain, box.account?.let { store.account(it)?.name }) { name -> box.players.players.any { it.name.equals(name, ignoreCase = true) } } ?: return
+        p.send(h.memberId, phonesIn(h, box.entry.id), PushNote("whisper", box.entry.id, box.entry.name, w.from, w.text, atMs = line.timeMs)) { it.whisper }
     }
 
     /** 끊는다 — 이 자리에서 잠수 중인(쉬는) 폰도. [device]·[takeBy] = 그 게임(실행 번호)이 이 서버에 들어가려고 끊는 것 (3.10.0). 없는 서버면 false */

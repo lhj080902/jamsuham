@@ -50,6 +50,7 @@ class HttpApi(app: CloudApp) {
     internal val license = app.license
     internal val deposits = app.deposits
     internal val feedback = app.feedback
+    internal val push = app.push
     private val packs = app.packs
     internal val linkCodes = LinkCodes()
     private lateinit var server: HttpServer
@@ -525,6 +526,7 @@ class HttpApi(app: CloudApp) {
             // ---- 이용권·입금 (HttpLicense.kt), 건의·문의 (HttpFeedback.kt), 운영자 (HttpAdmin.kt)
             a == "license" -> licenseRoute(ex, ip, b, c, method)
             a == "feedback" -> feedbackRoute(ex, seg.drop(1), method)
+            a == "push" -> pushRoute(ex, seg.drop(1), method)
             a == "admin" -> adminRoute(ex, seg.drop(1), method)
 
             // ---- 차단 목록 (3.3.0, 회원 단위 — 모든 서버·모든 화면에 같이)
@@ -1031,7 +1033,7 @@ private val ROUTE_WORDS = setOf(
     "waypoints", "pack", "fonts", "img", "npc",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
-    "link", "code", "claim", "ops", "leave", "feedback", "pics", "messages", "seen",
+    "link", "code", "claim", "ops", "leave", "feedback", "pics", "messages", "seen", "push", "test",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

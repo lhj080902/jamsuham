@@ -102,7 +102,7 @@ internal val WHISPERS_NOT = listOf(
 fun whisperTest(): Boolean {
     val c = Checks("whisper")
     val me = "MyNick"
-    fun read(s: String, players: Collection<String> = emptyList()) = Whispers.read(s, me, players)
+    fun read(s: String, vararg players: String) = Whispers.read(s, me) { it in players }
 
     for ((line, want) in WHISPERS_IN) {
         val got = read(line)
@@ -115,7 +115,7 @@ fun whisperTest(): Boolean {
     }
 
     // ------------------------------------------------------------ 이름·한도
-    c.check("접속자 목록에 있는 이름을 먼저", read("[Steve_K The Great -> 나] hi", listOf("Steve_K"))?.from == "Steve_K")
+    c.check("접속자 목록에 있는 이름을 먼저", read("[Steve_K The Great -> 나] hi", "Steve_K")?.from == "Steve_K")
     c.check("내 닉네임을 모르면 '나'로만", Whispers.read("[Steve -> 나] 안녕", null)?.from == "Steve" && Whispers.read("Steve → MyNick: 안녕", null) == null)
     val long = read("[Steve -> 나] " + "가".repeat(1000))
     c.check("글은 ${Whispers.MAX_TEXT}자까지 (${long?.text?.length})", long != null && long.text.length == Whispers.MAX_TEXT + 1 && long.text.endsWith("…"))

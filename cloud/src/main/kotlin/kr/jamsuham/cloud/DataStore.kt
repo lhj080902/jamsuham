@@ -69,6 +69,8 @@ data class TokenRec(
     val ops: Boolean = false,
     /** 이 게임을 이은 코드를 만든 앱의 토큰 해시 (3.11.2, 웹에서 만든 코드로 이었으면 null) — 그 앱을 웹에서 로그아웃시키면 이 게임도 함께 ([DataStore.revokeDevice]) */
     val by: String? = null,
+    /** 이 폰의 푸시 등록 (3.15.0, 앱만) */
+    val push: PushRec? = null,
 )
 
 /** 한 회원(v2 에서는 계정)의 서버 목록과 "잠수 중이어야 하는 서버" (서버 컴퓨터가 다시 켜지면 이어서 접속). [accounts] = 서버 id → 마인크래프트 uuid */
@@ -332,6 +334,19 @@ class DataStore(private val dir: File) {
     /** 이 회원의 모든 기기에서 운영 허용을 끈다 (관리자에서 빠졌을 때) */
     fun clearOps(memberId: String) {
         if (tokens.values.any { it.memberId == memberId && it.ops }) rewriteTokens { if (it.memberId == memberId && it.ops) it.copy(ops = false) else it }
+    }
+
+    /** 이 기기의 푸시 등록을 바꾼다 (null = 지움, [only] 가 있으면 지금 그 번호로 등록돼 있을 때만). 한 폰은 한 기기에만 — 다른 회원으로 다시 연결한 폰의 앞 등록은 지운다 */
+    fun setPush(hash: String, rec: PushRec?, only: String? = null) {
+        var changed = false
+        tokens.computeIfPresent(hash) { _, t ->
+            if (t.push == rec || only != null && t.push?.fid != only) t else t.copy(push = rec).also { changed = true }
+        }
+        if (rec != null) for (t in tokens.values) if (t.hash != hash && t.push?.fid == rec.fid) {
+            tokens.computeIfPresent(t.hash) { _, cur -> cur.copy(push = null) }
+            changed = true
+        }
+        if (changed) saveTokensNow()
     }
 
     fun findToken(token: String): TokenRec? {

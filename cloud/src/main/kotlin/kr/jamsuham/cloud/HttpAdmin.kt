@@ -201,6 +201,12 @@ internal fun HttpApi.adminRoute(ex: HttpExchange, seg: List<String>, method: Str
         // ---- 건의·문의 (3.13.0, HttpFeedback.kt)
         a == "feedback" -> adminFeedbackRoute(ex, by, who, seg.drop(1), method)
 
+        // ---- 폰 알림의 구글 열쇠 (3.15.0, 주인만, HttpPush.kt)
+        a == "push" && b == null -> {
+            op.ownerOnly()
+            adminPushRoute(ex, who, method)
+        }
+
         a == "keys" && b == null && method == "GET" -> {
             val unused = queryOf(ex)["unused"] == "1"
             val keys = license.keys.list().asReversed().filter { !unused || it.usedAt == null && it.revokedAt == null }

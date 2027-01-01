@@ -45,6 +45,8 @@ internal fun appMay(method: String, seg: List<String>): Boolean {
         "presence", "logout", "settings" -> post && seg.size == 1
         // 게임에 적을 코드 (3.11.2). 게임이 할 수 있는 것은 앱도 다 할 수 있으므로, 앱이 만든 코드는 게임에만 쓸 수 있게 하고 ([LinkCodes.Code.app]), 그 앱을 웹에서 로그아웃시키면 그 게임도 함께 로그아웃된다
         "link" -> post && seg.size == 2 && seg[1] == "code"
+        // 이 폰의 푸시 등록 (3.15.0)
+        "push" -> seg.size == 1 && (post || method == "DELETE") || post && seg.size == 2 && seg[1] == "test"
         "blocks" -> (get || post) && seg.size == 1 || post && seg.size == 2 && seg[1] == "remove"
         // 건의·문의 (3.13.0): 보낸 사진을 다시 보는 것은 웹에서만
         "feedback" -> when (seg.size) {

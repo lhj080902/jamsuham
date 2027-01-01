@@ -15,7 +15,7 @@
 - `Wire.API` 1·`LINK_VERSION` 4·`TERMS_VERSION` 2 그대로. 예전 앱·서버는 모르는 키를 무시한다.
 - 웹과 연결하지 않은 폰은 화면이 예전과 같다(알림 스위치 둘만 는다). 결제 이야기 없음.
 - 서버 기록(log)에 귓말 글·보낸 사람·FID·열쇠를 찍지 않는다.
-- 알림 글 300자, 보낸 사람 24자, 회원마다 이어서 10개 + 6초에 하나.
+- 알림 글 300자, 보낸 사람 24자, 회원마다 이어서 20개 + 3초에 하나.
 - 웹·모드에는 알림을 띄우지 않는다.
 
 ## Review Focus
@@ -47,7 +47,7 @@
 ### Task 4: 서버가 보낸다
 **Files:** Create `cloud/.../Push.kt`·`cloud/.../HttpPush.kt`; Modify `DataStore.kt`(`TokenRec.push: PushRec?`), `Sessions.kt`(hello `push`, `onLine`·`onDeath` 뒤), `CloudApp.kt`, `Http.kt`, `HttpLink.kt`(`appMay`), `HttpAdmin.kt`; Test `tools/corebuild/harness/src/main/kotlin/PushTest.kt`(모드 `push`, 가짜 구글 서버)
 **Produces:** REST `POST push {fid, key, whisper, death}`·`DELETE push`·`POST push/test`(앱), `GET|PUT|DELETE admin/push`(주인, `{google, service}`), hello `push {project, app, key, sender, mine: {fid, whisper, death}|null}`(앱 연결에만)
-- [ ] 시험: 등록하고 귓말 → 그 fid 로 하나, 폰 열쇠로 풀면 보낸 사람·글·서버 / 차단한 사람·내가 보낸 것·꺼 둔 스위치 → 없음 / 들어온 폰이 있으면 그 폰만, 없으면 모두, 나간 폰은 아님 / 사망 / 404 → 등록 지움, 503 → 다시, 401 → 접근 열쇠를 새로 받아 다시 / 20번 이어서 → 10개 / 로그아웃·기기 내보내기·탈퇴 → 없음 / 게임·웹 토큰은 403 / 주인만 열쇠를 넣음, 틀린 파일마다 까닭, 다시 켜도 그대로, 파일에 비밀이 그대로 안 보임 / 기록에 글·fid 없음.
+- [ ] 시험: 등록하고 귓말 → 그 fid 로 하나, 폰 열쇠로 풀면 보낸 사람·글·서버 / 차단한 사람·내가 보낸 것·꺼 둔 스위치 → 없음 / 들어온 폰이 있으면 그 폰만, 없으면 모두, 나간 폰은 아님 / 사망 / 404 → 등록 지움, 503 → 다시, 401 → 접근 열쇠를 새로 받아 다시 / 40번 이어서 → 20개 / 로그아웃·기기 내보내기·탈퇴 → 없음 / 게임·웹 토큰은 403 / 주인만 열쇠를 넣음, 틀린 파일마다 까닭, 다시 켜도 그대로, 파일에 비밀이 그대로 안 보임 / 기록에 글·fid 없음.
 - [ ] 실패 → 만듦 → 통과, `nodeunit webapi applink gamelink phonelink` 그대로 → 커밋.
 
 ### Task 5: 웹 (주인의 칸·방침)

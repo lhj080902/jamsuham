@@ -105,7 +105,8 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
     val keys = Keys(File(config.dataDir, "keys.json"))
     val license = License(config, store, premium, ledger, keys)
     val deposits = Deposits(File(config.dataDir, "deposits.json"), license)
-    val auth = MsAuth(config, store, Vault(config.dataDir))
+    private val vault = Vault(config.dataDir)
+    val auth = MsAuth(config, store, vault)
     val redirect = RedirectLogin(config, auth)
     val site = Site(File(config.dataDir, "site.json"))
     val scheduler = Scheduler().also {
@@ -116,7 +117,9 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
     val packs = Packs(File(config.dataDir.absoluteFile.parentFile, "pack-cache"), config.allowPrivateTargets)
     /** 건의·문의 (3.13.0). 사진은 data/ 밖 — 백업에 넣지 않는다 (글은 들어간다) */
     val feedback = Feedback(File(config.dataDir, "feedback.json"), File(config.dataDir.absoluteFile.parentFile, "feedback-pics"))
-    val sessions = SessionManager(config, store, license, auth, scheduler, chatLogs, packs, feedback)
+    /** 폰 알림 (3.15.0). 주인이 구글의 두 파일을 넣기 전에는 아무 일도 하지 않는다 */
+    val push = Push(File(config.dataDir, "push.json"), vault, store)
+    val sessions = SessionManager(config, store, license, auth, scheduler, chatLogs, packs, feedback, push)
     val members = Members(config, store, auth, sessions, feedback)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)
@@ -151,6 +154,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
             chatLogs.close()
             packs.close()
             feedback.close()
+            push.stop()
         } finally {
             dataLock.release()
         }
