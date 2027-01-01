@@ -140,8 +140,77 @@ fun packFixTest(): Boolean {
         c.check("겹치기: 뒤의 팩이 빈칸이면 빈칸만", m1.glyph("f:a", 0xE050) == null && m1.advance("f:a", 0xE050) == 2f)
         val m2 = PackFonts.FontSet.merge(listOf(asSpace, asGlyph))
         c.check("겹치기: 뒤의 팩이 그림이면 그림만", m2.glyph("f:a", 0xE050) != null && m2.advance("f:a", 0xE050) == null)
+        holes(c, ::load)
     } finally {
         server.stop()
     }
     return c.done()
+}
+
+/** 서버 창 그리기(3.16.0): 표에 없는 글자를 기본 글꼴로 그려도 되는 글꼴(plain)과, 다 읽지 못해 어떻게 보일지 모르는 글꼴(holes) */
+private fun holes(c: Checks, load: (ByteArray, Boolean) -> PackFonts.FontSet) {
+    val pic = """{"type":"bitmap","file":"p:font/a.png","ascent":7,"chars":["\uE001"]}"""
+    fun ref(id: String) = """{"type":"reference","id":"$id"}"""
+    fun vanilla(name: String, more: String) = """{"type":"bitmap","file":"minecraft:font/$name.png",$more,"chars":["AB"]}"""
+    fun pack(fonts: Map<String, List<String>>, files: List<CraftEntry> = emptyList()) = craftZip(
+        listOf(CraftEntry("assets/p/textures/font/a.png", realPng(8, 8))) + files +
+            fonts.map { (id, list) -> CraftEntry("assets/${id.substringBefore(':')}/font/${id.substringAfter(':')}.json", """{"providers":[${list.joinToString(",")}]}""".toByteArray()) },
+    )
+    val fonts = mapOf(
+        "p:lone" to listOf(pic),
+        "p:text" to listOf(pic, ref("minecraft:default")),
+        "p:text2" to listOf(ref("p:text")),
+        "p:copied" to listOf(ref("minecraft:include/space"), ref("minecraft:include/default"), ref("minecraft:include/unifont")),
+        "p:ttf" to listOf(pic, """{"type":"ttf","file":"p:x.ttf"}"""),
+        "p:viattf" to listOf(ref("p:ttf")),
+        "p:hex" to listOf("""{"type":"unihex","hex_file":"p:font/mine.zip"}"""),
+        "p:hexvanilla" to listOf("""{"type":"unihex","hex_file":"minecraft:font/unifont.zip"}"""),
+        "p:nopic" to listOf("""{"type":"bitmap","file":"p:font/none.png","ascent":7,"chars":["\uE009"]}"""),
+        "p:badpic" to listOf("""{"type":"bitmap","file":"p:font/huge.png","ascent":7,"chars":["\uE00A"]}"""),
+        "p:noref" to listOf(ref("q:none")),
+        "p:uniform" to listOf(ref("minecraft:uniform")),
+        "p:ascii" to listOf(vanilla("ascii", """"ascent":7""")),
+        "p:lowered" to listOf(vanilla("ascii", """"ascent":-5""")),
+        "p:tall" to listOf(vanilla("accented", """"ascent":10,"height":12""")),
+        "p:squashed" to listOf(vanilla("accented", """"ascent":7""")),
+        "minecraft:default" to listOf(pic, vanilla("nonlatin_european", """"ascent":7""")),
+    )
+    val set = load(pack(fonts, listOf(CraftEntry("assets/p/font/mine.zip", ByteArray(4)), CraftEntry("assets/p/textures/font/huge.png", fakePng(20000, 20000)))), false)
+    c.check("기본 글꼴로 이어지는 글꼴 (${set.plain.sorted()})", set.plain == setOf("minecraft:default", "p:text", "p:text2", "p:copied", "p:hexvanilla", "p:ascii", "p:tall"))
+    c.check("다 읽지 못한 글꼴 (${set.holes.sorted()})", set.holes == setOf("p:ttf", "p:viattf", "p:hex", "p:nopic", "p:badpic", "p:noref", "p:uniform", "p:lowered", "p:squashed"))
+    c.check("읽은 그림은 그대로 씀", set.glyph("p:ttf", 0xE001) != null && set.glyph("p:text2", 0xE001) != null)
+
+    // 바닐라의 글꼴 그림을 바꿔 치운 팩: 기본 글꼴이 어떻게 생겼는지 모른다. 기본 글꼴 설정에서 그 그림을 읽었으면 아는 것
+    val ascii = CraftEntry("assets/minecraft/textures/font/ascii.png", realPng(128, 128))
+    val swapped = load(pack(mapOf("p:text" to listOf(pic, ref("minecraft:default")), "p:lone" to listOf(pic)), listOf(ascii)), false)
+    c.check("바닐라의 글꼴 그림을 바꾼 팩: 기본 글꼴과 그것으로 이어지는 글꼴 (${swapped.holes})", swapped.holes == setOf("minecraft:default", "p:text"))
+    val read = load(pack(mapOf("minecraft:default" to listOf(pic, vanilla("ascii", """"ascent":7"""))), listOf(ascii)), false)
+    c.check("그 그림을 글꼴 설정에서 읽었으면 괜찮음 (${read.holes})", read.holes.isEmpty() && read.glyph(null, 'A'.code) != null)
+
+    val deep = load(pack((0..12).associate { "d:f$it" to listOf(if (it == 12) pic else ref("d:f${it + 1}")) }), false)
+    c.check("참조를 끝까지 따라가지 못한 글꼴 (${deep.holes})", "d:f0" in deep.holes && "d:f12" !in deep.holes)
+    val broken = load(craftZip(listOf(CraftEntry("assets/p/textures/font/a.png", realPng(8, 8)), CraftEntry("assets/p/font/ok.json", """{"providers":[$pic]}""".toByteArray()), CraftEntry("assets/p/font/bad.json", "{{{".toByteArray()))), false)
+    c.check("설정을 읽지 못한 글꼴 (${broken.holes})", broken.holes == setOf("p:bad"))
+    val crowd = (0 until 16).joinToString(",") { r -> "\"" + (0 until 16_000).joinToString("") { String(Character.toChars(0x10000 + r * 16_000 + it)) } + "\"" }
+    val full = load(pack(mapOf("p:big" to listOf("""{"type":"bitmap","file":"p:font/a.png","ascent":7,"chars":[$crowd]}"""))), false)
+    c.check("한도에 걸려 글자를 덜 읽은 글꼴 (${full.holes}, 글자 ${full.glyphCount})", full.holes == setOf("p:big"))
+    val long = """{"providers":[$pic]${" ".repeat(1_900_000)}}""".toByteArray()
+    val many = load(craftZip(listOf(CraftEntry("assets/p/textures/font/a.png", realPng(8, 8))) + (0..6).map { CraftEntry("assets/p/font/f$it.json", long, deflate = true) }), false)
+    c.check("설정이 너무 많아 뒤의 글꼴을 못 읽은 팩은 모든 글꼴 (${many.holes}, 읽은 글꼴 ${many.fonts.size})", many.holes == setOf("*") && many.fonts.size in 1..6)
+
+    // 저장했다 읽어도, 겹쳐도 그대로
+    val cache = File("$TMP/packholes-" + System.nanoTime())
+    val s = RangeServer()
+    try {
+        s.body = pack(fonts)
+        val first = PackFonts.load(s.url, null, cache, 0, CoreLog { _, _, _ -> })
+        val again = PackFonts.load(s.url, null, cache, 0, CoreLog { _, _, _ -> })
+        c.check("저장해 둔 것을 읽어도 같음", first.plain.isNotEmpty() && first.holes.isNotEmpty() && again.plain == first.plain && again.holes == first.holes)
+    } finally {
+        s.stop()
+        cache.deleteRecursively()
+    }
+    fun with(plain: Set<String>, holes: Set<String>) = PackFonts.FontSet(emptyMap(), emptyMap(), plain = plain, holes = holes)
+    val both = PackFonts.FontSet.merge(listOf(with(setOf("a:x"), setOf("a:y")), with(setOf("b:x"), setOf("minecraft:default"))))
+    c.check("겹치기: 모두 모음, 기본 글꼴을 모르면 그것으로 이어지는 글꼴도 모름", both.plain == setOf("a:x", "b:x") && both.holes == setOf("a:y", "minecraft:default", "a:x", "b:x"))
 }

@@ -167,6 +167,10 @@ const mAB = mergeTables([{ id: 'A', gen: 1, table: GA }, { id: 'B', gen: 1, tabl
 const mBA = mergeTables([{ id: 'B', gen: 1, table: SB }, { id: 'A', gen: 1, table: GA }]);
 check('merge: 뒤의 팩이 빈칸이면 빈칸만', [glyphOf(mAB, 'f:a', 0xE050), advanceOf(mAB, 'f:a', 0xE050)], [undefined, 3]);
 check('merge: 뒤의 팩이 그림이면 그림만', [glyphOf(mBA, 'f:a', 0xE050)?.pk, advanceOf(mBA, 'f:a', 0xE050)], ['A', undefined]);
+// 기본 글꼴로 이어지는 글꼴·다 읽지 못한 글꼴 (서버 창 그리기 — 엔진 FontSet.merge 와 같음)
+const mP = mergeTables([{ id: 'A', gen: 1, table: { ...GA, plain: ['a:x', 7], holes: ['a:y'] } }, { id: 'B', gen: 1, table: { ...SB, plain: ['b:x'], holes: ['minecraft:default'] } }]);
+check('merge: plain·holes 모두 모음, 기본 글꼴을 모르면 그것으로 이어지는 글꼴도', [[...mP.plain], [...mP.holes].sort()], [['a:x', 'b:x'], ['a:x', 'a:y', 'b:x', 'minecraft:default']]);
+check('merge: 예전 표(plain·holes 없음)', [[...mAB.plain], [...mAB.holes]], [[], []]);
 
 // 진단 글의 첫 37개 그대로 (#0 ~ #15) + 뒤의 보통 글자
 const G = (c, g) => ({ c, f: UI, g });

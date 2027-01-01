@@ -258,6 +258,21 @@ private fun storeTests(
             imagesOf(t) == listOf(listOf(16, 8)) && rowsOf(t).containsAll(listOf(listOf(0xE001, 0, 0, 0, 2, 1, 8, 7), listOf(0xE002, 0, 1, 0, 2, 1, 8, 7))) &&
             img?.width == 16 && img.height == 8
     }
+    attempt("표에 기본 글꼴로 이어지는 글꼴과 다 읽지 못한 글꼴") {
+        val fs = server().apply {
+            body = craftZip(
+                listOf(
+                    CraftEntry("assets/p/textures/font/a.png", realPng(8, 8)),
+                    CraftEntry("assets/p/font/text.json", """{"providers":[{"type":"bitmap","file":"p:font/a.png","ascent":7,"chars":["\uE001"]},{"type":"reference","id":"minecraft:default"}]}""".toByteArray()),
+                    CraftEntry("assets/p/font/ttf.json", """{"providers":[{"type":"ttf","file":"p:x.ttf"}]}""".toByteArray()),
+                ),
+            )
+        }
+        fetch(packs, "F", fs.url, "f")
+        val t = tableOf(packs, Packs.id(fs.url, "f"))
+        println("    → plain ${t?.get("plain")} holes ${t?.get("holes")}")
+        t?.get("plain").toString() == """["p:text"]""" && t?.get("holes").toString() == """["p:ttf"]"""
+    }
     attempt("ready 면 다시 받지 않음") {
         val before = ps.requests.get()
         var called = false
@@ -301,8 +316,8 @@ private fun storeTests(
         val (first, done) = fetch(packs, "A", ps.url, "h5")
         ps.body = tinyPack()
         val t = tableOf(packs, Packs.id(ps.url, "h5"))
-        println("    → ${(done ?: first).state} 그림 ${imagesOf(t)} 줄 ${rowsOf(t)}")
-        done?.state == "ready" && imagesOf(t) == emptyList<List<Int>>() && rowsOf(t).isEmpty()
+        println("    → ${(done ?: first).state} 그림 ${imagesOf(t)} 줄 ${rowsOf(t)} 모르는 글꼴 ${t?.get("holes")}")
+        done?.state == "ready" && imagesOf(t) == emptyList<List<Int>>() && rowsOf(t).isEmpty() && t?.get("holes").toString() == """["*"]"""
     }
     attempt("받는 양: 넘으면 failed(받는 양 글)·파일 없음, 쉬는 횟수에 안 셈, 다음 날 다시") {
         var qnow = System.currentTimeMillis()
@@ -440,7 +455,7 @@ private fun storeTests(
         val files = File(ip.root, "$id/img").list()?.sorted()
         val cps = rowsOf(tableOf(ip, id)).map { it[0] }
         println("    → ${st.state} 글자 ${st.glyphs} · 그림 파일 $files · 글자 ${cps.map { "%X".format(it) }} · 알림 ${st.report}")
-        st.state == "ready" && st.glyphs == 2 && files == listOf("0.png", "1.png") && cps == listOf(0xE001, 0xE002) &&
+        st.state == "ready" && st.glyphs == 2 && files == listOf("0.png", "1.png") && cps == listOf(0xE001, 0xE002) && tableOf(ip, id)?.get("holes").toString() == """["*"]""" &&
             st.report?.contains("그림 파일이 너무 많아") == true
     }
     attempt("http 는 확인한 주소로 바로 붙고 Host 는 원래 이름 (이름을 다시 묻지 않음)") {

@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 리소스팩 그림 글자 (3.5.0, 설계 7절 5단계). 마인크래프트 서버가 보낸 리소스팩에서 엔진 `PackFonts` 로 그림 글자만 읽어
  * 웹이 쓰는 표(`fonts.json`)와 고친 PNG(`img/<n>.png`)로 [root]`/<팩 id>/` 에 적고, 읽은 것은 메모리에서 버린다.
  *
- * - 팩 id = SHA-1("pack2\n" + 주소 + "\n" + hash). 서버가 알려 준 hash 만으로 캐시하면 다른 회원의 서버가 같은 hash 로 다른 그림을 넣을 수 있다.
+ * - 팩 id = SHA-1("pack3\n" + 주소 + "\n" + hash). 서버가 알려 준 hash 만으로 캐시하면 다른 회원의 서버가 같은 hash 로 다른 그림을 넣을 수 있다.
  *   팩을 읽는 법이 바뀌면 앞 글자를 바꾼다 — 디스크의 표를 다시 만들고, 브라우저도 1년 캐시한 옛 표·그림 대신 새 주소로 받는다 (3.9.2: pack1 → pack2, 숨긴 pack.mcmeta 의 오버레이)
  * - 받는 길은 연결마다(리디렉션 포함) [NetGuard.checkPackUrl] 로 확인하고, 받은 양은 회원마다 하루(한국 날짜) [dayQuota] 까지 센다 (메모리 — 다시 켜면 처음부터).
  * - 같은 팩을 받는 중이면 기다리는 쪽에 붙고, 받는 양은 처음 부른 회원에게만 센다. 이어서 실패한 팩은 엔진의 [PackAttempts] 대로 쉰다(받는 양·밀림은 세지 않음).
@@ -304,10 +304,15 @@ class Packs(
         val fonts = JsonObject()
         var glyphs = 0
         var fontCount = 0
+        val holes = set.holes.toSortedSet()
         for (font in set.fonts.keys.sorted()) {
             val rows = JsonArray()
             for ((cp, g) in set.fonts.getValue(font).entries.sortedBy { it.key }) {
-                val n = index[g.image] ?: continue
+                val n = index[g.image]
+                if (n == null) { // 뺀 그림의 글자: 게임에서는 보인다
+                    holes += "*"
+                    continue
+                }
                 if (g.cols <= 0 || g.rows <= 0) continue
                 rows.add(JsonArray().apply { add(cp); add(n); add(g.col); add(g.row); add(g.cols); add(g.rows); add(g.height); add(g.ascent) })
             }
@@ -324,7 +329,13 @@ class Packs(
             if (rows.size() > 0) spaces.add(font, rows)
         }
         // 웹이 받을 때마다 줄이지 않게 줄인 것도 같이 적는다
-        val table = JsonObject().apply { add("images", sizes); add("fonts", fonts); add("spaces", spaces) }.toString().toByteArray(Charsets.UTF_8)
+        val table = JsonObject().apply {
+            add("images", sizes)
+            add("fonts", fonts)
+            add("spaces", spaces)
+            add("plain", JsonArray().apply { set.plain.sorted().forEach { add(it) } })
+            add("holes", JsonArray().apply { holes.forEach { add(it) } })
+        }.toString().toByteArray(Charsets.UTF_8)
         File(out, "fonts.json").writeBytes(table)
         java.util.zip.GZIPOutputStream(File(out, "fonts.json.gz").outputStream()).use { it.write(table) }
         val gen = clock()
@@ -417,6 +428,6 @@ class Packs(
         private val KST: ZoneId = ZoneId.of("Asia/Seoul")
 
         fun id(url: String, hash: String): String =
-            MessageDigest.getInstance("SHA-1").digest("pack2\n$url\n$hash".toByteArray()).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-1").digest("pack3\n$url\n$hash".toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }

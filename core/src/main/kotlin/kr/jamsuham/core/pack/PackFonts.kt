@@ -54,6 +54,10 @@ object PackFonts {
         val spaces: Map<String, Map<Int, Float>> = emptyMap(),
         /** 여러 팩을 겹친 결과일 때: 그림 경로 → 그 그림이 온 팩에서의 보관 열쇠 ([imageKey]) */
         private val imageKeys: Map<String, String> = emptyMap(),
+        /** 바닐라 기본 글꼴로 이어지는 글꼴: 표에 없는 글자는 게임에서 기본 글꼴로 보인다. 기본 글꼴 자신은 적혀 있지 않아도 그렇다 */
+        val plain: Set<String> = emptySet(),
+        /** 다 읽지 못한 글꼴(ttf, 없는 그림·참조…): 표에 없는 글자가 게임에서 어떻게 보이는지 모른다. `"*"` = 한도에 걸려 덜 읽은 팩이라 모든 글꼴이 그렇다 */
+        val holes: Set<String> = emptySet(),
     ) {
         val glyphCount: Int get() = fonts.values.sumOf { it.size }
 
@@ -109,6 +113,7 @@ object PackFonts {
                 val images = HashMap<String, ByteArray>()
                 val spaces = HashMap<String, HashMap<Int, Float>>()
                 val keys = HashMap<String, String>()
+                val plain = sets.flatMapTo(HashSet()) { it.plain }
                 sets.forEachIndexed { i, set ->
                     for ((font, map) in set.spaces) {
                         val sp = spaces.getOrPut(font) { HashMap() }
@@ -130,15 +135,29 @@ object PackFonts {
                         }
                     }
                 }
-                return FontSet(fonts, images, null, spaces, keys)
+                return FontSet(fonts, images, null, spaces, keys, plain, withPlain(sets.flatMapTo(HashSet()) { it.holes }, plain))
             }
+
+            /** 기본 글꼴을 다 모르면 그것으로 이어지는 글꼴도 모르는 것이다 */
+            internal fun withPlain(holes: Set<String>, plain: Set<String>) = if (DEFAULT_FONT in holes) holes + plain else holes
         }
+
+        internal fun reported(report: String?) = FontSet(fonts, images, report, spaces, imageKeys, plain, holes)
     }
 
     const val DEFAULT_FONT = "minecraft:default"
+
+    /** 가리키기만 하면 바닐라 기본 글꼴(의 일부)이 이어지는 것 */
+    private val VANILLA_FONTS = setOf(DEFAULT_FONT, "minecraft:include/space", "minecraft:include/default", "minecraft:include/unifont")
+
+    /** 바닐라 기본 글꼴의 그림과 그 높이·ascent. 팩이 이것을 그대로 옮겨 적은 것은(그림 파일은 팩에 없다) 기본 글꼴과 같다 — 높이를 바꿔 적었으면 우리가 모르는 글꼴 */
+    private val VANILLA_PICTURES = mapOf("ascii" to (8 to 7), "accented" to (12 to 10), "nonlatin_european" to (8 to 7))
+        .mapKeys { "assets/minecraft/textures/font/${it.key}.png" }
+    private const val VANILLA_HEX = "minecraft:font/unifont.zip"
     // 아래 한도 값을 바꾸면(특히 늘리면) 이 번호도 올릴 것 — 한도에 걸려 일부만 읽은 결과도 그대로 저장된다
     // 7: 숨긴 pack.mcmeta 의 오버레이·먼저 나온 공급자 우선(빈칸과 그림 사이) — 예전에 잘못 읽어 둔 결과를 쓰지 않게 (앱 2.8.2 / 클라우드 3.9.2)
-    private const val CACHE_VERSION = 7
+    // 8: 기본 글꼴로 이어지는 글꼴·다 읽지 못한 글꼴 (서버 창 그리기, 앱 2.14.0 / 클라우드 3.16.0)
+    private const val CACHE_VERSION = 8
 
     /** 부분 다운로드로 받는 양의 상한 (글꼴 json + png 합계) */
     private const val MAX_RANGED_BYTES = 40L * 1024 * 1024
@@ -227,7 +246,7 @@ object PackFonts {
             // 부분 다운로드로 zip 목록을 하나도 못 읽었으면(보호된 팩 등), 받을 수 있는 크기일 때 통째로 받아
             // 자바 zip 읽기(마인크래프트와 같은 방식)로 다시 시도한다
             if (source is RangedZip && source.empty && source.total > maxFullBytes) {
-                set = FontSet(set.fonts, set.images, spaces = set.spaces, report = set.report + tr("\n통째로 받기: ", "\nFull download: ") +
+                set = set.reported(set.report + tr("\n통째로 받기: ", "\nFull download: ") +
                     if (maxFullBytes <= 0) tr("와이파이에서만 받기라서 건너뜀 (와이파이에서 다시 접속하면 시도)", "skipped: Wi-Fi only (will try when you reconnect on Wi-Fi)") else tr("너무 커서 건너뜀 (${source.total / 1048576}MB)", "skipped: too large (${source.total / 1048576}MB)"))
             }
             if (source is RangedZip && source.empty && source.total <= maxFullBytes) {
@@ -235,20 +254,20 @@ object PackFonts {
                 val full = try {
                     FullZip.download(open(url, null, net), maxFullBytes, File(cacheDir, "$key.download"), net)
                 } catch (t: Throwable) {
-                    set = FontSet(set.fonts, set.images, spaces = set.spaces, report = set.report + tr("\n통째로 받기 실패: ${t.message ?: t.javaClass.simpleName}", "\nFull download failed: ${t.message ?: t.javaClass.simpleName}"))
+                    set = set.reported(set.report + tr("\n통째로 받기 실패: ${t.message ?: t.javaClass.simpleName}", "\nFull download failed: ${t.message ?: t.javaClass.simpleName}"))
                     null
                 }
                 if (full != null) {
                     try {
                         val again = extract(full, log)
-                        set = FontSet(again.fonts, again.images, spaces = again.spaces, report = tr("통째로 받아 다시 읽음\n", "Downloaded in full and re-read\n") + again.report + tr("\n[부분 다운로드 때]\n", "\n[With partial download]\n") + set.report)
+                        set = again.reported(tr("통째로 받아 다시 읽음\n", "Downloaded in full and re-read\n") + again.report + tr("\n[부분 다운로드 때]\n", "\n[With partial download]\n") + set.report)
                     } finally {
                         full.close()
                     }
                 }
             }
             val secs = (System.currentTimeMillis() - started) / 1000.0
-            set = FontSet(set.fonts, set.images, spaces = set.spaces, report = (set.report ?: "") + tr("\n받는 데 ${"%.1f".format(secs)}초", "\nDownload took ${"%.1f".format(secs)}s") + (source.stats?.let { " ($it)" } ?: ""))
+            set = set.reported((set.report ?: "") + tr("\n받는 데 ${"%.1f".format(secs)}초", "\nDownload took ${"%.1f".format(secs)}s") + (source.stats?.let { " ($it)" } ?: ""))
             log.i("리소스팩 그림 글자 ${set.glyphCount}개, ${"%.1f".format(secs)}초 ${source.stats ?: ""}")
             // 그림 글자가 없으면 저장하지 않는다 (읽는 방법을 고친 뒤에도 실패한 결과를 계속 보여 주지 않게, 다음 접속 때 다시 시도)
             if (set.glyphCount > 0) writeCache(dir, set)
@@ -272,8 +291,12 @@ object PackFonts {
         val types = java.util.TreeMap<String, Int>()
         // 한도에 걸려 일부만 읽었을 때의 이유 (상태 탭에 보임)
         val limits = LinkedHashSet<String>()
-        fun limit(note: String) {
+        val plain = HashSet<String>()
+        val holes = HashSet<String>()
+        /** [font] = 그것 때문에 덜 읽은 글꼴 (null = 뒤의 글꼴을 모두 못 읽음) */
+        fun limit(note: String, font: String?) {
             if (limits.size < 6) limits += note
+            holes += font ?: "*"
         }
         var jsonBytes = 0L
         var jsonNodes = 0
@@ -282,7 +305,7 @@ object PackFonts {
         for (name in names) {
             val m = fontRe.find(name) ?: continue
             if (jsonBytes > MAX_TOTAL_JSON_BYTES) {
-                limit(tr("글꼴 설정이 너무 많아 일부만 읽음", "Too many font configs; read only part"))
+                limit(tr("글꼴 설정이 너무 많아 일부만 읽음", "Too many font configs; read only part"), null)
                 break
             }
             val id = "${m.groupValues[1]}:${m.groupValues[2]}"
@@ -294,7 +317,7 @@ object PackFonts {
                 // 읽어 두는 것은 providers 뿐이다. 너무 촘촘한 설정은 건너뛰고 나머지는 계속 읽는다
                 val nodes = if (list == null) 0 else countNodes(list, MAX_JSON_NODES - jsonNodes)
                 if (jsonNodes + nodes > MAX_JSON_NODES) {
-                    limit(tr("글꼴 설정이 너무 복잡해 일부만 읽음", "Font configs are too dense; read only part"))
+                    limit(tr("글꼴 설정이 너무 복잡해 일부만 읽음", "Font configs are too dense; read only part"), id)
                     continue
                 }
                 jsonNodes += nodes
@@ -302,6 +325,7 @@ object PackFonts {
             } catch (t: Throwable) {
                 log.w("글꼴 설정을 읽지 못했습니다: $name (${t.message})")
                 errors += tr("글꼴 설정 읽기 실패 $name: ${t.message}", "Failed to read font config $name: ${t.message}")
+                holes += id
             }
         }
         val fonts = HashMap<String, MutableMap<Int, Glyph>>()
@@ -327,15 +351,20 @@ object PackFonts {
             if (work <= MAX_WORK) return true
             if (!overworked) {
                 overworked = true
-                limit(tr("글꼴이 너무 복잡해 일부만 읽음", "Fonts are too complex; read only part"))
+                limit(tr("글꼴이 너무 복잡해 일부만 읽음", "Fonts are too complex; read only part"), null)
             }
             return false
         }
 
-        fun addProviders(target: MutableMap<Int, Glyph>, spaceTarget: MutableMap<Int, Float>, list: List<JsonObject>, depth: Int) {
-            if (depth > 8 || overworked) return
+        /** [id] = 처음 펼치기 시작한 글꼴 */
+        fun addProviders(id: String, target: MutableMap<Int, Glyph>, spaceTarget: MutableMap<Int, Float>, list: List<JsonObject>, depth: Int) {
+            if (overworked) return
+            if (depth > 8) {
+                holes += id
+                return
+            }
             if (++visits > MAX_PROVIDER_VISITS) {
-                limit(tr("글꼴 참조가 너무 많아 일부만 읽음", "Too many font references; read only part"))
+                limit(tr("글꼴 참조가 너무 많아 일부만 읽음", "Too many font references; read only part"), id)
                 return
             }
             for (p in list) {
@@ -343,20 +372,28 @@ object PackFonts {
                 val type = p.get("type")?.asString ?: "?"
                 if (depth == 0) types[type] = (types[type] ?: 0) + 1
                 when (type) {
-                    "reference" -> providers[normalize(p.get("id")?.asString ?: continue)]?.let { addProviders(target, spaceTarget, it, depth + 1) }
+                    "reference" -> {
+                        val ref = normalize(p.get("id")?.asString ?: continue)
+                        if (ref in VANILLA_FONTS) plain += id else if (ref !in providers) holes += id
+                        providers[ref]?.let { addProviders(id, target, spaceTarget, it, depth + 1) }
+                    }
                     "bitmap" -> {
                         val file = p.get("file")?.asString ?: continue
                         val path = texturePath(file)
-                        if (!zip.has(path)) { missing += path; continue }
-                        if (path in rejected) continue
+                        val height = p.get("height")?.asInt ?: 8
+                        val ascent = p.get("ascent")?.asInt ?: 7
+                        if (!zip.has(path)) {
+                            missing += path
+                            if (VANILLA_PICTURES[path] == height to ascent) plain += id else holes += id
+                            continue
+                        }
+                        if (path in rejected) { holes += id; continue }
                         val rows = p.getAsJsonArray("chars")?.map { it.asString } ?: continue
                         if (rows.isEmpty()) continue
                         // 이 공급자의 글자를 모두 훑는다 (참조될 때마다 다시)
                         if (!spend(rows.size + rows.sumOf { it.length })) return
                         val cols = rows.maxOf { it.codePointCount(0, it.length) }
                         if (cols <= 0) continue
-                        val height = p.get("height")?.asInt ?: 8
-                        val ascent = p.get("ascent")?.asInt ?: 7
                         // 이 공급자가 정할 글자: 0 은 빈 칸, 이미 앞 공급자가 정한 글자는 그대로 (바닐라: 먼저 나온 공급자가 우선 — 빈칸 공급자도)
                         val claims = LinkedHashMap<Int, Glyph>()
                         rows.forEachIndexed { r, row ->
@@ -366,7 +403,7 @@ object PackFonts {
                                 val cp = row.codePointAt(i)
                                 if (cp != 0 && cp != 0x20 && cp !in target && cp !in spaceTarget && cp !in claims) {
                                     if (glyphs + claims.size >= MAX_GLYPHS) {
-                                        limit(tr("그림 글자가 너무 많아 ${MAX_GLYPHS}개까지만 읽음", "Too many glyphs; read only the first $MAX_GLYPHS"))
+                                        limit(tr("그림 글자가 너무 많아 ${MAX_GLYPHS}개까지만 읽음", "Too many glyphs; read only the first $MAX_GLYPHS"), id)
                                         break
                                     }
                                     claims[cp] = Glyph(path, c, r, cols, rows.size, height, ascent)
@@ -381,6 +418,7 @@ object PackFonts {
                         if (path !in images) {
                             if (imagesFull) {
                                 rejected += path
+                                holes += id
                                 continue
                             }
                             val ok = try {
@@ -390,13 +428,13 @@ object PackFonts {
                                     // 크기를 못 읽은 그림(보호된 팩의 망가진 PNG 등)은 그대로 둔다 — 앱이 풀기 전에 다시 본다
                                     size != null && !imageSizeOk(size.first, size.second) -> {
                                         rejected += path
-                                        limit(tr("그림이 너무 큼: $path (${size.first}x${size.second})", "Image too large: $path (${size.first}x${size.second})"))
+                                        limit(tr("그림이 너무 큼: $path (${size.first}x${size.second})", "Image too large: $path (${size.first}x${size.second})"), id)
                                         false
                                     }
                                     imageBytes + bytes.size > MAX_TOTAL_IMAGE_BYTES -> {
                                         rejected += path
                                         imagesFull = true
-                                        limit(tr("그림이 너무 많아 일부만 읽음 (합계 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 까지)", "Too many images; read only part (up to ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB in total)"))
+                                        limit(tr("그림이 너무 많아 일부만 읽음 (합계 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 까지)", "Too many images; read only part (up to ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB in total)"), id)
                                         false
                                     }
                                     else -> {
@@ -411,7 +449,7 @@ object PackFonts {
                                 errors += tr("그림 읽기 실패 $path: ${t.message}", "Failed to read image $path: ${t.message}")
                                 false
                             }
-                            if (!ok) continue
+                            if (!ok) { holes += id; continue }
                         }
                         target.putAll(claims)
                         glyphs += claims.size
@@ -428,7 +466,8 @@ object PackFonts {
                             if (cp !in spaceTarget && cp !in target) spaceTarget[cp] = a
                         }
                     }
-                    else -> {} // ttf, unihex 등은 그림이 아니라 건너뜀
+                    // ttf, unihex 등은 그림이 아니라 건너뜀
+                    else -> if (type == "unihex" && normalize(p.get("hex_file")?.asString ?: "") == VANILLA_HEX) plain += id else holes += id
                 }
             }
         }
@@ -441,12 +480,14 @@ object PackFonts {
             val target = HashMap<Int, Glyph>()
             val spaceTarget = HashMap<Int, Float>()
             visits = 0
-            addProviders(target, spaceTarget, list, 0)
+            addProviders(id, target, spaceTarget, list, 0)
             if (spaceTarget.isNotEmpty()) spaces[id] = spaceTarget
             // 그림을 못 읽은 글자는 뺀다
             target.entries.removeIf { it.value.image !in images }
             if (target.isNotEmpty()) fonts[id] = target
         }
+        // 바닐라의 글꼴 그림을 바꿔 치운 팩: 기본 글꼴이 어떻게 생겼는지 모른다 (글꼴 설정이 그 그림을 가리켜서 읽었으면 표에 있다)
+        if (VANILLA_PICTURES.keys.any { it !in images && zip.has(it) }) holes += DEFAULT_FONT
         // 그림 글자가 없을 때 이유를 찾을 수 있도록 팩 안 모습을 요약한다 (상태 탭에 보임)
         val report = buildString {
             append(tr("파일 ${names.size}개", "${names.size} files"))
@@ -464,7 +505,7 @@ object PackFonts {
                 if (jsons.isNotEmpty()) append(tr("\n글꼴처럼 보이는 파일: ", "\nFiles that look like fonts: ") + jsons.joinToString())
             }
         }
-        return FontSet(fonts, images, report, spaces)
+        return FontSet(fonts, images, report, spaces, plain = plain, holes = FontSet.withPlain(holes, plain))
     }
 
     private fun cacheKey(url: String, hash: String?): String =
@@ -596,6 +637,8 @@ object PackFonts {
         val fonts: Map<String, Map<String, Glyph>> = emptyMap(),
         val report: String? = null,
         val spaces: Map<String, Map<String, Float>>? = null,
+        val plain: Set<String>? = null,
+        val holes: Set<String>? = null,
     )
 
     private fun readCache(dir: File): FontSet? {
@@ -610,7 +653,7 @@ object PackFonts {
                 }
             }
             val spaces = data.spaces.orEmpty().mapValues { (_, m) -> m.mapKeys { it.key.toInt() } }
-            FontSet(fonts, images, data.report, spaces)
+            FontSet(fonts, images, data.report, spaces, plain = data.plain.orEmpty(), holes = data.holes.orEmpty())
         } catch (_: Throwable) {
             null
         }
@@ -624,6 +667,8 @@ object PackFonts {
                 set.fonts.mapValues { (_, m) -> m.mapKeys { it.key.toString() } },
                 set.report,
                 set.spaces.mapValues { (_, m) -> m.mapKeys { it.key.toString() } },
+                set.plain,
+                set.holes,
             )
             File(dir, "fonts.json").writeText(gson.toJson(index))
         } catch (_: Throwable) {

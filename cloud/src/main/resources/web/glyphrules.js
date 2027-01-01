@@ -15,15 +15,19 @@ const isInt = (v) => Number.isInteger(v);
  * 팩들의 표를 겹친다. [list] = [{id, gen, table}] (서버가 보낸 차례). 뒤의 팩이 같은 (글꼴, 글자)를 덮는다 (바닐라·엔진 merge 와 같은 차례).
  * 글자 하나는 그림이거나 빈칸이거나 하나뿐이다 — 뒤의 팩이 빈칸으로 정하면 앞 팩의 그림을, 그림으로 정하면 앞 팩의 빈칸을 지운다 (3.9.2).
  * 글자 하나 G = {pk: 팩 id, gen, img: 그림 번호, col, row, cols, rows, h: 높이, asc, sw·sh: 그림 가로세로}.
+ * plain = 바닐라 기본 글꼴로 이어지는 글꼴, holes = 다 읽지 못해 표에 없는 글자를 모르는 글꼴 ('*' = 모든 글꼴) — 서버 창 그리기(3.16.0), 엔진 FontSet 과 같음.
  * any = 모든 글꼴을 합친 표 (기본 글꼴 먼저, 그다음 다른 글꼴을 나온 차례로 비어 있을 때만) — 글꼴이 안 맞는 개인 사용 영역 글자용
  */
 export function mergeTables(list) {
   const fonts = new Map();
   const spaces = new Map();
+  const plain = new Set();
+  const holes = new Set();
   for (const item of list || []) {
     const table = item && item.table;
     if (!table || typeof table !== 'object') continue;
     const images = Array.isArray(table.images) ? table.images : [];
+    for (const [names, all] of [[table.plain, plain], [table.holes, holes]]) for (const f of Array.isArray(names) ? names : []) if (typeof f === 'string') all.add(f);
     for (const [font, rows] of Object.entries(table.spaces || {})) {
       if (!Array.isArray(rows)) continue;
       let m = spaces.get(font);
@@ -52,7 +56,8 @@ export function mergeTables(list) {
   const def = fonts.get(DEFAULT_FONT);
   if (def) for (const [cp, g] of def) any.set(cp, g);
   for (const [font, m] of fonts) if (font !== DEFAULT_FONT) for (const [cp, g] of m) if (!any.has(cp)) any.set(cp, g);
-  return { fonts, spaces, any };
+  if (holes.has(DEFAULT_FONT)) for (const f of plain) holes.add(f);
+  return { fonts, spaces, any, plain, holes };
 }
 
 /**
