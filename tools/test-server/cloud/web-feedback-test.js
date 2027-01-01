@@ -498,6 +498,8 @@ function turned(jpg) {
     await ivy.click(`.fb-item[data-id="${last}"] .fb-more`);
     await ivy.click('#fb-send');
     await signOut(ivy);
+    // 로그인 화면은 실시간 연결이 끊긴 것으로 먼저 뜨기도 한다 — 지우는 것은 [로그아웃] 의 답이 온 뒤
+    await until(ivy, () => !Object.values(localStorage).some((v) => v.includes('만 글')), null, 3000);
     const remains = [await inStore('만 글'), (await ivy.textContent('#feedback')).includes('보내는 사이에')];
     note('[로그아웃] 뒤에 남은 것', remains);
     check('[로그아웃] 을 누르면 이 브라우저에 쓰던 글이 남지 않음', !remains.some(Boolean));

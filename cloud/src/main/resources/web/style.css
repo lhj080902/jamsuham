@@ -497,6 +497,7 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
   .sess-head { padding-top: 8px; padding-bottom: 8px; }
   .acct-label { display: none; } /* "계정:" 글을 빼서 상태와 한 줄인 계정 이름이 말줄임에 덜 잘리게 (360px 폰에서 다 보임, 3.6.3) */
 }
+@media (max-width: 440px) { .top.ops .logo { display: none; } } /* [운영 (n)] 이 하나 더 있는 사람 */
 @media (max-width: 340px) { .logo { display: none; } }
 .lic-wrap { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 560px; margin: 0 auto; padding: 16px; }
 .lic-wrap h2 { margin: 0 0 8px; font-size: calc(20px * var(--ts)); }
