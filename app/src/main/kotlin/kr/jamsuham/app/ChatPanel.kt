@@ -422,6 +422,7 @@ class ChatPanel(
         live = true
         syncSearchBack()
         SessionHub.addObserver(this)
+        WhisperNotifier.clear(activity, serverId)
         playerPanel.glyphs = SessionHub.glyphs(serverId)
         adapter.reload()
         onPlayers(serverId, SessionHub.players(serverId))

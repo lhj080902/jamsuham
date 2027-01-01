@@ -142,6 +142,20 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         request("POST", "feedback/$id/seen")
     }
 
+    /** 이 폰의 푸시 등록 (3.15.0): [fid] = 구글이 준 번호, [key] = 내용을 잠글 열쇠 */
+    fun push(fid: String, key: String, whisper: Boolean, death: Boolean) {
+        post("push", "fid" to fid, "key" to key, "whisper" to whisper, "death" to death)
+    }
+
+    fun pushOff() {
+        request("DELETE", "push")
+    }
+
+    /** 이 폰에 시험 알림을 보내 달라고 한다. 안 되면 [CloudException] (push_off·not_registered·push_failed) */
+    fun pushTest() {
+        request("POST", "push/test")
+    }
+
     override fun deleteFeedback(id: String) {
         request("DELETE", "feedback/$id")
     }

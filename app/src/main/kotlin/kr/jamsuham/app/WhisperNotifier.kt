@@ -1,0 +1,70 @@
+package kr.jamsuham.app
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import kr.jamsuham.core.text.Whisper
+
+/**
+ * 귓말 알림 (2.13.0): 보낸 사람이 제목, 글이 내용이고 같은 사람의 것은 한 알림에 쌓인다. 누르면 그 서버의 채팅이 열리고, 그 채팅을 보면 지워진다.
+ * 폰 잠수의 것은 [SessionHub] 가, 클라우드 잠수의 것은 푸시([Push])가 부른다 — 둘 다 앱을 안 보고 있을 때만.
+ */
+object WhisperNotifier {
+    private const val CHANNEL = "whisper"
+    private const val ID = 3
+    /** 한 알림에 쌓아 보여 주는 글 수 */
+    private const val KEEP = 8
+    /** 같은 사람이 이 안에 또 보내면 소리 없이 글만 더한다 (여러 줄로 나눠 치는 사람) */
+    private const val QUIET_MS = 4_000L
+
+    private fun prefix(serverId: String) = "$CHANNEL:$serverId:"
+
+    fun show(context: Context, serverId: String, serverName: String, whisper: Whisper, atMs: Long) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("귓말 알림", "Whisper alerts"), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = tr("잠수 중 귓말이 왔을 때", "When someone whispers to you while AFK")
+        })
+        val tag = prefix(serverId) + whisper.from
+        // 떠 있는 알림에서 앞의 글을 꺼내 잇는다 (푸시는 앱이 꺼져 있을 때도 와서 기억해 둘 곳이 없다)
+        val before = nm.activeNotifications.firstOrNull { it.tag == tag }
+            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }?.messages.orEmpty().takeLast(KEEP - 1)
+        val sender = Person.Builder().setName(whisper.from).build()
+        val style = NotificationCompat.MessagingStyle(Person.Builder().setName(tr("나", "Me")).build())
+        for (m in before) style.addMessage(m)
+        style.addMessage(whisper.text, atMs, sender)
+        val request = 400_000 + (serverId.hashCode() and 0xffff) // 메뉴·사망 알림과 겹치지 않게
+        val open = PendingIntent.getActivities(
+            context, request,
+            arrayOf(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                Intent(context, ChatActivity::class.java).putExtra(ChatActivity.EXTRA_ID, serverId),
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val icon = context.resources.getIdentifier("ic_stat_afk", "drawable", context.packageName).takeIf { it != 0 } ?: android.R.drawable.stat_notify_chat
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(icon)
+            .setStyle(style)
+            .setSubText(serverName)
+            .setWhen(atMs)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(before.lastOrNull()?.let { atMs - it.timestamp < QUIET_MS } == true)
+            .build()
+        try {
+            nm.notify(tag, ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /** 이 서버의 채팅을 보고 있다 → 그 서버의 귓말 알림을 지운다 */
+    fun clear(context: Context, serverId: String) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        for (n in nm.activeNotifications) if (n.tag?.startsWith(prefix(serverId)) == true) nm.cancel(n.tag, n.id)
+    }
+}

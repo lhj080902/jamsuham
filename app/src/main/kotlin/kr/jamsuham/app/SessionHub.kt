@@ -51,6 +51,8 @@ object SessionHub {
     private class Entry {
         var session: AfkSession? = null
         var token: Any? = null
+        /** 이 잠수에 쓰는 닉네임 (귓말이 내게 온 것인지) */
+        var me: String? = null
         /** 클라우드에서 도는 잠수 (이 폰에는 세션이 없고, 상태·채팅을 클라우드에서 받아 보여 준다) */
         var remote = false
         /** 클라우드가 알려 준 데이터 사용량 (클라우드 쪽 컴퓨터가 쓴 양) */
@@ -379,6 +381,7 @@ object SessionHub {
         val e = clear(context, serverId, keep)
         val myToken = Any()
         e.token = myToken
+        e.me = Store(context).server(serverId)?.let { if (it.demo) kr.jamsuham.core.demo.DemoServer.NAME else AccountStore(context).get(it.accountId)?.name }
         val listener = object : SessionListener {
             override fun onDuplicateLogin() {
                 // 웹과 자리를 맞추는 잠수면 게임인지 확인하고 쉰다. 아니면 이어서 오는 "멈춤" 소식대로 멈춘다
@@ -390,7 +393,12 @@ object SessionHub {
             }
 
             override fun onLine(line: LogLine) {
-                main.post { if (e.token === myToken) publishLine(serverId, line) }
+                main.post {
+                    if (e.token === myToken) {
+                        publishLine(serverId, line)
+                        if (line.kind == LogLine.Kind.CHAT && !JamsuApp.inForeground && AppSettings.whisperAlerts) alertWhisper(serverId, e, line)
+                    }
+                }
             }
 
             override fun onMenu(menu: Menu?) {
@@ -456,7 +464,7 @@ object SessionHub {
                         e.lastDeath = death
                         for (o in observers.toList()) o.onDeath(serverId, death)
                         // 앱을 안 보고 있을 때 죽으면 알림으로 알려 준다
-                        if (!JamsuApp.inForeground) DeathNotifier.show(appContext, serverId, death)
+                        if (!JamsuApp.inForeground && AppSettings.deathAlerts) DeathNotifier.show(appContext, serverId, death)
                     }
                 }
             }
@@ -754,6 +762,13 @@ object SessionHub {
         ChatLog.append(serverId, line)
         noteError(serverId, line)
         for (o in observers.toList()) o.onLine(serverId, line)
+    }
+
+    /** 폰 잠수에 온 귓말을 알린다 (클라우드 잠수의 것은 서버가 푸시로 보낸다). 차단한 사람의 것은 아니다 */
+    private fun alertWhisper(serverId: String, e: Entry, line: LogLine) {
+        if (BlockList.blocks(line)) return
+        val w = Whispers.read(line.text.plain, e.me) { name -> e.players.players.any { it.name.equals(name, ignoreCase = true) } } ?: return
+        WhisperNotifier.show(appContext, serverId, Store(appContext).server(serverId)?.displayName ?: tr("서버", "Server"), w, line.timeMs)
     }
 
     /** 화면에 나온 오류 줄(킥 사유, 멈춘 이유)을 "오류 보내기"의 최근 기록에 넣는다 */

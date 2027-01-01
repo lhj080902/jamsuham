@@ -65,6 +65,9 @@ object AppSettings {
     @Volatile var defaultResumeOnBoot = true; private set
     /** 잠수 알림에 데이터 사용량 줄 보이기 */
     @Volatile var notifyDataUsage = true; private set
+    /** 앱을 안 보고 있을 때 귓말·사망을 알린다 (2.13.0. 클라우드 잠수의 것은 푸시로 — [Push]) */
+    @Volatile var whisperAlerts = true; private set
+    @Volatile var deathAlerts = true; private set
     /** 채팅 화면을 보는 동안 화면 꺼짐 막기 */
     @Volatile var keepScreenOn = false; private set
     /** 채팅 줄 앞에 시간 표시 */
@@ -85,6 +88,8 @@ object AppSettings {
         defaultPackWifiOnly = sp.getBoolean("default_pack_wifi_only", true)
         defaultResumeOnBoot = sp.getBoolean("default_resume_on_boot", true)
         notifyDataUsage = sp.getBoolean("notify_data_usage", true)
+        whisperAlerts = sp.getBoolean("whisper_alerts", true)
+        deathAlerts = sp.getBoolean("death_alerts", true)
         keepScreenOn = sp.getBoolean("keep_screen_on", false)
         chatTimestamps = sp.getBoolean("chat_timestamps", true)
         dataSaver = enumOr(sp.getString("data_saver", null), DataSaver.OFF)
@@ -114,6 +119,8 @@ object AppSettings {
     fun setDefaultPackWifiOnly(v: Boolean) { defaultPackWifiOnly = v; sp.edit().putBoolean("default_pack_wifi_only", v).apply(); changed() }
     fun setDefaultResumeOnBoot(v: Boolean) { defaultResumeOnBoot = v; sp.edit().putBoolean("default_resume_on_boot", v).apply(); changed() }
     fun setNotifyDataUsage(v: Boolean) { notifyDataUsage = v; sp.edit().putBoolean("notify_data_usage", v).apply(); changed() }
+    fun setWhisperAlerts(v: Boolean) { whisperAlerts = v; sp.edit().putBoolean("whisper_alerts", v).apply(); changed() }
+    fun setDeathAlerts(v: Boolean) { deathAlerts = v; sp.edit().putBoolean("death_alerts", v).apply(); changed() }
     fun setKeepScreenOn(v: Boolean) { keepScreenOn = v; sp.edit().putBoolean("keep_screen_on", v).apply(); changed() }
     fun setDataSaver(v: DataSaver) { dataSaver = v; sp.edit().putString("data_saver", v.name).apply(); changed() }
 

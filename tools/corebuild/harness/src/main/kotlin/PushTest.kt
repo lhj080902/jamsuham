@@ -4,8 +4,12 @@ import com.sun.net.httpserver.HttpServer
 import kr.jamsuham.cloud.jsonOf
 import kr.jamsuham.core.DeathInfo
 import kr.jamsuham.core.LogLine
+import kr.jamsuham.core.cloud.CloudClient
+import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.PushBox
+import kr.jamsuham.core.cloud.PushDesk
 import kr.jamsuham.core.cloud.PushNote
+import kr.jamsuham.core.cloud.PushServer
 import kr.jamsuham.core.text.ChatText
 import java.io.File
 import java.net.InetSocketAddress
@@ -25,6 +29,7 @@ import java.util.concurrent.Executors
 fun pushTest(): Boolean {
     val c = Checks("push")
     sealing(c)
+    desk(c)
     System.setProperty("jamsu.devLogin", "true")
     val google = FakeGoogle()
     System.setProperty("jamsu.googleUrl", google.url)
@@ -55,6 +60,28 @@ private fun sealing(c: Checks) {
     val huge = PushNote("death", "x".repeat(40), "가".repeat(5000), from = "가".repeat(5000), text = "가".repeat(5000), death = DeathInfo(5, "가".repeat(5000), "가".repeat(5000), "가".repeat(5000), "가".repeat(5000)), atMs = 5)
     val big = PushBox.seal(huge, key)
     c.check("가장 긴 것도 한도 안 (${big.length})", big.length < 3900 && PushBox.open(big, key)?.server?.startsWith("가가") == true)
+}
+
+/** 앱이 언제 구글에 등록하고, 서버에 알리고, 지우는지 */
+private fun desk(c: Checks) {
+    fun server(json: String) = PushServer.parse(JsonParser.parseString(json) as? JsonObject)
+    val fresh = server("""{"project":"p1","sender":"12","app":"1:12:android:a","key":"AIza"}""")
+    fun mine(fid: String, whisper: Boolean, death: Boolean) = server("""{"project":"p1","sender":"12","app":"1:12:android:a","key":"AIza","mine":{"fid":"$fid","whisper":$whisper,"death":$death}}""")
+    c.check("서버의 값 읽기", fresh?.let { it.project == "p1" && it.sender == "12" && it.app == "1:12:android:a" && it.key == "AIza" && it.mine == null } == true && mine("f1", true, false)?.mine == PushServer.Mine("f1", true, false))
+    c.check("없거나 모자란 값이면 아직 켜지 않은 서버", listOf("null", "{}", """{"project":"p1","app":"a","sender":"1"}""", """{"project":"","app":"a","sender":"1","key":"k"}""").all { server(it) == null })
+    val table = listOf(
+        Triple("서버가 아직 켜지 않음 → 아무것도", PushDesk.next(null, "f1", true, true), PushDesk.Do.NOTHING),
+        Triple("처음 → 구글에 등록", PushDesk.next(fresh, null, true, true), PushDesk.Do.REGISTER),
+        Triple("번호가 있는데 서버가 모름 → 알림", PushDesk.next(fresh, "f1", true, false), PushDesk.Do.UPLOAD),
+        Triple("서버가 아는 것과 같음 → 아무것도", PushDesk.next(mine("f1", true, false), "f1", true, false), PushDesk.Do.NOTHING),
+        Triple("번호가 바뀜 → 알림", PushDesk.next(mine("f0", true, true), "f1", true, true), PushDesk.Do.UPLOAD),
+        Triple("귓말 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", false, true), PushDesk.Do.UPLOAD),
+        Triple("사망 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", true, false), PushDesk.Do.UPLOAD),
+        Triple("둘 다 끔 → 지움", PushDesk.next(mine("f1", true, true), "f1", false, false), PushDesk.Do.FORGET),
+        Triple("둘 다 끔, 서버도 모름 → 아무것도 (구글에 등록하지 않음)", PushDesk.next(fresh, null, false, false), PushDesk.Do.NOTHING),
+        Triple("서버는 아는데 이 폰이 번호를 잃음 → 다시 등록", PushDesk.next(mine("f1", true, true), null, true, true), PushDesk.Do.REGISTER),
+    )
+    for ((name, got, want) in table) c.check(name + if (got == want) "" else " ($got)", got == want)
 }
 
 /** 구글 흉내: 열쇠(JWT)를 받아 접근 열쇠를 주고, 보내 달라는 것을 적어 둔다 */
@@ -287,6 +314,14 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     clear()
     chat("[Steve -> 나] 남은 폰")
     c.check("로그아웃한 폰·내보낸 폰에는 안 감", got(2, 500).map { it.fid } == listOf(fs[2]))
+
+    // ------------------------------------------------------------ 앱이 쓰는 통신 그대로
+    val p4 = phone(third, "P4"); val cc = CloudClient(base, p4.token); val k4 = PushBox.newKey()
+    fun told() = PushServer.parse(hello(p4).getAsJsonObject("push"))
+    c.check("앱의 통신: 등록 → 서버가 아는 값 → 시험 → 지움", PushDesk.next(told(), "fid4_0123456789", true, false) == PushDesk.Do.UPLOAD && cc.push("fid4_0123456789", k4, true, false).let { true } &&
+        PushDesk.next(told(), "fid4_0123456789", true, false) == PushDesk.Do.NOTHING && google.sent.clear().let { true } && cc.pushTest().let { true } && got(1).single().note(k4)?.kind == "test" &&
+        PushDesk.next(told(), "fid4_0123456789", false, false) == PushDesk.Do.FORGET && cc.pushOff().let { true } && told()?.mine == null)
+    c.check("앱의 통신: 시험이 안 되면 까닭", try { cc.pushTest(); false } catch (e: CloudException) { e.code == "not_registered" })
 
     // ------------------------------------------------------------ 다시 켜도, 빼면
     clear()
