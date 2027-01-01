@@ -15,6 +15,9 @@ on:
         type: choice
         options: ["", smoke, versions, insets, link, window]
         default: ""
+      api:
+        description: "link·window 를 볼 안드로이드 (API 번호)"
+        default: "34"
   # play-review 브랜치에 올리면 바로 돈다 (main 에 올리지 않고 고쳐 가며 시험할 때)
   push:
     branches: [play-review]
@@ -182,7 +185,7 @@ jobs:
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ inputs.api || 34 }}
           target: google_apis
           arch: x86_64
           profile: pixel_2

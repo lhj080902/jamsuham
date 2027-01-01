@@ -472,7 +472,7 @@ class WindowFrame(private val ui: Ui, private val picture: WindowView, private v
     private val root = ui.vertical()
     private val side = ui.vertical()
     private val title = ui.marquee(ui.text("", 16f, bold = true))
-    private val hint = ui.text(tr("두 손가락으로 키우기 · 길게 누르면 설명", "Pinch to zoom · hold for details"), 12f, ui.p.muted).apply { gravity = Gravity.CENTER }
+    private val hint = ui.text("", 12f, ui.p.muted).apply { gravity = Gravity.CENTER }
     private val whole = ui.button(tr("전체 보기", "Show all")) { picture.showAll() }.apply { visibility = View.GONE }
     private val middle = ui.vertical().apply { gravity = Gravity.CENTER }
     private val rows = ui.vertical()
@@ -517,7 +517,8 @@ class WindowFrame(private val ui: Ui, private val picture: WindowView, private v
         foot.orientation = if (w) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         val pad = ui.dp(10)
         side.setPadding(pad, pad, pad, pad)
-        for (b in footButtons) foot.addView(ui.fit(b), if (w) ui.lp(Ui.MATCH, ui.dp(38)).apply { topMargin = ui.dp(4) } else ui.lp(0, ui.dp(44), 1f).apply { setMargins(ui.dp(3), ui.dp(6), ui.dp(3), 0) })
+        hint.text = tr("두 손가락으로 키우기 · 길게 누르면 설명", "Pinch to zoom · hold for details").let { if (w) it.replace(" · ", "\n") else it }
+        for (b in footButtons) foot.addView(ui.fit(b), if (w) ui.lp(Ui.MATCH, ui.dp(38)).apply { topMargin = ui.dp(4) } else ui.lp(0, ui.dp(44), 1f).apply { setMargins(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3)) })
         if (w) root.addView(picture, ui.lp(0, Ui.MATCH, 1f))
         else {
             title.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(8))
