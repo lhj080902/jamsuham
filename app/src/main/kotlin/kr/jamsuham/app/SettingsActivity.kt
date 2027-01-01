@@ -1,11 +1,15 @@
 package kr.jamsuham.app
 
+import android.Manifest
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -23,6 +27,8 @@ class SettingsActivity : BaseActivity() {
     private lateinit var feedback: TextView
     /** 스크롤 위치를 다시 만든 뒤에도 유지 */
     private var scroll: ScrollView? = null
+    /** 클라우드 잠수의 알림이 지금 어떤지 */
+    private var pushState: TextView? = null
 
     override fun settingsAffectLayout() = false
 
@@ -34,6 +40,13 @@ class SettingsActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         feedback.setTextIfChanged(feedbackLabel())
+        Push.onChange = ::showPushState
+        showPushState() // 안드로이드 설정에서 알림을 켜고 돌아왔을 수 있다
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Push.onChange = null
     }
 
     private fun feedbackLabel() = CloudHub.feedbackUnread.let { if (it > 0) tr("새 답 ${it}개 보기", "New replies ($it)") else tr("건의·문의 보내기", "Send feedback") }
@@ -134,6 +147,12 @@ class SettingsActivity : BaseActivity() {
         // ---------------------------------------------------------------- 알림
         val notify = ui.card()
         notify.addView(ui.section(tr("알림", "Notifications")))
+        notify.addView(toggle(tr("귓말 알림", "Whisper alerts"), AppSettings.whisperAlerts) { AppSettings.setWhisperAlerts(it); alertsChanged(it) })
+        notify.addView(toggle(tr("사망 알림", "Death alerts"), AppSettings.deathAlerts) { AppSettings.setDeathAlerts(it); alertsChanged(it) })
+        notify.addView(ui.hint(tr("앱을 보고 있지 않을 때 알려 줍니다. 귓말은 보낸 사람과 글이 보입니다", "You're alerted when you aren't looking at the app. Whisper alerts show the sender and the message")))
+        pushState = ui.hint("").also { notify.addView(it, ui.gap(4)) }
+        notify.addView(ui.button(tr("시험 알림 보내기", "Send a test alert"), "plain") { testAlert() }, ui.gap(8).apply { height = ui.dp(44) })
+        showPushState()
         notify.addView(toggle(tr("잠수 알림에 데이터 사용량 표시", "Show data usage in the AFK notification"), AppSettings.notifyDataUsage) { AppSettings.setNotifyDataUsage(it) })
         notify.addView(ui.button(tr("안드로이드 알림 설정 열기", "Open Android notification settings"), "plain") {
             try {
@@ -287,6 +306,37 @@ class SettingsActivity : BaseActivity() {
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(row)
+        }
+    }
+
+    /** 귓말·사망 스위치를 바꿨다: 웹에 알리고, 켰으면 알림이 허락되어 있는지도 본다 */
+    private fun alertsChanged(on: Boolean) {
+        Push.sync()
+        if (on) askNotifications()
+        showPushState()
+    }
+
+    /** 알림이 허락되지 않았으면 묻는다 (안드로이드 13+) */
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
+        }
+    }
+
+    private fun showPushState() {
+        val blocked = !(getSystemService(NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+        val text = if (blocked) tr("안드로이드 설정에서 이 앱의 알림이 꺼져 있어 아무 알림도 오지 않습니다", "Notifications for this app are off in Android settings, so nothing will arrive") else Push.state()
+        pushState?.text = text.orEmpty()
+        pushState?.visibility = if (text == null) View.GONE else View.VISIBLE
+    }
+
+    /** 클라우드 잠수의 알림까지 되는 폰이면 웹을 거쳐(구글 푸시로), 아니면 이 폰에서 바로 */
+    private fun testAlert() {
+        askNotifications()
+        if (!Push.ready) return WhisperNotifier.test(this)
+        CloudHub.ask({ it.pushTest() }) { failed ->
+            toast(if (failed == null) tr("보냈습니다. 몇 초 안에 알림이 오면 됩니다", "Sent. The alert should arrive within a few seconds")
+            else tr("보내지 못했습니다: ${failed.message}", "Couldn't send it: ${failed.message}"))
         }
     }
 

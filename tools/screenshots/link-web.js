@@ -12,12 +12,15 @@
 //   node link-web.js at <id>            그 잠수의 자리 "x z" (소수 첫째 자리까지)
 //   node link-web.js game <id> <초> [quit]  모드를 넣은 게임이 그 서버에 들어가 <초> 동안 있다가 나온 뒤 잠수를 다시 켜 달라고 한다 (quit = 켜 달라고 하지 않음)
 //   node link-web.js feedback <첫 글> [글자]  웹에서 보이는 그 건의·문의의 한 줄 "<번호> <종류> <상태> 사진 <수>장 글 <수>개 새 답|본 것 <함께 보낸 것>" (없으면 "없음") 에 그 글자가 나올 때까지 30초 기다린다
+//   node link-web.js google             가짜 구글 푸시(18786). 클라우드가 보낸 것을 LINK_GOOGLE 파일에 한 줄씩 적는다 (끝나지 않는다)
+//   node link-web.js pushed [초]        클라우드가 구글에 보낸 것 가운데 아직 안 꺼낸 다음 것의 내용(잠근 글)을 찍는다. 그 안(기본 20초)에 안 오면 종료 코드 1
 //   node link-web.js reply <번호> <상태> <글>  운영자(시험 닉네임 WebAdmin)가 상태를 바꾸고 답한다
-// 환경 변수: LINK_STATE (토큰을 둘 파일), LINK_HOST (서버 주소의 앞부분, 기본 10.0.2.2 = 에뮬레이터에서 본 PC)
+// 환경 변수: LINK_STATE (토큰을 둘 파일), LINK_GOOGLE (구글에 온 것을 둘 파일), LINK_HOST (서버 주소의 앞부분, 기본 10.0.2.2 = 에뮬레이터에서 본 PC)
 const fs = require('fs');
 const BASE = 'http://127.0.0.1:18787/api/';
 const STATE = process.env.LINK_STATE || '/tmp/link-web.json';
 const HOST = process.env.LINK_HOST || '10.0.2.2';
+const GOOGLE = process.env.LINK_GOOGLE || '/tmp/link-google.jsonl';
 const [cmd, id, arg, how] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const saved = () => JSON.parse(fs.readFileSync(STATE, 'utf8'));
@@ -29,6 +32,13 @@ async function call(method, path, body, token) {
   return o;
 }
 const web = (method, path, body) => call(method, path, body, saved().token);
+
+/** 운영자 (시험 닉네임 WebAdmin — link-host.sh 의 admins) */
+async function admin() {
+  const { token } = await call('POST', 'login/dev', { name: 'WebAdmin', client: 'app' });
+  await call('POST', 'terms', { version: (await call('GET', 'info')).termsVersion, age: 'adult' }, token);
+  return (method, path, body) => call(method, path, body, token);
+}
 
 /** 웹이 처음 받는 소식 (hello): 회원의 서버와 잠수 상태, 누가 어디에 들어가 있는지 */
 async function hello() {
@@ -85,6 +95,13 @@ async function game(sid, seconds, back) {
       await web('POST', 'terms', { version: termsVersion, age: 'adult' });
       await web('PUT', 'servers/pair', { name: '웹에서 고친 이름', address: HOST + ':25565', walkOnJoin: false, joinCommands: [] });
       await web('PUT', 'servers/web', { name: '웹에만 있는 서버', address: HOST + ':25568', walkOnJoin: false });
+      // 폰 알림(구글 푸시)의 두 파일. 구글은 이 파일의 가짜(google)
+      const { privateKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+      await (await admin())('PUT', 'admin/push', {
+        google: JSON.stringify({ project_info: { project_id: 'jamsu-link', project_number: '123456789012' }, client: [{ client_info: { mobilesdk_app_id: '1:123456789012:android:0123456789abcdef',
+          android_client_info: { package_name: 'kr.jamsuham.app' } }, api_key: [{ current_key: 'AIzaSyFAKE-fake-FAKE-fake-FAKE-fake-FAKE' }] }] }),
+        service: JSON.stringify({ type: 'service_account', project_id: 'jamsu-link', private_key_id: 'k', private_key: privateKey, client_email: 'link@jamsu-link.iam' }),
+      });
       break;
     }
     case 'code': console.log((await web('POST', 'link/code', {})).code); break;
@@ -147,10 +164,37 @@ async function game(sid, seconds, back) {
       break;
     }
     case 'reply': {
-      const { token } = await call('POST', 'login/dev', { name: 'WebAdmin', client: 'app' });
-      await call('POST', 'terms', { version: (await call('GET', 'info')).termsVersion, age: 'adult' }, token);
-      const { item } = await call('GET', 'admin/feedback/' + id, null, token);
-      await call('POST', 'admin/feedback/' + id, { was: item.status, status: arg, text: how }, token);
+      const op = await admin();
+      const { item } = await op('GET', 'admin/feedback/' + id);
+      await op('POST', 'admin/feedback/' + id, { was: item.status, status: arg, text: how });
+      break;
+    }
+    case 'google': {
+      fs.writeFileSync(GOOGLE, '');
+      require('http').createServer((q, r) => {
+        let body = '';
+        q.on('data', (d) => { body += d; }).on('end', () => {
+          const send = q.url.endsWith('messages:send') && JSON.parse(body);
+          if (send && !send.validate_only) fs.appendFileSync(GOOGLE, JSON.stringify(send.message) + '\n');
+          const ok = q.url === '/token' ? { access_token: 'at', expires_in: 3599 } : send && !send.validate_only && { name: 'projects/jamsu-link/messages/1' };
+          r.statusCode = ok ? 200 : 404;
+          r.end(JSON.stringify(ok || { error: { code: 404, status: 'NOT_FOUND' } }));
+        });
+      }).listen(18786, '127.0.0.1');
+      await new Promise(() => {});
+      break;
+    }
+    case 'pushed': {
+      const n = saved().pushed || 0;
+      for (const end = Date.now() + 1000 * (id || 20); Date.now() < end; await sleep(300)) {
+        const line = fs.readFileSync(GOOGLE, 'utf8').split('\n').slice(0, -1)[n];
+        if (!line) continue;
+        fs.writeFileSync(STATE, JSON.stringify({ ...saved(), pushed: n + 1 }));
+        console.log(JSON.parse(line).data.e);
+        return;
+      }
+      console.log('구글에 온 것이 없음');
+      process.exitCode = 1;
       break;
     }
     case 'game': await game(id, Number(arg), how !== 'quit'); break;

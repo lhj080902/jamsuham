@@ -25,6 +25,7 @@ class JamsuApp : Application() {
         DropLocks.init(this)
         // PhoneSeats 먼저: 폰 잠수가 끝나면 자리를 비운 뒤에 클라우드 화면으로 바꾼다
         PhoneSeats.init(this)
+        Push.init(this) // 푸시가 꺼져 있던 앱을 깨웠을 때도 여기까지만 거친다
         CloudHub.init(this)
         // 화면이 하나라도 보이는지 (메뉴 알림을 띄울지 판단용)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -63,7 +64,7 @@ class JamsuApp : Application() {
     }
 
     companion object {
-        private var started = 0
+        @Volatile private var started = 0
         val inForeground: Boolean get() = started > 0
     }
 }
@@ -115,12 +116,13 @@ object DeathNotifier {
 
     private fun id(serverId: String) = 200_000 + (serverId.hashCode() and 0xffff) // 메뉴 알림·업데이트 알림과 겹치지 않게
 
-    fun show(context: Context, serverId: String, death: kr.jamsuham.core.DeathInfo) {
+    /** [serverName] = 이 폰의 목록에 아직 없는 서버일 때 쓸 이름 (푸시로 온 것) */
+    fun show(context: Context, serverId: String, death: kr.jamsuham.core.DeathInfo, serverName: String? = null) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("사망 알림", "Death alerts"), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = tr("잠수 중 캐릭터가 죽었을 때", "When your character dies while AFK")
         })
-        val name = Store(context).server(serverId)?.displayName ?: tr("서버", "Server")
+        val name = Store(context).server(serverId)?.displayName ?: serverName ?: tr("서버", "Server")
         val open = PendingIntent.getActivities(
             context, id(serverId),
             arrayOf(

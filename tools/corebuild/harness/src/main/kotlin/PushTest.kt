@@ -231,7 +231,7 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     chat("Steve » 나 밥먹음"); chat("[나 -> Steve] 응"); chat("<Steve> 안녕"); run().events.onLine(LogLine(1, LogLine.Kind.SYSTEM, ChatText.of("[Steve -> 나] 안내 줄")))
     c.check("여느 채팅·내가 보낸 것·안내 줄은 아님", got(1, 400).isEmpty())
     web.call("POST", "blocks", jsonOf("name" to "Pest"))
-    chat("[Pest -> 나] 광고")
+    chat("[Pest -> 나] 광고"); chat("<귓속말> Pest → 나: 광고") // 뒤의 것은 채팅에서 쓴 사람을 못 알아보는 모양 (ChatAuthor)
     c.check("차단한 사람의 것도 아님", got(1, 400).isEmpty())
     chat("[Steve -> 나] 또")
     c.check("접근 열쇠는 한 번 받아 계속 씀", got(2).size == 2 && google.tokens == before)

@@ -5,7 +5,7 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         // 앱 컴파일 확인(:appcheck)만 여기서 앱이 쓰는 안드로이드 라이브러리를 받는다 — androidx.core(두 판), Google 의 앱 안 업데이트(Play 판). 그 밖의 것은 여기서 찾지 않는다
-        google { content { includeGroup("androidx.core"); includeGroup("com.google.android.play"); includeGroup("com.google.android.gms") } }
+        google { content { includeGroup("androidx.core"); includeGroup("com.google.firebase"); includeGroup("com.google.android.play"); includeGroup("com.google.android.gms") } }
     }
 }
 rootProject.name = "corebuild"

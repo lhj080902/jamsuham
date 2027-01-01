@@ -34,6 +34,7 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
+import kr.jamsuham.core.cloud.PushServer
 import kr.jamsuham.core.cloud.npcRef
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
@@ -195,6 +196,9 @@ object CloudHub {
 
     val linked: Boolean get() = conn != null
 
+    /** 지금 웹과 이어져 있는지 (앱을 보는 동안만) */
+    val connected: Boolean get() = conn?.connected == true
+
     /** 연결한 회원의 이름 */
     val member: String get() = sp.getString("member", null).orEmpty()
 
@@ -295,6 +299,7 @@ object CloudHub {
         val c = conn
         conn = null
         PhoneSeats.unlink()
+        Push.unlinked()
         c?.stream?.stop()
         Questions.cancel("settings")
         Questions.cancel("share")
@@ -473,6 +478,7 @@ object CloudHub {
             settings(m.obj("settings"))
         }
         license = d.obj("license")?.let(::license)
+        Push.hello(PushServer.parse(d.obj("push")))
         feedbackUnread = d.int("feedbackUnread") ?: 0
         if (onFeedback != null) c.feedback.load()
         webAccounts = d.arr("accounts").mapNotNull { it as? JsonObject }.mapNotNull { a -> a.str("uuid")?.let { WebAccount(it, a.str("name") ?: "?") } }.associateBy { plain(it.uuid) }
@@ -1331,6 +1337,15 @@ object CloudHub {
 
     private fun background(job: () -> Unit) {
         Thread(job, "jamsuham-cloud-ask").apply { isDaemon = true; start() }
+    }
+
+    /** 연결한 웹에 하나 시킨다. [done] = 성공이면 null (메인 스레드에서. 그사이 연결이 바뀌었으면 부르지 않는다) */
+    fun ask(job: (CloudClient) -> Unit, done: (Exception?) -> Unit) {
+        val c = conn ?: return
+        background {
+            val failed = attempt { job(c.client) }
+            main.post { if (conn === c && (failed == null || !lost(failed))) done(failed) }
+        }
     }
 
     private fun attempt(job: () -> Unit): Exception? = try {

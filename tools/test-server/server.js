@@ -142,7 +142,7 @@ server.on('playerJoin', (client) => {
   }
   if (scenario === 'npc') {
     // NPC 우클릭 시험 (npc.js): 1.21.4 = 시키는 대로 NPC·사람을 세우고 받은 것을 돌려줌, 다른 버전 = 주민 하나를 세우고 받은 우클릭·팔만 돌려줌
-    require('./npc')({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe })(client)
+    require('./npc')({ mcData, text, sendChat, sendFlatChunks, sendLogin, sendWhisper, die, safe })(client)
     return
   }
   if (scenario === 'course') {
@@ -350,16 +350,21 @@ function stayChat (client) {
     } else if (msg === 'menuclose') {
       safe(() => client.write('close_window', { windowId: 7 }))
     } else if (msg === 'die' && nbtChat) {
-      safe(() => {
-        client.write('update_health', { health: 0, food: 20, foodSaturation: 5 })
-        client.write('death_combat_event', { playerId: (mcData.loginPacket && mcData.loginPacket.entityId) || 0, message: nbt.comp({
-          translate: nbt.string('death.attack.mob'),
-          with: nbt.list(nbt.comp([{ text: nbt.string(client.username) }, { translate: nbt.string('entity.minecraft.zombie') }]))
-        }) })
-      })
-      setTimeout(() => { if (!gone) safe(() => client.write('update_health', { health: 20, food: 20, foodSaturation: 5 })) }, 2000)
+      die(client)
     }
   })
+}
+
+/** 좀비에게 사망 (1.20.3 이상). 2초 뒤 체력이 돌아온다 */
+function die (client) {
+  safe(() => {
+    client.write('update_health', { health: 0, food: 20, foodSaturation: 5 })
+    client.write('death_combat_event', { playerId: (mcData.loginPacket && mcData.loginPacket.entityId) || 0, message: nbt.comp({
+      translate: nbt.string('death.attack.mob'),
+      with: nbt.list(nbt.comp([{ text: nbt.string(client.username) }, { translate: nbt.string('entity.minecraft.zombie') }]))
+    }) })
+  })
+  setTimeout(() => { if (!client.ended) safe(() => client.write('update_health', { health: 20, food: 20, foodSaturation: 5 })) }, 2000)
 }
 
 /** JSON 채팅 → 1.20.3+ 의 NBT 채팅: 글자 = string, 참거짓 = byte, 정수 = int, 목록(extra·with) = compound 목록 */

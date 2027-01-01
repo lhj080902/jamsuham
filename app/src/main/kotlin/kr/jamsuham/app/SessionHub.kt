@@ -20,6 +20,7 @@ import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.net.CommandSuggestions
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.text.Whispers
 import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.DoorUseResult
 import kr.jamsuham.core.world.NpcUse
@@ -768,6 +769,7 @@ object SessionHub {
     private fun alertWhisper(serverId: String, e: Entry, line: LogLine) {
         if (BlockList.blocks(line)) return
         val w = Whispers.read(line.text.plain, e.me) { name -> e.players.players.any { it.name.equals(name, ignoreCase = true) } } ?: return
+        if (BlockList.isBlocked(w.from)) return
         WhisperNotifier.show(appContext, serverId, Store(appContext).server(serverId)?.displayName ?: tr("서버", "Server"), w, line.timeMs)
     }
 

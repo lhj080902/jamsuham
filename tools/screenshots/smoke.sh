@@ -280,6 +280,15 @@ note "끊은 뒤의 잠수 서비스: $(service | tr '\n' ' ')"
 
 # ---------------------------------------------------------------- 9. 설정: 차단한 사용자
 tap "⚙ Settings"; sleep 2
+# 알림 (2.13.0): 스위치 둘과 시험 알림. 웹과 연결하지 않은 폰이라 구글을 거치지 않고 바로 뜬다
+find_tap "Send a test alert"; sleep 2
+present "Whisper alerts"
+present "Death alerts"
+absent "alerts for cloud AFK"
+alerts=$(adb shell dumpsys notification --noredact 2>/dev/null | python3 tools/screenshots/alerts.py)
+case "$alerts" in *"whisper|Test alert|"*) note "있음 확인: 시험 알림";; *) note "실패: 시험 알림이 뜨지 않음 ($alerts)";; esac
+shot "14b-settings-alerts"
+sleep 6 # 위에서 내려온 알림이 사라질 때까지
 find_tap "Unblock"; sleep 2
 shot "15-settings-after-unblock"
 adb shell input keyevent KEYCODE_BACK; sleep 2

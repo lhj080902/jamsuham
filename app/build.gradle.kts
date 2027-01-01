@@ -118,6 +118,9 @@ dependencies {
     // 두 판 모두: 화면 끝까지 그리기(Ui.setupWindow 의 WindowCompat.enableEdgeToEdge — 1.17.0 부터 있음. 1.18 은 compileSdk 36.1 이 필요하다).
     // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
     implementation("androidx.core:core:1.17.0")
+    // 두 판 모두: 클라우드 잠수의 귓말·사망 알림 (구글 푸시, Push.kt). google-services 플러그인은 쓰지 않는다 — 구글의 값은 연결한 웹이 알려 준다.
+    // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     // Play 판만: Google Play 의 앱 안 업데이트 (PlayUpdate.kt). GitHub 판은 Updater 가 GitHub 릴리스로 업데이트하므로 넣지 않는다.
     // 버전을 바꾸면 tools/corebuild/appcheck/build.gradle.kts 의 같은 줄도 맞출 것
     "playImplementation"("com.google.android.play:app-update:2.1.0")

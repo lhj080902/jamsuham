@@ -14,11 +14,12 @@
 //   dodge 번호                  내가 고개를 돌릴 때마다 옆으로 0.8칸 비킴
 //   reach N (내 엔티티 리치) · tp x y z [yaw] · block x y z 상태번호[;…] · relogin · world 이름 (RESPAWN) · menu · trade (주민의 거래 창) · kick
 //   onlook 명령… · onuse 명령…   다음 회전 · 다음 우클릭(USE)을 받으면 그 명령을 함
+//   whisper 이름 글 (바닐라의 받은 귓말) · die (좀비에게 사망) · later 초 명령…  그만큼 뒤에 그 명령을 함 (앱이 뒤로 간 뒤의 알림을 볼 때)
 //   crowd N                     남쪽에 주민 N명, 그 가운데 50명은 0.1초마다 움직임
 //   clear                       모두 치우고 세던 것을 처음부터
 //   stat                        "STAT n=이동 패킷 수 max=어느 1초에든 가장 많았던 수 span=첫 패킷부터 마지막까지(ms)"
 // 다른 버전: 이 서버가 청크를 못 만들어서, 이름표가 보이는 주민 하나(번호 900, (10.5, 64, -5.5), "상점 주인")를 세우고 받은 우클릭·팔만 돌려준다 (harness npcvia)
-module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) => (client) => {
+module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, sendWhisper, die, safe }) => (client) => {
   const full = mcData.version.minecraftVersion === '1.21.4'
   const say = (s) => sendChat(client, s)
   const f = (v) => (typeof v === 'number' ? v.toFixed(2) : String(v))
@@ -229,6 +230,9 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
       kick: () => client.end('bye'),
       onlook: () => { onLook = rest(1) },
       onuse: () => { onUse = rest(1) },
+      whisper: () => sendWhisper(client, cmd, a[0], rest(2)),
+      die: () => die(client),
+      later: () => setTimeout(() => safe(() => run(rest(2))), n[0] * 1000),
       crowd: () => {
         for (let i = 0; i < n[0]; i++) put('villager', 2000 + i, 0.5 + (i % 25) * 0.6, 64, 12 + Math.floor(i / 25) * 0.6)
         let k = 0

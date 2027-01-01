@@ -14,11 +14,13 @@ dependencies {
 val aars by configurations.creating { isTransitive = false }
 dependencies {
     aars("androidx.core:core:1.17.0@aar")
+    aars("com.google.firebase:firebase-messaging:26.0.3@aar")
+    aars("com.google.firebase:firebase-common:23.0.0@aar")
+    aars("com.google.android.gms:play-services-tasks:18.4.1@aar")
+    aars("com.google.android.gms:play-services-basement:18.9.0@aar")
     if (flavor == "play") {
         aars("com.google.android.play:app-update:2.1.0@aar")
         aars("com.google.android.play:core-common:2.0.3@aar")
-        aars("com.google.android.gms:play-services-tasks:18.0.2@aar")
-        aars("com.google.android.gms:play-services-basement:18.1.0@aar")
     }
 }
 val aarClasses = tasks.register<Sync>("aarClasses") {

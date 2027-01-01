@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 웹·게임 연결 눌러 보기 (앱 2.10.0): 코드로 연결 → 어느 쪽 설정을 쓸지 → 웹의 서버가 목록에 → 앱에서 만든 코드로 게임 잇기 →
-# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 다른 폰과 따로 들어가고 나가기 (2.11.0) → 지도에서 NPC 누르기 (2.12.0, 클라우드 잠수와 폰 잠수) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
+# 클라우드 잠수를 앱 화면에서 (채팅·지도·문·걷기·웅크리기) → 다른 폰과 따로 들어가고 나가기 (2.11.0) → 지도에서 NPC 누르기 (2.12.0, 클라우드 잠수와 폰 잠수) → 귓말·사망 알림 (2.13.0) → 폰 잠수와 웹·게임이 자리를 주고받기 → 연결 끊기 → 다시 연결.
 # GitHub Actions(smoke.yml 의 link 작업)의 에뮬레이터 안에서 돈다.
 # 미리 필요한 것: JAMSUHAM_SCREENSHOTS=true JAMSUHAM_CLOUD_URL=http://10.0.2.2:18787 로 빌드한 Play 판 release APK (R8 을 거친 것)
 #                 (Screenshots.kt 가 시험 계정·서버 3개를 넣음, 화면은 한국어), PC 쪽은 link-host.sh
@@ -366,6 +366,110 @@ web feedback "map stops" "없음"
 see "아직 보낸 것이 없습니다."
 list
 unseen "건의·문의에 답이 왔습니다"
+
+# ---------------------------------------------------------------- 2-4. 귓말·사망 알림 (2.13.0): 클라우드 잠수의 것은 구글 푸시로, 폰 잠수의 것은 폰이 바로
+# 구글은 가짜다 (link-web.js google): 클라우드가 구글에 보낸 것을 꺼내, 구글 플레이 서비스가 하듯 앱에 방송으로 넘긴다 (root 라서 된다).
+# 진짜 구글에 등록하는 것만 여기서 못 본다 — 가짜 프로젝트라 등록은 실패하고(그 까닭이 설정에 보이는지), 번호는 저장 파일에 직접 적어 준다
+alerts() { adb shell dumpsys notification --noredact 2>/dev/null > "$OUT/notification.txt"; python3 tools/screenshots/alerts.py < "$OUT/notification.txt"; }
+alert() { # alert <정규식> [초]: 그런 알림이 뜰 때까지 (채널|제목|글|작은 글|쌓인 수)
+  local end=$((SECONDS + ${2:-15}))
+  while [ $SECONDS -lt $end ]; do if alerts | grep -qE -- "$1"; then note "알림 확인: $1"; return 0; fi; sleep 1; done
+  note "실패: 알림이 없음 '$1' (떠 있는 것: $(alerts | tr '\n' ' '))"
+}
+no_alert() { if alerts | grep -qE -- "$1"; then note "실패: 없어야 하는 알림 '$1': $(alerts | tr '\n' ' ')"; else note "알림 없음 확인: $1"; fi; }
+home() { adb shell input keyevent KEYCODE_HOME; sleep 1; }
+GOT=0
+deliver() { # 클라우드가 구글에 보낸 다음 것을 앱에 넘긴다
+  local e
+  if ! e=$($WEB pushed "${1:-20}"); then note "실패: 구글에 온 것이 없음"; return 0; fi
+  GOT=$((GOT + 1))
+  note "푸시 $GOT: $(adb shell "am broadcast -a com.google.android.c2dm.intent.RECEIVE -n $PKG/com.google.firebase.iid.FirebaseInstanceIdReceiver --es google.message_id link-$GOT --es e '$e'" | tr -d '\r' | tail -n 1)"
+}
+list
+tap "⚙ 설정"; sleep 2
+find_see "시험 알림 보내기"
+see "구글 푸시에 등록하지 못해" 60
+shot "12p-alerts-no-google"
+home
+adb shell am force-stop $PKG
+PREFS=/data/data/$PKG/shared_prefs/jamsuham_push.xml
+adb exec-out cat $PREFS > "$OUT/push.xml"
+if grep -q jamsu-link "$OUT/push.xml"; then note "웹이 알려 준 구글 값이 저장됨"; else note "실패: 구글 값이 저장되지 않음"; fi
+sed 's#</map>#<string name="fid">link-fid-0123456789</string></map>#' "$OUT/push.xml" > "$OUT/push2.xml"
+adb push "$OUT/push2.xml" /data/local/tmp/push.xml > /dev/null
+adb shell "cat /data/local/tmp/push.xml > $PREFS"
+rm -f "$OUT/push.xml" "$OUT/push2.xml"
+list
+tap "⚙ 설정"; sleep 2
+find_see "클라우드 잠수의 알림도 이 폰으로 옵니다"
+shot "12q-alerts-ready"
+find_tap "시험 알림 보내기"
+deliver
+alert "^whisper.시험 알림"
+sleep 6
+# 클라우드 잠수: 앱을 뒤로 보낸 뒤에 온 귓말
+web start "$NPCS"
+web wait "$NPCS" cloud
+list
+row "블록 미니게임" "들어가기"
+see "READY"
+say "later%s8%swhisper%sSteve%shello"
+say "later%s45%swhisper%sSteve%sagain"
+say "later%s46%sdie"
+home
+deliver
+alert "^whisper.Steve.hello.블록 미니게임.1$"
+# 앱이 꺼진 뒤에 온 귓말은 같은 알림에 쌓이고, 사망은 따로 뜬다
+adb shell am kill $PKG; sleep 2
+if [ -z "$(adb shell pidof $PKG | tr -d '\r')" ]; then note "앱이 꺼짐"; else note "실패: 앱이 꺼지지 않음"; fi
+deliver 60
+deliver
+alert "^whisper.Steve.again.블록 미니게임.2$"
+alert "^death.블록 미니게임 · 사망했습니다"
+adb shell cmd statusbar expand-notifications; sleep 2
+shot "12r-alerts"
+# 누르면 그 서버의 채팅이 열리고, 그 서버의 귓말 알림이 지워진다
+tap "~again"
+see "블록 미니게임"
+see "받은 귓속말: again"
+no_alert "^whisper.Steve"
+shot "12s-alert-opened"
+# 끄면 오지 않는다 (서버가 아예 보내지 않는다)
+list
+tap "⚙ 설정"; sleep 2
+find_tap "귓말 알림"; sleep 3
+shot "12t-alerts-off"
+list
+row "블록 미니게임" "블록 미니게임"
+say "later%s5%swhisper%sSteve%snope"
+home
+if $WEB pushed 15 > /dev/null; then note "실패: 껐는데 귓말이 구글로 감"; else note "끄면 귓말을 보내지 않음"; fi
+list
+tap "⚙ 설정"; sleep 2
+find_tap "귓말 알림"; sleep 2
+web stop "$NPCS"
+web wait "$NPCS" -
+# 폰 잠수: 구글을 거치지 않고 바로. 채팅을 보고 있으면 뜨지 않는다
+list
+row "블록 미니게임" "시작"
+web wait "$NPCS" app
+see "READY" 60
+say "whisper%sAlex%slooking"
+see "받은 귓속말: looking"
+no_alert "^whisper.Alex"
+say "later%s40%swhisper%sAlex%shi"
+say "later%s30%swhisper%sBob%syo"
+home
+alert "^whisper.Alex.hi.블록 미니게임.1$" 60
+alert "^whisper.Bob.yo.블록 미니게임.1$" 30
+shot "12u-phone-alert"
+list
+row "블록 미니게임" "블록 미니게임"
+see "받은 귓속말: hi"
+no_alert "^whisper"
+list
+row "블록 미니게임" "끊기"
+web wait "$NPCS" -
 
 # ---------------------------------------------------------------- 3. 함께 쓰는 서버: 폰 잠수와 자리 주고받기
 row "바다마을 야생" "시작"

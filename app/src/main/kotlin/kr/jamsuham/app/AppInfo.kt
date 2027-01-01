@@ -33,6 +33,7 @@ object AppInfo {
         Triple("Netty", "Apache-2.0", "Apache-2.0.txt"),
         Triple("Gson", "Apache-2.0", "Apache-2.0.txt"),
         Triple("Guava", "Apache-2.0", "Apache-2.0.txt"),
+        Triple("Firebase Cloud Messaging (Google)", "Apache-2.0", "Apache-2.0.txt"),
         Triple(tr("Kotlin 표준 라이브러리", "Kotlin standard library"), "Apache-2.0", "Apache-2.0.txt"),
     )
 

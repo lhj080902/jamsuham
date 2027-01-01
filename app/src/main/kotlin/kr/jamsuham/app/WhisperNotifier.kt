@@ -23,11 +23,31 @@ object WhisperNotifier {
 
     private fun prefix(serverId: String) = "$CHANNEL:$serverId:"
 
-    fun show(context: Context, serverId: String, serverName: String, whisper: Whisper, atMs: Long) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("귓말 알림", "Whisper alerts"), NotificationManager.IMPORTANCE_HIGH).apply {
+    private fun manager(context: Context) = (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).also {
+        it.createNotificationChannel(NotificationChannel(CHANNEL, tr("귓말 알림", "Whisper alerts"), NotificationManager.IMPORTANCE_HIGH).apply {
             description = tr("잠수 중 귓말이 왔을 때", "When someone whispers to you while AFK")
         })
+    }
+
+    private fun icon(context: Context) =
+        context.resources.getIdentifier("ic_stat_afk", "drawable", context.packageName).takeIf { it != 0 } ?: android.R.drawable.stat_notify_chat
+
+    /** 설정의 [시험 알림 보내기] */
+    fun test(context: Context) = post(
+        manager(context), CHANNEL,
+        NotificationCompat.Builder(context, CHANNEL).setSmallIcon(icon(context)).setAutoCancel(true)
+            .setContentTitle(tr("시험 알림", "Test alert")).setContentText(tr("귓말이 오면 이렇게 알려 드립니다", "This is how whispers will alert you")),
+    )
+
+    private fun post(nm: NotificationManager, tag: String, b: NotificationCompat.Builder) {
+        try {
+            nm.notify(tag, ID, b.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun show(context: Context, serverId: String, serverName: String, whisper: Whisper, atMs: Long) {
+        val nm = manager(context)
         val tag = prefix(serverId) + whisper.from
         // 떠 있는 알림에서 앞의 글을 꺼내 잇는다 (푸시는 앱이 꺼져 있을 때도 와서 기억해 둘 곳이 없다)
         val before = nm.activeNotifications.firstOrNull { it.tag == tag }
@@ -45,21 +65,15 @@ object WhisperNotifier {
             ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val icon = context.resources.getIdentifier("ic_stat_afk", "drawable", context.packageName).takeIf { it != 0 } ?: android.R.drawable.stat_notify_chat
-        val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(icon)
+        post(nm, tag, NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(icon(context))
             .setStyle(style)
             .setSubText(serverName)
             .setWhen(atMs)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(before.lastOrNull()?.let { atMs - it.timestamp < QUIET_MS } == true)
-            .build()
-        try {
-            nm.notify(tag, ID, n)
-        } catch (_: SecurityException) {
-        }
+            .setOnlyAlertOnce(before.lastOrNull()?.let { atMs - it.timestamp < QUIET_MS } == true))
     }
 
     /** 이 서버의 채팅을 보고 있다 → 그 서버의 귓말 알림을 지운다 */
