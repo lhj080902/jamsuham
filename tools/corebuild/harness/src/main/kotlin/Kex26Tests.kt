@@ -349,6 +349,11 @@ fun vanillaTest(port: String, mode: String, expectVersion: String?): Boolean {
     }
     s.sendChat("hello jamsu ${port}")
     c.check("채팅이 돌아옴", waitFor(8_000) { l.has("hello jamsu $port") })
+    // 귓말은 게임과 같은 글로 (나에게 보내면 보낸 것과 받은 것이 둘 다 온다)
+    s.sendChat("/tell Tester 안녕하세요")
+    waitFor(8_000) { l.has("Tester에게서 받은 귓속말: 안녕하세요") && l.has("Tester에게 보낸 귓속말: 안녕하세요") }
+    c.check("귓말: 보낸 것과 받은 것 (${l.got.toList().filter { "안녕하세요" in it }})", l.has("Tester에게 보낸 귓속말: 안녕하세요") &&
+        l.got.toList().mapNotNull { kr.jamsuham.core.text.Whispers.read(it, null) } == listOf(kr.jamsuham.core.text.Whisper("Tester", "안녕하세요")))
 
     // 문: 동쪽 2칸에 나무 문을 놓고(op 명령) 우클릭으로 연다
     val bx = kotlin.math.floor(conn.currentX).toInt() + 2

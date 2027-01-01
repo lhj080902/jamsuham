@@ -569,13 +569,18 @@ class McConnection(
     }
 
     /**
-     * 차원 종류(dimension_type) 목록에서 각 차원의 아래 끝 높이(min_y)만 읽는다. 읽기만 하고 아무것도 보내지 않으므로
+     * 차원 종류(dimension_type) 목록에서 각 차원의 아래 끝 높이(min_y)와, 채팅 종류(chat_type)의 이름만 읽는다. 읽기만 하고 아무것도 보내지 않으므로
      * 실패해도 접속에는 영향이 없다 (그때는 예전처럼 청크 섹션 수로 짐작).
      * 바닐라 차원은 known pack 으로 내용이 생략돼 오므로 기본값을 쓴다.
      */
     private fun readRegistry(buf: ByteBuf) {
         try {
-            if (buf.readMcString() != "minecraft:dimension_type") return
+            val registry = buf.readMcString()
+            if (registry == "minecraft:chat_type") {
+                chatTypes = List(buf.readVarInt().coerceIn(0, 4096)) { buf.readMcString().also { if (buf.readBoolean()) buf.readAnonymousTag() } }
+                return
+            }
+            if (registry != "minecraft:dimension_type") return
             val entries = ArrayList<Int?>()
             repeat(buf.readVarInt().coerceIn(0, 4096)) {
                 val name = buf.readMcString()
@@ -586,7 +591,7 @@ class McConnection(
             dimensionMinY.clear()
             dimensionMinY.addAll(entries)
         } catch (t: Exception) {
-            log.w("차원 정보를 읽지 못했습니다 (월드 높이는 짐작으로 처리)", t)
+            log.w("차원·채팅 종류 정보를 읽지 못했습니다 (월드 높이는 짐작으로 처리)", t)
         }
     }
 
@@ -779,9 +784,7 @@ class McConnection(
             PlayIn.PLAYER_CHAT -> playerChat(buf)
             PlayIn.DISGUISED_CHAT -> {
                 val message = ChatText.fromTag(buf.readAnonymousTag())
-                skipChatTypeHolder(buf)
-                val name = ChatText.fromTag(buf.readAnonymousTag())
-                events.onChat(ChatText.concat(ChatText.of("<"), name, ChatText.of("> "), message), false)
+                events.onChat(chatLine(readChatType(buf), buf, message), false)
             }
             PlayIn.RESOURCE_PACK_PUSH -> resourcePack(buf, PlayOut.RESOURCE_PACK)
             PlayIn.SET_HEALTH -> {
@@ -2213,10 +2216,9 @@ class McConnection(
             val longs = buf.readVarInt()
             buf.skipBytes(longs * 8)
         }
-        skipChatTypeHolder(buf)
-        val name = ChatText.fromTag(buf.readAnonymousTag())
+        val type = readChatType(buf)
         val body = if (unsigned != null) ChatText.fromTag(unsigned) else ChatText.of(plain)
-        events.onChat(ChatText.concat(ChatText.of("<"), name, ChatText.of("> "), body), false)
+        events.onChat(chatLine(type, buf, body), false)
 
         if (signed) {
             pendingChatAcks++
@@ -2228,15 +2230,32 @@ class McConnection(
         }
     }
 
-    private fun skipChatTypeHolder(buf: ByteBuf) {
+    /** 채팅 종류의 이름들 (레지스트리 minecraft:chat_type 의 차례) — 바닐라의 귓말은 여느 채팅과 종류만 다르다 */
+    private var chatTypes: List<String> = emptyList()
+
+    /** 채팅 종류의 이름, 바로 적어 보낸 종류면 그 글의 번역 키 */
+    private fun readChatType(buf: ByteBuf): String? {
         val holder = buf.readVarInt()
-        if (holder == 0) {
-            repeat(2) { // chat, narration
-                buf.readMcString()
-                val params = buf.readVarInt()
-                repeat(params) { buf.readVarInt() }
-                buf.readOptionalAnonymousTag()
-            }
+        if (holder > 0) return chatTypes.getOrNull(holder - 1)
+        var key: String? = null
+        repeat(2) { i -> // chat, narration
+            val k = buf.readMcString()
+            if (i == 0) key = k
+            val params = buf.readVarInt()
+            repeat(params) { buf.readVarInt() }
+            buf.readOptionalAnonymousTag()
+        }
+        return key
+    }
+
+    /** 종류 뒤에 이어지는 보낸 사람(과 받는 사람)을 읽어 한 줄로. 귓말은 게임과 같은 글로 ("Steve에게서 받은 귓속말: …") */
+    private fun chatLine(type: String?, buf: ByteBuf, body: ChatText): ChatText {
+        val name = ChatText.fromTag(buf.readAnonymousTag())
+        val target = if (buf.isReadable) buf.readOptionalAnonymousTag()?.let { ChatText.fromTag(it) } else null
+        return when (type) {
+            "minecraft:msg_command_incoming", "commands.message.display.incoming" -> ChatText.translated("commands.message.display.incoming", name, body)
+            "minecraft:msg_command_outgoing", "commands.message.display.outgoing" -> ChatText.translated("commands.message.display.outgoing", target ?: name, body)
+            else -> ChatText.concat(ChatText.of("<"), name, ChatText.of("> "), body)
         }
     }
 

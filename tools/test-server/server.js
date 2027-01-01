@@ -319,7 +319,8 @@ function sendPosition (client, x, y, z) {
 // 클라우드의 실시간 연결 대기열(4,000개)이 넘쳐 연결이 끊기고 줄이 빠진다), say 이름 글 = "<이름> 글",
 // click2 = 누르는 채팅 [실행](run_command "/tpaccept")·[넣기](슬래시 없는 run_command "hello there"), glyph = 그림 글자 줄(pack 장면의 줄)을 다시 보냄,
 // menu [제목] = 리소스팩 적용 메뉴를 다시 띄움(제목을 주면 그 제목으로), menuclose = 서버가 메뉴를 닫음,
-// die = 좀비에게 사망 (1.20.3 이상 — 체력은 되살아나기를 누르면 다시 20)
+// die = 좀비에게 사망 (1.20.3 이상 — 체력은 되살아나기를 누르면 다시 20),
+// raw 글 = 그 글 그대로 한 줄, whisper 이름 글·whisperto 이름 글 = 바닐라의 받은·보낸 귓말(채팅 종류로), whisper2 = 서명 없는 것으로 (1.21.4)
 function stayChat (client) {
   let gone = false
   client.on('end', () => { gone = true })
@@ -336,6 +337,10 @@ function stayChat (client) {
       batch()
     } else if (cmd === 'say' && rest.length >= 2) {
       safe(() => sendChat(client, `<${rest[0]}> ${rest.slice(1).join(' ')}`))
+    } else if (cmd === 'raw') {
+      safe(() => sendChat(client, rest.join(' ')))
+    } else if (['whisper', 'whisperto', 'whisper2'].includes(cmd) && rest.length >= 2) {
+      safe(() => sendWhisper(client, cmd, rest[0], rest.slice(1).join(' ')))
     } else if (msg === 'click2') {
       safe(() => sendClick2(client))
     } else if (msg === 'glyph') {
@@ -416,6 +421,28 @@ function sendChat (client, s) {
   } else {
     client.write('chat', { message: JSON.stringify({ text: s }), position: 1, sender: '00000000-0000-0000-0000-000000000000' })
   }
+}
+
+/** 바닐라 /msg 가 보내는 것: 채팅 종류 = minecraft:chat_type 레지스트리의 msg_command_incoming / _outgoing */
+function sendWhisper (client, cmd, name, msg) {
+  const types = mcData.loginPacket.dimensionCodec['minecraft:chat_type'].entries.map((e) => e.key)
+  const type = { chatType: types.indexOf(cmd === 'whisperto' ? 'minecraft:msg_command_outgoing' : 'minecraft:msg_command_incoming') }
+  if (cmd === 'whisper2') return client.write('profileless_chat', { message: text(msg), type, name: text(name), target: undefined })
+  client.write('player_chat', {
+    globalIndex: 0,
+    senderUuid: '11111111-2222-3333-4444-555555555555',
+    index: 0,
+    signature: undefined,
+    plainMessage: msg,
+    timestamp: BigInt(Date.now()),
+    salt: 0n,
+    previousMessages: [],
+    unsignedChatContent: undefined,
+    filterType: 0,
+    type,
+    networkName: text(cmd === 'whisperto' ? client.username : name),
+    networkTargetName: cmd === 'whisperto' ? text(name) : undefined
+  })
 }
 
 function sendPlayerChat (client, name, msg) {

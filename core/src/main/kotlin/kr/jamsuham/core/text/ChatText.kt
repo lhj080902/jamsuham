@@ -51,6 +51,12 @@ data class ChatText(val spans: List<ChatSpan>) {
 
         fun concat(vararg parts: ChatText) = ChatText(parts.flatMap { it.spans })
 
+        /** 게임의 번역 글에 [args] 를 차례대로 넣는다 (`%s` 만) */
+        fun translated(key: String, vararg args: ChatText): ChatText {
+            val parts = (Translations.get(key) ?: key).split("%s")
+            return ChatText(parts.flatMapIndexed { i, p -> listOfNotNull(if (p.isEmpty()) null else ChatSpan(p)) + (if (i < parts.size - 1) args.getOrNull(i)?.spans.orEmpty() else emptyList()) })
+        }
+
         /** 1.20.3+ NBT 텍스트 컴포넌트 */
         fun fromTag(tag: Tag?): ChatText {
             if (tag == null) return ChatText(emptyList())
@@ -444,6 +450,8 @@ object Translations {
         "chat.type.announcement" to "[%s] %s",
         "chat.type.emote" to "* %s %s",
         "chat.type.admin" to "[%s: %s]",
+        "commands.message.display.incoming" to "%s에게서 받은 귓속말: %s",
+        "commands.message.display.outgoing" to "%s에게 보낸 귓속말: %s",
         "multiplayer.player.joined" to "%s님이 게임에 참여했습니다",
         "multiplayer.player.left" to "%s님이 게임을 떠났습니다",
         "multiplayer.disconnect.kicked" to "관리자에 의해 추방되었습니다",
@@ -505,6 +513,8 @@ object Translations {
         "chat.type.announcement" to "[%s] %s",
         "chat.type.emote" to "* %s %s",
         "chat.type.admin" to "[%s: %s]",
+        "commands.message.display.incoming" to "%s whispers to you: %s",
+        "commands.message.display.outgoing" to "You whisper to %s: %s",
         "multiplayer.player.joined" to "%s joined the game",
         "multiplayer.player.left" to "%s left the game",
         "multiplayer.disconnect.kicked" to "Kicked by an operator",

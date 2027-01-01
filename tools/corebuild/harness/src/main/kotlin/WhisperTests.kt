@@ -1,3 +1,5 @@
+import kr.jamsuham.core.Lang
+import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.text.Whisper
 import kr.jamsuham.core.text.Whispers
 
@@ -133,5 +135,35 @@ fun whisperTest(): Boolean {
         val ms = (System.nanoTime() - t) / 20 / 1e6
         c.check("악의적인 줄 ${l.take(12)}… 한 번에 %.2fms".format(ms), ms < 5)
     }
+    return c.done()
+}
+
+/**
+ * 바닐라의 귓말은 여느 채팅과 같은 패킷에 채팅 종류만 다르게 온다 → 게임과 같은 글로 보이고, 그래서 [Whispers] 가 알아보는지
+ * (`harness whisperline <포트>`, 시험 서버 1.21.4 의 stay 장면. EN=1 이면 영어 글)
+ */
+fun whisperLineTest(port: String): Boolean {
+    val c = Checks("whisperline")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(20_000) { l.state == SessionState.ONLINE })
+    Thread.sleep(1500)
+    fun after(command: String): String? {
+        val m = l.got.size
+        s.sendChat(command)
+        waitFor(3_000) { l.got.toList().drop(m).any { "안녕하세요" in it } }
+        return l.got.toList().drop(m).firstOrNull { "안녕하세요" in it }
+    }
+    val (got, sent) = if (Lang.english) "Steve whispers to you: 안녕하세요" to "You whisper to Steve: 안녕하세요" else "Steve에게서 받은 귓속말: 안녕하세요" to "Steve에게 보낸 귓속말: 안녕하세요"
+    for ((cmd, want) in listOf("whisper" to got, "whisper2" to got, "whisperto" to sent)) {
+        val line = after("$cmd Steve 안녕하세요")
+        c.check("$cmd → $want ($line)", line == want)
+        c.check("$cmd: 내게 온 것만 귓말 (${line?.let { Whispers.read(it, "Tester") }})", line != null && Whispers.read(line, "Tester") == if (cmd == "whisperto") null else Whisper("Steve", "안녕하세요"))
+    }
+    c.check("여느 채팅은 그대로 (${after("say Steve 안녕하세요")})", after("say Steve 안녕하세요") == "<Steve> 안녕하세요")
+    val raw = after("raw [Steve -> 나] 안녕하세요")
+    c.check("플러그인의 줄도 ($raw)", raw == "[Steve -> 나] 안녕하세요" && Whispers.read(raw, "Tester")?.from == "Steve")
+    s.stop()
     return c.done()
 }

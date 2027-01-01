@@ -443,6 +443,7 @@ fun main(args: Array<String>) {
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
         "whisper" -> ok = whisperTest()
+        "whisperline" -> ok = whisperLineTest(args[1])
         "pingpong" -> ok = pingPongTest()
         "playupdate" -> ok = playUpdateTest()
         "patchnotes" -> ok = patchNotesTest()
