@@ -6,6 +6,7 @@ import { api, act } from './api.js';
 import { syncBack } from './nav.js';
 import { onlyText } from './login.js';
 import { linkSection } from './link.js';
+import { feedbackLink, syncFeedback } from './feedback.js';
 
 export const won = (n) => t(`${n.toLocaleString('ko-KR')}원`, `KRW ${n.toLocaleString('en-US')}`);
 
@@ -41,16 +42,20 @@ export function renderLicenseBadge() {
   document.querySelector('.top').classList.toggle('ops', state.admin);
 }
 
-/** 이용 기간이 없고 운영자가 아니면 이용권 화면만 보이고 서버 목록·세션은 숨긴다. 운영자 화면이 열려 있어도 같은 곳에서 가른다 */
+/** 이용 기간이 없고 운영자가 아니면 이용권 화면만 보이고 서버 목록·세션은 숨긴다 */
 export function renderLicensePane() {
   const a = state.license;
-  const need = !!a && !a.active && !state.admin;
-  const pane = $('license-pane');
-  pane.hidden = !need;
-  $('admin').hidden = !state.adminOpen || need;
-  document.querySelector('#main .layout').hidden = need || state.adminOpen;
-  if (need) fill(pane, true);
+  state.needsLicense = !!a && !a.active && !state.admin;
+  showPanes();
+  if (state.needsLicense) fill($('license-pane'), true);
   renderLicenseBadge();
+}
+
+/** 위 줄 아래에 보이는 것 하나: 건의·문의 > 이용권 화면 > 운영 화면 > 서버 목록·세션 */
+export function showPanes() {
+  const top = state.feedbackOpen ? 'feedback' : state.needsLicense ? 'license-pane' : state.adminOpen ? 'admin' : null;
+  for (const id of ['feedback', 'license-pane', 'admin']) $(id).hidden = id !== top;
+  document.querySelector('#main .layout').hidden = !!top;
   syncBack();
 }
 
@@ -62,6 +67,7 @@ const seqOf = new WeakMap();
 export function onLicense(allowance) {
   state.license = allowance;
   renderLicensePane();
+  syncFeedback();
   for (const box of [...live]) {
     if (!box.isConnected) { live.delete(box); continue; }
     fill(box, false);
@@ -210,6 +216,6 @@ async function fill(container, full) {
     }
   }
   // 이용권이 없어도 모드를 받고 게임·앱을 연결할 수 있다 (3.11.1)
-  if (full) box.push(linkSection());
+  if (full) box.push(linkSection(), feedbackLink());
   container.replaceChildren(...box);
 }

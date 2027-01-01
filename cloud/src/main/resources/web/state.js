@@ -5,6 +5,10 @@ export const state = {
   admin: false, // 운영 화면을 쓸 수 있는가 (me.member.admin — 주인이거나 관리자)
   owner: false, // 주인인가 (me.member.owner — 판매 설정과 관리자 탭)
   adminOpen: false, // 운영 화면이 열려 있는가
+  needsLicense: false, // 이용 기간이 없어 이용권 화면이 서버 화면을 가리는가 (운영자는 아님)
+  memberId: null, // 이 회원의 번호 (me.member.id)
+  feedbackOpen: false, // 건의·문의 화면이 열려 있는가
+  feedbackUnread: 0, // 건의·문의의 새 답 수 (hello · 실시간 feedback 소식)
   site: null, // 서버의 판매 설정 { plans, business, notice, servers } (GET site, 로그인 없이)
   accounts: [], // 회원의 마인크래프트 계정들 { uuid, name, dev, needsLogin }
   limits: { sessions: 1, servers: 20 },

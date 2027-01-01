@@ -18,6 +18,7 @@ import { checkVersion, renderUpdateBar } from './version.js';
 import { adopt, change, lookHooks, settingsDialog } from './settings.js';
 import { notesDialog, showNewNotes } from './notes.js';
 import { wireBack, syncBack } from './nav.js';
+import { wireFeedback, closeFeedback, resetFeedback, renderFeedback, setUnread } from './feedback.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -51,7 +52,9 @@ export async function enter(result) {
   state.admin = !!me.member.admin;
   state.owner = !!me.member.owner;
   state.adminOpen = false;
+  state.memberId = me.member.id;
   state.fresh = true;
+  resetFeedback();
   adopt(me.member.settings); // 회원의 화면 설정 (다른 기기에서 바꾼 것 — 이 브라우저의 마지막 값보다 이긴다)
   $('login').hidden = true;
   $('main').hidden = false;
@@ -75,6 +78,7 @@ export function wire() {
     applyLang();
     renderAccount(); renderList(); renderSession(); renderLoginInfo(); renderFooters(); renderLicensePane(); renderUpdateBar();
     if (state.adminOpen) showAdminTab();
+    renderFeedback(); setUnread(state.feedbackUnread);
   };
   // 채팅 줄은 밝게/어둡게가 바뀔 때만 색을 다시 고른다(읽던 자리 그대로). 글자 크기·디자인·시간은 CSS 라 줄을 다시 만들지 않고 읽던 자리만 지킨다
   lookHooks.keep = keepReading;
@@ -85,6 +89,7 @@ export function wire() {
   $('btn-settings').onclick = settingsDialog;
   $('lic').onclick = () => accountDialog('license');
   wireAdmin();
+  wireFeedback();
   $('btn-add').onclick = () => {
     if (state.sessions.size >= state.limits.servers) { toast(t(`서버는 ${state.limits.servers}개까지 저장할 수 있습니다`, `You can save up to ${state.limits.servers} servers`)); return; }
     editServer(null);
@@ -104,7 +109,7 @@ export function wire() {
   for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => showTab(b.dataset.side);
   // 넓은 화면 ↔ 좁은 화면: 보이는 패널만 다시 정한다 (채팅은 다시 그리지 않아 읽던 자리가 그대로)
   wireLayout(() => { if (state.selected) showTab(state.tab); syncBack(); });
-  wireBack({ window: closeDialog, admin: closeAdmin, server: () => pick(null) });
+  wireBack({ window: closeDialog, feedback: closeFeedback, admin: closeAdmin, server: () => pick(null) });
   dialogHooks.changed = syncBack;
   window.addEventListener('resize', placeToast);
   $('dialog').addEventListener('animationend', placeToast); // 떠오르는 동안에는 창의 단추 줄이 아직 제자리가 아니다

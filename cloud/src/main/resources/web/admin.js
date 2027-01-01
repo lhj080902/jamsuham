@@ -13,6 +13,7 @@ const OWNER_ONLY = new Set(['site', 'staff']);
 
 export function openAdmin() {
   state.adminOpen = true;
+  state.feedbackOpen = false;
   renderLicensePane();
   showAdminTab();
   refreshAdminCount();

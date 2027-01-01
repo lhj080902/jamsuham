@@ -108,6 +108,15 @@
     <div id="admin-body" class="admin-body"></div>
   </section>
 
+  <!-- 건의·문의 (3.13.0, feedback.js). 이용권이 없어도 열린다 -->
+  <section id="feedback" class="admin fb" hidden>
+    <div class="admin-head">
+      <button id="fb-back" class="ghost small" type="button">←</button>
+      <b data-t="건의·문의|Feedback"></b>
+    </div>
+    <div id="fb-body" class="admin-body"></div>
+  </section>
+
   <div class="layout">
     <aside id="list-pane">
       <div class="pane-head">
@@ -220,7 +229,7 @@
   </div>
   <footer class="foot">
     <span data-t="마인크래프트 공식 제품이 아니며 Mojang·Microsoft 와 관련이 없습니다.|Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."></span>
-    <span class="foot-links"><a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
+    <span class="foot-links"><button id="btn-feedback" class="ghost" type="button" data-t="건의·문의|Feedback"></button> · <a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
     <span class="foot-biz" hidden></span>
     <span class="foot-ver"></span>
   </footer>

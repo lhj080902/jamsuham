@@ -1,12 +1,13 @@
 // 서버 요청. 서버가 보내는 JSON 모양은 core 의 Wire.kt 와 같다 (키를 바꾸면 함께 고칠 것).
 import { t, toast } from './ui.js';
 
-/** [keepalive] = 창을 닫는 중에 보내는 것도 끝까지 나가게 */
+/** [body] 가 Blob(사진)이면 그대로, 아니면 JSON 으로. [keepalive] = 창을 닫는 중에 보내는 것도 끝까지 나가게 */
 export async function api(method, path, body, { keepalive = false } = {}) {
+  const raw = body === undefined || body instanceof Blob;
   const res = await fetch('/api/' + path, {
     method,
-    headers: { 'X-Jamsu': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { 'X-Jamsu': '1', ...(raw ? {} : { 'Content-Type': 'application/json' }) },
+    body: raw ? body : JSON.stringify(body),
     credentials: 'same-origin',
     cache: 'no-store',
     keepalive,

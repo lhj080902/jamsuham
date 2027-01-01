@@ -115,6 +115,7 @@ label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--a
 .login-card .foot { margin-top: 18px; }
 #main > .foot { flex: none; padding: 6px 14px; border-top: 1px solid var(--divider); background: var(--card); }
 .foot a { color: inherit; }
+.foot button { padding: 0; font-size: inherit; color: inherit; text-decoration: underline; }
 .dialog a { color: var(--info); }
 #login-start, #login-code, #login-dev, #btn-mod { margin-top: 16px; }
 
@@ -508,6 +509,42 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .lic-dep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: calc(14px * var(--ts)); }
 .lic-dep.pending { color: var(--warn); } .lic-dep.rejected { color: var(--err); } .lic-dep.confirmed { color: var(--ok); }
 .lic-wrap select, .lic-section select { margin: 8px 0; }
+/* 건의·문의 (3.13.0): 들어가는 단추(계정 창·이용권 화면)와 새 답 표시, [계정] 의 점 */
+.fb-open { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 12px; }
+.fb-new { flex: none; font-size: calc(11px * var(--ts)); font-weight: 700; padding: 1px 7px; border-radius: calc(99px * var(--rs)); background: var(--accent); color: var(--on-accent); }
+#btn-account { position: relative; }
+#btn-account.new::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: calc(50% * var(--rs)); background: var(--err); }
+.fb { max-width: 668px; }
+#fb-text { min-height: 120px; margin: 10px 0 8px; display: block; }
+.fb-pics, .fb-shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fb-pics:empty { display: none; }
+.fb-thumb { position: relative; }
+.fb-thumb canvas, .fb-shot img { display: block; width: 84px; height: 84px; object-fit: cover; border-radius: calc(8px * var(--rs)); background: var(--input); }
+.fb-thumb button { position: absolute; top: 0; right: 0; width: 30px; height: 30px; padding: 0; font-size: 13px; opacity: .92; }
+.fb-shot { padding: 0; }
+.fb-big { display: block; max-width: 100%; margin: 0 auto; }
+.dialog:has(> .fb-big) { width: auto; max-width: min(100%, 1640px); } /* 사진은 글자를 읽을 수 있게 창 너비까지 */
+#fb-error { margin: 8px 0 0; }
+#fb-about { margin: 8px 0 0; overflow-wrap: anywhere; }
+.fb-foot { display: flex; align-items: center; gap: 12px; }
+.fb-foot .hint { margin: 6px 0; }
+.fb-mail { overflow-wrap: anywhere; user-select: all; }
+.fb-item { border-bottom: 1px solid var(--divider); }
+.fb-item:last-child { border-bottom: 0; }
+.fb-head { display: block; width: 100%; padding: 10px 2px; color: var(--text); text-align: left; white-space: normal; border-radius: calc(6px * var(--rs)); }
+.fb-head:active:not(:disabled) { transform: none; }
+.fb-top { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.fb-st { font-size: calc(12px * var(--ts)); font-weight: 700; color: var(--info); }
+.fb-st.working { color: var(--warn); } .fb-st.done { color: var(--ok); } .fb-st.rejected { color: var(--err); }
+.fb-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(14px * var(--ts)); }
+.fb-up { display: flex; align-items: center; gap: 8px; padding: 0 2px 10px; color: var(--warn); font-size: calc(13px * var(--ts)); overflow-wrap: anywhere; }
+.fb-body { padding: 0 2px 12px; }
+.fb-body > .fb-add { margin-top: 8px; display: block; }
+.fb-tools { display: flex; align-items: center; gap: 8px; margin: 8px 0 0 -10px; }
+.msg { padding: 8px 12px; margin-bottom: 6px; border-radius: var(--radius); background: var(--input); }
+.msg.staff { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.msg-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: calc(13px * var(--ts)); }
+.msg p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lic-dep-form { margin-top: 4px; }
 /* 운영 화면 (3.9.0): 컴퓨터에서는 내용을 가운데 900px 로 (928 = 900 + 양쪽 여백 14) */
 .admin { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 928px; margin: 0 auto; }

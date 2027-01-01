@@ -10,7 +10,7 @@ const CONTACT = 'jamsucraft@naver.com';
 const MAX_LINE = 1000;
 
 /** 받는 주소: 판매 설정의 사업자 메일, 없거나 주소 모양이 아니면 기본 주소 */
-const address = () => {
+export const address = () => {
   const v = String((state.site && state.site.business && state.site.business.email) || '').trim();
   return /^[^\s?&#@]+@[^\s?&#@]+$/.test(v) ? v : CONTACT;
 };

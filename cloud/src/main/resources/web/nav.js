@@ -1,4 +1,4 @@
-// 뒤로 가기 (3.9.0). 화면에 열려 있는 겹마다 방문 기록을 하나씩 둔다: 서버 화면(한 칸 화면에서만) < 운영 화면 < 창.
+// 뒤로 가기 (3.9.0). 화면에 열려 있는 겹마다 방문 기록을 하나씩 둔다: 서버 화면(한 칸 화면에서만) < 운영 화면 < 건의·문의 < 창.
 // 뒤로 가면 맨 위 겹을 닫고(화면의 ← 나 Esc 와 똑같이), 화면의 단추로 닫으면 기록도 하나 되돌린다 —
 // 그래서 여러 번 여닫아도 뒤로 가기 한 번에 한 겹이고, 겹이 없을 때만 사이트 밖으로 나간다.
 // 기록 하나의 값은 { back: [그 자리에서 열려 있던 겹들] } — 새로고침해도 남아서 얼마나 쌓여 있는지 알 수 있다
@@ -16,8 +16,9 @@ export const wasViewing = here().includes('server');
 function open() {
   if ($('main').hidden) return [];
   const on = [];
-  if (state.selected && !isWide() && $('license-pane').hidden) on.push('server');
+  if (state.selected && !isWide() && !state.needsLicense) on.push('server');
   if (state.adminOpen) on.push('admin');
+  if (state.feedbackOpen) on.push('feedback');
   if (windowOpen()) on.push('window');
   return on;
 }
@@ -28,7 +29,7 @@ let queued = false;
 let pending = null; // 우리가 부른 go 가 닿을 깊이 (그 popstate 를 기다리는 동안)
 let timer = 0;
 
-/** [closers] = { server, admin, window } 겹마다 닫는 함수 (main.js 가 준다) */
+/** [closers] = { server, admin, feedback, window } 겹마다 닫는 함수 (main.js 가 준다) */
 export function wireBack(closers) {
   close = closers;
   window.addEventListener('popstate', onPop);

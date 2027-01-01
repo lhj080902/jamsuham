@@ -7,6 +7,7 @@ import { applyAccounts } from './session.js';
 import { licenseSection } from './license.js';
 import { blockListSection } from './blocks.js';
 import { linkSection, opsSwitch } from './link.js';
+import { feedbackLink } from './feedback.js';
 
 /** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
 export function showLinked(name, moved) {
@@ -32,7 +33,7 @@ export async function accountDialog(focus) {
       kv.append(el('span', null, 'UUID'), el('span', null, a.uuid));
     }
     kv.append(el('span', null, t('동시 잠수', 'Concurrent AFK')), el('span', null, t(`서버 ${me.limits.sessions}개까지`, `up to ${me.limits.sessions} server(s)`)));
-    d.append(kv);
+    d.append(kv, feedbackLink());
 
     // 이용권 (기한·동시 수, 키 넣기, 입금 요청)
     const lic = el('div', 'lic-section');
