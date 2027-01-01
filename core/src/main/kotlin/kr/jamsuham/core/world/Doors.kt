@@ -52,6 +52,29 @@ object Doors {
     private const val STATES = 64
 }
 
+/** 손이 닿는 것(문·NPC) 하나를 누르는 방법: [yaw] 로 고개를 돌리면 보이고, 눈에서 누르는 점까지 [distance] */
+interface Aim {
+    val yaw: Float
+    val distance: Double
+}
+
+/** [yaw] 쪽을 보고 있을 때 [a] 를 [b] 보다 먼저 고를지: 바라보는 쪽(좌우 60도 안)에 있는 것 → 가까운 것 → 고개를 덜 돌리는 것 */
+fun aimBefore(a: Aim, b: Aim, yaw: Float): Boolean {
+    val ta = turn(a.yaw, yaw)
+    val tb = turn(b.yaw, yaw)
+    if ((ta <= FRONT) != (tb <= FRONT)) return ta <= FRONT
+    if (abs(a.distance - b.distance) > TIE) return a.distance < b.distance
+    return ta < tb
+}
+
+/** 바라보는 쪽으로 보는 각도 (정면에서 좌우로) */
+private const val FRONT = 60f
+/** 이만큼 안 차이 나면 거리가 같다고 보고 바라보는 방향으로 고른다 */
+private const val TIE = 1e-4
+
+/** [from] 에서 [to] 로 고개를 돌리는 각도 (0~180) */
+private fun turn(to: Float, from: Float): Float = abs(((to - from) % 360f + 540f) % 360f - 180f)
+
 /**
  * 손이 닿는 문 하나를 누르는 방법. [x]·[y]·[z] 누를 칸(문의 윗칸 또는 아랫칸), [face] 누르는 면(0 아래 1 위 2 북 3 남 4 서 5 동),
  * [hitX]·[hitY]·[hitZ] 누르는 점(월드 좌표, 그 칸의 문 상자 겉면 위), [yaw]·[pitch] 눈에서 그 점을 보는 방향
@@ -60,9 +83,9 @@ object Doors {
 class DoorAim(
     val x: Int, val y: Int, val z: Int, val face: Int,
     val hitX: Double, val hitY: Double, val hitZ: Double,
-    val yaw: Float, val pitch: Float,
-    val door: Doors.Info, val distance: Double,
-)
+    override val yaw: Float, val pitch: Float,
+    val door: Doors.Info, override val distance: Double,
+) : Aim
 
 /**
  * 손이 닿는 문 고르기 (설계 6.2) — 실제 게임보다 멀리·벽 너머로 누르지 않게.
@@ -79,14 +102,12 @@ object DoorTargeting {
 
     /** 가까운 쪽을 겨눌 때 상자 겉면에서 안쪽으로 들어가는 거리 */
     private const val INSET = 0.05
-    /** 이만큼 안 차이 나면 거리가 같다고 보고 바라보는 방향으로 고른다 */
-    private const val TIE = 1e-4
     /** 가림 판단에서 상자를 이만큼 줄인다 (겉면을 스치기만 하는 것은 막힌 것이 아님) */
     private const val SHRINK = 1e-7
 
     /**
-     * 눈([ex],[ey],[ez])에서 [reach] 안에 있고 가리지 않은 문 칸 가운데 가장 가까운 것.
-     * 거리가 같으면 지금 바라보는 방향([yaw])에 가까운 것. 없으면 null
+     * 눈([ex],[ey],[ez])에서 [reach] 안에 있고 가리지 않은 문 칸 가운데 바라보는 쪽([yaw])의 가장 가까운 것 ([aimBefore]).
+     * 없으면 null
      */
     fun find(world: World, ex: Double, ey: Double, ez: Double, reach: Double, yaw: Float): DoorAim? {
         var best: DoorAim? = null
@@ -99,7 +120,7 @@ object DoorTargeting {
                     val nz = ez.coerceIn(bz.toDouble(), bz + 1.0) - ez
                     if (nx * nx + ny * ny + nz * nz > reach * reach) continue
                     val a = aimAt(world, bx, by, bz, ex, ey, ez, reach) ?: continue
-                    if (best == null || better(a, best, yaw)) best = a
+                    if (best == null || aimBefore(a, best, yaw)) best = a
                 }
             }
         }
@@ -144,7 +165,7 @@ object DoorTargeting {
                 val hx = px - ex; val hy = py - ey; val hz = pz - ez
                 val dist = sqrt(hx * hx + hy * hy + hz * hz)
                 if (dist > reach) return null
-                if (!clear(world, ex, ey, ez, px, py, pz, bx, by, other, bz)) return null
+                if (!clear(world, ex, ey, ez, px, py, pz) { x, y, z -> x == bx && z == bz && (y == by || y == other) }) return null
                 val yaw = Math.toDegrees(atan2(-hx, hz)).toFloat()
                 val pitch = Math.toDegrees(-atan2(hy, sqrt(hx * hx + hz * hz))).toFloat()
                 return DoorAim(bx, by, bz, face, px, py, pz, yaw, pitch, door, dist)
@@ -158,23 +179,15 @@ object DoorTargeting {
         return best
     }
 
-    private fun better(a: DoorAim, b: DoorAim, yaw: Float): Boolean {
-        if (abs(a.distance - b.distance) > TIE) return a.distance < b.distance
-        return turn(a.yaw, yaw) < turn(b.yaw, yaw)
-    }
-
-    /** [from] 에서 [to] 로 고개를 돌리는 각도 (0~180) */
-    private fun turn(to: Float, from: Float): Float = abs(((to - from) % 360f + 540f) % 360f - 180f)
-
-    /** 눈 → P 선분이 다른 블록의 충돌 상자에 막히지 않는지 (문의 두 칸 [bx],[by]·[other],[bz] 는 뺀다) */
-    private fun clear(world: World, ex: Double, ey: Double, ez: Double, px: Double, py: Double, pz: Double,
-                      bx: Int, by: Int, other: Int, bz: Int): Boolean {
+    /** 눈 → P 선분이 블록의 충돌 상자에 막히지 않는지 ([skip] 인 칸은 안 본다 — 누르려는 문의 두 칸) */
+    internal fun clear(world: World, ex: Double, ey: Double, ez: Double, px: Double, py: Double, pz: Double,
+                       skip: (Int, Int, Int) -> Boolean = { _, _, _ -> false }): Boolean {
         val dx = px - ex; val dy = py - ey; val dz = pz - ez
         // 상자가 칸 밖으로 나오는 블록(울타리 1.5칸 등)이 있어 한 칸씩 더 본다
         for (x in floor(min(ex, px)).toInt() - 1..floor(max(ex, px)).toInt() + 1) {
             for (y in floor(min(ey, py)).toInt() - 1..floor(max(ey, py)).toInt() + 1) {
                 for (z in floor(min(ez, pz)).toInt() - 1..floor(max(ez, pz)).toInt() + 1) {
-                    if (x == bx && z == bz && (y == by || y == other)) continue
+                    if (skip(x, y, z)) continue
                     val s = world.stateAt(x, y, z)
                     if (s == 0) continue
                     val b = Collision.boxes(s)

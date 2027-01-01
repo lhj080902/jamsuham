@@ -4,7 +4,11 @@ import kr.jamsuham.core.PlayerInfo
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * NPC 를 알아보는 데 쓰는 1.21.4 엔티티 종류. 자료는 tools/gen-entities.js 가 만든 resources 의 entities-1.21.4.txt
@@ -49,7 +53,40 @@ class NpcBox(
     val id: Int, val x: Double, val y: Double, val z: Double,
     val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double,
     val swing: Boolean,
-)
+) {
+    /** 그 점에서 상자까지 (안이면 0) */
+    internal fun distance(px: Double, py: Double, pz: Double): Double {
+        val dx = px.coerceIn(minX, maxX) - px
+        val dy = py.coerceIn(minY, maxY) - py
+        val dz = pz.coerceIn(minZ, maxZ) - pz
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    internal fun contains(px: Double, py: Double, pz: Double): Boolean =
+        px >= minX && px < maxX && py >= minY && py < maxY && pz >= minZ && pz < maxZ
+
+    /** 그 점에서 (dx, dy, dz) 쪽으로 곧게 가면 상자에 처음 닿는 거리 (안이면 0). 안 닿으면 -1 */
+    internal fun hit(px: Double, py: Double, pz: Double, dx: Double, dy: Double, dz: Double): Double {
+        var near = 0.0
+        var far = Double.POSITIVE_INFINITY
+        for (k in 0..2) {
+            val o = when (k) { 0 -> px; 1 -> py; else -> pz }
+            val d = when (k) { 0 -> dx; 1 -> dy; else -> dz }
+            val lo = when (k) { 0 -> minX; 1 -> minY; else -> minZ }
+            val hi = when (k) { 0 -> maxX; 1 -> maxY; else -> maxZ }
+            if (abs(d) < 1e-12) {
+                if (o < lo || o > hi) return -1.0
+            } else {
+                val a = (lo - o) / d
+                val b = (hi - o) / d
+                near = maxOf(near, minOf(a, b))
+                far = minOf(far, maxOf(a, b))
+                if (near > far) return -1.0
+            }
+        }
+        return near
+    }
+}
 
 /** 화면의 NPC 하나. 겹쳐 세운 엔티티([parts])를 하나로 본다: [id] 는 그 가운데 가장 작은 번호이고 [x]·[y]·[z] 는 그것의 발 */
 class Npc(val id: Int, val name: String, val x: Double, val y: Double, val z: Double, val parts: List<NpcBox>)
@@ -220,6 +257,19 @@ class Npcs {
             .take(limit)
             .map { npc(it) }
 
+    /** 상자가 그 점에서 [reach] 안에 있는 NPC, 가까운 것부터 (누를 것을 고를 때) */
+    internal fun around(x: Double, y: Double, z: Double, reach: Double): List<Npc> =
+        // 겹친 것의 번호가 지도와 같게, 조금 넓게 묶은 뒤 고른다
+        groups { abs(it.x - x) <= WIDE && abs(it.y - y) <= WIDE && abs(it.z - z) <= WIDE }
+            .map { it to it.minOf { b -> b.box().distance(x, y, z) } }
+            .filter { it.second <= reach }
+            .sortedBy { it.second }
+            .take(CROWD)
+            .map { npc(it.first) }
+
+    /** 몸 전부 (이름이 없어 화면에 안 나오는 생물도 — 앞을 가리므로) */
+    internal fun boxes(): List<NpcBox> = bodies.values.filter { it.role != EntityKinds.Role.INTERACTION || it.shown }.map { it.box() }
+
     /** 보일 몸들을 번호 순서로 보며 [NEAR] 안에 겹친 것끼리 묶는다 */
     private fun groups(keep: (Body) -> Boolean): List<List<Body>> {
         val out = ArrayList<MutableList<Body>>()
@@ -261,6 +311,9 @@ class Npcs {
         /** 이 안에 겹친 것은 하나로 본다 (옆 / 위아래) */
         private const val NEAR = 0.5
         private const val STACK = 2.0
+        /** 누를 것을 고를 때 묶는 범위와 살펴보는 수 */
+        private const val WIDE = 12.0
+        private const val CROWD = 32
         /** 머리 위 글자로 보는 자리 (옆 / 발에서 아래로 / 위로) */
         private const val ASIDE = 0.7
         private const val BELOW = -0.5
@@ -291,6 +344,110 @@ class Npcs {
                 ?.firstOrNull { it.isNotEmpty() } ?: return null
             if (MADE_UP.matches(line)) return null
             return line.take(NAME).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }.trim()
+        }
+    }
+}
+
+/**
+ * 손이 닿는 NPC 를 누르는 방법. [entity] = 실제로 누르는 엔티티(겹쳐 세운 것 가운데 시선이 먼저 닿는 것),
+ * [dx]·[dy]·[dz] = 그 발에서 누르는 점까지, [yaw]·[pitch] = 고개, [distance] = 눈에서 누르는 점까지, [swing] = 팔을 휘두르는 것인지
+ */
+class NpcAim(
+    val npc: Npc, val entity: Int,
+    val dx: Double, val dy: Double, val dz: Double,
+    override val yaw: Float, val pitch: Float, override val distance: Double,
+    val swing: Boolean,
+) : Aim
+
+/**
+ * 손이 닿는 NPC 고르기 (설계 6.2) — 실제 게임처럼 **눈에서 시선이 가장 먼저 닿는 것**만 누를 수 있다.
+ * 벽(충돌 상자)과 다른 사람·생물에 가린 것, 리치 밖의 것은 고르지 않는다. 몸의 한 점이 가렸으면 다른 점(머리·발·양옆)을 겨눠 본다.
+ */
+object NpcTargeting {
+    /** 서바이벌의 엔티티 리치 (entity_interaction_range 기본값). 크리에이티브(5)여도 이것을 넘지 않는다 */
+    const val REACH = 3.0
+
+    /** 상자 겉면에서 안쪽으로 들어가 겨누는 거리 */
+    private const val INSET = 0.05
+
+    /** 바라보는 쪽([yaw])을 먼저 쳐서 누를 NPC ([aimBefore]). 없으면 null */
+    fun find(world: World, ex: Double, ey: Double, ez: Double, reach: Double, yaw: Float, pitch: Float): NpcAim? {
+        val eye = Eye(world, ex, ey, ez, reach)
+        var best: NpcAim? = null
+        for (npc in eye.npcs) {
+            val a = eye.aim(npc, yaw, pitch) ?: continue
+            if (best == null || aimBefore(a, best, yaw)) best = a
+        }
+        return best
+    }
+
+    /** 번호가 [id] 인 NPC(겹쳐 세운 것 가운데 하나의 번호여도 됨)를 누르는 방법. 손이 안 닿거나 가렸으면 null */
+    fun aim(world: World, id: Int, ex: Double, ey: Double, ez: Double, reach: Double, yaw: Float, pitch: Float): NpcAim? =
+        Eye(world, ex, ey, ez, reach).run { npc(id)?.let { aim(it, yaw, pitch) } }
+
+    /** 고개를 [yaw]·[pitch] 로 둔 채 NPC [id] 가 눌리는지 (고개를 돌린 뒤 움직였을 수 있다). 아니면 null */
+    fun along(world: World, id: Int, ex: Double, ey: Double, ez: Double, reach: Double, yaw: Float, pitch: Float): NpcAim? =
+        Eye(world, ex, ey, ez, reach).run { npc(id)?.let { inside(it, yaw, pitch) ?: look(it, yaw, pitch) } }
+
+    /** 눈 한 자리에서 본 둘레 */
+    private class Eye(val world: World, val x: Double, val y: Double, val z: Double, val reach: Double) {
+        val npcs = world.npcs.around(x, y, z, reach)
+        /** 시선을 막을 수 있는 몸 전부, 가까운 것부터: NPC·생물과 다른 사람(0.6×1.8) */
+        private val bodies = (world.npcs.boxes() +
+            world.players.values.map { NpcBox(it.id, it.x, it.y, it.z, it.x - 0.3, it.y, it.z - 0.3, it.x + 0.3, it.y + 1.8, it.z + 0.3, false) })
+            .map { it to it.distance(x, y, z) }.filter { it.second <= reach }.sortedBy { it.second }.map { it.first }
+
+        fun npc(id: Int) = npcs.firstOrNull { n -> n.parts.any { it.id == id } }
+
+        /** 눈이 그 몸 안이면 어디를 보든 눌린다 */
+        fun inside(npc: Npc, yaw: Float, pitch: Float): NpcAim? =
+            npc.parts.firstOrNull { it.contains(x, y, z) }?.let { NpcAim(npc, it.id, x - it.x, y - it.y, z - it.z, yaw, pitch, 0.0, it.swing) }
+
+        fun aim(npc: Npc, yaw: Float, pitch: Float): NpcAim? {
+            inside(npc, yaw, pitch)?.let { return it }
+            for (b in npc.parts) {
+                fun mid(o: Double, lo: Double, hi: Double) = if (hi - lo <= 2 * INSET) (lo + hi) / 2 else o.coerceIn(lo + INSET, hi - INSET)
+                val cx = (b.minX + b.maxX) / 2
+                val cz = (b.minZ + b.maxZ) / 2
+                // 시선에 직각인 쪽으로 몸의 왼쪽·오른쪽 끝
+                val away = hypot(cx - x, cz - z).coerceAtLeast(1e-6)
+                val half = ((b.maxX - b.minX) / 2 - INSET).coerceAtLeast(0.0)
+                val sx = -(cz - z) / away * half
+                val sz = (cx - x) / away * half
+                val level = mid(y, b.minY, b.maxY)
+                val tall = b.maxY - b.minY
+                val heights = doubleArrayOf(level, b.maxY - tall * 0.1, b.minY + tall * 0.1)
+                look(npc, cx, level, cz)?.let { return it }
+                look(npc, mid(x, b.minX, b.maxX), level, mid(z, b.minZ, b.maxZ))?.let { return it }
+                for (side in intArrayOf(0, -1, 1)) for (h in heights) look(npc, cx + sx * side, h, cz + sz * side)?.let { return it }
+            }
+            return null
+        }
+
+        /** 그 점을 보면 [npc] 가 눌리는지 */
+        private fun look(npc: Npc, tx: Double, ty: Double, tz: Double): NpcAim? {
+            val dx = tx - x; val dy = ty - y; val dz = tz - z
+            return look(npc, Math.toDegrees(atan2(-dx, dz)).toFloat(), Math.toDegrees(-atan2(dy, hypot(dx, dz))).toFloat())
+        }
+
+        /** 그 고개로 보면 [npc] 가 눌리는지: 시선이 가장 먼저 닿는 몸이 그것이고 벽이 없어야 한다 */
+        fun look(npc: Npc, yaw: Float, pitch: Float): NpcAim? {
+            val turn = Math.toRadians(yaw.toDouble()); val tilt = Math.toRadians(pitch.toDouble())
+            val dx = -sin(turn) * cos(tilt); val dy = -sin(tilt); val dz = cos(turn) * cos(tilt)
+            var hit: NpcBox? = null
+            var at = reach
+            for (b in npc.parts) {
+                val t = b.hit(x, y, z, dx, dy, dz)
+                if (t in 0.0..at) { at = t; hit = b }
+            }
+            if (hit == null) return null
+            for (o in bodies) {
+                val t = o.hit(x, y, z, dx, dy, dz)
+                if (t >= 0 && t < at && npc.parts.none { it.id == o.id }) return null
+            }
+            val px = x + dx * at; val py = y + dy * at; val pz = z + dz * at
+            if (!DoorTargeting.clear(world, x, y, z, px, py, pz)) return null
+            return NpcAim(npc, hit.id, px - hit.x, py - hit.y, pz - hit.z, yaw, pitch, at, hit.swing)
         }
     }
 }

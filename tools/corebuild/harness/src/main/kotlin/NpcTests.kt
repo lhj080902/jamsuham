@@ -1,10 +1,16 @@
 import kr.jamsuham.core.PlayerInfo
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.world.DoorTargeting
 import kr.jamsuham.core.world.EntityKinds
 import kr.jamsuham.core.world.Npc
+import kr.jamsuham.core.world.NpcTargeting
 import kr.jamsuham.core.world.Npcs
+import kr.jamsuham.core.world.World
+import kr.jamsuham.core.world.aimBefore
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 // NPC 누르기 · 지도에 NPC 시험. 설계: docs/superpowers/specs/2027-01-01-npc-interaction-design.md
 
@@ -30,9 +36,16 @@ private fun Npcs.seen(): List<Npc> = near(8.5, 64.0, 8.5)
 private fun Npcs.put(id: Int, type: Int, x: Double = 8.5, y: Double = 64.0, z: Double = 6.5, uuid: UUID = HUMAN, mannequin: Boolean = false, info: PlayerInfo? = null) =
     add(id, uuid, type, x, y, z, mannequin, info)
 
-/** NPC 기억하기·이름·겹친 것·한도(`harness npcs`) — 서버 없이 */
+/** NPC 기억하기 · 고르기(`harness npcs`) — 서버 없이 */
 fun npcsTest(): Boolean {
     val c = Checks("npcs")
+    npcMemory(c)
+    npcTargets(c)
+    return c.done()
+}
+
+/** 무엇을 NPC 로 보는지·이름·겹친 것·크기·한도 */
+private fun npcMemory(c: Checks) {
     fun npcs(fill: Npcs.() -> Unit) = Npcs().apply(fill)
     fun nameOf(fill: Npcs.() -> Unit) = npcs(fill).seen().singleOrNull()?.name
 
@@ -203,5 +216,156 @@ fun npcsTest(): Boolean {
         val ms = (System.nanoTime() - t) / 20 / 1e6
         c.check("가득 차도 한 번 보는 데 50ms 안 (%.1fms)".format(ms), ms < 50 && seen().size == 100)
     }
-    return c.done()
+}
+
+/** 손이 닿는 NPC 고르기. 눈은 (8.5, 65.62, 8.5), yaw 180 = 북쪽(z 가 작아지는 쪽) */
+private fun npcTargets(c: Checks) {
+    val w = flatWorld()
+    val eye = 64 + DoorTargeting.EYE
+    fun scene(fill: Npcs.() -> Unit) { w.npcs.clear(); w.players.clear(); w.npcs.fill() }
+    fun person(id: Int, x: Double, z: Double, y: Double = 64.0) { w.players[id] = World.Entity(id, HUMAN, x, y, z) }
+    fun find(yaw: Float = 180f, pitch: Float = 0f, reach: Double = NpcTargeting.REACH, x: Double = 8.5, y: Double = eye, z: Double = 8.5) =
+        NpcTargeting.find(w, x, y, z, reach, yaw, pitch)
+    fun aim(id: Int, yaw: Float = 180f, reach: Double = NpcTargeting.REACH) = NpcTargeting.aim(w, id, 8.5, eye, 8.5, reach, yaw, 0f)
+    fun along(id: Int, yaw: Float, pitch: Float) = NpcTargeting.along(w, id, 8.5, eye, 8.5, NpcTargeting.REACH, yaw, pitch)
+    fun near(a: Double, b: Double, by: Double = 1e-3) = abs(a - b) <= by
+
+    // 1. 겨누기
+    scene { put(1, PLAYER, mannequin = true) }
+    find().let {
+        c.check("두 칸 앞의 마네킹: 앞면까지 1.7칸", it != null && it.npc.id == 1 && it.entity == 1 && near(it.distance, 1.7))
+        c.check("눈높이로 똑바로 봄", it != null && near(abs(it.yaw.toDouble()), 180.0) && near(it.pitch.toDouble(), 0.0))
+        c.check("누르는 점은 발에서 앞면·눈높이", it != null && near(it.dx, 0.0) && near(it.dy, 1.62) && near(it.dz, 0.3))
+    }
+    scene { put(1, FOX); data(1, 2, "여우"); data(1, 3, true) }
+    find().let { c.check("키가 작으면 내려다봄, 누르는 점은 상자 안", it != null && it.pitch > 20 && it.dy in 0.0..0.7001 && abs(it.dx) <= 0.3001 && abs(it.dz) <= 0.3001) }
+    scene { put(1, VILLAGER, x = 10.5, z = 8.5) }
+    c.check("옆(동쪽)은 yaw -90", find(yaw = -90f)?.let { near(it.yaw.toDouble(), -90.0) && near(it.dx, -0.3) } == true)
+
+    // 2. 리치
+    scene { put(1, VILLAGER, z = 8.5 - 3.25) }
+    c.check("상자까지 2.95칸은 닿음", find() != null)
+    scene { put(1, VILLAGER, z = 8.5 - 3.35) }
+    c.check("3.05칸은 안 닿음", find() == null)
+    scene { put(1, VILLAGER, x = 8.5 + 2.35, z = 8.5 - 2.35) }
+    c.check("비스듬히: 가운데는 멀어도 가까운 모서리가 닿으면 됨", find()?.let { it.distance <= 3.0 } == true)
+    scene { put(1, VILLAGER, z = 8.5 - 2.8) }
+    c.check("서버가 줄인 리치 2.0", find(reach = 2.0) == null && find() != null)
+    scene { put(1, INTERACTION, z = 8.3); data(1, 8, 2f); data(1, 9, 3f) }
+    find(yaw = 37f, pitch = 12f).let { c.check("눈이 상자 안이면 거리 0, 고개 그대로", it != null && it.distance == 0.0 && it.yaw == 37f && it.pitch == 12f && near(it.dy, 1.62)) }
+    scene { }
+    c.check("아무도 없으면 없음", find() == null)
+
+    // 3. 벽
+    val stone = 1
+    scene { put(1, VILLAGER) }
+    w.setBlock(8, 64, 7, stone)
+    c.check("한 칸 높이 계산대 너머는 됨", find() != null)
+    w.setBlock(8, 65, 7, stone)
+    c.check("두 칸 높이 벽 너머는 안 됨", find() == null && find(z = 9.3) == null)
+    w.setBlock(8, 64, 7, 0)
+    c.check("벽 밑 틈으로 발이 보이면 됨", find(z = 9.3)?.let { it.pitch > 20 && it.dy < 1 } == true)
+    w.setBlock(8, 65, 7, 0)
+    c.check("벽을 치우면 됨", find() != null)
+    scene { put(1, VILLAGER, x = 8.5, z = -0.6) }
+    c.check("청크를 안 받은 곳은 안 됨", NpcTargeting.find(w, 8.5, eye, 1.5, 3.0, 180f, 0f) == null)
+    // 벽 속의 상자(벽에 붙인 단추 흉내): 겉면에 꼭 맞으면 누를 수 있다
+    scene { put(1, INTERACTION, x = 8.5, y = 65.0, z = 6.5) }
+    w.setBlock(8, 65, 6, stone)
+    c.check("블록과 꼭 같은 크기의 interaction 은 됨", find() != null)
+    w.setBlock(8, 65, 6, 0)
+
+    // 4. 사람과 다른 것이 가림
+    scene { put(1, VILLAGER) }
+    person(50, 8.5, 7.6)
+    c.check("사람이 앞을 막으면 안 됨 (사람을 누르지도 않음)", find() == null)
+    person(50, 9.05, 7.6)
+    find().let { c.check("옆으로 비켜서 틈이 보이면 그 틈으로", it != null && it.entity == 1) }
+    person(50, 8.5, 5.5)
+    c.check("뒤에 선 사람은 상관없음", find() != null)
+    person(50, 8.6, 8.4)
+    c.check("내 눈이 다른 사람 안이면 안 됨 (게임도 그 사람을 봄)", find() == null)
+    scene { put(1, VILLAGER); put(2, FOX, z = 7.5) }
+    c.check("이름 없는 여우가 앞에 있어도 머리가 보이면 됨", find()?.entity == 1)
+    scene { put(1, FOX, z = 6.5); data(1, 2, "여우"); data(1, 3, true); put(2, GOLEM, z = 7.4) }
+    c.check("이름 없는 골렘이 앞을 막으면 안 됨", find() == null)
+    scene { put(1, VILLAGER); put(2, VILLAGER, z = 7.3) }
+    c.check("NPC 둘이 앞뒤로 서면 앞의 것", find()?.entity == 2)
+    c.check("뒤의 것을 콕 집어도 가렸으면 안 됨", aim(1) == null && aim(2) != null)
+
+    // 5. 겹친 것
+    scene { put(3, PLAYER, mannequin = true, info = info(HUMAN, "§a§b", "잠수 상점")); put(7, INTERACTION); data(7, 8, 0.8f); data(7, 9, 2f); data(7, 10, true) }
+    find().let {
+        c.check("마네킹을 감싼 interaction: 먼저 닿는 interaction 을 누름", it != null && it.entity == 7 && it.npc.id == 3 && it.npc.name == "잠수 상점" && near(it.distance, 1.6))
+        c.check("누르는 점은 그 interaction 의 발에서", it != null && near(it.dz, 0.4))
+        c.check("반응하는 interaction 이면 팔을 휘두름", it != null && it.swing)
+    }
+    c.check("묶음 가운데 어느 번호로 불러도 같은 NPC", aim(3)?.entity == 7 && aim(7)?.npc?.id == 3)
+    c.check("모르는 번호는 없음", aim(99) == null)
+
+    // 6. 팔
+    fun swings(type: Int, fill: Npcs.() -> Unit = {}) = run { scene { put(1, type, mannequin = type == PLAYER); fill() }; find()?.swing }
+    c.check("팔: 주민·떠돌이 상인은 휘두름", swings(VILLAGER) == true && swings(TRADER) == true)
+    c.check("팔: 사람 모양·여우·반응 없는 interaction 은 안 휘두름",
+        swings(PLAYER) == false && swings(FOX) { data(1, 2, "여우"); data(1, 3, true) } == false && swings(INTERACTION) == false)
+
+    // 7. 바라보는 쪽 먼저
+    scene { put(1, VILLAGER, z = 9.6); put(2, VILLAGER, z = 5.9) }
+    c.check("뒤의 가까운 것보다 앞의 먼 것", find()?.entity == 2)
+    c.check("돌아서면 바뀜", find(yaw = 0f)?.entity == 1)
+    scene { put(1, VILLAGER, z = 9.9); put(2, VILLAGER, z = 10.9) }
+    c.check("둘 다 뒤면 가까운 것", find()?.entity == 1)
+    scene { put(1, VILLAGER, z = 6.9, x = 7.6); put(2, VILLAGER, z = 6.3, x = 9.4) }
+    c.check("둘 다 앞이면 가까운 것", find()?.entity == 1)
+    scene { put(1, VILLAGER, x = 7.5, z = 6.5); put(2, VILLAGER, x = 9.5, z = 6.5) }
+    c.check("거리가 같으면 덜 도는 쪽", find(yaw = 160f)?.entity == 1 && find(yaw = -160f)?.entity == 2)
+    // 앞쪽의 끝: 정면에서 좌우 60도
+    fun sideways(deg: Double) = run {
+        val a = Math.toRadians(deg)
+        scene { put(1, VILLAGER, x = 8.5 + 2.5 * sin(a), z = 8.5 - 2.5 * cos(a)); put(2, VILLAGER, z = 10.3) }
+        find()?.entity
+    }
+    c.check("59도까지는 앞(뒤의 가까운 것보다 먼저), 61도부터는 아님", sideways(59.0) == 1 && sideways(61.0) == 2 && sideways(-59.0) == 1 && sideways(-61.0) == 2)
+
+    // 8. 보낸 고개 그대로 닿는지 (누르기 바로 전의 확인)
+    scene { put(1, VILLAGER) }
+    val a = find()!!
+    c.check("겨눈 고개 그대로 닿음", along(1, a.yaw, a.pitch)?.let { it.entity == 1 && near(it.distance, a.distance) } == true)
+    w.npcs.move(1, 0.2, 0.0, 0.0)
+    c.check("옆으로 0.2칸 가도 닿음 (누르는 점은 그만큼 옆)", along(1, a.yaw, a.pitch)?.let { near(it.dx, -0.2) } == true)
+    w.npcs.move(1, 0.4, 0.0, 0.0)
+    c.check("0.6칸이면 빗나감", along(1, a.yaw, a.pitch) == null && find() != null)
+    scene { put(1, VILLAGER) }
+    person(50, 8.5, 7.6)
+    c.check("그사이 사람이 끼어들면 안 됨", along(1, a.yaw, a.pitch) == null)
+    scene { put(1, VILLAGER, x = 12.5); put(2, VILLAGER) }
+    c.check("그 고개에 다른 NPC 가 있으면 안 됨", along(1, a.yaw, a.pitch) == null)
+    w.npcs.clear()
+    c.check("사라졌으면 안 됨", along(1, a.yaw, a.pitch) == null)
+
+    // 9. 문과 함께 고르기
+    val ds = doorStates()
+    fun door(z: Int) { w.setBlock(8, 64, z, ds.getValue("oak_lower_closed")); w.setBlock(8, 65, z, ds.getValue("oak_upper_closed")) }
+    fun first(yaw: Float): String {
+        val d = DoorTargeting.find(w, 8.5, eye, 8.5, DoorTargeting.SURVIVAL_REACH, yaw)
+        val n = find(yaw)
+        return if (n != null && (d == null || aimBefore(n, d, yaw))) "npc" else if (d != null) "door" else "-"
+    }
+    scene { put(1, VILLAGER, z = 10.0) }
+    door(5)
+    c.check("앞의 문 > 뒤의 가까운 NPC, 돌아서면 NPC", first(180f) == "door" && first(0f) == "npc")
+    scene { put(1, VILLAGER, z = 6.9) }
+    c.check("둘 다 앞이면 가까운 NPC", first(180f) == "npc")
+    scene { }
+    c.check("NPC 가 없으면 문", first(180f) == "door")
+    w.setBlock(8, 64, 5, 0); w.setBlock(8, 65, 5, 0)
+
+    // 10. 걸리는 시간
+    scene { for (i in 1..500) put(i, VILLAGER, x = 6.5 + (i % 25) * 0.16, z = 6.5 + (i / 25) * 0.2) }
+    for (i in 1..200) person(1000 + i, 6.5 + (i % 20) * 0.2, 6.5 + (i / 20) * 0.4)
+    repeat(20) { find() }
+    val t = System.nanoTime()
+    repeat(20) { find() }
+    val ms = (System.nanoTime() - t) / 20 / 1e6
+    c.check("NPC 500개·사람 200명에 파묻혀도 한 번 고르는 데 20ms 안 (%.1fms)".format(ms), ms < 20)
 }
