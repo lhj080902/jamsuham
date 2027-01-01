@@ -97,7 +97,8 @@ sleep 6
 # 업데이트하고 처음 열면 바뀐 것을 한 번만 띄운다. 뒤로 가기로 닫아도, 앱을 껐다 켜도 다시 안 뜬다
 shot "00-notes-popup"
 present "Updated to v"
-present "Link the web and game"
+# 이번 버전의 글이 나오는지 — 글은 버전마다 바뀌므로 패치노트에서 첫 줄의 앞 낱말들을 꺼내 본다
+present "$(python3 -c 'import json; n = json.load(open("app/src/main/assets/patchnotes.json", encoding="utf-8"))[0]; print(" ".join((n.get("add") or n["fix"])[0][1].split()[:6]))')"
 present "Earlier notes"
 adb shell input keyevent KEYCODE_BACK; sleep 2
 shot "00-after-update"
