@@ -119,6 +119,9 @@ class Npcs {
 
         val role get() = kind.role
 
+        /** 화면에 쓸 이름표. interaction 은 늘 보이게 한 것만 — 아니면 플러그인이 자기 번호를 적어 두는 자리다 */
+        val label get() = if (role == EntityKinds.Role.INTERACTION && !tagShown) null else tag
+
         /** 지도와 버튼에 나올 것인지 */
         val shown get() = when (role) {
             EntityKinds.Role.ANIMAL -> tagShown && tag != null
@@ -153,9 +156,13 @@ class Npcs {
         @Volatile var shown = kind.role == EntityKinds.Role.TEXT
         /** 얹혀 있는 엔티티의 번호. 서버는 얹힌 것의 자리를 알려 주지 않는다 */
         @Volatile var rides: Int? = null
+        /** 사람에게 얹힌 이름표 (이름표 플러그인). 사람을 따라다니므로 [x]·[y]·[z] 는 이미 떠난 자리일 수 있다 */
+        @Volatile var worn = false
     }
 
     private val bodies = ConcurrentHashMap<Int, Body>()
+    /** 접속자 목록의 이름이 바뀐 몸을 찾으려고 (이벤트 루프에서만) */
+    private val byUuid = HashMap<UUID, Body>()
     private val texts = ConcurrentHashMap<Int, Text>()
 
     /**
@@ -165,7 +172,10 @@ class Npcs {
     fun add(id: Int, uuid: UUID, type: Int, x: Double, y: Double, z: Double, mannequin: Boolean, info: PlayerInfo?): Boolean {
         remove(id)
         val kind = EntityKinds.of(type)
-        if (kind?.role == EntityKinds.Role.PLAYER && !mannequin && uuid.version() != 2 && info?.name?.contains('§') != true) return false
+        if (kind?.role == EntityKinds.Role.PLAYER && !mannequin && uuid.version() != 2 && info?.name?.contains('§') != true) {
+            for (t in texts.values) if (t.rides == id) t.worn = true
+            return false
+        }
         dump?.add(id, listOfNotNull("${kind?.name ?: "?"}($type) v${uuid.version()}", if (mannequin) "마네킹" else null, info?.let { "목록=" + NpcDump.line("${it.name} ${it.displayName?.plain}") }).joinToString(" "), x, y, z)
         if (kind == null) return false
         if (kind.role == EntityKinds.Role.TEXT || kind.role == EntityKinds.Role.STAND) {
@@ -174,7 +184,10 @@ class Npcs {
         }
         // 종류마다 센다: 둘레에 닭이 수백 마리 있어도 NPC 가 밀려나지 않게
         if (bodies.values.count { it.role == kind.role } < MAX) {
-            bodies[id] = Body(id, kind, uuid, x, y, z).also { if (info != null) it.listed = listedName(info) }
+            val body = Body(id, kind, uuid, x, y, z)
+            if (info != null) body.listed = listedName(info)
+            byUuid[uuid] = body
+            bodies[id] = body
         }
         return true
     }
@@ -182,12 +195,15 @@ class Npcs {
     fun remove(id: Int) {
         dump?.remove(id)
         texts.remove(id)
-        if (bodies.remove(id) != null) for (t in texts.values) if (t.rides == id) t.rides = null
+        val body = bodies.remove(id) ?: return
+        byUuid.remove(body.uuid, body)
+        for (t in texts.values) if (t.rides == id) t.rides = null
     }
 
     fun clear() {
         dump?.clear()
         bodies.clear()
+        byUuid.clear()
         texts.clear()
     }
 
@@ -215,8 +231,7 @@ class Npcs {
         dump?.data(id, index, value)
         bodies[id]?.let { b ->
             when (index) {
-                // interaction 의 이름표는 게임이 그리지 않는다 (플러그인이 자기 번호를 적어 두는 자리)
-                2 -> if (b.role != EntityKinds.Role.INTERACTION) b.tag = clean(value as? String)
+                2 -> b.tag = clean(value as? String)
                 3 -> b.tagShown = value == true
                 6 -> b.pose = value as? Int ?: 0
                 8 -> if (b.role == EntityKinds.Role.INTERACTION) size(value)?.let { b.width = it }
@@ -247,25 +262,33 @@ class Npcs {
         if (value.isFinite()) bodies[id]?.scale = value.coerceIn(0.0625, 16.0)
     }
 
-    /** [vehicle] 에 얹힌 것 전부 (빠진 것은 내린 것) */
-    fun ride(vehicle: Int, riders: IntArray) {
+    /** [vehicle] 에 얹힌 것 전부 (빠진 것은 내린 것). [person] = 그것이 사람 (나도) */
+    fun ride(vehicle: Int, riders: IntArray, person: Boolean = false) {
         dump?.ride(vehicle, riders)
-        for (t in texts.values) if (t.id in riders) t.rides = vehicle else if (t.rides == vehicle) t.rides = null
+        val on = riders.filterTo(HashSet()) { texts.containsKey(it) }
+        for (t in texts.values) {
+            val here = t.id in on
+            if (!here && t.rides != vehicle) continue
+            t.worn = here && person
+            t.rides = if (here) vehicle else null
+        }
     }
 
     /** 접속자 목록의 이름이 바뀜 (목록에서 빠지는 것은 상관없다 — NPC 는 나타난 뒤 목록에서 빼는 것이 보통이다) */
     fun named(info: PlayerInfo) {
-        for (b in bodies.values) if (b.role == EntityKinds.Role.PLAYER && b.uuid == info.uuid) b.listed = listedName(info)
+        byUuid[info.uuid]?.listed = listedName(info)
     }
 
     private fun listedName(info: PlayerInfo): String? = clean(info.displayName?.plain) ?: clean(info.name)
 
     /** 발 높이에서 위아래 5칸 안의 NPC, 가까운 것부터 [limit] 개 (지도에 보일 것) */
     fun near(x: Double, y: Double, z: Double, limit: Int = 100): List<Npc> =
+        // 거리는 한 번만 잰다: 정렬하는 도중에 자리가 바뀌면 자바의 정렬이 오류를 낸다
         groups { abs(it.y - y) <= LEVELS }
-            .sortedBy { hypot(it[0].x - x, it[0].z - z) }
+            .map { it to hypot(it[0].x - x, it[0].z - z) }
+            .sortedBy { it.second }
             .take(limit)
-            .map { npc(it) }
+            .map { npc(it.first) }
 
     /** 상자가 그 점에서 [reach] 안에 있는 NPC, 가까운 것부터 (누를 것을 고를 때) */
     internal fun around(x: Double, y: Double, z: Double, reach: Double): List<Npc> =
@@ -291,7 +314,7 @@ class Npcs {
     }
 
     private fun npc(group: List<Body>): Npc {
-        val name = group.firstNotNullOfOrNull { it.tag } ?: group.firstNotNullOfOrNull { it.listed } ?: textOver(group) ?: NAMELESS
+        val name = group.firstNotNullOfOrNull { it.label } ?: group.firstNotNullOfOrNull { it.listed } ?: textOver(group) ?: NAMELESS
         return Npc(group[0].id, name, group[0].x, group[0].y, group[0].z, group.map { it.box() })
     }
 
@@ -301,11 +324,11 @@ class Npcs {
         var top = Double.NEGATIVE_INFINITY
         for (t in texts.values) {
             val text = t.text
-            if (text == null || !t.shown) continue
-            val ridden = group.firstOrNull { it.id == t.rides }
+            if (text == null || !t.shown || t.worn) continue
+            val ridden = t.rides?.let { on -> group.firstOrNull { it.id == on } }
             val height = when {
                 ridden != null -> ridden.y + ridden.kind.height + t.above
-                group.any { hypot(it.x - t.x, it.z - t.z) <= ASIDE && t.y + t.above - it.y in BELOW..ABOVE } -> t.y + t.above
+                group.any { abs(it.x - t.x) <= ASIDE && hypot(it.x - t.x, it.z - t.z) <= ASIDE && t.y + t.above - it.y in BELOW..ABOVE } -> t.y + t.above
                 else -> continue
             }
             if (height > top) { top = height; best = text }
@@ -380,6 +403,9 @@ object NpcTargeting {
     /** 상자 겉면에서 안쪽으로 들어가 겨누는 거리 */
     private const val INSET = 0.05
 
+    /** 한 번 고르며 맞춰 보는 상자 수의 한도 (보통은 많아야 수만). 한 자리에 수천 개를 겹쳐 세운 서버에서 화면이 멈추지 않게 */
+    private const val WORK = 300_000
+
     /** 바라보는 쪽([yaw])을 먼저 쳐서 누를 NPC ([aimBefore]). 없으면 null */
     fun find(world: World, ex: Double, ey: Double, ez: Double, reach: Double, yaw: Float, pitch: Float): NpcAim? {
         val eye = Eye(world, ex, ey, ez, reach)
@@ -406,6 +432,8 @@ object NpcTargeting {
         private val bodies = (world.npcs.boxes() +
             world.players.values.map { NpcBox(it.id, it.x, it.y, it.z, it.x - 0.3, it.y, it.z - 0.3, it.x + 0.3, it.y + 1.8, it.z + 0.3, false) })
             .map { it to it.distance(x, y, z) }.filter { it.second <= reach }.sortedBy { it.second }.map { it.first }
+
+        private var work = 0
 
         fun npc(id: Int) = npcs.firstOrNull { n -> n.parts.any { it.id == id } }
 
@@ -442,6 +470,8 @@ object NpcTargeting {
 
         /** 그 고개로 보면 [npc] 가 눌리는지: 시선이 가장 먼저 닿는 몸이 그것이고 벽이 없어야 한다 */
         fun look(npc: Npc, yaw: Float, pitch: Float): NpcAim? {
+            work += npc.parts.size + bodies.size
+            if (work > WORK) return null
             val turn = Math.toRadians(yaw.toDouble()); val tilt = Math.toRadians(pitch.toDouble())
             val dx = -sin(turn) * cos(tilt); val dy = -sin(tilt); val dz = cos(turn) * cos(tilt)
             var hit: NpcBox? = null

@@ -9,7 +9,7 @@
 //   put 종류 번호 x y z [이름]  엔티티를 세움. 종류 = 1.21.4 이름(villager·interaction…, 이름을 주면 늘 보이는 이름표) 또는 person(접속자 목록의 진짜 사람)·
 //                               citizen(Citizens: UUID 버전 2, 곧 목록에서 빠짐)·fancy(FancyNpcs: 계정 이름이 색 코드, 이름은 목록 이름으로 나중에, 곧 목록에서 빠짐)
 //   meta 번호 json              엔티티 정보 [[칸, 형식, 값], …] (글 형식의 값은 그냥 글자)
-//   scale 번호 배율 · ride 탈것 번호[,번호…] · gone 번호
+//   scale 번호 배율 · ride 탈것(번호 또는 me) [번호,번호…] · gone 번호
 //   walk 번호 dx dz 틱          50ms 마다 (dx, dz) 만큼, 끝나면 "WALKED 번호" · jump 번호 x y z (텔레포트) · sync 번호 x y z (위치 맞추기) · hop 번호 dx dy dz (상대 텔레포트)
 //   dodge 번호                  내가 고개를 돌릴 때마다 옆으로 0.8칸 비킴
 //   reach N (내 엔티티 리치) · tp x y z [yaw] · block x y z 상태번호[;…] · relogin · world 이름 (RESPAWN) · menu · trade (주민의 거래 창) · kick
@@ -183,7 +183,7 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
       put: () => put(a[0], n[1], n[2], n[3], n[4], rest(6)),
       meta: () => meta(n[0], JSON.parse(rest(2))),
       scale: () => { const e = ents.get(n[0]); e.w *= n[1]; e.h *= n[1]; client.write('entity_update_attributes', { entityId: n[0], properties: [{ key: 'generic.scale', value: n[1], modifiers: [] }] }) },
-      ride: () => client.write('set_passengers', { entityId: n[0], passengers: (a[1] || '').split(',').filter(Boolean).map(Number) }),
+      ride: () => client.write('set_passengers', { entityId: a[0] === 'me' ? client.id : n[0], passengers: (a[1] || '').split(',').filter(Boolean).map(Number) }),
       gone: () => gone([n[0]]),
       walk: () => {
         const t0 = performance.now()
