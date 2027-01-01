@@ -7,7 +7,7 @@ import { applyAccounts } from './session.js';
 import { licenseSection } from './license.js';
 import { blockListSection } from './blocks.js';
 import { linkSection, opsSwitch } from './link.js';
-import { feedbackLink } from './feedback.js';
+import { feedbackLink, forgetFeedback } from './feedback.js';
 
 /** 계정을 연결했다는 알림 + 계정 창 (시험 계정 추가와 돌아오는 방식의 계정 추가가 같이 쓴다) */
 export function showLinked(name, moved) {
@@ -126,10 +126,10 @@ export async function accountDialog(focus) {
     // 되돌릴 수 없는 단추는 늘 보이는 아래 줄이 아니라 내용의 맨 끝에 (3.9.0)
     const leave = el('button', 'danger leave', t('회원 탈퇴', 'Delete membership'));
     leave.type = 'button';
-    leave.onclick = () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요? 남은 이용 기간은 사라집니다.', 'Stop all AFK sessions and delete all stored data? Your remaining access period will be lost.'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); showLogin(); }, true);
+    leave.onclick = () => confirmBox(t('회원 탈퇴', 'Delete membership'), t('모든 잠수를 끊고 서버에 저장된 정보를 모두 지울까요? 남은 이용 기간은 사라집니다.', 'Stop all AFK sessions and delete all stored data? Your remaining access period will be lost.'), t('탈퇴', 'Delete'), async () => { await act(() => api('DELETE', 'account')); forgetFeedback(); showLogin(); }, true);
     d.append(leave);
     actions(d,
-      [t('로그아웃', 'Sign out'), 'plain', async () => { close(); await act(() => api('POST', 'logout', {})); showLogin(); }],
+      [t('로그아웃', 'Sign out'), 'plain', async () => { close(); await act(() => api('POST', 'logout', {})); forgetFeedback(); showLogin(); }],
       [t('닫기', 'Close'), 'primary', close]);
   });
   // 창이 보인 다음에 (숨겨진 동안은 스크롤되지 않는다)

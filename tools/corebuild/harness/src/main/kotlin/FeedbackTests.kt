@@ -197,6 +197,10 @@ private fun feedbackPictures(c: Checks, dir: File) {
         (w.output as javax.imageio.stream.ImageOutputStream).close()
     }.toByteArray()
     c.check("여러 번에 나눠 그리는 JPEG 도 됨", cleanJpeg(progressive)?.let { ImageIO.read(ByteArrayInputStream(it)).width } == 320)
+    val scans = progressive.indices.filter { progressive[it] == 0xFF.toByte() && progressive.getOrNull(it + 1) == 0xDA.toByte() }
+    /** 마지막 차례를 되풀이해 모두 [n] 번에 나눠 그리는 사진 */
+    fun inScans(n: Int) = progressive.copyOf(progressive.size - 2).let { all -> List(n - scans.size) { all.copyOfRange(scans.last(), all.size) }.fold(all) { a, b -> a + b } } + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+    c.check("나눠 그리는 것은 30번까지 (작은 파일 하나가 보는 사람의 브라우저를 몇 초씩 붙잡지 않게)", scans.size in 2..30 && cleanJpeg(inScans(30)) != null && cleanJpeg(inScans(31)) == null)
 
     val png = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(10, 10, BufferedImage.TYPE_INT_RGB), "png", it) }.toByteArray()
     c.check("JPEG 가 아니면 거절", listOf(png, ByteArray(0), "<html>".toByteArray(), byteArrayOf(0xFF.toByte(), 0xD8.toByte()), byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())).all { cleanJpeg(it) == null })
@@ -241,6 +245,19 @@ private fun feedbackPictures(c: Checks, dir: File) {
     c.check("회원 지우기: 그 회원의 글과 사진만", d.box.of("m2").isEmpty() && d.files() == listOf("${again.id}-2.jpg") && d.box.of("m1").isNotEmpty())
     d.pics.deleteRecursively()
     c.check("백업에서 되살려 사진 파일이 없어도 글은 그대로", d.box.pic(again.id, 2) == null && d.box.find(again.id)!!.pics == listOf(2))
+
+    // 사진은 들어갔는데 답만 끊기면 화면이 같은 사진을 다시 보낸다 — 몇 번째 사진인지 함께 온다
+    val r = Desk(File(dir, "resend"))
+    val t = r.send()
+    c.check("다시 온 같은 사진은 한 장", listOf(1, 1, 2, 2, 3, 3).all { n -> refused { r.box.addPic(t.id, plain, n) } == "-" } && r.box.find(t.id)!!.pics == listOf(1, 2, 3) && r.files() == listOf("F1-1.jpg", "F1-2.jpg", "F1-3.jpg"))
+    val u = r.send()
+    r.box.addPic(u.id, plain, 1)
+    r.now += 10 * MINUTE + 1
+    val late2 = listOf(1, 2).map { n -> refused { r.box.addPic(u.id, plain, n) } }
+    r.box.dropPics(u.id)
+    r.close(u)
+    val ended = listOf(1, 2).map { n -> refused { r.box.addPic(u.id, plain, n) } }
+    c.check("그 사이 10분이 지났거나 끝났거나 운영자가 지웠어도 이미 받은 것은 받은 것 $late2 $ended", late2 == listOf("-", "late") && ended == listOf("-", "closed") && r.box.find(u.id)!!.pics.isEmpty() && r.files().none { it.startsWith("${u.id}-") })
 }
 
 private fun feedbackSweep(c: Checks, dir: File) {
@@ -356,11 +373,15 @@ private fun LinkRig.memberScenario(c: Checks) {
     val bobToo = bob.photo(bob.write("밥의 글").id()).statusCode()
     slow.close()
     c.check("사진은 회원마다 한 번에 한 장, 끊긴 것은 남지 않음", busy && bobToo == 200 && waitFor(3000) { ann.photo(two).statusCode() == 200 } && app.feedback.find(two)!!.pics == listOf(1) && pics.list()!!.count { it.startsWith("$two-") } == 1)
+    c.check("몇 번째 사진인지 적어 다시 보내면 한 장", listOf(1, 2, 2).map { ann.exchange("POST", "feedback/$two/pics?n=$it", jpeg()).statusCode() } == listOf(200, 200, 200) && app.feedback.find(two)!!.pics == listOf(1, 2))
 
     val m = app.store.account(offlineId("Ann"))!!.memberId!!
     app.license.setSuspended(m, true, "까닭", "admin:x", "admin:feedback-1")
     val no = listOf(ann.write("글"), ann.call("POST", "feedback/$id/messages", jsonOf("text" to "글")), ann.call("DELETE", "feedback/$id")).map { errorOf(it) } + errorIn(ann.photo(two).body())
     c.check("정지되면 보기와 읽음만 $no", no.all { it == "suspended" } && ann.call("GET", "feedback").ids() == listOf(two, id) && ann.call("POST", "feedback/$id/seen").status == 200 && ann.exchange("GET", "feedback/$id/pics/1").statusCode() == 200)
+    val unsaid = listOf("privacy-ko.html" to "이용이 정지된 동안에는", "delete-account.html" to "이용이 정지된 동안에는", "privacy-en.html" to "while your access is suspended", "delete-account.html" to "while your access is suspended")
+        .filter { (page, words) -> !ann.page("/$page", ann.ip!!).body.contains(words, ignoreCase = true) }
+    c.check("정지된 동안 못 지우는 것이 방침과 탈퇴 안내에 적혀 있음 $unsaid", unsaid.isEmpty())
     app.license.setSuspended(m, false, null, "admin:x", "admin:feedback-2")
     c.check("지우기: 사진도", ann.call("DELETE", "feedback/$id").status == 200 && ann.call("GET", "feedback").ids() == listOf(two) && pics.list()!!.none { it.startsWith("$id-") })
     c.check("서버 기록의 경로는 번호를 가림", routeForLog("/api/feedback/F1/pics/2") == "/api/feedback/{…}/pics/{…}" && routeForLog("/api/feedback/F1/messages") == "/api/feedback/{…}/messages" && routeForLog("/api/feedback/F1/seen") == "/api/feedback/{…}/seen")
@@ -368,7 +389,7 @@ private fun LinkRig.memberScenario(c: Checks) {
 
 /** 앱에서는 이용권·입금 이야기가 어디로도 보이지 않는다 (결제 이야기가 오가는 것을 앱에 넣지 않는다) */
 private fun LinkRig.phoneScenario(c: Checks) {
-    val (app, base, _) = launch("phone")
+    val (app, base, _) = launch("phone", "admins=${offlineId("Boss")}\n")
     val ann = user(base, "Ann")
     val phone = FakePhone(base, token(ann, jsonOf("client" to "app", "device" to "Galaxy S24")))
     val bug = ann.write("버그").id()
@@ -389,6 +410,12 @@ private fun LinkRig.phoneScenario(c: Checks) {
     val up = WebBrowser(base).exchange("POST", "feedback/${fromPhone.id()}/pics", jpeg(), auth)
     c.check("앱에서 글과 사진을 보내면 웹에도", up.statusCode() == 200 && ann.call("GET", "feedback").json!!.getAsJsonArray("items")[0].asJsonObject.let { it.get("id").asString == fromPhone.id() && it.get("about").asString.startsWith("앱 2.12.0") && it.getAsJsonArray("pics").size() == 1 } &&
         ann.exchange("GET", "feedback/${fromPhone.id()}/pics/1").statusCode() == 200)
+    put(ann, "s1", "play.example.org")
+    user(base, "Boss").call("POST", "admin/feedback/$pay", jsonOf("was" to "working", "status" to "rejected", "text" to "입금이 보이지 않습니다", "act" to "suspend", "ref" to "feedback-phone"))
+    val told = waitFor(3000) { phone.last("license")?.has("reason") == true }
+    val blocked = phone.call("POST", "servers/s1/start", JsonObject())
+    val leaks = (phone.seen.map { it.second } + listOf(blocked.json, phone.call("GET", "feedback").json, phone.call("GET", "me").json)).map { it.toString() }.filter { it.contains("입금") }
+    c.check("이용권·입금을 기각하면서 막아도 그 까닭은 앱에 가지 않음, 웹에는 보임 ${blocked.status} $leaks", told && blocked.status == 402 && blocked.json!!.get("message").asString.contains(pay) && leaks.isEmpty() && ann.call("GET", "feedback").json.toString().contains("입금이 보이지 않습니다"))
 }
 
 /** 탈퇴: 보내는 사이에 탈퇴해도 주인 없는 글과 사진이 남지 않는다 */
@@ -397,8 +424,9 @@ private fun LinkRig.leaveScenario(c: Checks) {
     val pics = File(app.config.dataDir.absoluteFile.parentFile, "feedback-pics")
     val stay = user(base, "Stay").also { it.photo(it.write("남는 글").id()) }
     val gone = user(base, "Gone").also { it.photo(it.write("지울 글").id()) }
+    app.license.setSuspended(app.store.account(offlineId("Gone"))!!.memberId!!, true, "까닭", "admin:x", "admin:feedback-3")
     gone.call("DELETE", "account")
-    c.check("탈퇴하면 글과 사진이 사라짐 (다른 회원 것은 그대로)", app.feedback.all().map { it.id } == listOf("F1") && pics.list()!!.toList() == listOf("F1-1.jpg") && stay.call("GET", "feedback").ids() == listOf("F1"))
+    c.check("탈퇴하면 글과 사진이 사라짐 (정지된 회원도, 다른 회원 것은 그대로)", app.feedback.all().map { it.id } == listOf("F1") && pics.list()!!.toList() == listOf("F1-1.jpg") && stay.call("GET", "feedback").ids() == listOf("F1"))
 
     val racer = user(base, "Racer")
     val first = racer.write("먼저 보낸 글").id()
@@ -467,20 +495,20 @@ private fun LinkRig.deskScenario(c: Checks) {
     c.check("주인·관리자가 보낸 것은 기각만 $guarded", guarded.all { it == "403 staff_target" } && !rec("Staff").suspended && !rec("Boss").suspended && code(staff.decide(mine[0], "new", "rejected", "까닭")) == "200")
 
     val stopped = staff.decide(spam, "new", "rejected", "광고\n그만", "suspend", "feedback-once")
-    val why = "문의 $spam 기각: 광고 그만"
-    c.check("기각 + 정지: 잠수가 멈추고 까닭이 남음, 남은 기간은 그대로", code(stopped) == "200" && rec("Mem").let { it.suspended && it.suspendReason == why && it.licenseUntil == until } && runner.runs.single().stops == 1 &&
+    val why = "건의·문의 기각 ($spam)" // 까닭 글은 그 건에만 — 정지 사유는 연결한 앱과 게임에도 가고 기간 기록에 오래 남는다
+    c.check("기각 + 정지: 잠수가 멈추고 어느 건 때문인지 남음, 남은 기간은 그대로", code(stopped) == "200" && rec("Mem").let { it.suspended && it.suspendReason == why && it.licenseUntil == until } && runner.runs.single().stops == 1 &&
         app.ledger.of(idOf("Mem"), 1).single().let { it.kind == "suspend" && it.note == why && it.by == "admin:${offlineId("Staff")}" } && waitFor(3000) { seen.news("license").lastOrNull()?.let { !it.get("active").asBoolean && it.get("reason").asString == why } == true && seen.news("role").isNotEmpty() })
     c.check("같은 것을 다시 보내도 한 번만", code(staff.decide(spam, "new", "rejected", "광고\n그만", "suspend", "feedback-once")) == "409 changed" && app.ledger.entries().count { it.ref == "admin:feedback-once" } == 1)
     boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-1"))
     val back = boss.decide(spam, "rejected", "working")
     val between = rec("Mem").suspended
-    c.check("되돌려도 이용권은 그대로이고, 다시 기각하면 다시 막힘", code(back) == "200" && !between && code(boss.decide(spam, "working", "rejected", "역시 광고 ".repeat(99), "suspend")) == "200" && rec("Mem").let { it.suspended && it.suspendReason!!.length == 200 })
+    c.check("되돌려도 이용권은 그대로이고, 다시 기각하면 다시 막힘", code(back) == "200" && !between && code(boss.decide(spam, "working", "rejected", "역시 광고 ".repeat(99), "suspend")) == "200" && rec("Mem").let { it.suspended && it.suspendReason == why })
 
     boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-2"))
     start(mem, "s1")
     val last = mem.write("장난").id()
     c.check("기각 + 기간 없애기: 잠수가 바로 멈춤", code(boss.decide(last, "new", "rejected", "장난", "end")) == "200" && rec("Mem").let { it.licenseUntil == null && !it.suspended && it.sessions == 2 } && runner.runs.size == 2 && runner.runs.last().stops == 1 &&
-        app.ledger.of(idOf("Mem"), 1).single().note == "문의 $last 기각: 장난" && !mem.call("GET", "me").json!!.getAsJsonObject("license").get("active").asBoolean)
+        app.ledger.of(idOf("Mem"), 1).single().note == "건의·문의 기각 ($last)" && !mem.call("GET", "me").json!!.getAsJsonObject("license").get("active").asBoolean)
     val listed = free.write("무료 회원의 글").id()
     c.check("무료 명단의 회원은 기간을 없앨 수 없음 (없애도 계속 쓴다)", boss.inbox("wait").row(listed).getAsJsonObject("member").get("keeps").asBoolean && code(boss.decide(listed, "new", "rejected", "까닭", "end")) == "409 keeps" && app.feedback.find(listed)!!.status == "new" &&
         code(boss.decide(listed, "new", "rejected", "까닭", "suspend")) == "200" && rec("Free").suspended && boss.inbox("closed").row(listed).getAsJsonObject("member").get("keeps").asBoolean)

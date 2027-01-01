@@ -100,7 +100,7 @@ internal fun HttpApi.feedbackRoute(ex: HttpExchange, seg: List<String>, method: 
                 try {
                     limit("feedbackpic:${m.id}", 30, 600)
                     // 거절할 것도 끝까지 받은 뒤에 거절한다 (받다 말고 답하면 연결이 끊겨 까닭이 보낸 쪽에 닿지 않는다)
-                    feedback.addPic(f.id, ex.requestBody.readNBytes(Feedback.PIC_MAX + 1))
+                    feedback.addPic(f.id, ex.requestBody.readNBytes(Feedback.PIC_MAX + 1), queryOf(ex)["n"]?.toIntOrNull())
                 } finally {
                     uploads.release()
                 }
@@ -177,7 +177,8 @@ internal fun HttpApi.adminFeedbackRoute(ex: HttpExchange, by: String, who: Strin
                 val m = store.member(f.member) ?: throw ApiError(404, "not_found", "탈퇴한 회원입니다")
                 if (roles.marked(m) != Role.NONE) throw ApiError(403, "staff_target", "주인과 관리자가 보낸 것은 기각만 할 수 있습니다")
                 if (act == "end" && keeps(m)) throw ApiError(409, "keeps", "무료 이용 명단에 있어 기간을 없애도 계속 쓸 수 있습니다. 정지를 골라 주세요")
-                val why = "문의 ${f.id} 기각: ${o.str("text").orEmpty()}".replace(Regex("\\p{Cntrl}"), " ").trim().take(200)
+                // 까닭 글은 싣지 않는다 — 정지 사유는 연결한 앱·게임에도 가고(이용권·입금 이야기일 수 있다) 기간 기록에 오래 남는다. 까닭은 보낸 사람의 그 건에 보인다
+                val why = "건의·문의 기각 (${f.id})"
                 val c = if (act == "suspend") license.setSuspended(m.id, true, why, by, ref) else license.setLicense(m.id, null, m.sessions, by, ref, why)
                 if (c == Credit.NoMember) throw ApiError(404, "not_found", "탈퇴한 회원입니다")
             }

@@ -162,12 +162,16 @@ class Feedback(
         return put(f.copy(status = status, closedAt = at.takeIf { status != "working" }, staffAt = at, messages = if (t.isEmpty()) f.messages else f.messages + FeedbackMsg(by, at, t)))
     }
 
-    /** 사진 한 장을 붙인다 (위치·기기 정보를 떼고 적는다). 보낸 지 10분 안, 모두 3장까지 */
-    fun addPic(id: String, raw: ByteArray): FeedbackRec {
+    /**
+     * 사진 한 장을 붙인다 (위치·기기 정보를 떼고 적는다). 보낸 지 10분 안, 모두 3장까지.
+     * [nth] = 보낸 쪽이 센 몇 번째 사진인지. 이미 받은 번호면 답만 끊겨 다시 보낸 것이라 더 붙이지 않는다
+     */
+    fun addPic(id: String, raw: ByteArray, nth: Int? = null): FeedbackRec {
         if (raw.size > PIC_MAX) throw ApiError(413, "too_large", "사진 한 장은 2MB 까지입니다")
         val jpg = cleanJpeg(raw) ?: throw ApiError(400, "bad_picture", "사진을 읽을 수 없습니다")
         synchronized(this) {
             val f = get(id)
+            if (nth in 1..f.picsMade) return f
             if (!f.open) throw ApiError(409, "closed", "이미 끝난 건의·문의입니다. 새로 보내 주세요")
             if (f.picsMade >= PICS_MAX) throw ApiError(409, "limit", "사진은 ${PICS_MAX}장까지입니다")
             if (clock() - f.createdAt > PIC_WITHIN) throw ApiError(409, "late", "사진은 보낸 지 10분 안에만 붙일 수 있습니다")
@@ -253,12 +257,14 @@ class Feedback(
         private const val KEEP_TEXT = 365 * 86_400_000L
         const val PIC_MAX = 2 * 1024 * 1024
         const val PIC_SIDE = 4096
+        /** 여러 번에 나눠 그리는 사진의 횟수. 보통 10번이고, 브라우저는 가장 큰 사진을 한 번 그리는 데 0.01초쯤 쓴다 */
+        const val PIC_SCANS = 30
     }
 }
 
 /**
  * 사진(JPEG)을 조각마다 훑어 그림에 필요한 것만 옮겨 적는다: 찍은 곳·기기·설명·미리보기(APP1~13·15, 설명, 긴 APP0·APP14)와 끝 뒤에 붙은 것은 버린다.
- * 그림을 풀지는 않는다 (작은 파일이 풀면 수백 MB 가 되는 그림 때문). JPEG 가 아니거나, 끝까지 오지 않았거나(잘림), 가로세로가 4,096 을 넘으면 null
+ * 그림을 풀지는 않는다 (작은 파일이 풀면 수백 MB 가 되는 그림 때문). JPEG 가 아니거나, 끝까지 오지 않았거나(잘림), 가로세로가 4,096 을 넘거나, 너무 여러 번에 나눠 그리면 null
  */
 fun cleanJpeg(raw: ByteArray): ByteArray? {
     fun at(i: Int) = raw[i].toInt() and 0xFF
@@ -268,14 +274,14 @@ fun cleanJpeg(raw: ByteArray): ByteArray? {
     out.write(raw, 0, 2)
     var i = 2
     var sized = false
-    var drawn = false
+    var scans = 0
     while (true) {
         if (i >= raw.size || at(i) != 0xFF) return null
         while (i < raw.size && at(i) == 0xFF) i++ // 조각 앞의 채움 글자
         if (i >= raw.size) return null
         val marker = at(i++)
         if (marker == 0xD9) { // 끝
-            if (!drawn) return null
+            if (scans == 0) return null
             out.write(0xFF)
             out.write(marker)
             return out.toByteArray()
@@ -294,8 +300,7 @@ fun cleanJpeg(raw: ByteArray): ByteArray? {
                 true
             }
             0xDA -> { // 그림 (뒤에 길이를 적지 않은 자료가 이어진다)
-                if (!sized) return null
-                drawn = true
+                if (!sized || ++scans > Feedback.PIC_SCANS) return null
                 true
             }
             else -> return null

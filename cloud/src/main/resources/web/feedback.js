@@ -5,7 +5,7 @@ import { $, el, t, toast, dialog, closeDialog, windowOpen, actions, confirmBox, 
 import { state } from './state.js';
 import { api, act } from './api.js';
 import { showPanes } from './license.js';
-import { btn, guard, loader } from './admin.js';
+import { btn, loader } from './admin.js';
 import { address } from './report.js';
 
 export const KIND = { idea: () => t('건의', 'Suggestion'), bug: () => t('버그', 'Bug'), ask: () => t('문의', 'Question'), pay: () => t('이용권·입금', 'Licence · payment') };
@@ -15,10 +15,12 @@ const KEY = 'jamsu_feedback';
 export const TEXT_MAX = 2000;
 const PICS_MAX = 3, PIC_MAX = 2 * 1024 * 1024, PIC_SIDE = 4096;
 
-let form = null; // 쓰던 글 { kind, text } — 이 브라우저에도 남긴다
+let form = null; // 쓰던 글 { kind, text, adds: { 건 번호: 덧붙이던 글 } } — 이 브라우저에도 남긴다. 로그인할 때마다 새것이 된다
+let sending = false; // 새 글을 보내는 중. 화면을 닫았다 열어도 그대로라 같은 글이 두 번 가지 않는다
+const adding = new Set(); // 글을 덧붙이는 중인 건
 let picked = []; // 보내기 전의 사진 [{ blob, canvas }] — 새로고침하면 다시 고른다
 let items = []; // 마지막으로 받은 내 것들 (최근 것부터)
-const uploads = new Map(); // 건 번호 → 아직 올리지 못한 사진 { left: [blob], busy, why, over }
+const uploads = new Map(); // 건 번호 → 아직 올리지 못한 사진 { left: [blob], n: 그 첫 장이 몇 번째인지, busy, why, over }
 let reload = () => {};
 let paint = () => {};
 
@@ -43,10 +45,19 @@ export function closeFeedback() {
 export function resetFeedback() {
   state.feedbackOpen = false;
   form = null;
+  sending = false;
+  adding.clear();
   picked = [];
   items = [];
   uploads.clear();
+  $('fb-body').replaceChildren();
   setUnread(0);
+}
+
+/** 스스로 나갈 때(로그아웃·탈퇴): 쓰던 글을 이 브라우저에서도 지운다. 저절로 로그아웃된 것이면 남긴다 — 다시 로그인하면 이어서 쓴다 */
+export function forgetFeedback() {
+  try { localStorage.removeItem(KEY); } catch (_) { /* 저장소를 못 쓰는 브라우저 */ }
+  resetFeedback();
 }
 
 export function wireFeedback() {
@@ -56,7 +67,7 @@ export function wireFeedback() {
   document.addEventListener('paste', (ev) => {
     const data = ev.clipboardData;
     const shots = [...((data && data.files) || [])].filter((f) => f.type.startsWith('image/'));
-    if (!shots.length || !state.feedbackOpen || windowOpen() || !$('fb-pick')) return;
+    if (!shots.length || !state.feedbackOpen || windowOpen() || !$('fb-pick') || sending) return;
     if (data.getData('text/plain') || $('fb-list').contains(ev.target)) return; // 표·문서처럼 글이 함께 있으면 글을. 덧붙이는 글에는 사진이 없다
     ev.preventDefault();
     addPics(shots);
@@ -95,6 +106,7 @@ export function feedbackLink() {
 /** 화면을 처음부터 그린다 (열 때, 언어가 바뀔 때) */
 export function renderFeedback() {
   if (!state.feedbackOpen) return;
+  form = form || kept();
   const box = el('div'), list = el('div'), none = el('p', 'muted', t('아직 보낸 것이 없습니다.', 'Nothing sent yet.'));
   none.hidden = true;
   box.id = 'fb-form';
@@ -107,7 +119,12 @@ export function renderFeedback() {
     fill(items);
     none.hidden = items.length > 0;
   };
-  reload = loader(list, () => api('GET', 'feedback'), (r) => { items = r.items; setUnread(r.unread); paint(); });
+  reload = loader(list, () => api('GET', 'feedback'), (r) => {
+    items = r.items;
+    setUnread(r.unread);
+    for (const id of Object.keys(form.adds)) if (!items.some((x) => x.id === id)) keepAdd(id, ''); // 지운 건에 쓰던 것
+    paint();
+  });
   reload();
 }
 
@@ -129,15 +146,20 @@ function take(item) {
 function kept() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (d && d.member === state.memberId) return { kind: Object.hasOwn(KIND, d.kind) ? d.kind : '', text: String(d.text || '') };
+    if (d && d.member === state.memberId) return { kind: Object.hasOwn(KIND, d.kind) ? d.kind : '', text: String(d.text || ''), adds: { ...d.adds } };
   } catch (_) { /* 깨진 저장값·저장소를 못 쓰는 브라우저 */ }
-  return { kind: '', text: '' };
+  return { kind: '', text: '', adds: {} };
 }
 function keep() {
   try {
-    if (form.kind || form.text) localStorage.setItem(KEY, JSON.stringify({ member: state.memberId, ...form }));
+    if (form.kind || form.text || Object.keys(form.adds).length) localStorage.setItem(KEY, JSON.stringify({ member: state.memberId, ...form }));
     else localStorage.removeItem(KEY);
   } catch (_) { /* 저장 못 해도 이 화면에서는 쓸 수 있다 */ }
+}
+/** 그 건에 덧붙이던 글 ('' = 없음) */
+function keepAdd(id, text) {
+  if (text) form.adds[id] = text; else delete form.adds[id];
+  keep();
 }
 
 /** 함께 보내는 것: 웹 버전 · 브라우저(서버가 기기 목록에 쓰는 이름과 같게) · 기기 */
@@ -168,7 +190,6 @@ function drawForm() {
     box.append(el('p', 'warn', t('이용이 정지된 동안에는 여기서 보낼 수 없습니다. 하실 말씀은 아래 주소로 메일을 보내 주세요.', "You can't send from here while your access is suspended. Please email the address below instead.")), row);
     return;
   }
-  form = form || kept();
   const kinds = el('div', 'choices');
   kinds.id = 'fb-kinds';
   const mark = () => {
@@ -208,13 +229,13 @@ function drawForm() {
   error.hidden = true;
   const along = el('p', 'hint', t('함께 보냄: ', 'Sent along: ') + about());
   along.id = 'fb-about';
-  const go = btn(t('보내기', 'Send'), 'primary', guard(send));
+  const go = btn('', 'primary', send);
   go.id = 'fb-send';
   const foot = el('div', 'fb-foot');
   foot.append(el('p', 'hint grow', t('욕설·광고·장난은 기각하고 이용을 막을 수 있습니다.', 'Abuse, ads and pranks are declined, and access may be blocked.')), go);
   box.append(kinds, area, row, pics, error, along, foot);
   drawPics();
-  waitPics();
+  lock();
 }
 
 function drawPics() {
@@ -230,13 +251,16 @@ function drawPics() {
 }
 
 let queue = Promise.resolve(), reading = 0;
-/** 사진을 읽는 동안에는 보내지 못한다 (화면을 닫았다 열어도) */
-function waitPics() {
-  for (const id of ['fb-pick', 'fb-send']) if ($(id)) $(id).disabled = reading > 0;
+/** 사진을 읽는 동안에는 보내지 못하고, 보내는 동안에는 고치지도 못한다 (화면을 닫았다 열어도) */
+function lock() {
+  if (!$('fb-text')) return;
+  for (const b of $('fb-form').querySelectorAll('button')) b.disabled = sending || (reading > 0 && (b.id === 'fb-pick' || b.id === 'fb-send'));
+  $('fb-text').readOnly = sending;
+  $('fb-send').textContent = sending ? t('보내는 중…', 'Sending…') : t('보내기', 'Send');
 }
 /** 고르거나 붙여넣은 사진을 줄여서 붙인다. 하나씩 차례로 — 큰 사진 여럿을 한꺼번에 풀면 폰의 메모리가 모자란다 */
 function addPics(files) {
-  const busy = (n) => { reading += n; waitPics(); };
+  const busy = (n) => { reading += n; lock(); };
   busy(1);
   say('');
   queue = queue.then(async () => {
@@ -284,22 +308,27 @@ async function shrink(f) {
 
 // ------------------------------------------------------------ 보내기
 async function send() {
-  const area = $('fb-text');
-  const text = form.text.trim();
+  const mine = form, text = form.text.trim();
   say(!form.kind ? t('위에서 종류를 골라 주세요', 'Choose a type above') : !text ? t('내용을 적어 주세요', 'Please write something') : '');
   if (!form.kind || !text) return;
-  area.readOnly = true;
-  let r;
+  sending = true;
+  lock();
+  let r, bad;
   try {
     r = await api('POST', 'feedback', { kind: form.kind, text, about: about() });
   } catch (e) {
-    area.readOnly = false;
-    if (e.status === 401) act(() => { throw e; }); else say(why(e));
+    bad = e;
+  }
+  if (form !== mine) return; // 그 사이 로그아웃했다
+  sending = false;
+  lock();
+  if (bad) {
+    if (bad.status === 401) act(() => { throw bad; }); else say(why(bad));
     return;
   }
   // 글은 갔다. 사진은 그 건에 이어서 올린다 (사진이 안 가도 글은 남게 따로 보낸다)
-  if (picked.length) uploads.set(r.item.id, { left: picked.map((p) => p.blob) });
-  form = { kind: '', text: '' };
+  if (picked.length) uploads.set(r.item.id, { left: picked.map((p) => p.blob), n: 1 });
+  form.kind = form.text = '';
   picked = [];
   keep();
   if ($('fb-form')) drawForm();
@@ -307,7 +336,7 @@ async function send() {
   upload(r.item.id);
 }
 
-/** 그 건의 남은 사진을 한 장씩 올린다. 끊기면 남은 것만 다시 보낼 수 있게 두고, 서버가 거절하면(10분이 지났거나 둘 자리가 없음) 까닭을 보인다 */
+/** 그 건의 남은 사진을 한 장씩 올린다. 몇 번째 장인지 함께 보내서, 들어갔는데 답만 끊긴 사진을 다시 보내도 한 장이다. 끊기면 남은 것만 다시 보낼 수 있게 두고, 서버가 거절하면(10분이 지났거나 둘 자리가 없음) 까닭을 보인다 */
 async function upload(id) {
   const u = uploads.get(id);
   if (!u || u.busy) return;
@@ -315,8 +344,9 @@ async function upload(id) {
   paint();
   try {
     while (u.left.length && uploads.get(id) === u) {
-      const r = await api('POST', `feedback/${id}/pics`, u.left[0]);
+      const r = await api('POST', `feedback/${id}/pics?n=${u.n}`, u.left[0]);
       u.left.shift();
+      u.n++;
       if (uploads.get(id) === u) take(r.item);
     }
   } catch (e) {
@@ -428,15 +458,17 @@ function card(first) {
   const area = el('textarea', 'fb-add');
   area.maxLength = TEXT_MAX;
   area.placeholder = t('덧붙일 말', 'Add a message');
-  const more = btn(t('덧붙이기', 'Add'), 'plain small fb-more', guard(async () => {
+  area.oninput = () => keepAdd(first.id, area.value);
+  const more = btn(t('덧붙이기', 'Add'), 'plain small fb-more', async () => {
     if (!area.value.trim()) { area.focus(); return; }
-    area.readOnly = true;
-    const r = await act(() => api('POST', `feedback/${cur.id}/messages`, { text: area.value }));
-    area.readOnly = false;
-    if (!r) return;
-    area.value = '';
-    take(r.item);
-  }));
+    const mine = form;
+    adding.add(first.id);
+    draw(cur);
+    const r = await act(() => api('POST', `feedback/${first.id}/messages`, { text: area.value }));
+    if (form !== mine) return; // 그 사이 로그아웃했다
+    adding.delete(first.id);
+    if (r) { keepAdd(first.id, ''); take(r.item); } else paint();
+  });
   const del = btn(t('지우기', 'Delete'), 'danger small fb-del', () => confirmBox(t('지우기', 'Delete'), t('이 건의·문의를 지울까요? 주고받은 글과 사진이 모두 지워집니다.', 'Delete this? The whole conversation and its photos will be deleted.'), t('지우기', 'Delete'), async () => {
     if (await act(() => api('DELETE', 'feedback/' + cur.id))) reload(true);
   }, true));
@@ -451,8 +483,11 @@ function card(first) {
     drawUpload(up, x.id);
     if (f.open) {
       said.draw(x);
+      const text = form.adds[x.id] || '';
+      if (area.value !== text) area.value = text; // 같으면 건드리지 않는다 (커서가 끝으로 간다)
+      area.readOnly = more.disabled = adding.has(x.id);
       // 쓰는 사이에 끝났으면 쓰던 글은 보이게 둔다 (누르면 서버가 까닭을 말한다)
-      area.hidden = more.hidden = stopped() || (x.closed && !area.value);
+      area.hidden = more.hidden = stopped() || (x.closed && !text);
       del.hidden = stopped() || x.status === 'rejected';
       if (x.unread && !document.hidden) api('POST', `feedback/${x.id}/seen`, {}).catch(() => {}); // 본 것으로 — 모든 화면의 점이 사라진다
     }

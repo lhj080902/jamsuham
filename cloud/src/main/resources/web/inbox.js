@@ -14,6 +14,9 @@ const MOST = 200; // 서버가 한 번에 주는 수 (HttpFeedback.kt)
 const closed = (x) => x.status === 'done' || x.status === 'rejected';
 
 const drafts = new Map(); // 건 번호 → 쓰던 답. 다른 목록·다른 탭에 다녀와도 남고, 새로고침하면 없어진다
+const reasons = new Map(); // 건 번호 → 기각하는 창에 쓰던 까닭. 답 칸과 따로 둔다 — 기각을 그만두고 [처리중으로] 를 누르면 보낸 사람에게 가 버린다
+/** 다른 운영자가 로그인하면: 앞사람이 쓰던 것을 비운다 */
+export const forgetInbox = () => { drafts.clear(); reasons.clear(); };
 let load = () => {};
 
 /** 탭을 그린다. [first] = 처음 볼 목록(없으면 볼 것). 돌려주는 함수 = 보던 목록을 새로 받기 */
@@ -136,6 +139,7 @@ async function decide(x, body, area) {
   if (r) {
     area.value = '';
     drafts.delete(x.id);
+    reasons.delete(x.id);
     toast(body.status === x.status ? t('답을 보냈습니다', 'Reply sent') : MOVED[body.status]());
   }
   load(true);
@@ -170,8 +174,8 @@ function declineDialog(x, area) {
     const who = el('div', 'who big-left'), why = el('textarea', 'in-why'), ref = newRef(); // 창마다 번호 하나 — 다시 눌러도 이용권은 한 번만 바뀐다
     who.append(el('span', null, m.name), el('span', 'left ' + cls, left));
     why.maxLength = TEXT_MAX;
-    why.value = area.value;
-    why.oninput = () => { area.value = why.value; area.oninput(); }; // 창을 닫아도 쓰던 까닭은 답 칸에 남는다
+    why.value = reasons.get(x.id) ?? area.value; // 처음 열면 쓰던 답이 까닭이 된다
+    why.oninput = () => reasons.set(x.id, why.value); // 창을 닫았다 열어도 남는다
     d.append(el('h2', null, t('기각할까요?', 'Decline this?')), who, el('div', 'line-preview', x.messages[0].text), el('label', null, t('까닭 (보낸 사람에게 보입니다)', 'Reason (shown to the sender)')), why);
     let way = WAYS[0];
     for (const w of WAYS) {

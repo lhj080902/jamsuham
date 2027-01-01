@@ -1,6 +1,7 @@
 // 웹의 건의·문의 시험 (3.13.0, Playwright): 회원이 글과 사진을 보내고, 답을 보고, 덧붙이는 화면과 운영 화면의 탭.
-// 들어가는 곳 셋(이용권 화면·계정 창·바닥글)과 뒤로 가기, 쓰던 글, 사진 줄이기(긴 캡처·방향·투명·읽을 수 없는 것)·붙여넣기·안 올라간 사진만 다시, 소식이 와도 쓰던 칸 그대로, 새 답의 점, 정지, 폰 폭.
-// 운영 탭: 새 문의의 알림과 (n), 쓰던 답(새 문의·다른 운영자의 답·다른 탭), 답 → 처리중 → 처리완료 → 되돌리기, 기각하면서 막기, 못 고르는 것, 늦은 처리, 회원 창·사진, 폰 폭.
+// 들어가는 곳 셋(이용권 화면·계정 창·바닥글)과 뒤로 가기, 쓰던 글(새 글·덧붙이던 글·로그아웃), 사진 줄이기(긴 캡처·방향·투명·읽을 수 없는 것)·붙여넣기·안 올라간 사진만 다시·답만 끊긴 사진, 보내는 중에 닫았다 열기,
+// 소식이 와도 쓰던 칸 그대로, 새 답의 점, 정지, 폰 폭.
+// 운영 탭: 새 문의의 알림과 (n), 쓰던 답(새 문의·다른 운영자의 답·다른 탭·로그아웃), 답 → 처리중 → 처리완료 → 되돌리기, 기각하면서 막기, 기각을 그만두기, 못 고르는 것, 늦은 처리, 회원 창·사진, 폰 폭.
 // 먼저 띄울 것: 클라우드 서버 (포트 18787, JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=allowlist, allowPrivateTargets=true,
 // admins=50776f19-f0ac-31b6-a819-3ca65b299bb5 = 시험 닉네임 WebAdmin — 답하고 정지하는 운영자)
 // 실행: node web-feedback-test.js <스크린샷 폴더>   → 끝줄 `RESULT feedback n/n`. 아이폰 사파리의 엔진으로: ENGINE=webkit (먼저 npx playwright install webkit)
@@ -34,12 +35,14 @@ function turned(jpg) {
   const until = (pg, fn, arg, ms = 5000) => pg.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   const shot = async (pg, name) => { await pg.evaluate(() => { document.getElementById('toast').hidden = true; }); await sleep(200); await pg.screenshot({ path: `${S}/shots/feedback-${name}.png` }); };
 
-  /** 새 브라우저 창에서 [name] 으로 로그인한 본 화면 */
+  let people = 0;
+  /** 새 브라우저 창에서 [name] 으로 로그인한 본 화면. 창마다 인터넷 주소가 다르다 — 서버는 주소 하나에서 1분에 600번까지만 받는다 */
   async function open(name, device, ctx) {
-    ctx = ctx || await browser.newContext({ locale: 'ko-KR', colorScheme: 'dark', ...(ENGINE === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}), ...device });
+    ctx = ctx || await browser.newContext({ locale: 'ko-KR', colorScheme: 'dark', extraHTTPHeaders: { 'X-Forwarded-For': '10.0.0.' + ++people }, ...(ENGINE === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}), ...device });
     const pg = await ctx.newPage();
     pg.setDefaultTimeout(8000);
     pg.on('pageerror', (e) => problems.push(name + ' pageerror: ' + e.message));
+    pg.on('response', (r) => { if (r.status() === 429) problems.push(name + ' 429: ' + r.request().method() + ' ' + r.url()); });
     // (Failed to load resource = 시험에서 일부러 끊거나 거절한 것, stylesheet = 사파리의 엔진에서 화면 사진을 찍을 때 도구가 넣는 것)
     pg.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource|^Refused to apply a stylesheet|access control checks/.test(m.text())) problems.push(name + ' console: ' + m.text()); });
     await signIn(pg, name);
@@ -55,7 +58,7 @@ function turned(jpg) {
   }
   async function main(pg) {
     await pg.goto(BASE);
-    await pg.waitForSelector('#main:not([hidden])');
+    await pg.waitForSelector('#main:not([hidden])').catch(async (e) => { throw new Error('본 화면이 안 열림: ' + await pg.textContent('#login') + e.message); });
   }
   const idOf = async (pg) => (await papi(pg, 'GET', 'me')).json.member.id;
   const seen = (pg, sel) => pg.evaluate((sel) => [...document.querySelectorAll(sel)].some((e) => e.getClientRects().length > 0), sel);
@@ -72,6 +75,20 @@ function turned(jpg) {
   const form = (pg) => pg.evaluate(() => ({ text: document.getElementById('fb-text').value, kind: (document.querySelector('#fb-kinds .on') || { dataset: {} }).dataset.kind, pics: document.querySelectorAll('#fb-pics .fb-thumb').length }));
   const items = (pg) => pg.evaluate(() => [...document.querySelectorAll('#fb-list .fb-item')].map((e) => ({ id: e.dataset.id, head: e.querySelector('.fb-head').textContent })));
   const head = (pg, id) => pg.click(`#fb-list .fb-item[data-id="${id}"] .fb-head`);
+  const addBox = (id) => `#fb-list .fb-item[data-id="${id}"] .fb-add`;
+  /** 그 건의 안 올라간 사진 줄이 사라질 때까지 (사진이 모두 올라갔다) */
+  const uploaded = (pg, id, ms = 10000) => until(pg, (id) => !document.querySelector(`.fb-item[data-id="${id}"] .fb-up:not([hidden])`), id, ms);
+  /** 다음에 보내는 [path] 하나를 붙잡아 둔다 → 페이지의 letGo() 로 보낸다 */
+  const hold = (pg, path) => pg.evaluate((path) => {
+    const real = window.fetch;
+    window.fetch = async (url, o) => {
+      if (url !== '/api/' + path || o.method !== 'POST') return real(url, o);
+      window.fetch = real;
+      await new Promise((go) => { window.letGo = go; });
+      return real(url, o);
+    };
+  }, path);
+  const signOut = async (pg) => { await account(pg); await pg.click('#dialog .actions button:text-is("로그아웃")'); await pg.waitForSelector('#login:not([hidden])'); };
   const send = async (pg) => { const n = (await items(pg)).length; await pg.click('#fb-send'); await until(pg, (n) => document.querySelectorAll('#fb-list .fb-item').length === n + 1, n); return (await items(pg))[0].id; };
   /** 시험 그림: 왼쪽 반은 빨강, 오른쪽 반은 파랑. clear = 오른쪽 반이 투명한 PNG */
   const picture = async (pg, w, h, clear) => Buffer.from(await pg.evaluate(([w, h, clear]) => {
@@ -190,9 +207,32 @@ function turned(jpg) {
     const added = await until(fan, (id) => { const e = document.querySelector(`.fb-item[data-id="${id}"]`); return e.querySelectorAll('.msg').length === 3 && e.querySelector('.fb-add').value === ''; }, first);
     check('덧붙이기: 주고받은 글 셋이 차례로', added && (await fan.evaluate((id) => [...document.querySelectorAll(`.fb-item[data-id="${id}"] .msg`)].map((m) => m.classList.contains('staff')), first)).join() === 'false,true,false');
 
+    // ------------------------------------------------------------ 덧붙이다 만 글
+    const words = '어제 낮 3시쯤\n서버는 도스온라인';
+    const reread = async () => { await until(fan, () => !document.querySelector('#fb-list .loading')); await head(fan, first); return fan.inputValue(addBox(first)); };
+    await fan.fill(addBox(first), words);
+    await fan.click('#fb-back');
+    await visit(fan);
+    const unsent = [await reread()];
+    await main(fan);
+    await visit(fan);
+    unsent.push(await reread());
+    for (const lang of ['Feedback', '건의·문의']) {
+      await fan.click('#btn-lang');
+      await until(fan, (lang) => document.querySelector('#feedback b').textContent === lang && !document.querySelector('#fb-list .fb-body:not([hidden])'), lang);
+      unsent.push(await reread());
+    }
+    await fan.click(`.fb-item[data-id="${first}"] .fb-more`);
+    await until(fan, (sel) => document.querySelector(sel).value === '', addBox(first));
+    await main(fan);
+    await visit(fan);
+    unsent.push(await reread());
+    note('닫았다 열기·새로고침·영어·한국어, 보내고 새로고침', unsent);
+    check('덧붙이다 만 글이 남음: 닫았다 열어도, 새로고침해도, 언어를 바꿔도 — 보내면 빔', unsent.length === 5 && unsent.slice(0, 4).every((x) => x === words) && unsent[4] === '' && (await papi(fan, 'GET', 'feedback')).json.items[0].messages.slice(-1)[0].text === words);
+    await fan.click('#fb-back');
+
     // ------------------------------------------------------------ 새 답의 점
     const tablet = await open('Fan', DESKTOP);
-    await fan.click('#fb-back');
     const dot = (pg, on) => until(pg, (on) => document.getElementById('btn-account').classList.contains('new') === on, on, 4000);
     const calm = [await dot(fan, false), await dot(tablet, false)];
     await answer(first, 'working', 'done', '고쳤습니다');
@@ -282,7 +322,7 @@ function turned(jpg) {
 
     // ------------------------------------------------------------ 안 올라간 사진만 다시
     let uploads = 0;
-    await pro.route('**/api/feedback/*/pics', (r) => (++uploads === 2 ? r.abort() : r.continue()));
+    await pro.route(/\/api\/feedback\/[^/]+\/pics(\?|$)/, (r) => (++uploads === 2 ? r.abort() : r.continue()));
     await pro.click('#fb-kinds [data-kind="bug"]');
     await pro.fill('#fb-text', '둘째 사진이 끊김');
     await attach(pro, file('1.jpg', await picture(pro, 300, 200)), file('2.jpg', await picture(pro, 200, 300)));
@@ -332,6 +372,118 @@ function turned(jpg) {
     const back = await until(pro, () => !!document.getElementById('fb-text'), null, 4000);
     note('정지', mail, readOnly, '풀림', back);
     check('정지되면 쓰는 칸 대신 메일 주소, 보낸 것은 읽기만, 풀리면 다시 쓸 수 있음', mail && readOnly.text && !readOnly.del && !readOnly.more && back);
+
+    await pro.context().close();
+
+    // ------------------------------------------------------------ 사진은 들어갔는데 답만 끊김
+    const ivy = await open('Ivy', DESKTOP);
+    await visit(ivy);
+    await ivy.click('#fb-kinds [data-kind="bug"]');
+    await ivy.fill('#fb-text', '사진 세 장');
+    await attach(ivy, file('1.jpg', await picture(ivy, 300, 200)), file('2.jpg', await picture(ivy, 200, 300)), file('3.jpg', await picture(ivy, 250, 250)));
+    await thumbs(ivy, 3);
+    await ivy.evaluate(() => { const real = window.fetch; let n = 0; window.fetch = async (url, o) => { const r = await real(url, o); if (/\/pics(\?|$)/.test(url) && ++n === 2) { window.fetch = real; throw new TypeError('Failed to fetch'); } return r; }; });
+    const three = await send(ivy);
+    const resend = `.fb-item[data-id="${three}"] .fb-up button`;
+    const stuck = await until(ivy, (sel) => { const b = document.querySelector(sel); return !!b && b.getClientRects().length > 0; }, resend, 8000);
+    await ivy.click(resend);
+    const cleared = await uploaded(ivy, three, 5000);
+    const order = [];
+    for (let n = 1, all = await pics(ivy, three); n <= all; n++) order.push((await stored(ivy, three, n)).size);
+    note('답만 끊긴 사진', stuck, cleared, order);
+    check('사진은 들어갔는데 답만 끊겨도: [다시 보내기] 로 세 장이 한 번씩, 고른 차례대로', stuck && cleared && order.join() === '300x200,200x300,250x250');
+
+    // ------------------------------------------------------------ 보내는 중에 화면을 닫았다 열기
+    const count = async (pg, text) => (await papi(pg, 'GET', 'feedback')).json.items.flatMap((x) => x.messages).filter((m) => m.text === text).length;
+    const locked = () => ivy.evaluate(() => { const on = [...document.querySelectorAll('#fb-form button')].filter((b) => !b.disabled).map((b) => b.textContent); const a = document.getElementById('fb-text'); return { text: a.value, readOnly: a.readOnly, on, go: document.getElementById('fb-send').textContent }; });
+    const resume = (sel) => ivy.evaluate((sel) => { const b = document.querySelector(sel); b.click(); window.letGo(); }, sel); // 막혀 있지 않으면 여기서 한 번 더 나간다
+    await ivy.click('#fb-kinds [data-kind="idea"]');
+    await ivy.fill('#fb-text', '보내는 사이에 닫음');
+    await attach(ivy, file('late.jpg', await picture(ivy, 120, 90)));
+    await thumbs(ivy, 1);
+    await hold(ivy, 'feedback');
+    await ivy.click('#fb-send');
+    await ivy.click('#fb-back');
+    await visit(ivy);
+    const during = await locked();
+    await ivy.evaluate(async () => { // 보내는 중에 붙여넣은 사진은 받지 않는다 (받으면 보내고 나서 말없이 사라진다)
+      const c = document.createElement('canvas'), d = new DataTransfer();
+      d.items.add(new File([await new Promise((r) => c.toBlob(r, 'image/png'))], 'x.png', { type: 'image/png' }));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d }));
+    });
+    const sneaked = await thumbs(ivy, 2, 800);
+    await resume('#fb-send');
+    const through = await until(ivy, () => document.querySelectorAll('#fb-list .fb-item').length === 2 && document.getElementById('fb-text').value === '' && !document.getElementById('fb-text').readOnly && !document.getElementById('fb-send').disabled, null, 4000);
+    await sleep(300);
+    const sentOnce = [await count(ivy, '보내는 사이에 닫음'), (await form(ivy)).pics, await uploaded(ivy, (await items(ivy))[0].id) && await pics(ivy, (await items(ivy))[0].id)];
+    note('보내는 중에 다시 연 화면', during, sneaked, '보낸 뒤', through, sentOnce);
+    check('보내는 중에 화면을 닫았다 열면: 보내는 글이 보이고 못 고침, 한 건만 가고 그 뒤 빈 칸', during.text === '보내는 사이에 닫음' && during.readOnly && !during.on.length && during.go === '보내는 중…' && !sneaked && through && sentOnce.join() === '1,0,1');
+    await ivy.click('#fb-kinds [data-kind="idea"]');
+    await ivy.fill('#fb-text', '못 보낼 글');
+    await hold(ivy, 'feedback');
+    await ivy.click('#fb-send');
+    await ivy.click('#fb-back');
+    await visit(ivy);
+    await ivy.context().setOffline(true);
+    await ivy.evaluate(() => window.letGo());
+    const freed = await until(ivy, () => !document.getElementById('fb-error').hidden && !document.getElementById('fb-send').disabled && !document.getElementById('fb-text').readOnly, null, 4000);
+    await ivy.context().setOffline(false);
+    const failed2 = await form(ivy);
+    note('못 보냈을 때', freed, failed2, await ivy.textContent('#fb-error'));
+    check('다시 연 화면에서 보내기에 실패하면: 까닭이 보이고 글은 그대로, 다시 보낼 수 있음', freed && failed2.text === '못 보낼 글' && failed2.kind === 'idea');
+    await ivy.fill('#fb-text', '');
+    await head(ivy, three);
+    await ivy.fill(addBox(three), '덧붙이는 사이에 닫음');
+    await hold(ivy, `feedback/${three}/messages`);
+    await ivy.click(`.fb-item[data-id="${three}"] .fb-more`);
+    await ivy.click('#fb-back');
+    await visit(ivy);
+    await head(ivy, three);
+    const adding = await ivy.evaluate((sel) => { const a = document.querySelector(sel); return { text: a.value, readOnly: a.readOnly, off: a.closest('.fb-item').querySelector('.fb-more').disabled }; }, addBox(three));
+    await resume(`.fb-item[data-id="${three}"] .fb-more`);
+    const added2 = await until(ivy, (sel) => { const a = document.querySelector(sel); return a.value === '' && !a.readOnly && a.closest('.fb-item').querySelectorAll('.msg').length === 2; }, addBox(three), 4000);
+    await sleep(300);
+    note('덧붙이는 중에 다시 연 화면', adding, added2, await count(ivy, '덧붙이는 사이에 닫음'));
+    check('덧붙이는 중에 닫았다 열어도 한 번만', adding.text === '덧붙이는 사이에 닫음' && adding.readOnly && adding.off && added2 && await count(ivy, '덧붙이는 사이에 닫음') === 1);
+
+    const inStore = (text) => ivy.evaluate((text) => Object.values(localStorage).some((v) => v.includes(text)), text);
+    await ivy.fill(addBox(three), '지울 건에 쓰던 글');
+    const wrote = await inStore('지울 건에');
+    await ivy.click(`.fb-item[data-id="${three}"] .fb-del`);
+    await ivy.click('#dialog .actions .danger');
+    check('지운 건에 덧붙이던 글은 이 브라우저에도 안 남음', wrote && await until(ivy, () => document.querySelectorAll('#fb-list .fb-item').length === 1, null, 4000) && !await inStore('지울 건에'));
+
+    // ------------------------------------------------------------ 로그아웃: 답을 기다리는 중에 나가고, 화면을 새로 불러오지 않는 로그인으로 들어온다
+    const last = (await items(ivy))[0].id;
+    const enter = async (name) => { await ivy.fill('#dev-name', name); await ivy.click('#btn-dev'); await ivy.waitForSelector('#main:not([hidden])'); await visit(ivy); };
+    await head(ivy, last);
+    await ivy.click('#fb-kinds [data-kind="idea"]');
+    await ivy.fill('#fb-text', '쓰다 만 글');
+    await ivy.fill(addBox(last), '덧붙이다 만 글');
+    await ivy.evaluate(() => { // 서버에는 닿았고 답만 늦는다
+      const real = window.fetch, late = new Promise((go) => { window.letGo = go; });
+      window.fetch = async (url, o) => { const r = await real(url, o); if (o.method === 'POST' && url.startsWith('/api/feedback')) await late; return r; };
+    });
+    await ivy.click(`.fb-item[data-id="${last}"] .fb-more`);
+    await ivy.click('#fb-send');
+    await signOut(ivy);
+    const remains = [await inStore('만 글'), (await ivy.textContent('#feedback')).includes('보내는 사이에')];
+    note('[로그아웃] 뒤에 남은 것', remains);
+    check('[로그아웃] 을 누르면 이 브라우저에 쓰던 글이 남지 않음', !remains.some(Boolean));
+    await enter('Ivy');
+    await head(ivy, last);
+    const reentry = [await locked(), await ivy.evaluate((sel) => document.querySelector(sel).readOnly, addBox(last))];
+    await signOut(ivy);
+    await enter('Fan');
+    const theirs = (await items(ivy)).length;
+    await ivy.click('#fb-kinds [data-kind="ask"]');
+    await ivy.fill('#fb-text', '다음 사람의 글');
+    await ivy.evaluate(() => window.letGo());
+    await sleep(500);
+    const untouched = [await form(ivy), (await items(ivy)).length - theirs, await inStore('다음 사람의 글')];
+    note('답을 기다리다 나간 뒤 다시 로그인', reentry, '다음 사람', untouched);
+    check('답을 기다리다 로그아웃해도: 다시 들어오면 막혀 있지 않고, 늦은 답이 다음 사람이 쓰던 글을 지우거나 목록에 섞이지 않음', reentry[0].text === '' && !reentry[0].readOnly && reentry[0].on.includes('보내기') && !reentry[1] && untouched[0].text === '다음 사람의 글' && untouched[0].kind === 'ask' && untouched[1] === 0 && untouched[2]);
+    await ivy.context().close();
 
     // ------------------------------------------------------------ 폰
     const phone = await open('Fan', PHONE);
@@ -386,7 +538,7 @@ function turned(jpg) {
       const listed = (pg) => until(pg, () => !document.querySelector('#in-list .loading'));
 
       // ------------------------------------------------------------ 새 문의
-      for (const pg of [fan, pro, phone]) await pg.context().close(); // 사파리의 엔진은 창을 모두 더해 한 주소에 연결 6개까지다 (창마다 실시간 연결 하나)
+      for (const pg of [fan, phone]) await pg.context().close(); // 사파리의 엔진은 창을 모두 더해 한 주소에 연결 6개까지다 (창마다 실시간 연결 하나)
       await main(boss);
       const ann = await open('Ann', DESKTOP), bob = await open('Bob', DESKTOP), helper = await open('Helper', DESKTOP);
       await papi(boss, 'POST', 'admin/staff', { member: await idOf(helper) });
@@ -486,10 +638,15 @@ function turned(jpg) {
       await boss.fill('#dialog .in-why', '장난은 받지 않습니다');
       await boss.check('#dialog [name=in-act][value=suspend]');
       await boss.click('#dialog .actions .danger');
-      const cutOff = [await has(boss, b1, false), !await seen(boss, '#dialog'), await until(bob, () => { const e = document.getElementById('license-pane'); return !e.hidden && e.textContent.includes('장난은 받지 않습니다'); }), (await api(b1)).status === 'rejected', await counted(boss),
+      const cutOff = [await has(boss, b1, false), !await seen(boss, '#dialog'), await until(bob, (id) => { const e = document.getElementById('license-pane'); return !e.hidden && e.textContent.includes(`건의·문의 기각 (${id})`) && !e.textContent.includes('장난은'); }, b1), (await api(b1)).status === 'rejected', await counted(boss),
         await until(boss, () => document.querySelector('#admin-sum [data-go=suspended] b').textContent === '1')];
       note('기각 + 정지', cutOff);
-      check('기각 + 정지: 목록에서 빠지고 회원 화면에 정지와 까닭, 정지 숫자도', cutOff.every(Boolean));
+      check('기각 + 정지: 목록에서 빠지고 회원 화면에 정지와 어느 건 때문인지, 정지 숫자도', cutOff.every(Boolean));
+      await bob.click('#license-pane .fb-open');
+      await until(bob, () => !document.querySelector('#fb-list .loading'));
+      await head(bob, b1);
+      check('까닭은 그 건을 펼치면 보임 (정지된 동안에도)', await until(bob, (sel) => document.querySelector(sel).textContent.includes('장난은 받지 않습니다'), `#fb-list .fb-item[data-id="${b1}"]`, 3000));
+      await bob.click('#fb-back');
       await papi(boss, 'POST', `admin/members/${await idOf(bob)}/unsuspend`, { ref: 'web-feedback-' + ++refs });
       const b2 = await write(bob, 'ask', '또 ㅋㅋㅋㅋ');
       await unfold(boss, b2);
@@ -499,6 +656,31 @@ function turned(jpg) {
       await boss.click('#dialog .actions .danger');
       const ended = await has(boss, b2, false) && await until(bob, () => !document.getElementById('license-pane').hidden) && (await api(b2)).member.source === 'none';
       check('기각 + 남은 기간 없애기: 회원은 이용권 화면으로', ended);
+      await list(boss, 'closed');
+      await unfold(boss, b2);
+      await boss.click(row(b2, '.in-work'));
+      await has(boss, b2, false);
+      await list(boss, 'working');
+      await unfold(boss, b2);
+      await ask(b2);
+      check('되돌린 것을 다시 기각할 때 앞의 까닭이 따라오지 않음', await boss.inputValue('#dialog .in-why') === '');
+      await boss.keyboard.press('Escape');
+      await list(boss, 'wait');
+
+      // ------------------------------------------------------------ 기각을 그만둠
+      const h0 = await write(helper, 'ask', '기각할 뻔한 것');
+      await unfold(boss, h0);
+      await ask(h0);
+      await boss.fill('#dialog .in-why', '보내지 않을 말');
+      await boss.keyboard.press('Escape');
+      const apart = [await boss.inputValue(row(h0, '.in-reply')) === ''];
+      await ask(h0);
+      apart.push(await boss.inputValue('#dialog .in-why') === '보내지 않을 말');
+      await boss.keyboard.press('Escape');
+      await boss.click(row(h0, '.in-work'));
+      apart.push(await has(boss, h0, false), !JSON.stringify(await api(h0)).includes('보내지 않을 말'));
+      note('기각을 그만둔 뒤', apart);
+      check('기각을 그만두면 쓰던 까닭은 기각하는 창에만 남고, 처리중으로 바꿔도 회원에게 안 감', apart.every(Boolean));
 
       // ------------------------------------------------------------ 못 고르는 것·늦은 처리
       const h1 = await write(helper, 'idea', '관리자가 보낸 것');
@@ -570,6 +752,29 @@ function turned(jpg) {
       note('사진', tagged, pic, big, wiped);
       check('사진: 접은 줄에 몇 장인지, 누르면 크게, [사진 지우기] 로 사진만 지움', tagged && pic && big && wiped && (await rows(boss)).includes(a3));
 
+      // ------------------------------------------------------------ 로그아웃하고 다른 운영자가 (화면을 새로 불러오지 않는 로그인)
+      await main(helper);
+      await inbox(helper);
+      await unfold(helper, a3);
+      await helper.fill(row(a3, '.in-reply'), '헬퍼가 쓰던 답');
+      await helper.click(row(a3, '.in-reject'));
+      await helper.fill('#dialog .in-why', '헬퍼가 쓰던 까닭');
+      await helper.keyboard.press('Escape');
+      await signOut(helper);
+      await helper.fill('#dev-name', 'WebAdmin');
+      await helper.click('#btn-dev');
+      await helper.waitForSelector('#main:not([hidden])');
+      await inbox(helper);
+      await unfold(helper, a3);
+      const carried = [await helper.inputValue(row(a3, '.in-reply'))];
+      await helper.click(row(a3, '.in-reject'));
+      await helper.waitForSelector('#dialog .in-why');
+      carried.push(await helper.inputValue('#dialog .in-why'));
+      await helper.keyboard.press('Escape');
+      note('다음 사람의 칸', carried);
+      check('로그아웃하면 쓰던 답과 까닭이 다음에 로그인한 운영자에게 안 보임', carried.join() === ',');
+      await helper.context().close();
+
       // ------------------------------------------------------------ 폰의 운영 탭 (설정이 회원에게 붙으므로 맨 끝)
       const a4 = await write(ann, 'bug', 'https://example.com/' + 'x'.repeat(160) + '\n' + '길게 적은 글 '.repeat(30));
       const tiny = await open('WebAdmin', PHONE);
@@ -599,6 +804,7 @@ function turned(jpg) {
     check('화면 오류 없음', problems.length === 0);
     if (problems.length) note(problems.slice(0, 5));
   } finally {
+    if (problems.length) note('문제', problems.slice(0, 8));
     await browser.close();
   }
   const bad = results.filter((r) => !r[1]);

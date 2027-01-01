@@ -19,6 +19,7 @@ import { adopt, change, lookHooks, settingsDialog } from './settings.js';
 import { notesDialog, showNewNotes } from './notes.js';
 import { wireBack, syncBack } from './nav.js';
 import { wireFeedback, closeFeedback, resetFeedback, renderFeedback, setUnread } from './feedback.js';
+import { forgetInbox } from './inbox.js';
 
 /** 로그인돼 있으면 본 화면으로. [result] = 돌아오는 방식 로그인의 결과 (takeLoginResult) */
 export async function enter(result) {
@@ -52,6 +53,7 @@ export async function enter(result) {
   state.admin = !!me.member.admin;
   state.owner = !!me.member.owner;
   state.adminOpen = false;
+  if (state.memberId !== me.member.id) forgetInbox();
   state.memberId = me.member.id;
   state.fresh = true;
   resetFeedback();
