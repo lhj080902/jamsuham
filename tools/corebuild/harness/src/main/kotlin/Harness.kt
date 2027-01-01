@@ -444,6 +444,7 @@ fun main(args: Array<String>) {
         "lockkey" -> ok = lockKeyTest()
         "whisper" -> ok = whisperTest()
         "whisperline" -> ok = whisperLineTest(args[1])
+        "push" -> ok = pushTest()
         "pingpong" -> ok = pingPongTest()
         "playupdate" -> ok = playUpdateTest()
         "patchnotes" -> ok = patchNotesTest()
