@@ -24,6 +24,9 @@ class World : Terrain() {
     /** 다른 플레이어들 (엔티티 id → 정보) */
     val players = ConcurrentHashMap<Int, Entity>()
 
+    /** NPC 로 보이는 것들 (사람 모양이어도 [players] 에는 없다) */
+    val npcs = Npcs()
+
     data class Entity(val id: Int, val uuid: UUID, @Volatile var x: Double, @Volatile var y: Double, @Volatile var z: Double)
 
     /** 블록이 바뀔 때마다 1씩 오른다 (미니맵이 다시 그릴지 판단용) */
@@ -42,6 +45,7 @@ class World : Terrain() {
         version++
         chunks.clear()
         players.clear()
+        npcs.clear()
     }
 
     private fun key(cx: Int, cz: Int) = (cx.toLong() shl 32) or (cz.toLong() and 0xFFFFFFFFL)
