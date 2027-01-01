@@ -167,6 +167,8 @@ private fun holes(c: Checks, load: (ByteArray, Boolean) -> PackFonts.FontSet) {
         "p:hexvanilla" to listOf("""{"type":"unihex","hex_file":"minecraft:font/unifont.zip"}"""),
         "p:nopic" to listOf("""{"type":"bitmap","file":"p:font/none.png","ascent":7,"chars":["\uE009"]}"""),
         "p:badpic" to listOf("""{"type":"bitmap","file":"p:font/huge.png","ascent":7,"chars":["\uE00A"]}"""),
+        "p:badpic2" to listOf("""{"type":"bitmap","file":"p:font/huge.png","ascent":7,"chars":["\uE00B"]}"""),
+        "p:torn" to listOf("""{"type":"bitmap","file":"p:font/torn.png","ascent":7,"chars":["\uE00C"]}"""),
         "p:noref" to listOf(ref("q:none")),
         "p:uniform" to listOf(ref("minecraft:uniform")),
         "p:ascii" to listOf(vanilla("ascii", """"ascent":7""")),
@@ -175,9 +177,9 @@ private fun holes(c: Checks, load: (ByteArray, Boolean) -> PackFonts.FontSet) {
         "p:squashed" to listOf(vanilla("accented", """"ascent":7""")),
         "minecraft:default" to listOf(pic, vanilla("nonlatin_european", """"ascent":7""")),
     )
-    val set = load(pack(fonts, listOf(CraftEntry("assets/p/font/mine.zip", ByteArray(4)), CraftEntry("assets/p/textures/font/huge.png", fakePng(20000, 20000)))), false)
+    val set = load(pack(fonts, listOf(CraftEntry("assets/p/font/mine.zip", ByteArray(4)), CraftEntry("assets/p/textures/font/huge.png", fakePng(20000, 20000)), CraftEntry("assets/p/textures/font/torn.png", phantomOffset = 0xF0000000L, phantomSize = 1000))), false)
     c.check("기본 글꼴로 이어지는 글꼴 (${set.plain.sorted()})", set.plain == setOf("minecraft:default", "p:text", "p:text2", "p:copied", "p:hexvanilla", "p:ascii", "p:tall"))
-    c.check("다 읽지 못한 글꼴 (${set.holes.sorted()})", set.holes == setOf("p:ttf", "p:viattf", "p:hex", "p:nopic", "p:badpic", "p:noref", "p:uniform", "p:lowered", "p:squashed"))
+    c.check("다 읽지 못한 글꼴 (${set.holes.sorted()})", set.holes == setOf("p:ttf", "p:viattf", "p:hex", "p:nopic", "p:badpic", "p:badpic2", "p:torn", "p:noref", "p:uniform", "p:lowered", "p:squashed"))
     c.check("읽은 그림은 그대로 씀", set.glyph("p:ttf", 0xE001) != null && set.glyph("p:text2", 0xE001) != null)
 
     // 바닐라의 글꼴 그림을 바꿔 치운 팩: 기본 글꼴이 어떻게 생겼는지 모른다. 기본 글꼴 설정에서 그 그림을 읽었으면 아는 것
@@ -194,6 +196,9 @@ private fun holes(c: Checks, load: (ByteArray, Boolean) -> PackFonts.FontSet) {
     val crowd = (0 until 16).joinToString(",") { r -> "\"" + (0 until 16_000).joinToString("") { String(Character.toChars(0x10000 + r * 16_000 + it)) } + "\"" }
     val full = load(pack(mapOf("p:big" to listOf("""{"type":"bitmap","file":"p:font/a.png","ascent":7,"chars":[$crowd]}"""))), false)
     c.check("한도에 걸려 글자를 덜 읽은 글꼴 (${full.holes}, 글자 ${full.glyphCount})", full.holes == setOf("p:big"))
+    // 그림 합계 한도(48MB): 일곱째 그림에서 넘고, 그 뒤의 그림은 보지도 않는다
+    val heavy = load(craftZip((0..8).flatMap { listOf(CraftEntry("assets/p/textures/font/h$it.png", ByteArray(7_900_000), deflate = true), CraftEntry("assets/p/font/h$it.json", """{"providers":[${pic.replace("a.png", "h$it.png")}]}""".toByteArray())) }), false)
+    c.check("그림이 너무 많아 못 읽은 글꼴 (${heavy.holes})", heavy.holes.size == 3 && (0..8).count { heavy.glyph("p:h$it", 0xE001) != null } == 6 && heavy.holes.none { heavy.glyph(it, 0xE001) != null })
     val long = """{"providers":[$pic]${" ".repeat(1_900_000)}}""".toByteArray()
     val many = load(craftZip(listOf(CraftEntry("assets/p/textures/font/a.png", realPng(8, 8))) + (0..6).map { CraftEntry("assets/p/font/f$it.json", long, deflate = true) }), false)
     c.check("설정이 너무 많아 뒤의 글꼴을 못 읽은 팩은 모든 글꼴 (${many.holes}, 읽은 글꼴 ${many.fonts.size})", many.holes == setOf("*") && many.fonts.size in 1..6)

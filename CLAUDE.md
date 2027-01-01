@@ -24,7 +24,7 @@
 ## 어기면 안 되는 것
 **엔진 (`core/`)**
 - `Body`·`World` 의 움직임·충돌 계산을 고치면 웹 `walk.js` 도 같은 식으로 (다르면 `cloud.yml` 이 릴리스하지 않는다). 실제 게임보다 더 잘 지나가게 만들지 말 것. 초당 20틱을 넘기지 않는다.
-- 같은 규칙이 두 곳에 있다 — **한쪽을 고치면 다른 쪽도**: `Pilot`·`Follow`·`CloudWalk` = 웹 `steer.js`·`follow.js`·`move.js`/`map.js` · `GlyphRuns` = `glyphrules.js` · `ChatAuthor` = `author.js` · `FeedbackDesk` = `feedback.js` · `WindowLayout`·`WindowFont` = `windowrules.js` · 앱 `WindowView` = 웹 `window.js` · 앱 `MapPanel` = 웹 `move.js`·`map.js` 의 글과 모양.
+- 같은 규칙이 두 곳에 있다 — **한쪽을 고치면 다른 쪽도**: `Pilot`·`Follow`·`CloudWalk` = 웹 `steer.js`·`follow.js`·`move.js`/`map.js` · `GlyphRuns` = `glyphrules.js` · `ChatAuthor` = `author.js` · `FeedbackDesk` = `feedback.js` · `WindowLayout`·`WindowFont`·`WindowZoom` = `windowrules.js` · 앱 `WindowView`·`WindowPaint` = 웹 `window.js` · 앱 `MapPanel` = 웹 `move.js`·`map.js` 의 글과 모양.
 - `Npcs`: 표시가 없는 사람 모양은 진짜 사람이라 누르지 않고, 몬스터·탈것·액자는 지도에도 안 나온다 — 바꾸지 말 것. `NearShapes`: 블록 이름은 넣지 않고 화면에 그리지도 말 것(벽 속이 보인다).
 - 네트워크 스레드는 모든 잠수가 같이 쓴다: 소식 하나의 길이만큼 전부를 다시 훑는 곳을 만들지 말 것. 다른 스레드가 바꾸는 값은 정렬하기 전에 한 번 읽어 둘 것. 서버가 보낸 글은 길이·개수 한도를 두고 읽을 것.
 - 접속 직후의 한두 걸음은 입력 녹음으로 바꾸지 말 것, 비밀번호 명령어를 "사용자가 한 일"로 적지 말 것 (둘 다 로비에서 돌아가기 `AfkReturn` 이 틀린다).
@@ -72,14 +72,13 @@
 - 빌드: `./gradlew -p tools/corebuild :harness:installDist :cloud:installDist` → `tools/corebuild/harness/build/install/harness/bin/harness <모드> [포트]`. 서버 없이 도는 모드의 목록은 `.github/workflows/cloud.yml` 의 시험 단계.
 - 앱 컴파일: `./gradlew -p tools/corebuild :appcheck:compileKotlin -Pflavor=github` (그리고 `play`). 출력이 없으면 성공.
 - 장면이 있는 것: `node tools/test-server/server.js 1.21.4 <포트> <장면>` 을 띄우고 harness 모드. 브라우저: `node tools/test-server/cloud/web-*.js` (클라우드 18787, 띄우는 법은 파일 머리말).
-- 에뮬레이터: `gh workflow run smoke.yml --ref <브랜치> -f only=smoke|versions|insets|link` — R8 을 거친 Play 판을 눌러 본다.
+- 에뮬레이터: `gh workflow run smoke.yml --ref <브랜치> -f only=smoke|versions|insets|link|window` — R8 을 거친 Play 판을 눌러 본다.
 
 ## 다음 세션에서 이어서 할 일 (지난 것은 `docs/notes/releases.md`)
-- **귓말 알림 (2027-01-02 사용자 요청 — 만드는 중)**: "다음작업은 이제 우리 저거임 저거 귓말왔을때 핸드폰 알림오게하기 ( on/off 가능하게 ), 디스코드 메세지 오는거마냥 만들면 됨. 살인 로그랑은 개별로 만들면 됨. 추가로 컴퓨터에서는 따로 메세지 뜨게 하는거 아님."
-  같은 날 정함: 클라우드 잠수에 온 것도 구글 푸시(FCM, 무료)로 폰에 — "너 추천대로 ㄱㄱ". 귓말은 그림이 아니라 글씨와 색으로만 온다.
+- **귓말·사망 알림 · 서버 창을 게임 화면처럼 (2027-01-02 밤): 클라우드 3.16.0(3.15.0 포함) · 앱 2.14.0(2.13.0 포함) — 다 만들고 시험함, 아직 안 냄** (브랜치 `windows`. `main` 에 합쳐 푸시하면 나간다 → 물을 것). 남은 차례·못 본 것은 `docs/notes/releases.md` 맨 위, 대신 정한 것은 설계 문서 둘(`2027-01-02-whisper-notification-design.md`·`2026-12-29-ingame-windows-design.md`).
 - **건의·문의 창 · NPC 누르기 (2027-01-02): 클라우드 3.14.0 = `cloud-28`(3.13.0 포함), 앱 v2.12.0 = 빌드 #102 — 릴리스함**: `docs/notes/cloud.md` 의 3.13.0·3.14.0.
   남은 차례(사용자): 노트북 업데이트 → Play Console 에 AAB 와 데이터 보안의 "사진"(`Downloads\플레이콘솔_2.12.0_바꿀것.txt`).
   못 본 것 → 사용자가 한 번씩: 폰 앱의 지도에서 NPC 누르기, 실제 폰에서 사진을 골라 보내기, 한글 키보드로 쓰는 도중 답이 올 때.
-- **설계만 해 둔 것** (사용자가 "구현 시작"이라고 하기 전에는 만들지 않는다): 서버 창·메뉴를 인게임처럼 그리기 `docs/superpowers/specs/2026-12-29-ingame-windows-design.md` — 사용자가 그려 둔 그림이 게임과 "완전 똑같음", 도스온라인의 상자 메뉴는 "있음. 리펙 적용할때 열림" 이라고 확인함.
+- **상자(인벤토리 창)로 뜨는 메뉴도 게임처럼 그리기 (2단계)**: 메모만(같은 설계 문서의 끝). 도스온라인의 상자 메뉴는 "있음. 리펙 적용할때 열림" — 1단계를 낸 뒤에 할지 물을 것.
 - FastPack: 게임 안 설정 창(Mod Menu), 로그를 나만 보이는 채팅으로 (`docs/notes/releases.md` 의 "FastPack 다음 작업").
 - 접속자 전체 목록 버튼: 사용자가 도스온라인에서 `/list`·`/glist` 결과를 보내 주면.

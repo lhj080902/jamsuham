@@ -9,6 +9,10 @@
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36.
   모든 안드로이드 버전에서 화면 끝까지 그리고 바·화면 구멍·키보드만큼 띄운다(`Ui.setupWindow` — `WindowCompat.enableEdgeToEdge`, v2.8.2. Play Console 의 "일부 사용자에게는 더 넓은 화면이 표시되지 않을 수 있습니다" 때문. 호출을 R8 이 합치지 않게 `proguard-rules.pro` 에서 둔다)
   - 알림 (2.13.0, `cloud.md` 의 3.15.0): `WhisperNotifier`(귓말, 보낸 사람마다 하나)·`DeathNotifier`(사망)·`MenuNotifier`(메뉴) 모두 앱을 안 볼 때만. 클라우드 잠수의 귓말·사망은 `Push`(구글 푸시). 스위치는 설정 → 알림(`AppSettings.whisperAlerts`·`deathAlerts`)
+  - 서버 창 그림 (2.14.0. 까닭·주고받는 것은 `cloud.md` 의 3.16.0, **모양과 규칙은 웹 `window.js`·`windowrules.js` 와 같다 → 한쪽을 고치면 다른 쪽도**): `WindowPaint`(창 하나를 비트맵으로)·`WindowView`(놓기·손가락·누르기)·`WindowFrame`(꽉 찬 창과 단추 줄), 크기·키우기는 core `window/WindowZoom`.
+    그리는 스레드 하나가 가장 새것만 그리고(0.45초마다 새 창이 온다), 그림과 누르는 자리는 **함께** 바뀐다. 손가락이 닿았을 때 보이던 창에서 고른다(`aimed`) — 떼는 사이 창이 바뀌어도 다른 상품이 안 눌리게.
+    무엇으로 보여 줄지는 `ChatPanel.planMenu` 하나가 정한다(그림 / 버튼 목록과 그 까닭). 그림 글자는 `Glyphs.windowCell`(오른쪽 빈 열을 뺀 폭)·`windowTile`(색을 입힌 칸) — 앱이 뒤로 가면 다른 그림 글자와 함께 메모리에서 내린다.
+    내가 연 창을 둔 채 그 서버의 채팅 화면이 2분 동안 안 보이면 닫는다(`SessionHub.watching` → 엔진 `closeUnseenWindow`, 폰 잠수만) — 도스온라인의 창은 열어 두면 한 시간에 30MB. 서버가 스스로 띄운 창과 ESC 로 안 닫히는 창은 그대로.
   - `SessionHub` 서버별 세션 상태(메인 스레드 콜백), `AfkService` 포그라운드 서비스(알림, 화면 꺼져도 유지)
   - `MainActivity` 서버 목록(태블릿은 두 칸), `ChatPanel` 채팅/지도/인벤/접속자/상태 5페이지 + 사망 알림 줄 + 💾 채팅 기록 저장,
     🔍 채팅 검색(v2.7.0, 설계 `docs/superpowers/specs/2026-12-04-chat-search-design.md`): 채팅 목록 위의 검색 줄 [검색 칸][개수][▲ 더 예전][▼ 더 최근][✕], 화면에 남은 줄(`text.plain`)에서 대소문자 무시로 찾아 그 줄로 이동(목록 위 1/3),
@@ -60,7 +64,9 @@
   "서버에 들어갔습니다"와 서버 채팅 `READY` 가 보이는지 본다 — 체험 서버는 1.21.4 라 버전 변환을 타지 않아서 따로 본다.
   `insets-apk`·`insets` 작업(v2.8.2, `tools/screenshots/insets.sh`, 아티팩트 `insets-<API>`)은 화면 끝까지 그리기를 API 26·28·29·30·33·34·35·36 에뮬레이터에서 본다 — 상태바·내비게이션바·키보드만큼 띄우는지(세로·가로),
   밝게·어둡게에서 바 아이콘이 보이는지, 판정은 각 `log.txt`.
-  `link` 작업(v2.9.0, `tools/screenshots/link.sh`)은 웹·게임 연결(위 3.11.0·3.11.2)과 NPC 누르기(3.14.0)·건의·문의(3.13.0) — v2.10.0 부터 R8 을 거친 Play 판 release 로. 하나만 돌리려면 `-f only=smoke|versions|insets|link`. insets 에서 에뮬레이터 탓으로 보는 것: API 28 은 처음 얼마 동안 내비게이션 바 아이콘이 회색으로 흐림(앱이 준 플래그는 맞음), API 26 은 채팅에 들어가면 키보드가 저절로 뜸(8.0 은 첫 입력칸에 초점을 줌 — 예전부터로 봄)
+  `link` 작업(v2.9.0, `tools/screenshots/link.sh`)은 웹·게임 연결(위 3.11.0·3.11.2)과 NPC 누르기(3.14.0)·건의·문의(3.13.0) — v2.10.0 부터 R8 을 거친 Play 판 release 로. 하나만 돌리려면 `-f only=smoke|versions|insets|link|window`.
+  `link (window)` 작업(2.14.0, `tools/screenshots/window.sh`)은 서버 창의 그림 — 시험 장면 `window`(폰 잠수와 클라우드 잠수)를 그림에서 눌러 보고 서버가 받은 것으로 확인. 누르는 자리는 `window.py` 가 화면의 그림 자리에서 셈한다. 두 스크립트가 함께 쓰는 것은 `link-lib.sh`, PC 쪽은 `link-host.sh <기록 폴더> [window]`.
+  insets 에서 에뮬레이터 탓으로 보는 것: API 28 은 처음 얼마 동안 내비게이션 바 아이콘이 회색으로 흐림(앱이 준 플래그는 맞음), API 26 은 채팅에 들어가면 키보드가 저절로 뜸(8.0 은 첫 입력칸에 초점을 줌 — 예전부터로 봄)
 
 ## Play 앱 안 업데이트 · 오류 보내기 · 보안 다지기 (v2.5.0)
 설계 `docs/superpowers/specs/2026-12-03-play-in-app-update-design.md`·`2026-12-03-error-report-design.md`·`2026-12-03-security-hardening-design.md`, 계획 `docs/superpowers/plans/2026-12-03-play-in-app-update.md`·`2026-12-03-error-report-and-hardening.md`.
