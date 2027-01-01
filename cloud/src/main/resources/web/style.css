@@ -115,7 +115,6 @@ label.check input { width: 18px; height: 18px; flex: none; accent-color: var(--a
 .login-card .foot { margin-top: 18px; }
 #main > .foot { flex: none; padding: 6px 14px; border-top: 1px solid var(--divider); background: var(--card); }
 .foot a { color: inherit; }
-.foot button { padding: 0; font-size: inherit; color: inherit; text-decoration: underline; }
 .dialog a { color: var(--info); }
 #login-start, #login-code, #login-dev, #btn-mod { margin-top: 16px; }
 
@@ -488,21 +487,17 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 /* 끝나기 7일 전부터 눈에 띄게 (3.12.1 — 운영 화면의 "곧 끝남" 과 같은 날수) */
 .lic-badge.soon { color: var(--text); background: color-mix(in srgb, var(--warn) 30%, transparent); }
 .lic-short { display: none; }
-/* 폰(560px 이하)의 위 줄 (3.6.2): 한 줄에 들어가게 — 여백·로고를 줄이고, 제목은 '잠수크래프트' 만, 이용권은 짧게(D-남은 날), 언어 단추는 뺀다(⚙ 설정에 언어가 있음) */
+/* 폰(560px 이하)의 위 줄 (3.6.2): 한 줄에 들어가게 여백·로고를 줄인다. 짧은 글로 바꾸는 것은 아래 [건의·문의] 에 */
 @media (max-width: 560px) {
-  .top { gap: 6px; padding: 8px 10px; }
+  .top { gap: 4px; padding: 8px 10px; }
   .logo { width: 28px; height: 28px; }
-  /* 글자를 "아주 크게" 해도 360px 폰에서 제목이 잘리지 않게 폰 폭에 맞춰 멈춘다 (3.9.0) */
-  .title b { font-size: min(calc(15px * var(--ts)), 4.5vw); }
-  .top > button.small { padding: 6px; font-size: min(calc(13px * var(--ts)), 4.4vw); }
-  /* 주인·관리자는 [운영 (n)] 이 하나 더 있다: 이용권 표시는 빼고(계정 창에 있음) 글자는 조금 더 작게 */
-  .top.ops .lic-badge { display: none; }
-  .top.ops > button.small { font-size: min(calc(13px * var(--ts)), 3.6vw); }
-  #btn-lang, .brand-cloud, .lic-long { display: none; }
+  /* 글자를 "아주 크게" 해도 360px 폰에서 제목이 잘리지 않게 폰 폭에 맞춰 멈춘다 (3.9.0, [문의] 가 늘어 더 작게 3.15.0) */
+  .title b { font-size: min(calc(15px * var(--ts)), 4vw); }
+  .top > button.small { padding: 6px; font-size: min(calc(13px * var(--ts)), 3.6vw); }
   .sess-head { padding-top: 8px; padding-bottom: 8px; }
   .acct-label { display: none; } /* "계정:" 글을 빼서 상태와 한 줄인 계정 이름이 말줄임에 덜 잘리게 (360px 폰에서 다 보임, 3.6.3) */
-  .lic-short { display: inline; }
 }
+@media (max-width: 340px) { .logo { display: none; } }
 .lic-wrap { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 560px; margin: 0 auto; padding: 16px; }
 .lic-wrap h2 { margin: 0 0 8px; font-size: calc(20px * var(--ts)); }
 .lic-section { padding: 6px 0 4px; border-top: 1px solid var(--divider); margin-top: 10px; }
@@ -510,11 +505,17 @@ html.no-motion *, html.no-motion ::before, html.no-motion ::after { animation: n
 .lic-dep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: calc(14px * var(--ts)); }
 .lic-dep.pending { color: var(--warn); } .lic-dep.rejected { color: var(--err); } .lic-dep.confirmed { color: var(--ok); }
 .lic-wrap select, .lic-section select { margin: 8px 0; }
-/* 건의·문의 (3.13.0): 들어가는 단추(계정 창·이용권 화면)와 새 답 표시, [계정] 의 점 */
+/* 건의·문의 (3.13.0): 들어가는 단추와 새 답 표시, [건의·문의]·[계정] 의 점 */
+/* 위 줄의 [건의·문의] (3.15.0 — 그 전에는 바닥글의 작은 글자) 가 들어갈 자리: 좁아질수록 이 단추, 제목, 이용권 표시의 차례로 짧은 글이 된다.
+   언어 단추와 주인·관리자([운영 (n)] 이 하나 더 있다)의 이용권 표시는 빠진다 — ⚙ 설정과 계정 창에 있음 */
+.fb-short { display: none; }
+@media (max-width: 1100px) { .fb-long { display: none; } .fb-short { display: inline; } }
+@media (max-width: 900px) { .brand-cloud { display: none; } }
+@media (max-width: 700px) { #btn-lang, .lic-long, .top.ops .lic-badge { display: none; } .lic-short { display: inline; } }
 .fb-open { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 12px; }
 .fb-new { flex: none; font-size: calc(11px * var(--ts)); font-weight: 700; padding: 1px 7px; border-radius: calc(99px * var(--rs)); background: var(--accent); color: var(--on-accent); }
-#btn-account { position: relative; }
-#btn-account.new::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: calc(50% * var(--rs)); background: var(--err); }
+#btn-feedback, #btn-account { position: relative; }
+#btn-feedback.new::after, #btn-account.new::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: calc(50% * var(--rs)); background: var(--err); }
 #feedback { max-width: 668px; }
 #fb-text { min-height: 120px; margin: 10px 0 8px; display: block; }
 .fb-pics, .fb-shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

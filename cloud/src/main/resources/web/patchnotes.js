@@ -8,6 +8,9 @@ export const NOTES = [
       ["잠수크래프트 앱: 잠수 중에 귓말이 오면 폰에 알림이 옵니다. 이 사이트에서 켠 클라우드 잠수도 됩니다 (앱 2.13.0 이상, 앱의 설정 → 알림에서 켜고 끕니다)", "Jamsucraft app: your phone alerts you when someone whispers to you while you are AFK, including cloud AFK started on this site (app 2.13.0 or later; turn it on or off in the app under Settings → Notifications)"],
       ["잠수크래프트 앱: 클라우드 잠수 중에 죽었을 때도 폰에 알림이 옵니다", "Jamsucraft app: you also get a phone alert when you die during cloud AFK"],
     ],
+    better: [
+      ["[건의·문의]를 오른쪽 위로 옮기고 잘 보이는 단추로 바꿨습니다. 폰에서는 [문의]로 보입니다", "[Feedback] is now a proper button at the top right of the page. On a phone it reads [Help]"],
+    ],
     fix: [
       ["서버에 따라 귓말이 여느 채팅과 똑같이 보이던 것을 고쳤습니다. 이제 \"○○에게서 받은 귓속말\"로 나옵니다", "On some servers whispers looked just like normal chat; they now read \"… whispers to you\""],
     ],

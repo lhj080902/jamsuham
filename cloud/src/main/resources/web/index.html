@@ -65,13 +65,14 @@
   <header class="top">
     <img src="icon.png" alt="" class="logo">
     <div class="title">
-      <!-- 폰(560px 이하)은 '잠수크래프트' 만 보인다 (style.css 의 .brand-cloud) -->
+      <!-- 한 칸 화면(900px 이하)은 '잠수크래프트' 만 보인다 (style.css 의 .brand-cloud) -->
       <b><span data-t="잠수크래프트|Jamsucraft"></span> <span class="brand-cloud" data-t="클라우드|Cloud"></span></b>
       <span id="acct" class="muted"></span>
     </div>
     <span id="conn" class="pill" hidden></span>
     <button id="lic" class="ghost small lic-badge" hidden></button>
     <button id="btn-admin" class="ghost small" hidden><span data-t="운영|Admin"></span> <span id="admin-count"></span></button>
+    <button id="btn-feedback" class="small" type="button"><span class="fb-long" data-t="건의·문의|Feedback"></span><span class="fb-short" data-t="문의|Help"></span></button>
     <button id="btn-lang" class="ghost small">EN</button>
     <button id="btn-notes" class="ghost small" type="button">📜</button>
     <button id="btn-settings" class="ghost small" type="button">⚙</button>
@@ -231,7 +232,7 @@
   </div>
   <footer class="foot">
     <span data-t="마인크래프트 공식 제품이 아니며 Mojang·Microsoft 와 관련이 없습니다.|Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."></span>
-    <span class="foot-links"><button id="btn-feedback" class="ghost" type="button" data-t="건의·문의|Feedback"></button> · <a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
+    <span class="foot-links"><a data-legal="terms" target="_blank" rel="noopener noreferrer" data-t="이용 약관|Terms of Service"></a> · <a data-legal="privacy" target="_blank" rel="noopener noreferrer" data-t="개인정보처리방침|Privacy Policy"></a></span>
     <span class="foot-biz" hidden></span>
     <span class="foot-ver"></span>
   </footer>

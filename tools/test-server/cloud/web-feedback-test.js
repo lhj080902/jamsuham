@@ -70,7 +70,7 @@ function turned(jpg) {
     return now === want && top === (['feedback', 'admin'].includes(want) ? want : undefined);
   }, want, 3000);
   const account = async (pg) => { await pg.click('#btn-account'); await pg.waitForSelector('#dialog .fb-open'); };
-  /** 바닥글로 건의·문의 화면을 연다 */
+  /** 위 줄의 단추로 건의·문의 화면을 연다 */
   const visit = async (pg) => { await pg.click('#btn-feedback'); await pg.waitForSelector('#fb-list', { state: 'attached' }); await until(pg, () => !document.querySelector('#fb-list .loading')); };
   const form = (pg) => pg.evaluate(() => ({ text: document.getElementById('fb-text').value, kind: (document.querySelector('#fb-kinds .on') || { dataset: {} }).dataset.kind, pics: document.querySelectorAll('#fb-pics .fb-thumb').length }));
   const items = (pg) => pg.evaluate(() => [...document.querySelectorAll('#fb-list .fb-item')].map((e) => ({ id: e.dataset.id, head: e.querySelector('.fb-head').textContent })));
@@ -135,8 +135,39 @@ function turned(jpg) {
     await fan.click('#btn-feedback');
     await fan.click('#fb-back');
     trips.push(await settled(fan, 'license-pane'));
-    note('이용권 화면·계정 창·바닥글·←', trips);
+    note('이용권 화면·계정 창·위 줄·←', trips);
     check('들어가는 곳 셋: 이용권이 없어도 열리고, 뒤로 가기 한 번에 보던 화면으로', trips.length === 4 && trips.every(Boolean));
+    // 바닥글의 11px 글자였다 (사용자 2027-01-02 "너무 작지 않냐", "오른쪽 위에"). 위 줄에는 이용권 표시·[운영 (n)] 도 있어 폰에서 자리가 빠듯하다
+    {
+      const short = [];
+      for (const [who, ops] of [['Entry', false], ['WebAdmin', true]]) {
+        const pg = await open(who, DESKTOP);
+        for (const [lang, textScale] of [['ko', 'normal'], ['ko', 'huge'], ...(ops ? [] : [['en', 'huge']])]) {
+          await papi(pg, 'POST', 'settings', { lang, textScale });
+          await main(pg);
+          for (const width of [1280, 1101, 1100, 901, 900, 561, 390, 360]) {
+            await pg.setViewportSize({ width, height: 720 });
+            const r = await pg.evaluate(async (ops) => {
+              if (ops) document.getElementById('admin-count').textContent = '(12)';
+              else {
+                const { state } = await import('/state.js');
+                state.license = { active: true, source: 'license', until: Date.now() + 365 * 86400e3, forever: false, sessions: 3 };
+                (await import('/license.js')).renderLicenseBadge();
+              }
+              const e = document.getElementById('btn-feedback'), q = e.getBoundingClientRect(), all = [document.querySelector('.title b'), ...document.querySelectorAll('.top > button')].filter((x) => x.getClientRects().length > 0);
+              return { top: q.top < 60 && q.left > innerWidth / 3, h: Math.round(q.height), font: parseFloat(getComputedStyle(e).fontSize), hit: e.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)),
+                cut: all.filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => (x.id || x.tagName) + ' ' + x.scrollWidth + '>' + x.clientWidth), wide: document.documentElement.scrollWidth - innerWidth };
+            }, ops);
+            if (!(r.top && r.h >= 30 && r.font >= 12.9 && r.hit && !r.cut.length && r.wide <= 0)) short.push([who, lang, textScale, width, r]);
+            if (width === 360 || width === 1100) await shot(pg, `entry-${ops ? 'ops' : 'member'}-${width}-${lang}-${textScale}`);
+          }
+        }
+        await papi(pg, 'POST', 'settings', { lang: 'ko', textScale: 'normal' });
+        await pg.context().close();
+      }
+      note('위 줄의 단추가 모자란 곳', short);
+      check('[건의·문의] 는 오른쪽 위에 다른 단추만큼 크게: 폭·언어·글자 크기가 달라도 위 줄에서 잘리는 글이 없음', short.length === 0);
+    }
     await boss.click('#btn-admin');
     await boss.click('#btn-feedback');
     const over = [await settled(boss, 'feedback'), await boss.goBack().then(() => settled(boss, 'admin')), await boss.click('#btn-feedback').then(() => settled(boss, 'feedback')), await boss.click('#btn-admin').then(() => settled(boss, 'admin')), await boss.goBack().then(() => settled(boss, 'layout'))];
@@ -233,7 +264,7 @@ function turned(jpg) {
 
     // ------------------------------------------------------------ 새 답의 점
     const tablet = await open('Fan', DESKTOP);
-    const dot = (pg, on) => until(pg, (on) => document.getElementById('btn-account').classList.contains('new') === on, on, 4000);
+    const dot = (pg, on) => until(pg, (on) => ['#btn-account', '#btn-feedback'].every((x) => (getComputedStyle(document.querySelector(x), '::after').content !== 'none') === on), on, 4000);
     const calm = [await dot(fan, false), await dot(tablet, false)];
     await answer(first, 'working', 'done', '고쳤습니다');
     const lit = [await dot(fan, true), await dot(tablet, true)];

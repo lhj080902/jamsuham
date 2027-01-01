@@ -36,7 +36,7 @@ export function renderLicenseBadge() {
   b.hidden = !text;
   b.title = text && statusText(a); // 끝나는 때까지 (누르면 나오는 계정 창의 글과 같다)
   b.classList.toggle('soon', !!text && a.active && !a.forever && left(a) <= SOON_DAYS);
-  // 폰(560px 이하)은 짧은 글만 보인다 (style.css 의 .lic-long·.lic-short) — 동시 접속 수는 빼고, 누르면 계정 창의 이용권 칸
+  // 좁은 화면(700px 이하)은 짧은 글만 보인다 (style.css 의 .lic-long·.lic-short) — 동시 접속 수는 빼고, 누르면 계정 창의 이용권 칸
   b.replaceChildren(el('span', 'lic-long', text), el('span', 'lic-short', allowanceLabel(a, true)));
   $('btn-admin').hidden = !state.admin;
   document.querySelector('.top').classList.toggle('ops', state.admin);

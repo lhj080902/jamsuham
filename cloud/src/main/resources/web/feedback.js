@@ -81,11 +81,13 @@ export function onFeedback(d) {
   if (state.feedbackOpen) reload(true);
 }
 
-/** 새 답의 수: 위 줄 [계정] 의 점, 계정 창·이용권 화면의 들어가는 단추 */
+/** 새 답의 수: [건의·문의]와 [계정] 의 점, 계정 창·이용권 화면의 들어가는 단추 */
 export function setUnread(n) {
   state.feedbackUnread = n;
-  $('btn-account').classList.toggle('new', n > 0);
-  $('btn-account').title = n > 0 ? t('건의·문의에 새 답이 있습니다', 'There is a new reply to your feedback') : '';
+  for (const b of [$('btn-feedback'), $('btn-account')]) {
+    b.classList.toggle('new', n > 0);
+    b.title = n > 0 ? t('건의·문의에 새 답이 있습니다', 'There is a new reply to your feedback') : '';
+  }
   for (const e of document.querySelectorAll('.fb-open .fb-new')) count(e);
 }
 const count = (e) => {
