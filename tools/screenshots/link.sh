@@ -326,7 +326,8 @@ adb shell input keyevent KEYCODE_HOME; sleep 4
 adb shell am kill $PKG; sleep 2
 PID=$(adb shell pidof $PKG | tr -d '\r\n ')
 if [ -z "$PID" ]; then note "사진을 고르는 동안 앱이 꺼짐"; else note "실패: 앱이 꺼지지 않음 (pid $PID)"; fi
-adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 4
+# 처음 켤 때와 같은 방법으로 불러야 있던 화면들이 그대로 앞에 온다 (아이콘으로 켠 것처럼 부르면 목록이 그 위에 새로 뜬다)
+adb shell am start -n $PKG/.MainActivity > /dev/null; sleep 5
 pick_photo
 see "map stops when I walk"
 desc "붙인 사진"
