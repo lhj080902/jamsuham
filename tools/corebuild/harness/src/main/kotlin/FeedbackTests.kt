@@ -1,12 +1,18 @@
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kr.jamsuham.cloud.ApiError
 import kr.jamsuham.cloud.Feedback
 import kr.jamsuham.cloud.FeedbackRec
 import kr.jamsuham.cloud.cleanJpeg
+import kr.jamsuham.cloud.jsonOf
+import kr.jamsuham.cloud.routeForLog
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Socket
+import java.net.URI
 import javax.imageio.ImageIO
 
 // 건의·문의 (`harness feedback`). 계획: docs/superpowers/plans/2027-01-01-feedback-panel.md
@@ -21,6 +27,15 @@ fun feedbackTest(): Boolean {
         feedbackRules(c, File(root, "rules"))
         feedbackPictures(c, File(root, "pictures"))
         feedbackSweep(c, File(root, "sweep"))
+        System.setProperty("jamsu.devLogin", "true")
+        val rig = LinkRig(root)
+        try {
+            rig.memberScenario(c)
+            rig.phoneScenario(c)
+            rig.leaveScenario(c)
+        } finally {
+            rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
+        }
     } finally {
         root.deleteRecursively()
     }
@@ -264,4 +279,132 @@ private fun feedbackSweep(c: Checks, dir: File) {
     d.box.sweep()
     d.again()
     c.check("끝난 지 1년이 지나면 글까지 지움, 열린 것은 그대로", year && d.box.find(old.id) == null && d.box.find(live.id)!!.pics == listOf(1))
+}
+
+// ------------------------------------------------------------ 회원의 주소와 소식 (서버를 띄워서)
+
+private fun WebBrowser.write(text: String, kind: String = "bug") = call("POST", "feedback", jsonOf("kind" to kind, "text" to text, "about" to "웹 3.13.0 · Chrome · Windows"))
+private fun WebBrowser.photo(id: String, jpg: ByteArray = jpeg()) = exchange("POST", "feedback/$id/pics", jpg)
+private fun WebBrowser.Res.item(): JsonObject = json!!.getAsJsonObject("item")
+private fun WebBrowser.Res.id(): String = item().get("id").asString
+private fun WebBrowser.Res.ids(): List<String> = json!!.getAsJsonArray("items").map { it.asJsonObject.get("id").asString }
+private fun WebBrowser.twin() = WebBrowser(base).also { it.ip = ip; it.cookies.putAll(cookies) }
+private fun errorIn(body: ByteArray): String? = (JsonParser.parseString(String(body)) as JsonObject).get("error")?.asString
+/** 소식 글 가운데 [type] 것들 */
+private fun List<String>.news(type: String): List<JsonObject> = toList().zipWithNext().filter { (a, b) -> a == "event: $type" && b.startsWith("data: ") }.map { JsonParser.parseString(it.second.substring(6)).asJsonObject }
+
+/** 몸통을 반만 보낸 채 둔 요청. [finish] = 나머지를 보내고 답의 상태 번호를 받는다 */
+private class HalfSent(br: WebBrowser, path: String, private val body: ByteArray) {
+    private val socket = Socket("127.0.0.1", URI(br.base).port)
+    init {
+        socket.getOutputStream().let {
+            it.write("POST /api/$path HTTP/1.1\r\nHost: x\r\nCookie: ${br.cookieHeader()}\r\nX-Jamsu: 1\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray())
+            it.write(body, 0, body.size / 2)
+            it.flush()
+        }
+    }
+    fun finish(): Int {
+        socket.getOutputStream().let { it.write(body, body.size / 2, body.size - body.size / 2); it.flush() }
+        return socket.getInputStream().bufferedReader().readLine().split(' ')[1].toInt().also { close() }
+    }
+    fun close() = socket.close()
+}
+
+private fun LinkRig.memberScenario(c: Checks) {
+    val (app, base, _) = launch("member", premiumMode = "allowlist")
+    val pics = File(app.config.dataDir.absoluteFile.parentFile, "feedback-pics")
+    c.check("로그인·약관 동의를 먼저", browser(base).call("GET", "feedback").status == 401 && browser(base).also { login(it, "Fresh") }.let { errorOf(it.write("글")) == "terms_required" && errorOf(it.call("GET", "feedback")) == "terms_required" })
+    val ann = user(base, "Ann")
+    val screens = listOf(ann.watch(), ann.watch())
+    waitFor(3000) { screens.all { it.news("ready").isNotEmpty() } }
+    val sent = ann.write("지도가 멈춥니다\n두 번째 줄")
+    c.check("이용권이 없어도 보냄", sent.status == 200 && !ann.call("GET", "me").json!!.getAsJsonObject("license").get("active").asBoolean && sent.item().let {
+        it.get("status").asString == "new" && it.get("kind").asString == "bug" && it.get("about").asString == "웹 3.13.0 · Chrome · Windows" && !it.get("unread").asBoolean &&
+            it.getAsJsonArray("messages").single().asJsonObject.let { m -> m.get("text").asString == "지도가 멈춥니다\n두 번째 줄" && !m.get("staff").asBoolean }
+    })
+    val id = sent.id()
+    c.check("못 쓰는 글은 400", errorOf(ann.write(" ")) == "bad_text" && errorOf(ann.write("글", "spam")) == "bad_request" && ann.call("POST", "feedback").status == 400)
+    val up = ann.photo(id)
+    val shown = ann.exchange("GET", "feedback/$id/pics/1")
+    fun head(name: String) = shown.headers().firstValue(name).orElse("")
+    c.check("사진을 붙이고 다시 봄: 사진으로만 읽히게", up.statusCode() == 200 && shown.statusCode() == 200 && ImageIO.read(ByteArrayInputStream(shown.body())).width == 320 && File(pics, "$id-1.jpg").isFile &&
+        head("Content-Type") == "image/jpeg" && head("X-Content-Type-Options") == "nosniff" && head("Content-Security-Policy") == "default-src 'none'; sandbox" && head("Cache-Control") == "private, no-cache")
+    c.check("그대로면 다시 보내지 않음 (304)", ann.exchange("GET", "feedback/$id/pics/1", headers = mapOf("If-None-Match" to head("ETag"))).let { it.statusCode() == 304 && it.body().isEmpty() })
+    c.check("사진이 아닌 것·너무 큰 것", errorIn(ann.photo(id, "<script>".toByteArray()).body()) == "bad_picture" && ann.photo(id, ByteArray(3_000_000)).statusCode() == 413 && app.feedback.find(id)!!.pics == listOf(1))
+    c.check("목록", ann.call("GET", "feedback").let { it.ids() == listOf(id) && it.json!!.get("unread").asInt == 0 && it.json.getAsJsonArray("items")[0].asJsonObject.getAsJsonArray("pics").map { n -> n.asInt } == listOf(1) })
+
+    val bob = user(base, "Bob")
+    val routes = listOf("GET" to "feedback/$id/pics/1", "POST" to "feedback/$id/pics", "POST" to "feedback/$id/messages", "POST" to "feedback/$id/seen", "DELETE" to "feedback/$id")
+    val others = routes.map { (m, p) -> "$m $p" to bob.exchange(m, p, if (p.endsWith("pics")) jpeg() else "{\"text\":\"글\"}".toByteArray().takeIf { m == "POST" }).let { it.statusCode() to errorIn(it.body()) } }.filter { it.second != 404 to "not_found" }
+    c.check("남의 것은 모두 없는 것 $others", others.isEmpty() && bob.call("GET", "feedback").ids().isEmpty() && app.feedback.find(id)!!.let { it.pics == listOf(1) && it.messages.size == 1 })
+    val wrong = listOf("GET" to "feedback/$id", "PUT" to "feedback/$id", "POST" to "feedback/$id/other", "POST" to "feedback/$id/pics/1", "GET" to "feedback/$id/pics", "GET" to "feedback/$id/pics/9", "GET" to "feedback/$id/pics/x", "GET" to "feedback/$id/pics/1/x")
+        .filter { (m, p) -> ann.exchange(m, p).statusCode() != 404 }
+    c.check("없는 주소 $wrong", wrong.isEmpty())
+
+    val add = ann.call("POST", "feedback/$id/messages", jsonOf("text" to "또 멈췄습니다"))
+    c.check("덧붙이기: 내 다른 화면에도 소식", add.status == 200 && add.item().getAsJsonArray("messages").size() == 2 && waitFor(3000) { screens.all { it.news("feedback").size >= 3 } } && screens[0].news("feedback").all { it.get("unread").asInt == 0 && !it.has("item") })
+    app.feedback.decide(id, "new", "working", "어느 서버인가요?", "admin:x")
+    val late = ann.watch()
+    c.check("새 답: 목록과 새로 붙은 화면에", waitFor(3000) { late.news("hello").singleOrNull()?.get("feedbackUnread")?.asInt == 1 } && ann.call("GET", "feedback").json!!.let { it.get("unread").asInt == 1 && it.getAsJsonArray("items")[0].asJsonObject.get("unread").asBoolean && !it.toString().contains("admin:x") })
+    val before = screens.map { it.news("feedback").size }
+    c.check("펼쳐 보면 다른 화면의 표시도 사라짐", ann.call("POST", "feedback/$id/seen").status == 200 && waitFor(3000) { screens.withIndex().all { (i, s) -> s.news("feedback").drop(before[i]).any { it.get("unread").asInt == 0 } } } && ann.call("GET", "feedback").json!!.get("unread").asInt == 0)
+
+    val two = ann.write("둘째", "idea").id()
+    val slow = HalfSent(ann, "feedback/$two/pics", jpeg())
+    val busy = waitFor(3000) { errorIn(ann.photo(two, ByteArray(0)).body()) == "busy" }
+    val bobToo = bob.photo(bob.write("밥의 글").id()).statusCode()
+    slow.close()
+    c.check("사진은 회원마다 한 번에 한 장, 끊긴 것은 남지 않음", busy && bobToo == 200 && waitFor(3000) { ann.photo(two).statusCode() == 200 } && app.feedback.find(two)!!.pics == listOf(1) && pics.list()!!.count { it.startsWith("$two-") } == 1)
+
+    val m = app.store.account(offlineId("Ann"))!!.memberId!!
+    app.license.setSuspended(m, true, "까닭", "admin:x", "admin:feedback-1")
+    val no = listOf(ann.write("글"), ann.call("POST", "feedback/$id/messages", jsonOf("text" to "글")), ann.call("DELETE", "feedback/$id")).map { errorOf(it) } + errorIn(ann.photo(two).body())
+    c.check("정지되면 보기와 읽음만 $no", no.all { it == "suspended" } && ann.call("GET", "feedback").ids() == listOf(two, id) && ann.call("POST", "feedback/$id/seen").status == 200 && ann.exchange("GET", "feedback/$id/pics/1").statusCode() == 200)
+    app.license.setSuspended(m, false, null, "admin:x", "admin:feedback-2")
+    c.check("지우기: 사진도", ann.call("DELETE", "feedback/$id").status == 200 && ann.call("GET", "feedback").ids() == listOf(two) && pics.list()!!.none { it.startsWith("$id-") })
+    c.check("서버 기록의 경로는 번호를 가림", routeForLog("/api/feedback/F1/pics/2") == "/api/feedback/{…}/pics/{…}" && routeForLog("/api/feedback/F1/messages") == "/api/feedback/{…}/messages" && routeForLog("/api/feedback/F1/seen") == "/api/feedback/{…}/seen")
+}
+
+/** 앱에서는 이용권·입금 이야기가 어디로도 보이지 않는다 (결제 이야기가 오가는 것을 앱에 넣지 않는다) */
+private fun LinkRig.phoneScenario(c: Checks) {
+    val (app, base, _) = launch("phone")
+    val ann = user(base, "Ann")
+    val phone = FakePhone(base, token(ann, jsonOf("client" to "app", "device" to "Galaxy S24")))
+    val bug = ann.write("버그").id()
+    val pay = ann.write("입금했습니다", "pay").id()
+    for (id in listOf(bug, pay)) app.feedback.decide(id, "new", "working", "답", "admin:x")
+    phone.listen(all = true)
+    val desk = ann.watch()
+    waitFor(3000) { desk.news("hello").isNotEmpty() }
+    c.check("앱의 목록과 새 답 수에 이용권·입금이 없음", phone.call("GET", "feedback").let { it.ids() == listOf(bug) && it.json!!.get("unread").asInt == 1 } && phone.last("hello")!!.get("feedbackUnread").asInt == 1 &&
+        ann.call("GET", "feedback").let { it.ids() == listOf(pay, bug) && it.json!!.get("unread").asInt == 2 } && desk.news("hello").single().get("feedbackUnread").asInt == 2)
+    c.check("앱에서 그 번호를 불러도 없는 것", listOf("POST" to "feedback/$pay/seen", "POST" to "feedback/$pay/messages", "DELETE" to "feedback/$pay").all { (m, p) -> phone.call(m, p, jsonOf("text" to "글").takeIf { m == "POST" }).let { it.status == 404 && errorOf(it) == "not_found" } })
+    c.check("앱에서는 그 종류로 보내지 못함", phone.call("POST", "feedback", jsonOf("kind" to "pay", "text" to "글")).let { it.status == 400 && errorOf(it) == "bad_request" })
+    ann.call("POST", "feedback/$pay/messages", jsonOf("text" to "확인 부탁드립니다"))
+    ann.call("POST", "feedback/$bug/seen")
+    c.check("소식도 앱의 것만", waitFor(3000) { desk.news("feedback").size == 2 && phone.count("feedback") == 1 } && phone.last("feedback")!!.get("unread").asInt == 0 && desk.news("feedback").last().get("unread").asInt == 1)
+    val fromPhone = phone.call("POST", "feedback", jsonOf("kind" to "idea", "text" to "앱에서 보냄", "about" to "앱 2.12.0 (빌드 #102) · Galaxy S24 · Android 16"))
+    val auth = mapOf("Authorization" to "Bearer ${phone.token}")
+    val up = WebBrowser(base).exchange("POST", "feedback/${fromPhone.id()}/pics", jpeg(), auth)
+    c.check("앱에서 글과 사진을 보내면 웹에도", up.statusCode() == 200 && ann.call("GET", "feedback").json!!.getAsJsonArray("items")[0].asJsonObject.let { it.get("id").asString == fromPhone.id() && it.get("about").asString.startsWith("앱 2.12.0") && it.getAsJsonArray("pics").size() == 1 } &&
+        ann.exchange("GET", "feedback/${fromPhone.id()}/pics/1").statusCode() == 200)
+}
+
+/** 탈퇴: 보내는 사이에 탈퇴해도 주인 없는 글과 사진이 남지 않는다 */
+private fun LinkRig.leaveScenario(c: Checks) {
+    val (app, base, _) = launch("leave")
+    val pics = File(app.config.dataDir.absoluteFile.parentFile, "feedback-pics")
+    val stay = user(base, "Stay").also { it.photo(it.write("남는 글").id()) }
+    val gone = user(base, "Gone").also { it.photo(it.write("지울 글").id()) }
+    gone.call("DELETE", "account")
+    c.check("탈퇴하면 글과 사진이 사라짐 (다른 회원 것은 그대로)", app.feedback.all().map { it.id } == listOf("F1") && pics.list()!!.toList() == listOf("F1-1.jpg") && stay.call("GET", "feedback").ids() == listOf("F1"))
+
+    val racer = user(base, "Racer")
+    val first = racer.write("먼저 보낸 글").id()
+    val text = HalfSent(racer, "feedback", "{\"kind\":\"bug\",\"text\":\"보내는 사이에 탈퇴\"}".toByteArray())
+    val photo = HalfSent(racer, "feedback/$first/pics", jpeg())
+    Thread.sleep(500) // 두 요청이 로그인 확인을 지나 몸통을 기다리게
+    racer.twin().call("DELETE", "account")
+    val answers = listOf(text.finish(), photo.finish())
+    c.check("탈퇴와 겹친 보내기: 남는 글과 사진이 없음 $answers", answers == listOf(401, 404) && app.feedback.all().map { it.id } == listOf("F1") && pics.list()!!.toList() == listOf("F1-1.jpg"))
 }

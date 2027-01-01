@@ -98,6 +98,16 @@ internal class WebBrowser(val base: String) {
         return Triple(r.statusCode(), r.headers().firstValue("Content-Type").orElse(null), r.body())
     }
 
+    /** 몸통과 답이 글이 아닌 요청 (사진) */
+    fun exchange(method: String, path: String, body: ByteArray? = null, headers: Map<String, String> = emptyMap()): HttpResponse<ByteArray> {
+        val b = HttpRequest.newBuilder(URI.create("$base/api/$path")).header("X-Jamsu", "1")
+        ip?.let { b.header("X-Forwarded-For", it) }
+        withCookies(b)
+        for ((k, v) in headers) b.header(k, v)
+        b.method(method, if (body != null) HttpRequest.BodyPublishers.ofByteArray(body) else HttpRequest.BodyPublishers.noBody())
+        return http.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
+    }
+
     /** 이 브라우저의 쿠키를 Cookie 머리 줄 모양으로 */
     fun cookieHeader(): String = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
 

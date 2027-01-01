@@ -222,6 +222,8 @@ class SessionManager(
     val chatLogs: ChatLogs,
     /** 리소스팩 그림 글자 (3.5.0). 없으면 그림 글자를 받지 않는다. 켜고 끄는 것은 CloudApp 이 한다 */
     private val packs: Packs? = null,
+    /** 건의·문의 (3.13.0): 보낸 사람의 새 답 수를 센다 */
+    private val feedback: Feedback? = null,
 ) {
     /** 누가 운영 화면을 쓰는가 (주인·관리자) */
     val roles = Roles(config, store)
@@ -377,6 +379,26 @@ class SessionManager(
     fun notify(memberId: String, type: String, data: JsonObject) {
         val h = hubs[memberId] ?: return
         synchronized(h) { publish(h, type, data) }
+    }
+
+    private fun isApp(s: Subscriber) = store.tokenOf(s.tokenHash)?.kind == "app"
+
+    /** 아직 펼쳐 보지 않은 답의 수. 앱에는 이용권·입금을 빼고 센다 */
+    private fun feedbackUnread(memberId: String, s: Subscriber): Int =
+        feedback?.of(memberId)?.count { it.unread && (it.kind != FEEDBACK_PAY || !isApp(s)) } ?: 0
+
+    /**
+     * 건의·문의가 바뀌었다: 보낸 사람의 화면들에 새 답의 수를 알린다 (목록을 열어 둔 화면은 새로 받는다).
+     * [answered] = 운영자가 답하거나 상태를 바꾼 것이면 그 건도 싣는다 (알림 줄). 이용권·입금의 소식은 앱에 보내지 않는다
+     */
+    fun feedbackChanged(f: FeedbackRec, answered: Boolean = false) {
+        val h = hubs[f.member] ?: return
+        synchronized(h) {
+            for (s in h.subs) {
+                if (f.kind == FEEDBACK_PAY && isApp(s)) continue
+                s.offer(Event("feedback", jsonOf("unread" to feedbackUnread(f.member, s), "item" to jsonOf("id" to f.id, "kind" to f.kind, "status" to f.status).takeIf { answered }).toString()))
+            }
+        }
     }
 
     /** 운영 화면을 쓰는 회원(주인·관리자)들의 열려 있는 화면과, 운영을 허용한 게임에 알림 하나를 보낸다 */
@@ -639,6 +661,7 @@ class SessionManager(
             "presence" to presenceJson(h),
             "blocks" to blocksJson(member.id),
             "license" to allowanceJson(usable(member.id)),
+            "feedbackUnread" to feedbackUnread(member.id, sub),
         )
     }
 

@@ -99,10 +99,12 @@ private fun LinkRig.linkScenario(c: Checks) {
         "GET" to "servers/s1", "GET" to "servers/s1/map", "POST" to "servers/s1/waypoints/other", "POST" to "servers/s1/menu", "POST" to "servers/s1/inventory/all",
         "GET" to "pack/${"0".repeat(40)}/fonts", "GET" to "admin/summary", "GET" to "admin/deposits", "GET" to "admin/members", "POST" to "admin/members/x/extend",
         "GET" to "admin/keys", "POST" to "admin/keys", "GET" to "admin/site", "PUT" to "admin/site", "GET" to "admin/staff", "POST" to "admin/staff",
+        "GET" to "feedback/F1/pics/1", "GET" to "feedback/F1", "GET" to "admin/feedback", "POST" to "admin/feedback/F1", "DELETE" to "admin/feedback/F1/pics",
     )
     val leaks = denied.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject().also { if (p == "login/dev") it.addProperty("mode", "link") }).let { it.status != 403 || errorOf(it) != "not_allowed" } }
     c.check("app 토큰: 적어 두지 않은 경로 ${denied.size}개는 모두 403 not_allowed (주인의 앱이어도) $leaks", leaks.isEmpty())
-    val allowed = listOf("GET" to "blocks", "POST" to "blocks", "POST" to "blocks/remove", "GET" to "servers/s1/waypoints") +
+    val allowed = listOf("GET" to "blocks", "POST" to "blocks", "POST" to "blocks/remove", "GET" to "servers/s1/waypoints", "GET" to "feedback", "POST" to "feedback",
+        "POST" to "feedback/F1/pics", "POST" to "feedback/F1/messages", "POST" to "feedback/F1/seen", "DELETE" to "feedback/F1") +
         listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
             "inventory/use", "inventory/drop", "inventory/lock").map { "POST" to "servers/s1/$it" }
     val blocked = allowed.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject()).status.let { it == 403 || it == 401 || it >= 500 } }

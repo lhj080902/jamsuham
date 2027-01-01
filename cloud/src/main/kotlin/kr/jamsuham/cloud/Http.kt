@@ -14,6 +14,7 @@ import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.tapePiece
 import kr.jamsuham.core.cloud.tapeSpot
 import kr.jamsuham.core.text.CommandPrivacy
+import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +48,7 @@ class HttpApi(app: CloudApp) {
     internal val site = app.site
     internal val license = app.license
     internal val deposits = app.deposits
+    internal val feedback = app.feedback
     private val packs = app.packs
     internal val linkCodes = LinkCodes()
     private lateinit var server: HttpServer
@@ -519,8 +521,9 @@ class HttpApi(app: CloudApp) {
                 ok(ex, "presence" to sessions.presenceOf(w.member.id))
             }
 
-            // ---- 이용권·입금 (HttpLicense.kt), 운영자 (HttpAdmin.kt)
+            // ---- 이용권·입금 (HttpLicense.kt), 건의·문의 (HttpFeedback.kt), 운영자 (HttpAdmin.kt)
             a == "license" -> licenseRoute(ex, ip, b, c, method)
+            a == "feedback" -> feedbackRoute(ex, seg.drop(1), method)
             a == "admin" -> adminRoute(ex, seg.drop(1), method)
 
             // ---- 차단 목록 (3.3.0, 회원 단위 — 모든 서버·모든 화면에 같이)
@@ -566,11 +569,11 @@ class HttpApi(app: CloudApp) {
         }
     }
 
-    /** 그림 글자 파일을 보내고 있는 수, 회원마다 [MAX_PACK_FILES_MEMBER]까지 (아주 느리게 읽는 받기 하나가 일꾼 스레드 하나를 붙잡는다 — 3.5.0 마지막 검토) */
-    private val packFiles = ConcurrentHashMap<String, AtomicInteger>()
+    /** 파일(그림 글자·문의 사진)을 보내고 있는 수, 회원마다 [MAX_FILES_MEMBER]까지 (아주 느리게 읽는 받기 하나가 일꾼 스레드 하나를 붙잡는다 — 3.5.0 마지막 검토) */
+    private val sending = ConcurrentHashMap<String, AtomicInteger>()
 
-    /** 서버 전체에서 동시에 보내는 그림 글자 파일 수 */
-    private val packFileSlots = Semaphore(MAX_PACK_FILES)
+    /** 서버 전체에서 동시에 보내는 파일 수 */
+    private val sendingSlots = Semaphore(MAX_FILES)
 
     /**
      * `pack/{id}/fonts` · `pack/{id}/img/{n}`. 주소에 ?g=<적은 시각> 이 붙으므로 오래 캐시한다 (다시 받으면 시각이 바뀐다).
@@ -586,30 +589,33 @@ class HttpApi(app: CloudApp) {
             what == "img" && parts == 4 && n != null && PACK_IMAGE.matches(n) -> packs.image(id, n.toInt())
             else -> null
         } ?: throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
-        val mine = packFiles.computeIfAbsent(w.member.id) { AtomicInteger() }
-        if (mine.incrementAndGet() > MAX_PACK_FILES_MEMBER) {
+        sendFile(ex, w.member.id, file, if (what == "img") "image/png" else "application/json; charset=utf-8") {
+            set("Cache-Control", "private, max-age=31536000, immutable")
+            if (what != "img") set("Vary", "Accept-Encoding")
+            if (gz != null) set("Content-Encoding", "gzip")
+        }
+    }
+
+    /** 파일 하나를 디스크에서 흘려 보낸다 ([memberId] = 받는 회원). [head] = 보낼 것이 정해진 뒤에 더할 머리 줄 */
+    internal fun sendFile(ex: HttpExchange, memberId: String, file: File, type: String, head: com.sun.net.httpserver.Headers.() -> Unit = {}) {
+        val mine = sending.computeIfAbsent(memberId) { AtomicInteger() }
+        if (mine.incrementAndGet() > MAX_FILES_MEMBER) {
             mine.decrementAndGet()
-            throw ApiError(429, "busy", "그림 글자를 한꺼번에 너무 많이 받고 있습니다. 잠시 뒤 다시 해 주세요")
+            throw ApiError(429, "busy", "한꺼번에 너무 많이 받고 있습니다. 잠시 뒤 다시 해 주세요")
         }
         try {
-            if (!packFileSlots.tryAcquire()) throw ApiError(429, "busy", "그림 글자를 받는 사람이 많습니다. 잠시 뒤 다시 해 주세요")
+            if (!sendingSlots.tryAcquire()) throw ApiError(429, "busy", "지금은 받는 사람이 많습니다. 잠시 뒤 다시 해 주세요")
             try {
                 val input = try {
                     java.io.FileInputStream(file)
                 } catch (e: IOException) {
                     // 정리가 방금 지운 경우
-                    throw ApiError(404, "not_found", "그림 글자를 찾을 수 없습니다")
+                    throw ApiError(404, "not_found", "파일을 찾을 수 없습니다")
                 }
                 input.use {
                     val length = it.channel.size()
-                    ex.responseHeaders.set("Cache-Control", "private, max-age=31536000, immutable")
-                    if (what == "img") {
-                        ex.responseHeaders.set("Content-Type", "image/png")
-                    } else {
-                        ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
-                        ex.responseHeaders.set("Vary", "Accept-Encoding")
-                        if (gz != null) ex.responseHeaders.set("Content-Encoding", "gzip")
-                    }
+                    ex.responseHeaders.set("Content-Type", type)
+                    ex.responseHeaders.head()
                     ex.sendResponseHeaders(200, if (length == 0L) -1 else length)
                     ex.responseBody.use { out ->
                         val buf = ByteArray(64 * 1024)
@@ -623,7 +629,7 @@ class HttpApi(app: CloudApp) {
                     }
                 }
             } finally {
-                packFileSlots.release()
+                sendingSlots.release()
             }
         } finally {
             mine.decrementAndGet()
@@ -970,8 +976,8 @@ class HttpApi(app: CloudApp) {
         /** 서버 전체에서 동시에 보내는 하루치 채팅 기록 수 (회원마다는 하나) */
         private const val MAX_LOG_DOWNLOADS = 8
         /** 회원마다·서버 전체에서 동시에 보내는 그림 글자 파일 수 (웹은 한 화면에서 그림을 넷까지 같이 받는다) */
-        private const val MAX_PACK_FILES_MEMBER = 8
-        private const val MAX_PACK_FILES = 64
+        private const val MAX_FILES_MEMBER = 8
+        private const val MAX_FILES = 64
         private val TYPES = mapOf(
             "html" to "text/html; charset=utf-8",
             "js" to "text/javascript; charset=utf-8",
@@ -1015,7 +1021,7 @@ private val ROUTE_WORDS = setOf(
     "waypoints", "pack", "fonts", "img",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
-    "link", "code", "claim", "ops", "leave",
+    "link", "code", "claim", "ops", "leave", "feedback", "pics", "messages", "seen",
 )
 
 /** 아주 단순한 요청 횟수 제한 (키마다 일정 시간 동안 몇 번까지) */

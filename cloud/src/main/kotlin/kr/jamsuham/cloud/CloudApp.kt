@@ -114,8 +114,10 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
     val chatLogs = ChatLogs(File(config.dataDir, "chatlogs"))
     /** 리소스팩 그림 글자 (3.5.0). 데이터 폴더 옆 pack-cache — 백업(data/)에 넣지 않는 캐시 */
     val packs = Packs(File(config.dataDir.absoluteFile.parentFile, "pack-cache"), config.allowPrivateTargets)
-    val sessions = SessionManager(config, store, license, auth, scheduler, chatLogs, packs)
-    val members = Members(config, store, auth, sessions)
+    /** 건의·문의 (3.13.0). 사진은 data/ 밖 — 백업에 넣지 않는다 (글은 들어간다) */
+    val feedback = Feedback(File(config.dataDir, "feedback.json"), File(config.dataDir.absoluteFile.parentFile, "feedback-pics"))
+    val sessions = SessionManager(config, store, license, auth, scheduler, chatLogs, packs, feedback)
+    val members = Members(config, store, auth, sessions, feedback)
     val link: MasterLink? = if (config.workerPort > 0) MasterLink(config, scheduler, sessions::runnerAttached, sessions::runnerLost) else null
     val http = HttpApi(this)
 
@@ -135,6 +137,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
         }
         chatLogs.start()
         packs.start(sessions::packsInUse)
+        feedback.start()
         sessions.resumeAtBoot()
     }
 
@@ -147,6 +150,7 @@ class CloudApp private constructor(val config: Config, private val dataLock: Dat
             // 남은 채팅 기록 줄을 적는다 (잠수를 정리한 뒤에)
             chatLogs.close()
             packs.close()
+            feedback.close()
         } finally {
             dataLock.release()
         }

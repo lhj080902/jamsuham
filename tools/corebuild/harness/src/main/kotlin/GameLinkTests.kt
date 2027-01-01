@@ -243,6 +243,7 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
         "POST" to "servers/s1/map", "POST" to "servers/s1/door", "POST" to "servers/s1/menu/click", "POST" to "servers/s1/menu/open", "POST" to "servers/s1/inventory/drop",
         "GET" to "servers/s1/waypoints", "POST" to "servers/s1/suggest", "POST" to "servers/s1/death/clear", "GET" to "pack/${"0".repeat(40)}/fonts",
         "GET" to "admin/summary", "GET" to "admin/deposits", "GET" to "admin/members", "POST" to "admin/members/x/extend", "GET" to "admin/keys", "GET" to "admin/site", "GET" to "admin/staff",
+        "GET" to "feedback", "POST" to "feedback", "POST" to "feedback/F1/pics", "GET" to "feedback/F1/pics/1", "POST" to "feedback/F1/seen", "DELETE" to "feedback/F1", "GET" to "admin/feedback",
     )
     val leaks = denied.filter { (m, p) -> g.call(m, p, if (m == "GET") null else JsonObject().also { if (p == "login/dev") it.addProperty("mode", "link") }).let { it.status != 403 || errorOf(it) != "not_allowed" } }
     c.check("game 토큰: 적어 두지 않은 경로 ${denied.size}개는 모두 403 not_allowed $leaks", leaks.isEmpty())

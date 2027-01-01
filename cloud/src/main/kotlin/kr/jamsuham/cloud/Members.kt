@@ -35,6 +35,7 @@ class Members(
     private val store: DataStore,
     private val auth: MsAuth,
     private val sessions: SessionManager,
+    private val feedback: Feedback? = null,
 ) {
     /**
      * 로그인: [profile] 계정이 붙어 있는 회원 (없으면 새 회원). [sealed] = 암호화한 로그인 정보 (시험 계정은 쓰지 않음).
@@ -162,7 +163,7 @@ class Members(
     }
 
     /**
-     * 회원 탈퇴: 계정들의 로그인 정보 → 회원·서버 목록·기기 → 잠수·실시간 연결 순서로 지운다
+     * 회원 탈퇴: 계정들의 로그인 정보 → 회원·서버 목록·기기 → 잠수·실시간 연결 → 건의·문의 순서로 지운다
      * (지우는 사이에 온 시작 요청이 로그인 정보를 다시 쓰지 못하게 로그인 정보부터).
      */
     fun leave(member: MemberRec) {
@@ -171,6 +172,7 @@ class Members(
             for (acc in accounts) auth.deleteAccount(acc.uuid)
             store.deleteMember(member.id)
             sessions.dropMember(member.id)
+            feedback?.dropMember(member.id)
         }
         Log.i("회원 탈퇴: ${member.name} (${member.id})")
     }

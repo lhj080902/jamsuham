@@ -46,6 +46,13 @@ internal fun appMay(method: String, seg: List<String>): Boolean {
         // 게임에 적을 코드 (3.11.2). 게임이 할 수 있는 것은 앱도 다 할 수 있으므로, 앱이 만든 코드는 게임에만 쓸 수 있게 하고 ([LinkCodes.Code.app]), 그 앱을 웹에서 로그아웃시키면 그 게임도 함께 로그아웃된다
         "link" -> post && seg.size == 2 && seg[1] == "code"
         "blocks" -> (get || post) && seg.size == 1 || post && seg.size == 2 && seg[1] == "remove"
+        // 건의·문의 (3.13.0): 보낸 사진을 다시 보는 것은 웹에서만
+        "feedback" -> when (seg.size) {
+            1 -> get || post
+            2 -> method == "DELETE"
+            3 -> post && seg[2] in setOf("pics", "messages", "seen")
+            else -> false
+        }
         "servers" -> when (seg.size) {
             2 -> method == "PUT" || method == "DELETE"
             3 -> post && seg[2] in APP_SERVER || get && seg[2] == "waypoints"
