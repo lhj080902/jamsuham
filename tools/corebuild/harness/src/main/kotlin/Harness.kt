@@ -442,6 +442,7 @@ fun main(args: Array<String>) {
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
+        "whisper" -> ok = whisperTest()
         "pingpong" -> ok = pingPongTest()
         "playupdate" -> ok = playUpdateTest()
         "patchnotes" -> ok = patchNotesTest()
