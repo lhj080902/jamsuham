@@ -160,7 +160,7 @@ private fun feedbackRules(c: Checks, dir: File) {
 }
 
 /** 시험 사진: [w]×[h], 잡음을 섞어 [noise] 면 크게 */
-private fun jpeg(w: Int = 320, h: Int = 200, noise: Boolean = false): ByteArray {
+internal fun jpeg(w: Int = 320, h: Int = 200, noise: Boolean = false): ByteArray {
     val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
     val g = img.createGraphics()
     g.color = Color(0x33, 0x77, 0xaa)

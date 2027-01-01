@@ -19,7 +19,7 @@ class CloudException(val status: Int, val code: String, message: String, val dat
  * 잠수크래프트 클라우드 서버와 이야기하는 쪽 (앱이 쓴다. PC 시험 프로그램으로 같은 코드를 검증한다).
  * 모든 함수는 네트워크를 쓰므로 백그라운드 스레드에서 부를 것.
  */
-class CloudClient(baseUrl: String, @Volatile var token: String? = null, private val userAgent: String = "Jamsucraft") {
+class CloudClient(baseUrl: String, @Volatile var token: String? = null, private val userAgent: String = "Jamsucraft") : FeedbackDesk.Api {
     val base: String = normalize(baseUrl)
 
     class Login(val token: String, val account: JsonObject)
@@ -41,15 +41,17 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     }
 
     @Throws(IOException::class, CloudException::class)
-    fun request(method: String, path: String, body: JsonObject? = null, timeoutMs: Int = 20_000): JsonObject {
+    fun request(method: String, path: String, body: JsonObject? = null, timeoutMs: Int = 20_000): JsonObject =
+        send(method, path, body?.toString()?.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8", timeoutMs)
+
+    private fun send(method: String, path: String, bytes: ByteArray?, type: String, timeoutMs: Int): JsonObject {
         val conn = open(method, path, timeoutMs)
         // 답을 끝까지 읽었으면 연결을 남겨 다음 요청이 이어 쓴다 (걷는 동안에는 1초에 열 번 보낸다)
         var whole = false
         try {
-            if (body != null) {
-                val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            if (bytes != null) {
                 conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("Content-Type", type)
                 conn.setFixedLengthStreamingMode(bytes.size)
                 conn.outputStream.use { it.write(bytes) }
             } else if (method != "GET") {
@@ -123,6 +125,28 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     fun setting(key: String, value: Any) {
         post("settings", key to value)
     }
+
+    // ------------------------------------------------------------ 건의·문의 (3.13.0)
+
+    /** 내가 보낸 것들 (최근 것부터 50개). 예전 서버면 not_allowed 나 not_found */
+    override fun feedback(): List<FeedbackItem> = request("GET", "feedback").arr("items").mapNotNull { FeedbackItem.parse(it as? JsonObject) }
+
+    override fun sendFeedback(kind: String, text: String, about: String): FeedbackItem = feedbackItem(post("feedback", "kind" to kind, "text" to text, "about" to about))
+
+    /** [n] 번째 사진 (1부터). 같은 번호를 다시 보내도 한 장이다 */
+    override fun sendFeedbackPic(id: String, n: Int, jpeg: ByteArray): FeedbackItem = feedbackItem(send("POST", "feedback/$id/pics?n=$n", jpeg, "image/jpeg", 40_000))
+
+    override fun addFeedback(id: String, text: String): FeedbackItem = feedbackItem(post("feedback/$id/messages", "text" to text))
+
+    override fun seenFeedback(id: String) {
+        request("POST", "feedback/$id/seen")
+    }
+
+    override fun deleteFeedback(id: String) {
+        request("DELETE", "feedback/$id")
+    }
+
+    private fun feedbackItem(o: JsonObject): FeedbackItem = FeedbackItem.parse(o.obj("item")) ?: throw IOException(tr("클라우드 서버의 답을 읽지 못했습니다", "Couldn't read the cloud server's reply"))
 
     // ------------------------------------------------------------ 서버·잠수
 

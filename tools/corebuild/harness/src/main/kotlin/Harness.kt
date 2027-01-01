@@ -438,6 +438,7 @@ fun main(args: Array<String>) {
         "mapgrid" -> ok = mapGridTest()
         "license" -> ok = licenseTest()
         "feedback" -> ok = feedbackTest()
+        "feedbackapp" -> ok = feedbackAppTest()
         "demo" -> ok = demoTest()
         "blockmatch" -> ok = blockMatchTest()
         "lockkey" -> ok = lockKeyTest()
