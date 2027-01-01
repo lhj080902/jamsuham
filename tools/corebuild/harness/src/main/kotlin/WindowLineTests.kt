@@ -28,11 +28,17 @@ private fun ServerWindow.tip(press: Int) = styles.first { it.press == press && i
  * 시험 서버 장면 `window` (tools/test-server/window.js, 1.21.8 또는 26.1.2)
  */
 fun windowLineTest(port: String): Boolean {
-    val c = Checks("windowline")
+    // 안 보는 창 닫기는 기다리는 시간이 길어서 다른 접속으로 함께 돌린다
+    val unseen = CompletableFuture.supplyAsync { inSession(port, "windowunseen", ::unseenWindows) }
+    return inSession(port, "windowline", ::windowLine) and unseen.get()
+}
+
+private fun inSession(port: String, name: String, test: (Checks, Watch, AfkSession) -> Unit): Boolean {
+    val c = Checks(name)
     val l = Watch()
     val s = moveSession(port, l)
     try {
-        windowLine(c, l, s)
+        test(c, l, s)
     } catch (e: Exception) { // 도중에 멈추면 접속이 남아 프로그램이 끝나지 않는다
         c.check("끝까지 함 — $e ${e.stackTrace.firstOrNull { "WindowLine" in it.toString() }}", false)
     }
@@ -40,12 +46,71 @@ fun windowLineTest(port: String): Boolean {
     return c.done()
 }
 
+private fun until(ms: Long = 6000, done: () -> Boolean): Boolean {
+    val end = System.currentTimeMillis() + ms
+    while (System.currentTimeMillis() < end) { if (done()) return true; Thread.sleep(20) }
+    return done()
+}
+
+/** 안 보는 창 닫기: 사용자가 연 창(명령어)만, 닫았더니 또 열리면 여섯 번까지. 채팅으로 여는 것은 '서버가 스스로 띄운 창' */
+private fun unseenWindows(c: Checks, l: Watch, s: AfkSession) {
+    fun clicks(what: String) = l.got.count { it.startsWith("CLICK $what ") }
+    fun on(title: String) = l.window?.texts()?.any { it.startsWith(title) } == true
+    fun clear() { s.sendChat("clear"); check(until { l.window == null && l.menu == null }) { "창이 닫히지 않음" } }
+    s.start()
+    check(until(20_000) { l.has("READY") }) { "시험 서버에 접속하지 못했습니다" }
+    s.closeUnseenWindow { true }
+    s.sendChat("main")
+    c.check("서버가 스스로 띄운 창", until { on("메인 메뉴") })
+    s.closeUnseenWindow { true }
+    Thread.sleep(1000)
+    c.check("… 은 그대로 둠", on("메인 메뉴") && clicks("esc") == 0)
+    clear()
+    Thread.sleep(3100) // 닫힌 뒤 3초 안에 다시 열린 창은 앞의 창에 이어진 것으로 본다
+
+    s.sendChat("/open shop")
+    c.check("명령어로 연 상점", until { on("시험 상점") })
+    s.closeUnseenWindow { true }
+    c.check("닫으면 위 창이 열리고 (뒤로)", until { clicks("back") == 1 && on("메인 메뉴") })
+    c.check("그것도 닫아서 하나도 안 남음", until { clicks("esc") == 1 && l.window == null && l.menu == null })
+    Thread.sleep(3500)
+    c.check("그 뒤로는 아무것도 누르지 않음", clicks("back") == 1 && clicks("esc") == 1 && l.window == null)
+
+    s.sendChat("/open shop")
+    check(until { on("시험 상점") }) { "상점이 열리지 않음" }
+    var away = true
+    s.closeUnseenWindow { away }
+    check(until { on("메인 메뉴") }) { "위 창이 열리지 않음" }
+    away = false
+    Thread.sleep(3500)
+    c.check("닫는 사이 다시 보기 시작하면 그만둠", on("메인 메뉴") && clicks("esc") == 1)
+    s.closeUnseenWindow { away }
+    Thread.sleep(500)
+    c.check("보고 있으면 닫지 않음", on("메인 메뉴") && clicks("esc") == 1)
+    clear()
+
+    s.sendChat("/open stuck")
+    check(until { on("닫을 수 없음") }) { "창이 열리지 않음" }
+    val stuck = l.window
+    s.closeUnseenWindow { true }
+    Thread.sleep(700)
+    c.check("ESC 로 닫을 수 없는 창은 그대로", l.window?.id == stuck?.id && clicks("esc") == 1)
+    clear()
+
+    s.sendChat("/open again")
+    check(until { on("닫으면 또 열림") }) { "창이 열리지 않음" }
+    s.closeUnseenWindow { true }
+    c.check("닫아도 또 열리는 창은 여섯 번까지", until(20_000) { clicks("again") == 6 } && run { Thread.sleep(3500); clicks("again") == 6 && on("닫으면 또 열림") })
+    clear()
+    Thread.sleep(3100)
+    s.sendChat("main")
+    check(until { on("메인 메뉴") }) { "창이 열리지 않음" }
+    s.closeUnseenWindow { true }
+    Thread.sleep(700)
+    c.check("내 창을 다 닫은 뒤 서버가 띄운 창은 그대로", on("메인 메뉴") && clicks("esc") == 1)
+}
+
 private fun windowLine(c: Checks, l: Watch, s: AfkSession) {
-    fun until(ms: Long = 6000, done: () -> Boolean): Boolean {
-        val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end) { if (done()) return true; Thread.sleep(20) }
-        return done()
-    }
     fun press(w: ServerWindow, k: Int, rev: Int = w.rev): String {
         val got = CompletableFuture<String>()
         s.pressWindow(w.id, rev, k) { got.complete(it) }

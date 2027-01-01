@@ -179,6 +179,7 @@ class AfkSession(
         if (cmd in returnCommands) {
             // 자동 명령어를 직접 친 것: 이것으로 옮겨져도 자동 명령어로 간 것과 같다
             val here = c.place
+            c.askedAtMs = clock()
             userActed(canMove = false) { b, at -> b.sent(at, here, first = true, last = true, typed = true) }
         } else {
             userActed(canMove = cmd.startsWith("/"))
@@ -252,6 +253,11 @@ class AfkSession(
     /** 열린 메뉴 닫기 */
     fun closeMenu() {
         connection?.closeMenu()
+    }
+
+    /** 안 보는 서버 창 닫기 ([unseen] = 아직 안 보고 있는지) — [McConnection.closeUnseenWindow] */
+    fun closeUnseenWindow(unseen: () -> Boolean) {
+        connection?.closeUnseenWindow(unseen)
     }
 
     /** 지금 연결(미니맵이 위치·주변 블록·다른 플레이어를 읽는 데 씀). 접속 중이 아니면 null */
@@ -526,8 +532,9 @@ class AfkSession(
 
     /** 사용자가 무엇을 하기 **바로 전에** 부른다 (서버가 그 일로 옮긴 것보다 먼저 적히게). [canMove] = 나를 옮길 수 있는 일 */
     private fun userActed(canMove: Boolean, then: (AfkReturn, at: Long) -> Unit = { _, _ -> }) {
-        val b = back ?: return
         val at = clock()
+        if (canMove) connection?.askedAtMs = at // 나를 옮길 수 있는 일은 서버 창을 열 수도 있다
+        val b = back ?: return
         submit {
             b.acted(at, canMove)
             then(b, at)

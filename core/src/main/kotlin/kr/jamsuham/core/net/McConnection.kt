@@ -174,6 +174,10 @@ class McConnection(
     /** 마지막으로 알린 메뉴 — 서버가 똑같은 것을 다시 보내면(도스온라인의 창은 0.45초마다) 다시 알리지 않는다 */
     private var menuTold: Menu? = null
     private var window: ServerWindow? = null
+    /** 사용자가 창을 열 수 있는 일(☰·명령어·아이템·단추)을 한 때. 그 뒤 5초 안에 열린 서버 창은 사용자가 연 것으로 본다 — [closeUnseenWindow] */
+    @Volatile var askedAtMs = Long.MIN_VALUE / 2
+    private var windowMine = false
+    private var windowGoneMs = 0L
 
     /** 내 인벤토리 (창 0번, 46칸) */
     private val invSlots = arrayOfNulls<MenuItem>(46)
@@ -1222,6 +1226,10 @@ class McConnection(
     /** 이벤트 루프에서: 서버 창의 그림 정보가 바뀜 */
     private fun showWindow(w: ServerWindow?) {
         if (w == null && window == null) return
+        val now = System.nanoTime() / 1_000_000
+        if (w == null) windowGoneMs = now
+        // 닫힌 뒤 곧바로 열린 것은 앞의 창에 이어진 것 (상점의 '뒤로' → 메인 메뉴)
+        else if (window == null && !(windowMine && now - windowGoneMs <= REOPEN_MS)) windowMine = now - askedAtMs <= ASKED_MS
         window = w
         events.onWindow(w)
     }
@@ -1779,13 +1787,30 @@ class McConnection(
 
     fun closeMenu() {
         val ch = channel ?: return
-        ch.eventLoop().execute {
-            val wid = menuId
-            if (wid <= 0) return@execute
-            // 먼저 비운다: 닫기를 보내는 그 자리에서 새 창이 열릴 수 있다 (ESC 로 닫을 수 없는 서버 창을 ViaBackwards 가 다시 연다)
-            clearMenu()
-            send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(wid) }
-        }
+        ch.eventLoop().execute { leaveMenu() }
+    }
+
+    private fun leaveMenu() {
+        val wid = menuId
+        if (wid <= 0) return
+        // 먼저 비운다: 닫기를 보내는 그 자리에서 새 창이 열릴 수 있다 (ESC 로 닫을 수 없는 서버 창을 ViaBackwards 가 다시 연다)
+        clearMenu()
+        send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(wid) }
+    }
+
+    /**
+     * 안 보는 서버 창 닫기 — 열어 두면 서버가 같은 창을 계속 다시 보내 데이터를 쓴다. 사용자가 연 것만: 서버가 스스로 띄운 창은 닫는 것이 '거절'일 수 있다.
+     * 닫으면 위 창이 열릴 수 있으므로 3초 뒤에 또 열려 있으면 다시, 여섯 번까지. [unseen] = 아직 안 보고 있는지 (이벤트 루프에서 닫기 전마다 묻는다). 아무 스레드에서나 불러도 된다
+     */
+    fun closeUnseenWindow(unseen: () -> Boolean) {
+        channel?.eventLoop()?.execute { closeUnseen(6, unseen) }
+    }
+
+    private fun closeUnseen(left: Int, unseen: () -> Boolean) {
+        val ch = channel ?: return
+        if (left == 0 || state != State.PLAY || !windowMine || window?.canClose != true || !unseen()) return
+        leaveMenu()
+        ch.eventLoop().schedule({ closeUnseen(left - 1, unseen) }, REOPEN_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun teleport(buf: ByteBuf) {
@@ -2428,6 +2453,9 @@ class McConnection(
         const val PLAYER_ENTITY_TYPE = 147 // 1.21.4 엔티티 종류 번호
         /** 바닐라 틱 50ms (움직이거나 떨어지는 중) */
         private const val TICK_NS = 50_000_000L
+        /** 사용자가 한 일 뒤 이 안에 열린 서버 창은 그 일로 열린 것, 닫힌 뒤 이 안에 열린 창은 앞의 창에 이어진 것 — [closeUnseenWindow] */
+        private const val ASKED_MS = 5000L
+        private const val REOPEN_MS = 3000L
         /** 녹음의 차례를 기다리는 일([afterTape])을 이만큼만 기다린다 */
         private const val AFTER_TAPE_MS = 2000L
         // 문 누르기 단계

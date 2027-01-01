@@ -435,6 +435,7 @@ class ChatPanel(
         live = true
         syncSearchBack()
         SessionHub.addObserver(this)
+        SessionHub.watching(serverId, true)
         WhisperNotifier.clear(activity, serverId)
         playerPanel.glyphs = SessionHub.glyphs(serverId)
         adapter.reload()
@@ -457,6 +458,7 @@ class ChatPanel(
         if (!live) return
         live = false
         SessionHub.removeObserver(this)
+        SessionHub.watching(serverId, false)
         main.removeCallbacks(ticker)
         main.removeCallbacks(suggestTask)
         main.removeCallbacks(searchTask)

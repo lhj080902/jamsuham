@@ -107,6 +107,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
       action: { label: '보내기', action: { type: 'minecraft:dynamic/custom', id: 'test:window', additions: { a: `${seq}|input` } } } }),
     wait: () => ({ ...base([line([20, { text: '누르면 기다림', ...act('wait') }])], 'esc'), after_action: 'wait_for_response' }),
     stuck: () => ({ ...base([line([20, { text: '닫을 수 없음', ...act('stuck') }])], 'esc'), can_close_with_escape: false }),
+    again: () => base([line([20, { text: '닫으면 또 열림', ...act('x') }])], 'again'),
   }
 
   const send = () => {
@@ -137,11 +138,16 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     if (pick || ['plus', 'minus', 'cancel'].includes(what)) send()
     if (what === 'open:shop') open('shop')
     if (what === 'back') open('main')
+    if (what === 'again') open('again')
     if (what === 'esc' || what === 'yes' || what === 'no') shut()
     if (what === 'go') { shut(); client.write('clear_dialog', {}); hop() }
     if (what === 'wait') { shut(); setTimeout(() => safe(() => open('main')), 1500) }
   }))
-  client.on('chat_command', (d) => safe(() => say('CMD /' + d.command)))
+  client.on('chat_command', (d) => safe(() => {
+    const [cmd, what] = d.command.split(' ')
+    if (cmd === 'open') open(what) // 명령어로 연 창 (채팅으로 연 것은 서버가 스스로 띄운 창으로 친다)
+    else say('CMD /' + d.command)
+  }))
   client.on('window_click', (d) => safe(() => say('CHEST ' + d.slot)))
   client.on('close_window', (d) => safe(() => say('CLOSE ' + d.windowId)))
 

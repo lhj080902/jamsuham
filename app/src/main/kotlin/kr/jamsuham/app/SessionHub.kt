@@ -3,6 +3,7 @@ package kr.jamsuham.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import kr.jamsuham.core.AfkSession
 import kr.jamsuham.core.CoreLog
@@ -66,6 +67,8 @@ object SessionHub {
         var players: PlayerList = PlayerList.EMPTY
         var menu: Menu? = null
         var window: ServerWindow? = null
+        /** 앞에 있는 이 서버의 채팅 화면 수 ([watching]). 네트워크 스레드도 읽는다 */
+        @Volatile var watchers = 0
         var inventory: Inventory = Inventory.EMPTY
         var notifiedMenuWindow = -1
         var vitals: Vitals? = null
@@ -98,6 +101,7 @@ object SessionHub {
 
     /** 화면에 남기는 채팅 줄 수 (서버마다, v2.7.0). 한 줄에 약 0.5KB(PC 측정) → 약 5MB */
     const val MAX_LINES = 10_000
+    private const val UNSEEN_MS = 120_000L
     private val main = Handler(Looper.getMainLooper())
     private val observers = LinkedHashSet<Observer>()
     private val entries = HashMap<String, Entry>()
@@ -196,6 +200,17 @@ object SessionHub {
     fun closeMenu(serverId: String) {
         val e = entries[serverId] ?: return
         if (e.remote) CloudHub.closeMenu(serverId) else e.session?.closeMenu()
+    }
+
+    /**
+     * 채팅 화면이 이 서버를 보여 주기 시작하거나([on]) 그만둘 때. 내가 연 서버 창을 둔 채 2분 동안 안 보면 닫는다 —
+     * 도스온라인 같은 서버는 열린 창을 0.45초마다 다시 보내서 한 시간에 30MB 쯤 든다. 클라우드 잠수는 이 폰의 데이터가 아니라서 그대로 둔다
+     */
+    fun watching(serverId: String, on: Boolean) {
+        val e = entry(serverId)
+        e.watchers += if (on) 1 else -1
+        main.removeCallbacksAndMessages(e)
+        if (e.watchers == 0) main.postAtTime({ e.session?.closeUnseenWindow { e.watchers == 0 } }, e, SystemClock.uptimeMillis() + UNSEEN_MS)
     }
 
     fun inventory(serverId: String): Inventory = entries[serverId]?.inventory ?: Inventory.EMPTY
