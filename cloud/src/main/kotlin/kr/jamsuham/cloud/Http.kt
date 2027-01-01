@@ -967,10 +967,12 @@ class HttpApi(app: CloudApp) {
         }
         val type = TYPES[name.substringAfterLast('.', "")]
         if (type == null || !name.matches(Regex("[A-Za-z0-9_.-]+"))) throw ApiError(404, "not_found", "없는 주소입니다")
-        val bytes = staticCache[name] ?: (javaClass.getResourceAsStream("/web/$name")?.use { it.readBytes() }
+        val font = FONT_FILES[name]
+        val bytes = staticCache[name] ?: (javaClass.getResourceAsStream(font ?: "/web/$name")?.use { it.readBytes() }
             ?: throw ApiError(404, "not_found", "없는 주소입니다")).also { if (!config.devLogin) staticCache[name] = it }
         ex.responseHeaders.set("Content-Type", type)
-        ex.responseHeaders.set("Cache-Control", "no-cache")
+        ex.responseHeaders.set("Cache-Control", if (font == null) "no-cache" else "public, max-age=604800") // 글꼴은 바뀌면 주소의 ?v= 가 바뀐다
+        if (font?.endsWith(".gz") == true) ex.responseHeaders.set("Content-Encoding", "gzip")
         if (ex.requestMethod == "HEAD") {
             ex.sendResponseHeaders(200, -1)
         } else {
@@ -999,6 +1001,15 @@ class HttpApi(app: CloudApp) {
             "svg" to "image/svg+xml",
             "ico" to "image/x-icon",
             "webmanifest" to "application/manifest+json",
+            "json" to "application/json; charset=utf-8",
+            "bin" to "application/octet-stream",
+            "txt" to "text/plain; charset=utf-8",
+        )
+        /** 서버 창의 글꼴 (앱과 함께 쓰는 core 의 자료 — WindowFont): 주소의 이름 → 자료 */
+        private val FONT_FILES = mapOf(
+            "windowfont.json" to "/jamsuham/windowfont.json",
+            "unifont.bin" to "/jamsuham/unifont.bin.gz",
+            "unifont-license.txt" to "/jamsuham/unifont-license.txt",
         )
     }
 }
