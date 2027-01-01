@@ -1,6 +1,6 @@
 # 건의·문의 창 (웹·앱에서 보내고 운영 화면에서 처리)
 
-2026-12-29. 상태: **설계만** — 사용자가 "구현 시작"이라고 하기 전에는 만들지 않는다. 함께 볼 것: `2026-12-05-web-version-design.md`(운영 화면·이용권), `2026-12-24-app-linking-design.md`(앱 연결).
+2026-12-29. 상태: **만듦, 아직 안 냄** — 웹과 운영 화면은 클라우드 3.13.0(계획 `../plans/2027-01-01-feedback-panel.md`), 앱은 2.12.0(계획 `../plans/2027-01-01-feedback-app.md`). 함께 볼 것: `2026-12-05-web-version-design.md`(운영 화면·이용권), `2026-12-24-app-linking-design.md`(앱 연결).
 
 ## User spec (exact quote)
 

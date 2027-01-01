@@ -4,7 +4,8 @@
     "add": [
       ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
       ["지도의 문 버튼으로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 버튼이 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다", "The door button on the map can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door"],
-      ["NPC를 눌러서 열린 서버 메뉴는 창으로 바로 보입니다", "A server menu opened by clicking an NPC pops up right away"]
+      ["NPC를 눌러서 열린 서버 메뉴는 창으로 바로 보입니다", "A server menu opened by clicking an NPC pops up right away"],
+      ["설정 → 건의·문의에서 있으면 좋겠는 것이나 잘 안 되는 것을 사진과 함께 보내고, 답도 앱에서 볼 수 있습니다 (웹과 연결한 폰. 연결하지 않았으면 메일로 보냅니다)", "In Settings → Feedback you can now send ideas and problems with photos and read the replies in the app (on a phone linked with the web; otherwise it goes by email)"]
     ],
     "fix": [
       ["서버에 들어간 뒤 한두 걸음 걷고 나서 처음 자리에서 조금 어긋나던 것을 고쳤습니다", "After joining a server and taking a step or two, your character now ends up exactly where it started"]
