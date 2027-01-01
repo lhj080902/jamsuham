@@ -1,4 +1,5 @@
 import kr.jamsuham.core.AfkSession
+import kr.jamsuham.core.CoreLog
 import kr.jamsuham.core.Menu
 import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.window.ServerWindow
@@ -11,6 +12,7 @@ private class Watch : Lines() {
     val windows = CopyOnWriteArrayList<ServerWindow?>()
     val menus = CopyOnWriteArrayList<Menu?>()
     val links = CopyOnWriteArrayList<String>()
+    val logs = CopyOnWriteArrayList<String>()
     val window get() = windows.lastOrNull()
     val menu get() = menus.lastOrNull()
     override fun onWindow(window: ServerWindow?) { windows += window }
@@ -36,7 +38,7 @@ fun windowLineTest(port: String): Boolean {
 private fun inSession(port: String, name: String, test: (Checks, Watch, AfkSession) -> Unit): Boolean {
     val c = Checks(name)
     val l = Watch()
-    val s = moveSession(port, l)
+    val s = moveSession(port, l, CoreLog { _, message, error -> l.logs += message + generateSequence(error) { it.cause }.joinToString("") { " $it" } })
     try {
         test(c, l, s)
     } catch (e: Exception) { // 도중에 멈추면 접속이 남아 프로그램이 끝나지 않는다
@@ -141,8 +143,8 @@ private fun windowLine(c: Checks, l: Watch, s: AfkSession) {
     c.check("주소 단추는 화면에 맡김 (${l.links})", press(main, tiles[2]) == "sent" && until { l.links.size == 1 } && l.links.single() == "open_url https://example.com/shop")
     c.check("없는 번호는 아무것도 누르지 않음", press(main, 999) == "changed" && press(main, -1) == "changed")
     c.check("다른 창 번호는 closed", press(main.copy(id = main.id + 50), tiles[3]) == "closed")
-    c.check("누르면 다른 창으로 (제목이 같으면 창 번호는 그대로)", press(main, tiles[0]) == "sent" && until { "시험 상점" in l.window!!.texts()[1] } && l.window!!.let { it.id == main.id && it.rev > main.rev })
-    c.check("앞 창의 단추는 눌리지 않음", press(main, tiles[3]) == "changed" && answers("nothing").size == 1)
+    c.check("누르면 다른 창으로 (제목이 같아도 누르는 곳이 다르면 새 번호)", press(main, tiles[0]) == "sent" && until { "시험 상점" in l.window!!.texts()[1] } && l.window!!.let { it.id != main.id })
+    c.check("앞 창의 단추는 눌리지 않음", press(main, tiles[3]) == "closed" && answers("nothing").size == 1)
 
     // ---- 0.45초마다 다시 보내는 창
     c.check("시계가 가면 rev 만 오르고 창 번호는 그대로", l.window!!.id.let { id -> until { l.window!!.rev >= 3 } && l.window!!.id == id })
@@ -213,6 +215,7 @@ private fun windowLine(c: Checks, l: Watch, s: AfkSession) {
     c.check("입력칸이 있는 창: 까닭만", say("input 0") { l.window?.why == "input" && l.menu != null } && l.window!!.body.isEmpty())
     c.check("한도를 넘는 창: 까닭만", say("many 0") { l.window?.why == "big" && l.menu != null } && l.window!!.styles.isEmpty())
 
+    c.check("깨진 창을 여는 단추: 누르지 못하고, 기록에 그 창의 글은 남기지 않음", say("broken 0") { l.window?.texts() == listOf("깨진 창 열기") } && press(l.window!!, 0) == "closed" && l.logs.any { "누르지 못했습니다" in it } && l.logs.none { "남으면 안 되는 글" in it })
     say("main") { l.window?.texts()?.getOrNull(1) == "메인 메뉴" }
     s.stop()
     c.check("멈추면 null", until { l.state == SessionState.STOPPED && l.window == null })

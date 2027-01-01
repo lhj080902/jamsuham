@@ -57,8 +57,8 @@ web() {
   if out=$($WEB "$@" 2>&1); then note "웹 $*: $out"; else note "실패: 웹 $*: $out"; fi
 }
 list() { adb shell am start -W -n $PKG/.MainActivity --activity-clear-top > /dev/null; sleep 3; }
-# 서버 목록을 맨 아래로·맨 위로 (서버 넷이 한 화면에 다 안 들어간다. 목록은 배너와 알림 카드 아래라 화면의 아래쪽 반에서 끈다)
-bottom() { adb shell input swipe 540 1700 540 1000 300; sleep 1; }
+# 서버 목록을 맨 아래로·맨 위로 (서버 넷이 한 화면에 다 안 들어간다. 목록은 배너와 알림 카드 아래라 화면의 아래쪽 반에서 끈다. 안드로이드 8 은 아래에 단추 줄이 있어 목록이 1650 에서 끝난다)
+bottom() { adb shell input swipe 540 1600 540 900 300; sleep 1; }
 top() { for _ in 1 2 3; do adb shell input swipe 540 1350 540 1720 200; done; sleep 1; }
 # row <서버 이름> <단추>: 목록에서 그 서버 줄의 단추를 누른다
 row() {

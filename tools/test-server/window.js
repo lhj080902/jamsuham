@@ -4,7 +4,7 @@
 // 그림의 자리: 본문 폭 256·줄 14, 모든 줄의 폭이 240 이라 왼쪽 끝이 본문의 8칸. 상품 셋은 줄 3·5·7(높이 18), 수량 [−][+] 는 줄 9(12×9), [교환하기]·[취소] 는 줄 11(60×18).
 // 받은 것을 채팅으로: 누르기 "CLICK 무엇 새것|옛것 N"(새것 = 마지막으로 보낸 번호), 명령 "CMD /명령어", 상자 "CHEST 칸", 상자 닫기 "CLOSE 창"
 // 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, stop (다시 보내기를 멈춤),
-//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘),
+//   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), bare (본문 없이 단추만), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘), broken (누르면 깨진 창을 여는 단추),
 //   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
 const fs = require('fs')
 const path = require('path')
@@ -109,6 +109,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
     wait: () => ({ ...base([line([20, { text: '누르면 기다림', ...act('wait') }])], 'esc'), after_action: 'wait_for_response' }),
     stuck: () => ({ ...base([line([20, { text: '닫을 수 없음', ...act('stuck') }])], 'esc'), can_close_with_escape: false }),
     again: () => base([line([20, { text: '닫으면 또 열림', ...act('x') }])], 'again'),
+    broken: () => base([line([20, { text: '깨진 창 열기', click_event: { action: 'show_dialog', dialog: { type: 'minecraft:nope', title: '남으면 안 되는 글' } } }])], 'esc'),
   }
 
   const send = () => {

@@ -127,8 +127,8 @@ open class Lines : SessionListener {
     fun has(text: String) = got.any { it.contains(text) }
 }
 
-fun moveSession(port: String, listener: SessionListener) = AfkSession(File("$TMP/data"),
-    SessionConfig("127.0.0.1:$port", walkOnJoin = false), { JoinCredentials.offline("Tester") }, listener, log = CoreLog { _, _, _ -> }, dns = null)
+fun moveSession(port: String, listener: SessionListener, log: CoreLog = CoreLog { _, _, _ -> }) = AfkSession(File("$TMP/data"),
+    SessionConfig("127.0.0.1:$port", walkOnJoin = false), { JoinCredentials.offline("Tester") }, listener, log = log, dns = null)
 
 /**
  * 넉백(`harness knock <포트>`, 시험 서버 장면 `knock` 1.21.4): 서버가 보낸 속도대로 밀려나는지.

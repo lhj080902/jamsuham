@@ -1320,7 +1320,7 @@ class McConnection(
                 try {
                     if (closed.get() || state != State.PLAY || window == null) "closed" else ServerDialogs.press(user, id, rev, k)
                 } catch (t: Throwable) {
-                    log.w("서버 창의 단추를 누르지 못했습니다", t)
+                    log.w("서버 창의 단추를 누르지 못했습니다 (${t.javaClass.simpleName})") // 오류의 글에는 창의 내용이 통째로 들어 있기도 하다
                     "closed"
                 },
             )
