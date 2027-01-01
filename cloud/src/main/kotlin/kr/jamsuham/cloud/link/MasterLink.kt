@@ -30,6 +30,8 @@ import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
 import kr.jamsuham.core.cloud.npcRef
+import kr.jamsuham.core.cloud.WindowPress
+import kr.jamsuham.core.window.ServerWindow
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.strOrNull
@@ -120,6 +122,9 @@ private class RemoteRunner(
     // NPC 우클릭 (3.14.0): 답(npcR)을 기다리는 요청
     private val npcs = ConcurrentHashMap<Long, Pair<Long, (String?) -> Unit>>()
 
+    // 서버 창 누르기 (3.16.0): 답(pressR)을 기다리는 요청
+    private val presses = ConcurrentHashMap<Long, Pair<Long, (String?) -> Unit>>()
+
     // 지도 (3.4.0): 답(mapR)을 기다리는 요청
     private val maps = ConcurrentHashMap<Long, Pair<Long, (MapView?) -> Unit>>()
     @Volatile private var gotBye = false
@@ -183,6 +188,10 @@ private class RemoteRunner(
                 val cb = npcs.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(msg.str("r")?.take(32))
             }
+            "pressR" -> {
+                val cb = presses.remove(msg.long("rid") ?: return)?.second ?: return
+                cb(msg.str("r")?.take(32))
+            }
             "mapR" -> {
                 val cb = maps.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(msg.obj("v")?.let { MapView.parse(it) })
@@ -202,6 +211,9 @@ private class RemoteRunner(
         val waitingNpcs = npcs.values.toList()
         npcs.clear()
         for (w in waitingNpcs) try { w.second(null) } catch (t: Throwable) { Log.w("NPC 요청 정리 오류", t) }
+        val waitingPresses = presses.values.toList()
+        presses.clear()
+        for (w in waitingPresses) try { w.second(null) } catch (t: Throwable) { Log.w("창 누르기 정리 오류", t) }
         // 기다리던 지도 요청도 바로 끝낸다 (보여 줄 것 없음)
         val waitingMaps = maps.values.toList()
         maps.clear()
@@ -214,6 +226,9 @@ private class RemoteRunner(
         @Volatile private var lastDoor: String? = null
         @Volatile private var lastNpc: NpcRef? = null
         @Volatile private var lastTraffic: Traffic? = null
+
+        /** 마지막으로 온 서버 창 (바뀐 줄만 오는 소식을 이어 붙이려고). 연결 스레드에서만 쓴다 */
+        private var window: ServerWindow? = null
 
         /** 마지막으로 온 내 상태 (녹음을 재생하는 중인지) */
         @Volatile private var lastMe: MoveState? = null
@@ -235,6 +250,10 @@ private class RemoteRunner(
                 "line" -> (v as? JsonObject)?.let { events.onLine(Wire.parseLine(it).second) }
                 "players" -> events.onPlayers(Wire.parsePlayers(v as? JsonObject))
                 "menu" -> events.onMenu(Wire.parseMenu(v))
+                "window" -> {
+                    window = Wire.readWindow(window, v)
+                    events.onWindow(window)
+                }
                 "inventory" -> events.onInventory(Wire.parseInventory(v as? JsonObject))
                 "vitals" -> events.onVitals(Wire.parseVitals(v))
                 "death" -> Wire.parseDeath(v)?.let { events.onDeath(it) }
@@ -303,6 +322,16 @@ private class RemoteRunner(
             npcs[rid] = now to callback
             if (send("npc", "rid" to rid, "p" to jsonOf("id" to id, "run" to after?.run, "tick" to after?.tick))) return true
             npcs.remove(rid)
+            return false
+        }
+
+        override fun pressWindow(id: Int, rev: Int, k: Int, callback: (String?) -> Unit): Boolean {
+            val now = System.currentTimeMillis()
+            presses.entries.removeIf { now - it.value.first > 10_000 }
+            val rid = rids.incrementAndGet()
+            presses[rid] = now to callback
+            if (send("pressWindow", "rid" to rid, "p" to WindowPress(id, rev, k).json())) return true
+            presses.remove(rid)
             return false
         }
 

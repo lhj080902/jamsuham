@@ -335,6 +335,7 @@ fun webApiTest(): Boolean {
         leavePage(c, base)
         leaveForMember(c)
         npcPress(c)
+        windowPress(c)
 
         // ---- 채팅 (3.3.0): 차단 목록·채팅 기록·보낸 채팅의 sensitive. 접속은 가짜 실행기로 (이 서버는 내장 실행기를 끈다)
         val (chatApp, chatBase) = launch("chat33", extra = { "localWorker=false\n" })
@@ -1912,6 +1913,43 @@ private fun npcPress(c: Checks) {
             val often = (1..61).map { other.call("POST", "servers/s1/npc", body("""{"id":7}""")).status }
             c.check("NPC 누르기: 1분에 60번까지, 회원마다 따로 (${often.groupingBy { it }.eachCount()})", often == List(60) { 200 } + 429 && press("""{"id":7}""") == "MOVED")
             c.check("요청 기록의 경로: npc", routeForLog("/api/servers/srv-1/npc") == "/api/servers/{…}/npc")
+        }
+    } finally {
+        rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
+    }
+}
+
+/** 서버 창의 그림에서 누르기 주소 (3.16.0) */
+private fun windowPress(c: Checks) {
+    val rig = LinkRig(File(TMP, "webapi-window").also { it.deleteRecursively(); it.mkdirs() })
+    try {
+        with(rig) {
+            val (_, base, runner) = launch("window")
+            val web = user(base, "Steve")
+            put(web, "s1", "play.example.org")
+            val phone = FakePhone(base, token(web, jsonOf("client" to "app")))
+            val game = game(web)
+            fun body(json: String) = JsonParser.parseString(json).asJsonObject
+            fun said(r: WebBrowser.Res) = if (r.status == 200) r.json?.get("result")?.asString else "${r.status} ${errorOf(r)}"
+            fun press(json: String, sid: String = "s1") = said(web.call("POST", "servers/$sid/window/press", body(json)))
+            val off = press("""{"id":5,"rev":3,"k":1}""")
+            start(web, "s1")
+            val run = runner.runs.last().also { it.online() }
+            run.windowReply = "changed"
+            val good = listOf(press("""{"id":5,"rev":3,"k":1}"""), said(phone.call("POST", "servers/s1/window/press", body("""{"id":5,"rev":4,"k":0}"""))))
+            c.check("창 누르기: 접속 중이 아니면 closed, 창·차례·번호를 실행기에 넘기고 답을 그대로 — 웹·앱 $off $good", off == "closed" && good == listOf("changed", "changed") &&
+                run.windowPresses == listOf(Triple(5, 3, 1), Triple(5, 4, 0)))
+            val bad = listOf("{}", """{"id":5,"rev":3}""", """{"id":5,"k":1}""", """{"rev":3,"k":1}""", """{"id":"5","rev":3,"k":1}""", """{"id":5,"rev":3.5,"k":1}""", """{"id":5,"rev":3,"k":3000000000}""", """{"id":5,"rev":3,"k":null}""")
+            val passed = bad.filter { press(it) != "400 bad_request" }
+            val nope = press("""{"id":5,"rev":3,"k":1}""", "nope")
+            val fromGame = said(game.call("POST", "servers/s1/window/press", body("""{"id":5,"rev":3,"k":1}""")))
+            c.check("창 누르기: 번호가 이상하면 400, 없는 서버는 404, 게임은 403 — 모두 누르지 않음 $passed $nope $fromGame",
+                passed.isEmpty() && nope == "404 not_found" && fromGame == "403 not_allowed" && run.windowPresses.size == 2)
+            val other = user(base, "Alex")
+            put(other, "s1", "play.example.org")
+            val often = (1..121).map { other.call("POST", "servers/s1/window/press", body("""{"id":5,"rev":3,"k":1}""")).status }
+            c.check("창 누르기: 1분에 120번까지, 회원마다 따로 (${often.groupingBy { it }.eachCount()})", often == List(120) { 200 } + 429 && press("""{"id":5,"rev":3,"k":1}""") == "changed")
+            c.check("요청 기록의 경로: 창 누르기", routeForLog("/api/servers/srv-1/window/press") == "/api/servers/{…}/window/press")
         }
     } finally {
         rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }

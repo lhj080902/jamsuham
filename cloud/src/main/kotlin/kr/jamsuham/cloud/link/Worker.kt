@@ -13,6 +13,8 @@ import kr.jamsuham.cloud.LocalRunner
 import kr.jamsuham.cloud.Log
 import kr.jamsuham.cloud.RunHandle
 import kr.jamsuham.cloud.Runner
+import kr.jamsuham.cloud.WindowFeed
+import kr.jamsuham.cloud.clock
 import kr.jamsuham.cloud.TopView
 import kr.jamsuham.cloud.cloudCoreLog
 import kr.jamsuham.cloud.jsonOf
@@ -34,6 +36,8 @@ import kr.jamsuham.core.cloud.float
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
 import kr.jamsuham.core.cloud.npcId
+import kr.jamsuham.core.cloud.windowPress
+import kr.jamsuham.core.window.ServerWindow
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.tapePiece
@@ -157,6 +161,9 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
     // 마지막으로 알린 "지금 누를 NPC" 도 같은 모양
     private val lastNpc = ConcurrentHashMap<String, NpcRef>()
 
+    /** 서버 창 소식 (3.16.0). 잠수마다 그 [WindowFeed] 를 잠그고 쓴다 */
+    private val windows = ConcurrentHashMap<String, WindowFeed>()
+
     /**
      * 자주 바뀌는 상태(접속자·체력·인벤토리)는 올 때마다 보내지 않고, 실행마다 가장 최근 값만 모아 두었다가 주기적으로 보낸다
      * (접속자 목록은 서버에 따라 1초에도 몇 번씩 통째로 온다): 실행 번호 → 종류 → 보낼 내용
@@ -236,6 +243,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
         lastPos.clear()
         lastDoor.clear()
         lastNpc.clear()
+        windows.clear()
         snaps.clear()
         for (f in asks.values) f.completeExceptionally(IOException("본 서버 연결이 끊겼습니다"))
         asks.clear()
@@ -274,6 +282,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                 lastPos.remove(runId)
                 lastDoor.remove(runId)
                 lastNpc.remove(runId)
+                windows.remove(runId)
                 snaps.remove(runId)
                 h.shutdown()
             }
@@ -300,6 +309,12 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                 val id = npcId(o)
                 val asked = id != null && h.useNpc(id, tapeSpot(o)) { r -> p.send(jsonOf("t" to "npcR", "rid" to rid, "r" to r)) }
                 if (!asked) p.send(jsonOf("t" to "npcR", "rid" to rid))
+            }
+            "pressWindow" -> {
+                val rid = msg.long("rid") ?: return
+                val w = windowPress(msg.obj("p") ?: return)
+                val asked = w != null && h.pressWindow(w.id, w.rev, w.k) { r -> p.send(jsonOf("t" to "pressR", "rid" to rid, "r" to r)) }
+                if (!asked) p.send(jsonOf("t" to "pressR", "rid" to rid))
             }
             "suggest" -> {
                 val rid = msg.long("rid") ?: return
@@ -340,6 +355,8 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             if (stopping || peer !== p) return
             snaps.getOrPut(runId) { ConcurrentHashMap() }[kind] = json
         }
+        val feed = WindowFeed()
+        windows[runId] = feed
         val listener = object : SessionListener {
             override fun onStatus(status: SessionStatus) = synchronized(flushLock) {
                 // 모아 둔 접속자·체력을 먼저 보낸다 (끊긴 뒤에 예전 값이 뒤늦게 가서 화면에 남지 않게)
@@ -349,6 +366,9 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             override fun onLine(line: LogLine) = ev("line", Wire.line(line, 0))
             override fun onPlayers(list: PlayerList) = snap("players") { Wire.players(list) }
             override fun onMenu(menu: Menu?) = ev("menu", Wire.menu(menu))
+            override fun onWindow(window: ServerWindow?) {
+                synchronized(feed) { feed.offer(window, clock())?.let { ev("window", it) } }
+            }
             override fun onInventory(inventory: Inventory) = snap("inventory") { Wire.inventory(inventory) }
             override fun onVitals(vitals: Vitals?) = snap("vitals") { Wire.vitals(vitals) }
             override fun onDeath(death: DeathInfo) = ev("death", Wire.death(death))
@@ -443,6 +463,8 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             val npcBefore = if (npc == null) lastNpc.remove(runId) else lastNpc.put(runId, npc)
             if (npcBefore != npc) p.send(jsonOf("t" to "ev", "run" to runId, "k" to "npc", "v" to (npc?.json() ?: JsonNull.INSTANCE)))
         }
+        // 너무 자주 바뀌어 미뤄 둔 서버 창의 마지막 모습
+        for ((runId, feed) in windows) synchronized(feed) { feed.next(clock())?.let { p.send(jsonOf("t" to "ev", "run" to runId, "k" to "window", "v" to it)) } }
     }
 
     private fun trafficTick() {

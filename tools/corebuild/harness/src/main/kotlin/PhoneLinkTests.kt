@@ -279,6 +279,8 @@ private fun LinkRig.clientScenario(c: Checks) {
     c.check("문 (누른 차례와 결과)", door.result == "SENT" && run.doorSpots.last()?.tick == 3)
     run.npcReply = "MOVED"
     c.check("NPC (번호·누른 차례와 결과)", app.npc("s1", -7, TapeSpot("abc-1", 4)) == "MOVED" && app.npc("s1", 7, null) == "MOVED" && run.npcPresses.map { it.first to it.second?.tick } == listOf(-7 to 4, 7 to null))
+    run.windowReply = "changed"
+    c.check("서버 창 누르기 (창·차례·번호와 결과)", app.pressWindow("s1", 5, 3, 1) == "changed" && run.windowPresses == listOf(Triple(5, 3, 1)))
     c.check("아이템: 화면과 다르면 거절", listOf({ app.useItem("s1", 36, "minecraft:dirt") }, { app.dropItem("s1", 36, "minecraft:dirt", false) }, { app.lockItem("s1", 36, "minecraft:dirt", true) }).all { code(it) == "changed" })
     c.check("서버 메뉴가 없는 서버", code { app.openServerMenu("s1") } == "no_server_menu")
     val made = app.putWaypoint("s1", CloudClient.Spot(null, "집", "minecraft:overworld", 1, 64, -3, 0xFF8800))

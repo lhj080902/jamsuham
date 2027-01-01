@@ -19,6 +19,11 @@ import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.text.ChatClick
 import kr.jamsuham.core.text.ChatSpan
 import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.window.ServerWindow
+import kr.jamsuham.core.window.WindowBody
+import kr.jamsuham.core.window.WindowButton
+import kr.jamsuham.core.window.WindowPiece
+import kr.jamsuham.core.window.WindowStyle
 import java.util.UUID
 
 /**
@@ -285,6 +290,79 @@ object Wire {
         )
     }
 
+    // ---- 서버 창을 게임처럼 (3.16.0). 글 조각은 [글, 모양 번호], 기본값인 것은 적지 않는다. 웹 windowrules.js 가 같은 것을 읽는다
+
+    private fun pieces(line: List<WindowPiece>) = JsonArray().also { a -> for (p in line) a.add(JsonArray().also { it.add(p.text); it.add(p.style) }) }
+
+    private fun windowButton(b: WindowButton) =
+        jsonOf("w" to b.width, "p" to b.press, "h" to b.hover.takeIf { it >= 0 }).also { it.add("t", text(b.label)) }
+
+    fun window(w: ServerWindow?): JsonElement {
+        if (w == null) return JsonNull.INSTANCE
+        fun <T> list(items: List<T>, json: (T) -> JsonElement) = JsonArray().also { a -> for (i in items) a.add(json(i)) }
+        return jsonOf(
+            "id" to w.id, "rev" to w.rev, "title" to text(w.title),
+            "body" to list(w.body) { b -> jsonOf("w" to b.width, "lines" to list(b.lines, ::pieces)) },
+            "styles" to list(w.styles) { s ->
+                jsonOf(
+                    "f" to s.font, "c" to s.color, "b" to true.takeIf { s.bold }, "i" to true.takeIf { s.italic }, "u" to true.takeIf { s.underline },
+                    "s" to true.takeIf { s.strike }, "sh" to s.shadow, "p" to s.press.takeIf { it >= 0 }, "h" to s.hover.takeIf { it >= 0 },
+                )
+            },
+            "hovers" to list(w.hovers) { list(it, ::pieces) },
+            "buttons" to list(w.buttons, ::windowButton), "cols" to w.columns, "exit" to w.exit?.let(::windowButton), "close" to w.canClose, "why" to w.why,
+        )
+    }
+
+    /** 글 조각들. 없는 모양 번호가 있으면 null */
+    private fun parsePieces(e: JsonElement, styles: Int): List<WindowPiece>? = (e as? JsonArray)?.map { p ->
+        val a = p as? JsonArray ?: return null
+        WindowPiece(a.takeIf { it.size() == 2 }?.get(0)?.strOrNull() ?: return null, a[1].whole(0 until styles) ?: return null)
+    }
+
+    /** 모양이 틀렸거나 없는 번호를 가리키면 null (화면은 버튼 목록을 보여 준다) */
+    fun parseWindow(e: JsonElement?): ServerWindow? {
+        val o = e as? JsonObject ?: return null
+        val styles = (o.get("styles") as? JsonArray)?.map { el ->
+            val s = el as? JsonObject ?: return null
+            WindowStyle(s.str("f"), s.int("c"), s.bool("b") == true, s.bool("i") == true, s.bool("u") == true, s.bool("s") == true, s.int("sh"), s.int("p") ?: -1, s.int("h") ?: -1)
+        } ?: return null
+        fun lines(l: JsonElement?): List<List<WindowPiece>>? = (l as? JsonArray)?.map { parsePieces(it, styles.size) ?: return null }
+        val hovers = (o.get("hovers") as? JsonArray)?.map { lines(it) ?: return null } ?: return null
+        fun button(b: JsonElement?): WindowButton? =
+            (b as? JsonObject)?.let { WindowButton(parseText(it.get("t")), it.int("w") ?: return null, it.int("p") ?: return null, it.int("h") ?: -1) }?.takeIf { it.hover < hovers.size }
+        if (styles.any { it.hover >= hovers.size }) return null
+        return ServerWindow(
+            o.int("id") ?: return null, o.int("rev") ?: return null, parseText(o.get("title")),
+            (o.get("body") as? JsonArray)?.map { b -> WindowBody((b as? JsonObject)?.int("w") ?: return null, lines(b.get("lines")) ?: return null) } ?: return null,
+            styles, hovers, (o.get("buttons") as? JsonArray)?.map { button(it) ?: return null } ?: return null, o.int("cols") ?: 1,
+            o.get("exit")?.let { button(it) ?: return null }, o.bool("close") == true, o.str("why"),
+        )
+    }
+
+    /** [prev] 를 가진 쪽에 보낼 조각: 바뀐 줄만 (번호 = 본문들을 이어서 센 줄). 줄 말고 다른 것이 달라졌으면 null — 통째로 보낸다 */
+    fun windowPatch(prev: ServerWindow?, next: ServerWindow): JsonObject? {
+        if (prev == null || prev.copy(rev = next.rev, body = next.body) != next || prev.body.map { it.width to it.lines.size } != next.body.map { it.width to it.lines.size }) return null
+        val changed = JsonObject()
+        val was = prev.body.flatMap { it.lines }
+        next.body.flatMap { it.lines }.forEachIndexed { i, l -> if (l != was[i]) changed.add(i.toString(), pieces(l)) }
+        return jsonOf("id" to next.id, "rev" to next.rev, "from" to prev.rev, "lines" to changed)
+    }
+
+    /** [prev] 에 [windowPatch] 를 이어 붙인 것. 이어지지 않으면 null */
+    fun patchWindow(prev: ServerWindow?, patch: JsonObject): ServerWindow? {
+        if (prev == null || patch.int("id") != prev.id || patch.int("from") != prev.rev) return null
+        val lines = prev.body.flatMapTo(ArrayList()) { it.lines }
+        for ((k, v) in (patch.obj("lines") ?: return null).entrySet()) {
+            lines[k.toIntOrNull()?.takeIf { it in lines.indices } ?: return null] = parsePieces(v, prev.styles.size) ?: return null
+        }
+        var n = 0
+        return prev.copy(rev = patch.int("rev") ?: return null, body = prev.body.map { b -> b.copy(lines = lines.subList(n, n + b.lines.size).toList()).also { n += b.lines.size } })
+    }
+
+    /** 소식에 실려 온 창: 통째([window])이거나 [prev] 에 이어지는 조각([windowPatch]). 창이 닫혔거나 읽지 못하면 null */
+    fun readWindow(prev: ServerWindow?, e: JsonElement?): ServerWindow? = if (e is JsonObject && e.has("from")) patchWindow(prev, e) else parseWindow(e)
+
     fun inventory(inv: Inventory): JsonObject {
         val o = JsonObject()
         val items = JsonArray()
@@ -383,6 +461,17 @@ object Wire {
 // ------------------------------------------------------------ JSON 만들기 도우미
 
 /** 값이 null 인 것은 넣지 않는다 */
+/** 서버 창의 그림에서 누른 것 (3.16.0): 창 번호, 화면이 본 모습의 차례, 누르는 번호. 화면 → 본 서버 → 접속용 서버가 같은 모양을 쓴다 */
+data class WindowPress(val id: Int, val rev: Int, val k: Int) {
+    fun json(): JsonObject = jsonOf("id" to id, "rev" to rev, "k" to k)
+}
+
+/** [WindowPress.json] 의 반대. 셋 다 소수 없는 숫자가 아니면 null */
+fun windowPress(o: JsonObject): WindowPress? {
+    fun n(key: String) = o.get(key).whole(Int.MIN_VALUE..Int.MAX_VALUE)
+    return WindowPress(n("id") ?: return null, n("rev") ?: return null, n("k") ?: return null)
+}
+
 fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject {
     val o = JsonObject()
     for ((k, v) in pairs) {

@@ -107,7 +107,7 @@ private fun LinkRig.linkScenario(c: Checks) {
     c.check("app 토큰: 적어 두지 않은 경로 ${denied.size}개는 모두 403 not_allowed (주인의 앱이어도) $leaks", leaks.isEmpty())
     val allowed = listOf("GET" to "blocks", "POST" to "blocks", "POST" to "blocks/remove", "GET" to "servers/s1/waypoints", "GET" to "feedback", "POST" to "feedback",
         "POST" to "feedback/F1/pics", "POST" to "feedback/F1/messages", "POST" to "feedback/F1/seen", "DELETE" to "feedback/F1") +
-        listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "npc", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
+        listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "npc", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "window/press", "death/clear",
             "inventory/use", "inventory/drop", "inventory/lock").map { "POST" to "servers/s1/$it" }
     val blocked = allowed.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject()).status.let { it == 403 || it == 401 || it >= 500 } }
     c.check("쓰는 경로 ${allowed.size}개는 열려 있음 $blocked", blocked.isEmpty())

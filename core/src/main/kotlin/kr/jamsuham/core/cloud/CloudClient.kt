@@ -249,6 +249,10 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
     fun npc(id: String, npc: Int, after: TapeSpot?): String =
         post("servers/$id/npc", "id" to npc, "run" to after?.run, "tick" to after?.tick).str("result") ?: "NO_ANSWER"
 
+    /** 서버 창의 그림에서 누르기: 소식에 온 창의 [window]·[rev] 와 누르는 번호. 답은 sent·changed·closed·no_answer */
+    fun pressWindow(id: String, window: Int, rev: Int, k: Int): String =
+        request("POST", "servers/$id/window/press", WindowPress(window, rev, k).json()).str("result") ?: "no_answer"
+
     /** 서버 메뉴(☰) 열기 */
     fun openServerMenu(id: String) {
         request("POST", "servers/$id/menu/open")

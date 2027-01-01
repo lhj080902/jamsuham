@@ -20,6 +20,8 @@ fun windowTest(): Boolean {
     readChecks(c)
     deskChecks(c)
     layoutChecks(c)
+    windowWireChecks(c)
+    windowFeedChecks(c)
     return c.done()
 }
 

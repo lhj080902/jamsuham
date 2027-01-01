@@ -134,6 +134,15 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
             if (!npcSilent) callback(npcReply)
             return true
         }
+        // 서버 창의 그림 (3.16.0): 받은 누르기(창·차례·번호)에 정해 둔 답
+        @Volatile var windowReply: String? = "sent"
+        @Volatile var windowSilent = false
+        val windowPresses = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
+        override fun pressWindow(id: Int, rev: Int, k: Int, callback: (String?) -> Unit): Boolean {
+            windowPresses += Triple(id, rev, k)
+            if (!windowSilent) callback(windowReply)
+            return true
+        }
         override fun dropItem(slot: Int, all: Boolean): Boolean { drops += slot to all; return true }
         override fun traffic(): Traffic? = null
         @Volatile var pos: Wire.Pos? = null
@@ -551,6 +560,32 @@ fun nodeUnitTest(): Boolean {
         run.npcSilent = true
         val unheard = CompletableFuture.supplyAsync { r.sessions.npc(a.id, "h1", 7) }
 
+        // 서버 창 (3.16.0): 바뀐 줄만 0.25초에 한 번까지, 나중에 붙은 화면은 처음 소식에서 받고 다음 조각이 이어짐
+        fun windows(q: Collection<kr.jamsuham.cloud.Event>) = q.filter { it.type == "window" }.map { JsonParser.parseString(it.data).asJsonObject }
+        run.events.onWindow(sampleWindow())
+        val firstNews = ofType("window").lastOrNull()
+        c.check("서버 창이 열리면 바로 window 소식", firstNews?.get("sid")?.asString == "h1" && Wire.parseWindow(firstNews.get("window")) == sampleWindow())
+        run.events.onWindow(sampleWindow(rev = 2, time = "2초"))
+        val later = Subscriber("later")
+        r.sessions.attach(a, later, null)
+        val inHello = JsonParser.parseString(later.queue.first { it.type == "hello" }.data).asJsonObject.getAsJsonArray("sessions").map { it.asJsonObject }
+            .first { it.getAsJsonObject("entry").get("id").asString == "h1" }.get("window")
+        run.events.onWindow(sampleWindow(rev = 3, time = "1초"))
+        waitFor(2000) { windows(later.queue).isNotEmpty() }
+        val joined = windows(later.queue).fold(Wire.parseWindow(inHello)) { w, e -> Wire.readWindow(w, e.get("window")) }
+        c.check("나중에 붙은 화면: 처음 소식에 마지막으로 보낸 창, 다음 조각이 이어짐", Wire.parseWindow(inHello) == sampleWindow() && windows(later.queue).all { it.getAsJsonObject("window").has("from") } &&
+            joined == sampleWindow(rev = 3, time = "1초"))
+        r.sessions.detach(a.id, later)
+        run.windowReply = "changed"
+        val pressed = listOf(r.sessions.pressWindow(a.id, "h1", 5, 3, 1), r.sessions.pressWindow(a.id, "nope", 5, 3, 1))
+        run.windowReply = null
+        c.check("창 누르기: 창·차례·번호를 실행기에 넘기고 답을 그대로, 답이 비면 no_answer, 없는 서버는 not_found $pressed",
+            pressed == listOf("changed", "not_found") && r.sessions.pressWindow(a.id, "h1", 5, 2, 0) == "no_answer" && run.windowPresses == listOf(Triple(5, 3, 1), Triple(5, 2, 0)))
+        run.events.onWindow(null)
+        c.check("창이 닫히면 바로 null", ofType("window").last().get("window").isJsonNull)
+        run.events.onWindow(sampleWindow(id = 9))
+        waitFor(2000) { ofType("window").last().get("window").isJsonObject }
+
         // 입력 녹음 (3.7.0): 조각은 실행기에 그대로, 움직임 소식은 보는 창마다
         fun piece(tape: String) = TapePiece(tape, 0, listOf(TapeFrame(100, 0, 2)), false)
         val steered = r.sessions.steer(a.id, "h1", piece("a-1"))
@@ -905,6 +940,7 @@ fun nodeUnitTest(): Boolean {
         var answerDoor = true
         var answerMap = true
         var answerNpc = true
+        var answerPress = true
         var peer: LinkPeer? = null
         val linkGrid = MapGrid(0, 0, 3, 64, "overworld", ByteArray(36) { it.toByte() })
         LinkNet.dial("127.0.0.1", 18795, key, Hello("z3", 5, "test"), group, { p ->
@@ -916,6 +952,7 @@ fun nodeUnitTest(): Boolean {
                         addProperty("t", "doorR"); add("rid", msg.get("rid")); addProperty("result", "SENT"); addProperty("check", "not_opened"); addProperty("iron", true)
                     })
                     if (msg.get("t")?.asString == "npc" && answerNpc) p.send(JsonObject().apply { addProperty("t", "npcR"); add("rid", msg.get("rid")); addProperty("r", "MOVED") })
+                    if (msg.get("t")?.asString == "pressWindow" && answerPress) p.send(JsonObject().apply { addProperty("t", "pressR"); add("rid", msg.get("rid")); addProperty("r", "changed") })
                     if (msg.get("t")?.asString == "map" && answerMap) p.send(JsonObject().apply {
                         addProperty("t", "mapR"); add("rid", msg.get("rid"))
                         add("v", MapView("wk", 1.0, 64.0, 2.0, 45f, "overworld", listOf(MapPlayer(9, "u1", 3.0, 4.0)), 5, 6, linkGrid).json())
@@ -956,7 +993,23 @@ fun nodeUnitTest(): Boolean {
         waitFor(2000) { h.npcAim() != null }
         ev("npc", JsonPrimitive("?"))
         c.check("link: 누를 NPC 소식을 기억함, 모양이 이상하면 없는 것으로", npcKnown && npcGone && waitFor(2000) { h.npcAim() == null })
+        var pressAnswer: String? = null
+        val pressAsked = h.pressWindow(5, 3, 1) { pressAnswer = it }
+        waitFor(3000) { pressAnswer != null }
+        c.check("link: 창 누르기는 창·차례·번호를 rid 로 묻고 답을 그대로", pressAsked && pressAnswer == "changed" && sent("pressWindow")?.get("rid") != null &&
+            sent("pressWindow")?.getAsJsonObject("p") == JsonParser.parseString("""{"id":5,"rev":3,"k":1}"""))
+        fun screenWindow() = Subscriber("w").let { s -> r.sessions.attach(a, s, null); r.sessions.detach(a.id, s); s }.queue.first { it.type == "hello" }
+            .let { Wire.parseWindow(JsonParser.parseString(it.data).asJsonObject.getAsJsonArray("sessions")[0].asJsonObject.get("window")) }
+        ev("window", Wire.window(sampleWindow()))
+        val windowKnown = waitFor(2000) { screenWindow() == sampleWindow() }
+        ev("window", Wire.windowPatch(sampleWindow(), sampleWindow(rev = 2, time = "2초"))!!)
+        val windowNext = waitFor(2000) { screenWindow() == sampleWindow(rev = 2, time = "2초") }
+        ev("window", Wire.windowPatch(sampleWindow(), sampleWindow(rev = 3, time = "1초"))!!.also { it.addProperty("from", 1) })
+        c.check("link: 창 소식은 통째로도 바뀐 줄로도, 이어지지 않는 조각이 오면 창이 없는 것으로", windowKnown && windowNext && waitFor(2000) { screenWindow() == null })
         answerNpc = false
+        answerPress = false
+        var pressLost = 0
+        h.pressWindow(5, 3, 1) { if (it == null) pressLost++ }
         var npcLost = 0
         h.useNpc(6, null) { if (it == null) npcLost++ }
         answer = null
@@ -1012,7 +1065,7 @@ fun nodeUnitTest(): Boolean {
         h.mapView(20, null, null) { if (it == null) mapLost = true }
         Thread.sleep(300)
         peer?.close()
-        c.check("link: 끊기면 기다리던 문·지도·NPC 요청은 바로 null", waitFor(5000) { lost && mapLost && npcLost == 1 } && !h.useNpc(6, null) {})
+        c.check("link: 끊기면 기다리던 문·지도·NPC·창 누르기는 바로 null", pressLost == 0 && waitFor(5000) { lost && mapLost && npcLost == 1 && pressLost == 1 } && !h.useNpc(6, null) {} && !h.pressWindow(5, 3, 1) {})
         link.stop()
         group.shutdownGracefully()
         r.close()
@@ -1130,6 +1183,24 @@ fun nodeUnitTest(): Boolean {
         val npcsBack = waitFor(3000) { listOf(13L, 14L, 15L).all { npcR(it) != null } }
         c.check("접속용 서버: NPC 누르기를 번호·차례대로 실행기로, 같은 rid 로 답함 (번호가 없으면 누르지 않고 r 없이)", npcsBack && npcR(13)?.get("r")?.asString == "NO_NPC" && npcR(14)?.has("r") == true && npcR(15)?.has("r") == false &&
             run.npcPresses.map { it.first to it.second?.tick } == listOf(-5 to 7, 6 to null))
+
+        run.windowReply = "changed"
+        ctlP("pressWindow", obj("""{"id":5,"rev":3,"k":1}"""), "rid" to 16)
+        ctlP("pressWindow", obj("""{"id":5,"k":1}"""), "rid" to 17)
+        fun pressR(rid: Long) = got.firstOrNull { it.get("t")?.asString == "pressR" && it.get("rid")?.asLong == rid }
+        val pressBack = waitFor(3000) { pressR(16) != null && pressR(17) != null }
+        c.check("접속용 서버: 창 누르기를 실행기로, 같은 rid 로 답함 (번호가 없으면 누르지 않고 r 없이)", pressBack && pressR(16)?.get("r")?.asString == "changed" && pressR(17)?.has("r") == false &&
+            run.windowPresses == listOf(Triple(5, 3, 1)))
+        val windowEvs = { got.filter { it.get("t")?.asString == "ev" && it.get("k")?.asString == "window" }.map { it.get("v") } }
+        run.events.onWindow(sampleWindow())
+        for (i in 2..9) run.events.onWindow(sampleWindow(rev = i, time = "${10 - i}초"))
+        waitFor(2000) { windowEvs().size == 2 }
+        Thread.sleep(600)
+        val windowTold = windowEvs()
+        run.events.onWindow(null)
+        c.check("접속용 서버: 창은 바뀐 줄만 0.25초에 한 번까지 본 서버로, 닫히면 바로", windowTold.size == 2 && windowTold[1].asJsonObject.has("from") &&
+            windowTold.fold(null as kr.jamsuham.core.window.ServerWindow?) { w, e -> Wire.readWindow(w, e) } == sampleWindow(rev = 9, time = "1초") &&
+            waitFor(2000) { windowEvs().size == 3 } && windowEvs()[2].let { it == null || it.isJsonNull })
 
         got.clear()
         run.aim = "open"

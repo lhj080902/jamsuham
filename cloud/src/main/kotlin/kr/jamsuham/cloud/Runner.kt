@@ -119,6 +119,12 @@ interface RunHandle {
     /** NPC 우클릭. [id] = 누를 NPC 의 번호, 답은 엔진 NpcUse 의 이름으로 한 번 (답을 못 받으면 null). [after] 와 false 는 [useDoor] 와 같다 */
     fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean
 
+    /**
+     * 서버 창의 그림에서 누르기 (3.16.0): 소식에 온 창의 [id]·[rev] 와 누르는 번호 [k]. 답은 엔진의 "sent"·"changed"·"closed" 로 한 번 (답을 못 받으면 null).
+     * false = 보내지 못함. 예전 접속용 서버는 창 소식을 보내지 않고 이 말도 모르고 무시한다 (`LINK_VERSION` 4 그대로)
+     */
+    fun pressWindow(id: Int, rev: Int, k: Int, callback: (String?) -> Unit): Boolean
+
     /** 창 0 의 칸 번호 (9~45). 핫바 칸이면 그 칸을 들고, 가방 칸이면 든 칸과 바꿔 쓴다 */
     fun useItem(slot: Int): Boolean
 
@@ -290,6 +296,11 @@ class LocalRunner(
         }
 
         override fun npcAim(): NpcRef? = s.liveConnection?.npcTarget()?.npc?.let { NpcRef(it.id, it.name) }
+
+        override fun pressWindow(id: Int, rev: Int, k: Int, callback: (String?) -> Unit): Boolean {
+            s.pressWindow(id, rev, k, callback)
+            return true
+        }
 
         override fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean {
             afterWalk(after, callback) { s.useNpc(id) { callback(it.name) } }

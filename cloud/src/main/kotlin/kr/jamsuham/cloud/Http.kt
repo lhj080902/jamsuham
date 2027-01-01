@@ -11,6 +11,7 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.npcId
+import kr.jamsuham.core.cloud.windowPress
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.tapePiece
 import kr.jamsuham.core.cloud.tapeSpot
@@ -803,6 +804,13 @@ class HttpApi(app: CloudApp) {
                 sessions.menuClose(memberId, id)
                 ok(ex)
             }
+            action == "window" && sub == "press" && method == "POST" -> {
+                limit("window:$memberId", 120, 60)
+                val w = windowPress(body(ex)) ?: throw ApiError(400, "bad_request", "누른 번호가 올바르지 않습니다")
+                val r = sessions.pressWindow(memberId, id, w.id, w.rev, w.k)
+                if (r == "not_found") throw ApiError(404, "not_found", controlMessage("not_found"))
+                ok(ex, "result" to r)
+            }
             action == "death" && sub == "clear" && method == "POST" -> {
                 sessions.clearDeath(memberId, id)
                 ok(ex)
@@ -1041,7 +1049,7 @@ private val PACK_IMAGE = Regex("^[0-9]{1,5}$")
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
-    "waypoints", "pack", "fonts", "img", "npc",
+    "waypoints", "pack", "fonts", "img", "npc", "window", "press",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
     "link", "code", "claim", "ops", "leave", "feedback", "pics", "messages", "seen", "push", "test",

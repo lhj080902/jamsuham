@@ -12,6 +12,7 @@ import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.LogLine
 import kr.jamsuham.core.Menu
 import kr.jamsuham.core.MenuItem
+import kr.jamsuham.core.window.ServerWindow
 import kr.jamsuham.core.PlayerList
 import kr.jamsuham.core.ResolvedTarget
 import kr.jamsuham.core.SessionListener
@@ -104,6 +105,8 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var vitals: Vitals? = null
     var vitalsDirty = false
     var menu: Menu? = null
+    /** 게임처럼 그릴 서버 창의 소식 (3.16.0) */
+    val window = WindowFeed()
     var inventory: Inventory = Inventory.EMPTY
     var inventoryDirty = false
     /** 마지막으로 알린 "손이 닿는 문" (door 소식) */
@@ -241,6 +244,9 @@ class SessionManager(
 
     /** 지금 이동 입력이 들어와 있는 세션들 (위치를 자주 알리고, 입력이 끊기면 멈추려고 따로 본다) */
     private val moving = ConcurrentHashMap<SessionBox, MemberHub>()
+
+    /** 너무 자주 바뀌어 미뤄 둔 창이 있는 잠수 ([moveTick] 이 마지막 모습을 보낸다) */
+    private val windowing = ConcurrentHashMap<SessionBox, MemberHub>()
 
     /** 마지막으로 잠수를 실행기에 맡긴 시각 (자리를 기다리던 잠수들을 한꺼번에 시작하지 않으려고 본다) */
     @Volatile private var lastLaunchAt = 0L
@@ -529,6 +535,7 @@ class SessionManager(
             "players" to playersJson(b.players),
             "vitals" to Wire.vitals(b.vitals),
             "menu" to Wire.menu(b.menu),
+            "window" to Wire.window(b.window.sent),
             "inventory" to Wire.inventory(b.inventory),
             "locked" to lockedSlots(h.memberId, b),
             "waypoints" to waypointsJson(h.memberId, b.entry.id),
@@ -1323,6 +1330,7 @@ class SessionManager(
         publish(h, "players", jsonOf("sid" to id).also { it.add("players", playersJson(PlayerList.EMPTY)) })
         publish(h, "vitals", jsonOf("sid" to id, "vitals" to Wire.vitals(null)))
         publish(h, "menu", jsonOf("sid" to id, "menu" to Wire.menu(null)))
+        windowNews(h, box, box.window.offer(null, clock()))
 
         fun mine(block: () -> Unit) {
             if (shuttingDown) return
@@ -1341,6 +1349,7 @@ class SessionManager(
                 box.menu = menu
                 publish(h, "menu", jsonOf("sid" to id, "menu" to Wire.menu(menu)))
             }
+            override fun onWindow(window: ServerWindow?) = mine { windowNews(h, box, box.window.offer(window, clock())) }
             override fun onDeath(death: DeathInfo) = mine {
                 box.death = death
                 publish(h, "death", jsonOf("sid" to id, "death" to Wire.death(death)))
@@ -1424,6 +1433,7 @@ class SessionManager(
                 box.menu = null
                 publish(h, "menu", jsonOf("sid" to box.entry.id, "menu" to Wire.menu(null)))
             }
+            windowNews(h, box, box.window.offer(null, clock()))
         }
         publish(h, "status", jsonOf("sid" to box.entry.id, "status" to Wire.status(status)))
         // 자리를 기다리는 동안은 실제 접속이 없으므로 세지 않는다 (이미 맞으면 아무것도 하지 않는다)
@@ -1959,6 +1969,12 @@ class SessionManager(
         publish(h, "npc", jsonOf("sid" to b.entry.id).also { it.add("npc", aim?.json() ?: JsonNull.INSTANCE) })
     }
 
+    /** hub 잠금 안에서 부른다. 서버 창 소식([WindowFeed] 가 내준 것 — 없으면 null)을 보낸다 */
+    private fun windowNews(h: MemberHub, b: SessionBox, news: JsonElement?) {
+        if (news != null) publish(h, "window", jsonOf("sid" to b.entry.id).also { it.add("window", news) })
+        if (b.window.waiting) windowing[b] = h else windowing.remove(b)
+    }
+
     /** 이 아이템의 버리기 잠금 열쇠 (종류 + 서버가 붙인 이름, 길면 해시) */
     private fun lockKeyOf(it: MenuItem): String = boundedLockKey(ItemNames.lockKey(it.itemId, it.name.plain))
 
@@ -2045,6 +2061,7 @@ class SessionManager(
                     box.moveRaw = raw
                 }
             }
+            for ((box, h) in windowing) synchronized(h) { windowNews(h, box, box.window.next(clock())) }
         } catch (t: Throwable) {
             Log.w("이동 처리 오류", t)
         }
@@ -2053,6 +2070,20 @@ class SessionManager(
     fun menuClick(memberId: String, id: String, slot: Int): Boolean {
         val h = hub(memberId)
         return synchronized(h) { h.boxes[id]?.run?.clickMenu(slot) ?: false }
+    }
+
+    /** 서버 창의 그림에서 누르기 (3.16.0). 답은 엔진의 sent·changed·closed (+ not_found·no_answer) */
+    fun pressWindow(memberId: String, id: String, window: Int, rev: Int, k: Int): String {
+        val h = hub(memberId)
+        val run = synchronized(h) {
+            val box = h.boxes[id] ?: return "not_found"
+            if (box.status.state == SessionState.ONLINE) box.run else null
+        } ?: return "closed"
+        val latch = CountDownLatch(1)
+        val out = AtomicReference<String?>(null)
+        if (!run.pressWindow(window, rev, k) { r -> out.set(r); latch.countDown() }) return "no_answer"
+        latch.await(6, TimeUnit.SECONDS)
+        return out.get() ?: "no_answer"
     }
 
     /** 서버 메뉴(1.21.6+ 빠른 동작·일시 정지 화면 다이얼로그) 열기 (3.9.5). 실패하면 코드 */
