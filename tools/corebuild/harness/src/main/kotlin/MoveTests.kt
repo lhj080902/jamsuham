@@ -119,7 +119,7 @@ fun shapesTest(): Boolean {
     return c.done()
 }
 
-class Lines : SessionListener {
+open class Lines : SessionListener {
     val got = CopyOnWriteArrayList<String>()
     @Volatile var state: SessionState? = null
     override fun onLine(line: LogLine) { got += line.text.plain }

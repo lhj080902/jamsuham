@@ -225,6 +225,13 @@ class AfkSession(
             ?: kr.jamsuham.core.world.DoorUseResult(kr.jamsuham.core.world.DoorUse.NOT_READY, null)
     }
 
+    /** [id] NPC 우클릭 (무슨 일이 일어날지는 서버가 정함). 결과는 [done] 으로 꼭 한 번, 아무 스레드에서나 온다. 접속 중이 아니면 NOT_READY */
+    fun useNpc(id: Int, done: (kr.jamsuham.core.world.NpcUse) -> Unit) {
+        userActed(canMove = true)
+        val c = if (status.state == SessionState.ONLINE) connection else null
+        if (c == null) done(kr.jamsuham.core.world.NpcUse.NOT_READY) else c.useNpc(id, done)
+    }
+
     /** 인벤토리 아이템 버리기 ([all] = 한 묶음 전부). 서버 메뉴가 열려 있으면 false */
     fun dropItem(slot: Int, all: Boolean): Boolean {
         userActed(canMove = false)

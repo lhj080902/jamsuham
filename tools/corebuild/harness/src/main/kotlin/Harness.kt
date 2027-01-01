@@ -463,6 +463,8 @@ fun main(args: Array<String>) {
         "door" -> ok = doorTest(args[1])
         "doorvia" -> ok = doorViaTest(args[1])
         "npcs" -> ok = npcsTest()
+        "npc" -> ok = npcTest(args[1])
+        "npcvia" -> ok = npcViaTest(args[1])
         "chatsearch" -> ok = chatSearchTest()
         "goback" -> ok = goBackTest()
         "version" -> ok = versionTest()

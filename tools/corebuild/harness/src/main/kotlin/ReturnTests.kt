@@ -439,6 +439,7 @@ private fun returning(c: Checks, port: Int, version: String) {
         Triple("메뉴 누르기", true) { it.clickMenu(0) },
         Triple("아이템 사용", true) { it.useItem(36) },
         Triple("문 우클릭", true) { it.useDoor() },
+        Triple("NPC 누르기", true) { it.useNpc(1) {} },
         Triple("아이템 버리기", false) { it.dropItem(36, false) },
         Triple("그냥 채팅", false) {},
     )

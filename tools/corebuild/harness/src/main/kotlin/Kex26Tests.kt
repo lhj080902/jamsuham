@@ -1,3 +1,4 @@
+import com.viaversion.viabackwards.ViaBackwards
 import com.viaversion.viaversion.api.Via
 import com.viaversion.viaversion.api.type.Types
 import com.viaversion.viaversion.api.type.types.LongArrayType
@@ -287,6 +288,7 @@ fun kex26Test(): Boolean {
         kex != null && kex !== KeyExchangeProvider.UNSUPPORTED && opts != null && opts !== ConnectionOptionsProvider.NOOP &&
             kex.javaClass.name.startsWith("kr.jamsuham") && opts.javaClass.name.startsWith("kr.jamsuham"))
     c.check("창 클릭의 아이템 정보를 버리는 설정은 끔", !Via.getConfig().ignore1_20_5To1_21_4ClickItems())
+    c.check("다른 생물로 바꿔 보이는 생물에 진짜 이름을 늘 보이게 붙이지 않음 (야생 생물이 모두 NPC 로 보이지 않게)", !ViaBackwards.getConfig().alwaysShowOriginalMobName())
     return c.done()
 }
 

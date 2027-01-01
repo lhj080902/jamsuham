@@ -1,13 +1,23 @@
+import kr.jamsuham.core.Menu
 import kr.jamsuham.core.PlayerInfo
+import kr.jamsuham.core.SessionState
+import kr.jamsuham.core.net.McConnection
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.world.DoorTargeting
+import kr.jamsuham.core.world.DoorUse
 import kr.jamsuham.core.world.EntityKinds
 import kr.jamsuham.core.world.Npc
 import kr.jamsuham.core.world.NpcTargeting
+import kr.jamsuham.core.world.NpcUse
 import kr.jamsuham.core.world.Npcs
+import kr.jamsuham.core.world.TapeFrame
 import kr.jamsuham.core.world.World
 import kr.jamsuham.core.world.aimBefore
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -368,4 +378,333 @@ private fun npcTargets(c: Checks) {
     repeat(20) { find() }
     val ms = (System.nanoTime() - t) / 20 / 1e6
     c.check("NPC 500개·사람 200명에 파묻혀도 한 번 고르는 데 20ms 안 (%.1fms)".format(ms), ms < 20)
+}
+
+/** 받은 줄 가운데 누르기와 상관있는 것의 차례 */
+private fun kinds(got: List<String>): List<String> = got.mapNotNull { Regex("\\b(LOOK|AT|USE|HIT|SWING|HELD|CLOSE|PLACE|ITEM)\\b").find(it)?.value }
+
+private class Pressed(val done: List<NpcUse>, val got: List<String>) {
+    fun says(want: NpcUse, vararg order: String) = done == listOf(want) && kinds(got) == order.toList()
+    fun has(text: String) = got.any { text in it }
+    override fun toString() = "$done ${got.filter { kinds(listOf(it)).isNotEmpty() }}"
+}
+
+/** 시험 서버 장면 `npc`(1.21.4)에 붙은 접속 하나. 처음 자리 (8.5, 64, 8.5), 북쪽(yaw 180)을 봄. 서버는 받은 것을 채팅으로 돌려준다 */
+private class NpcScene(private val c: Checks, port: String) {
+    val menus = CopyOnWriteArrayList<Menu?>()
+    val l = object : Lines() { override fun onMenu(menu: Menu?) { menus += menu } }
+    val s = moveSession(port, l)
+    val conn: McConnection
+
+    init {
+        s.start()
+        check("접속", waitFor(20_000) { l.has("READY") && s.liveConnection?.canWalk == true })
+        conn = s.liveConnection ?: error("접속하지 못함")
+        Thread.sleep(300)
+    }
+
+    fun check(what: String, pass: Boolean) = synchronized(c) { c.check(what, pass) }
+
+    fun since(mark: Int) = l.got.toList().drop(mark)
+    /** 명령마다 답을 기다린다 (그 명령이 보낸 것은 답보다 먼저 온다) */
+    fun run(vararg cmds: String) = cmds.forEach { cmd ->
+        val m = l.got.size
+        s.sendChat(cmd)
+        if (!waitFor(5_000) { since(m).any { cmd.substringBefore(' ').uppercase() in it } }) check("시험 서버가 답함: $cmd", false)
+    }
+    /** 모두 치우고 처음 자리로 */
+    fun fresh(vararg cmds: String) { run("clear", "tp 8.5 64 8.5", *cmds); Thread.sleep(250) }
+    fun all(): List<Npc> = conn.world.npcs.near(8.5, 64.0, 8.5)
+    fun seen(id: Int): Npc? = all().firstOrNull { it.id == id }
+    fun person(id: Int) = conn.world.players.containsKey(id)
+    fun at(id: Int, x: Double, y: Double, z: Double) = waitFor(2_000) { seen(id)?.let { abs(it.x - x) < 0.002 && abs(it.y - y) < 0.002 && abs(it.z - z) < 0.002 } == true }
+
+    /** 누르고 결과와 그동안 서버가 받은 것 */
+    fun press(id: Int, wait: Long = 300): Pressed {
+        val m = l.got.size
+        val done = CopyOnWriteArrayList<NpcUse>()
+        s.useNpc(id) { done += it }
+        waitFor(3_000) { done.isNotEmpty() }
+        Thread.sleep(wait)
+        return Pressed(done.toList(), since(m))
+    }
+
+    /** 서버가 센 이동 패킷: 모두 몇 개, 어느 1초에든 가장 많았던 수 */
+    fun stat(): Pair<Int, Int> {
+        val m = l.got.size
+        run("stat")
+        val line = since(m).firstOrNull { "STAT" in it } ?: ""
+        fun of(key: String, none: Int) = line.substringAfter("$key=", "").substringBefore(' ').toIntOrNull() ?: none
+        return of("n", 0) to of("max", 99)
+    }
+}
+
+/**
+ * NPC 우클릭(`harness npc <포트>`, 시험 서버 장면 `npc` 1.21.4). 누른 것이 서버가 아는 눈과 고개에서 곧게 본 바로 그 엔티티인지도
+ * 서버가 본다("ok" — 핵 방지 플러그인이 보는 것). 서로 상관없는 묶음을 저마다 제 접속으로 한꺼번에 돌린다 (장면은 접속마다 따로다).
+ */
+fun npcTest(port: String): Boolean {
+    val c = Checks("npc")
+    val parts: List<NpcScene.() -> Unit> = listOf({ seeing() }, { pressing() }, { refusing() }, { doorsToo() }, { moving() }, { midway() }, { busy() }, { racing() }, { walking() }, { trading() }, { crowded() }, { leaving() })
+    parts.map { part ->
+        thread { try { NpcScene(c, port).run { part(); s.stop() } } catch (t: Throwable) { synchronized(c) { c.check("멈춤: $t", false) } } }
+    }.forEach { it.join() }
+    Thread.sleep(300)
+    return c.done()
+}
+
+/** 누구를 NPC 로 보는지: 접속자 목록의 사람은 아니고, 이름은 목록·이름표·가까운 글자에서. 움직이면 따라간다 */
+private fun NpcScene.seeing() {
+    fresh("put person 150 6.5 64 4.5 Steve_1", "put citizen 101 8.5 64 6.5 상점주인", "put fancy 102 10.5 64 6.5 여행 안내인", "put villager 103 6.5 64 6.5 대장장이",
+        "put zombie 160 12.5 64 12.5 좀비", "put interaction 104 4.5 64 6.5", "put text_display 105 4.5 65.6 6.5", "meta 105 [[23,\"component\",\"우편함\"]]")
+    Thread.sleep(300)
+    check("접속자 목록의 사람은 사람", person(150) && seen(150) == null)
+    check("목록에 없는 사람 모양은 NPC, 이름까지 (${seen(101)?.name}, ${seen(102)?.name})", seen(101)?.name == "상점주인" && seen(102)?.name == "여행 안내인" && !person(101) && !person(102))
+    check("주민의 이름표 (${seen(103)?.name})", seen(103)?.name == "대장장이" && at(103, 6.5, 64.0, 6.5))
+    check("누르는 자리는 위에 뜬 글자가 이름 (${seen(104)?.name})", seen(104)?.name == "우편함")
+    check("모두 넷 — 좀비·사람은 없음 (${all().map { it.id }})", all().map { it.id }.sorted() == listOf(101, 102, 103, 104))
+
+    run("sync 103 6.5 65 7.5"); check("위치 맞추기", at(103, 6.5, 65.0, 7.5))
+    run("jump 103 6.5 64 7.5"); check("텔레포트", at(103, 6.5, 64.0, 7.5))
+    run("hop 103 0.5 0 -1"); check("상대 텔레포트", at(103, 7.0, 64.0, 6.5))
+    run("walk 103 0.1 0.05 5"); check("걸음", at(103, 7.5, 64.0, 6.75))
+    run("jump 150 9.5 64 4.5"); check("사람도", waitFor(2_000) { conn.world.players[150]?.x == 9.5 })
+    run("scale 103 0.5"); check("크기", waitFor(2_000) { seen(103)?.parts?.single()?.let { abs(it.maxY - it.minY - 0.975) < 1e-6 } == true })
+    run("meta 104 [[8,\"float\",2],[9,\"float\",3]]"); check("누르는 자리의 너비·높이", waitFor(2_000) { seen(104)?.parts?.first()?.let { abs(it.maxX - it.minX - 2) < 1e-6 && abs(it.maxY - it.minY - 3) < 1e-6 } == true })
+    run("put interaction 107 2.5 64 2.5", "put text_display 108 14.5 64 14.5", "meta 108 [[23,\"component\",\"얹힌 글자\"]]", "ride 107 108")
+    check("얹힌 글자가 이름 (${seen(107)?.name})", waitFor(2_000) { seen(107)?.name == "얹힌 글자" })
+    run("gone 101", "gone 150"); check("사라짐", waitFor(2_000) { seen(101) == null && !person(150) })
+}
+
+/** 누르기: 고개를 돌리고 다음 틱에 우클릭 한 벌. 사람 모양은 팔을 안 휘두르고 주민은 휘두른다 (실제 게임) */
+private fun NpcScene.pressing() {
+    fresh("put villager 101 9.5 64 6.5 상점")
+    check("누를 것 = 앞의 NPC (${conn.npcTarget()?.npc?.name})", conn.npcTarget()?.let { it.npc.id == 101 && it.npc.name == "상점" && it.entity == 101 } == true)
+    val a = press(101)
+    check("누르기: 고개 → 우클릭 한 벌 → 팔 ($a)", a.says(NpcUse.SENT, "LOOK", "AT", "USE", "SWING"))
+    check("눈에서 고개 방향으로 곧게 본 그 자리를, 주 손으로, 고개를 보낸 바로 다음 틱에", a.has(" 0 false n=0 ok") && a.has("USE 101 0 false"))
+    check("고개는 가까운 쪽으로 (180 → 206.6, 한 바퀴 돌아 -153.4 가 아님)", a.has("LOOK 206.6 0.0"))
+    val again = press(101)
+    check("다시 누르기: 이미 보고 있으면 고개는 그대로 ($again)", again.says(NpcUse.SENT, "AT", "USE", "SWING") && again.has(" ok"))
+    fresh("put villager 101 8.5 64 6.5 상점")
+    val ahead = press(101)
+    check("정면에 있으면 (180 = -180) 고개는 그대로 ($ahead)", ahead.says(NpcUse.SENT, "AT", "USE", "SWING") && ahead.has(" ok"))
+    fresh("put citizen 101 9.5 64 6.5 상점주인")
+    val person = press(101)
+    check("사람 모양은 팔을 안 휘두름 ($person)", person.says(NpcUse.SENT, "LOOK", "AT", "USE") && person.has(" ok"))
+    fresh("put interaction 101 7.5 64 6.5", "put text_display 102 7.5 65.5 6.5", "meta 102 [[23,\"component\",\"상자\"]]", "meta 101 [[10,\"boolean\",true]]")
+    val spot = press(101)
+    check("반응하는 누르는 자리는 팔도 ($spot)", spot.says(NpcUse.SENT, "LOOK", "AT", "USE", "SWING") && spot.has(" ok"))
+    // 웅크린 채: 눈이 낮아진 만큼 겨누고, 웅크렸다고 보낸다
+    fresh("put citizen 101 9.5 64 6.5 상점주인")
+    s.setSneak(true)
+    Thread.sleep(300)
+    val low = press(101)
+    check("웅크린 채 누르기 ($low)", low.says(NpcUse.SENT, "LOOK", "AT", "USE") && low.has(" 0 true n=0 ok") && low.has("USE 101 0 true"))
+}
+
+/** 못 누르는 것: 없는 번호·진짜 사람·3칸 밖·벽 너머 → 아무것도 안 보냄 */
+private fun NpcScene.refusing() {
+    fresh("put person 150 8.5 64 6.5 Steve_1", "put villager 102 8.5 64 11.9 먼 상점")
+    for ((what, id) in listOf("없는 번호" to 999, "진짜 사람" to 150, "3칸 밖" to 102)) press(id).let { check("$what → 누르지 않음 ($it)", it.says(NpcUse.NO_NPC)) }
+    check("누를 것도 없음", conn.npcTarget() == null)
+    fresh("put villager 101 8.5 64 5.9 상점")
+    check("2.3칸은 닿음", conn.npcTarget()?.npc?.id == 101)
+    run("reach 2")
+    check("서버가 리치를 줄이면 그만큼만", waitFor(2_000) { conn.npcTarget() == null } && press(101).says(NpcUse.NO_NPC))
+    run("reach 64", "jump 101 8.5 64 4.9")
+    check("늘려도 3칸까지", conn.npcTarget() == null && press(101).says(NpcUse.NO_NPC))
+    run("jump 101 8.5 64 5.9")
+    check("돌려놓으면 다시 닿음", waitFor(2_000) { conn.npcTarget() != null })
+    run("block " + (6..10).flatMap { x -> (64..66).map { y -> "$x $y 7 1" } }.joinToString(";"))
+    check("벽 너머 → 누르지 않음", waitFor(2_000) { conn.npcTarget() == null } && press(101).says(NpcUse.NO_NPC))
+}
+
+/** 문과 번갈아: 바라보는 쪽의 것, 둘을 한꺼번에 누르지 않음 */
+private fun NpcScene.doorsToo() {
+    val ds = doorStates()
+    fresh("put villager 101 8.5 64 10.5 상점", "block 8 64 5 ${ds.getValue("oak_lower_closed")};8 65 5 ${ds.getValue("oak_upper_closed")}")
+    check("앞에 문, 뒤에 NPC → 문", waitFor(2_000) { conn.doorTarget() != null } && conn.npcTarget() == null)
+    run("tp 8.5 64 8.5 0")
+    check("돌아서면 NPC", waitFor(2_000) { conn.npcTarget()?.npc?.id == 101 })
+    val behind = press(101)
+    check("누르면 그 NPC 를 ($behind)", behind.says(NpcUse.SENT, "AT", "USE", "SWING") && behind.has(" ok"))
+    val m1 = l.got.size
+    val first = CopyOnWriteArrayList<NpcUse>()
+    s.useNpc(101) { first += it }
+    val doorMid = s.useDoor().result
+    waitFor(3_000) { first.isNotEmpty() }
+    check("NPC 를 누르는 중이면 문은 기다림 ($first, $doorMid)", first.toList() == listOf(NpcUse.SENT) && doorMid == DoorUse.BUSY)
+    Thread.sleep(300)
+    check("문에는 아무것도 안 감 (${kinds(since(m1))})", "PLACE" !in kinds(since(m1)))
+    val m2 = l.got.size
+    val doorFirst = s.useDoor().result
+    val second = CopyOnWriteArrayList<NpcUse>()
+    s.useNpc(101) { second += it }
+    check("문을 누르는 중이면 NPC 는 기다림 ($doorFirst, $second)", doorFirst == DoorUse.SENT && second.toList() == listOf(NpcUse.BUSY))
+    Thread.sleep(500)
+    check("문만 눌림 (${kinds(since(m2))})", kinds(since(m2)).let { "PLACE" in it && "USE" !in it })
+}
+
+/** 움직이는 NPC: 초당 4.3칸으로 옆으로 걸어도 그때 그 자리를 누른다 (못 맞히면 세 번 겨눈 뒤 MOVED — 빈 곳을 누르지 않는다) */
+private fun NpcScene.moving() {
+    val runs = (1..4).map { k ->
+        fresh("put villager 101 5.5 64 ${if (k % 2 == 0) 6.0 else 6.9} 상점", "walk 101 0.2158 0 40")
+        waitFor(3_000) { (seen(101)?.x ?: 0.0) > 7.4 }
+        press(101).also { waitFor(3_000) { l.got.lastOrNull { "WALK" in it }?.contains("WALKED") == true } }
+    }
+    check("걸어가는 NPC ($runs)", runs.all { (it.done == listOf(NpcUse.SENT) && it.has(" ok")) || it.done == listOf(NpcUse.MOVED) && "AT" !in kinds(it.got) } && runs.count { it.done == listOf(NpcUse.SENT) } >= 3)
+    fresh("put villager 101 9 64 6.5 상점", "dodge 101")
+    val dodged = press(101)
+    check("고개를 돌릴 때마다 비키면 세 번까지만 ($dodged)", dodged.says(NpcUse.MOVED, "LOOK", "LOOK", "LOOK"))
+    fresh("put villager 101 8.5 64 6.5 상점")
+    check("그 뒤에도 누를 수 있음", press(101).done == listOf(NpcUse.SENT))
+}
+
+/** 누르는 사이(고개를 돌린 뒤, 누르기 전)에 일어나는 일: 누르지 않고 그만두고 한 번만 알린다 */
+private fun NpcScene.midway(what: String, happens: String, want: NpcUse) {
+    fresh("put villager 101 9.5 64 6.5 상점", "onlook $happens")
+    val p = press(101, 500)
+    check("누르는 사이 $what → $want, 우클릭은 안 감 ($p)", p.done == listOf(want) && kinds(p.got).let { "LOOK" in it && "AT" !in it && "USE" !in it })
+}
+
+private fun NpcScene.midway() {
+    midway("사라짐", "gone 101", NpcUse.NO_NPC)
+    midway("멀어짐", "jump 101 9.5 64 3.5", NpcUse.NO_NPC)
+    midway("벽이 생김", "block " + (7..10).flatMap { x -> (64..66).map { y -> "$x $y 7 1" } }.joinToString(";"), NpcUse.NO_NPC)
+    midway("메뉴가 열림", "menu", NpcUse.MENU_OPEN)
+    s.closeMenu()
+    midway("내가 옮겨짐", "tp 8.5 64 8.5", NpcUse.NO_NPC)
+    midway("월드가 바뀜", "world b", NpcUse.NO_NPC)
+    check("월드가 바뀌면 아무도 없음", all().isEmpty() && conn.npcTarget() == null)
+    midway("다시 로그인", "relogin", NpcUse.NOT_READY)
+    check("다시 로그인하면 아무도 없음", all().isEmpty())
+}
+
+/** 메뉴가 열려 있으면 안 누르고, 마구 눌러도 0.2초에 한 번 */
+private fun NpcScene.busy() {
+    fresh("put villager 101 8.5 64 6.5 상점", "menu")
+    check("메뉴가 열려 있음", waitFor(2_000) { conn.hasOpenMenu } && press(101).says(NpcUse.MENU_OPEN))
+    s.closeMenu()
+    Thread.sleep(300)
+    val m = l.got.size
+    val many = CopyOnWriteArrayList<NpcUse>()
+    var presses = 0
+    val t = System.nanoTime()
+    while (System.nanoTime() - t < 1_000_000_000L) { s.useNpc(101) { many += it }; presses++; Thread.sleep(10) }
+    waitFor(3_000) { many.size == presses }
+    Thread.sleep(300)
+    val uses = kinds(since(m)).count { it == "USE" }
+    check("1초 동안 $presses 번 눌러도 ${uses}번 — 나머지는 BUSY", many.size == presses && uses in 3..5 && many.count { it == NpcUse.SENT } == uses && many.count { it == NpcUse.BUSY } == presses - uses)
+}
+
+/** 여러 곳에서 마구 누르는 동안 다시 로그인이 이어져도 누를 때마다 답은 꼭 한 번 (한 번이라도 안 오면 화면의 버튼이 멈춘 채 남는다) */
+private fun NpcScene.racing() {
+    fresh("put villager 101 9.5 64 6.5 상점")
+    val pressed = AtomicInteger()
+    val answered = AtomicInteger()
+    val over = AtomicBoolean()
+    val hands = List(3) { thread { while (!over.get()) { pressed.incrementAndGet(); conn.useNpc(101) { answered.incrementAndGet() } } } }
+    repeat(40) { s.sendChat("relogin"); s.sendChat("put villager 101 9.5 64 6.5 상점"); Thread.sleep(60) }
+    over.set(true)
+    hands.forEach { it.join() }
+    val all = waitFor(3_000) { answered.get() == pressed.get() }
+    check("다시 로그인 40번 동안 마구 눌러도 답은 꼭 한 번씩 (누름 $pressed, 답 $answered)", all)
+    Thread.sleep(500)
+    fresh("put villager 101 9.5 64 6.5 상점")
+    check("그 뒤에도 누를 수 있음", press(101).done == listOf(NpcUse.SENT) && answered.get() == pressed.get())
+}
+
+private val THERE_AND_BACK = List(20) { TapeFrame(100, 0, 0) } + List(20) { TapeFrame(-100, 0, 0) }
+
+/** 걷는 중에도 (입력 녹음 재생): 걸음은 그대로이고, 움직임 패킷이 더 나가지 않는다 */
+private fun NpcScene.walking() {
+    fun walk(tape: String, id: Int?): Pair<Double, Pressed?> {
+        fresh("put villager 101 8.5 64 6.5 상점", "put villager 102 11 64 6.5 상점")
+        conn.offerTape(tape, 0, THERE_AND_BACK, end = true)
+        Thread.sleep(700)
+        val p = id?.let { press(it, 0) }
+        waitFor(5_000) { conn.moveState?.run == null }
+        Thread.sleep(600)
+        return conn.currentX to p
+    }
+    val (plain, _) = walk("t1", null)
+    val (x, pressed) = walk("t2", 102)
+    check("걷는 중에 누름 ($pressed)", pressed?.done == listOf(NpcUse.SENT) && pressed.has(" ok"))
+    check("걸음은 그대로 ($plain, $x)", abs(plain - x) < 1e-9)
+    val (_, max) = stat()
+    check("어느 1초에든 이동 패킷 21개 이하 ($max)", max <= 21)
+}
+
+/** 주민의 거래 창: 보여 드릴 수 없으니 바로 닫고 한 줄 알린다 */
+private fun NpcScene.trading() {
+    fresh("put villager 101 9.5 64 6.5 상점", "onuse trade")
+    menus.clear()
+    val trade = press(101, 600)
+    check("거래 창은 바로 닫음 ($trade)", trade.says(NpcUse.SENT, "LOOK", "AT", "USE", "SWING", "CLOSE") && trade.has("CLOSE 9"))
+    check("안내 한 줄, 메뉴로는 안 보임", trade.got.count { "거래 창은 아직 보여 드리지 못해 닫았습니다" in it } == 1 && menus.all { it == null } && !conn.hasOpenMenu && trade.got.none { "서버 메뉴" in it })
+    check("바로 다시 누를 수 있음", press(101).done == listOf(NpcUse.SENT))
+    run("menu")
+    waitFor(2_000) { conn.hasOpenMenu }
+    menus.clear()
+    run("trade")
+    check("다른 메뉴가 열려 있을 때 오면 그 메뉴도 닫힌 것으로", waitFor(2_000) { !conn.hasOpenMenu && menus.isNotEmpty() && menus.last() == null })
+}
+
+/** 주민 500명 옆에서 걸어도 초당 20틱 (그동안 화면이 누를 것과 목록을 계속 물음) */
+private fun NpcScene.crowded() {
+    fresh("crowd 500")
+    check("모두 기억함", waitFor(5_000) { conn.world.npcs.near(8.5, 64.0, 8.5, 1000).size == 500 })
+    run("tp 8.5 64 4.5")
+    val asking = thread(isDaemon = true) { runCatching { while (true) { conn.npcTarget(); conn.world.npcs.near(conn.currentX, conn.currentY, conn.currentZ); Thread.sleep(50) } } }
+    repeat(3) { k -> conn.offerTape("c$k", 0, THERE_AND_BACK, end = true); Thread.sleep(2_300) }
+    asking.interrupt()
+    val (n, max) = stat()
+    check("500명 옆에서도 걸음이 그대로 (이동 패킷 $n, 1초에 $max)", n >= 117 && max <= 21)
+    check("접속 유지", l.state == SessionState.ONLINE)
+}
+
+/** 누르는 사이 끊김: 내가 끊어도, 서버가 끊어도 한 번 알린다 */
+private fun NpcScene.leaving() {
+    fresh("put villager 101 9.5 64 6.5 상점", "onlook kick")
+    val p = press(101, 500)
+    check("누르는 사이 서버가 끊음 → NOT_READY, 우클릭은 안 감 ($p)", p.done == listOf(NpcUse.NOT_READY) && "AT" !in kinds(p.got))
+    check("끊겨 있으면 안 누름", press(101, 0).done == listOf(NpcUse.NOT_READY))
+    waitFor(20_000) { s.liveConnection !== conn && s.liveConnection?.canWalk == true }
+    s.sendChat("put villager 101 9.5 64 6.5 상점")
+    check("다시 들어가면 누를 수 있음", waitFor(3_000) { s.liveConnection?.npcTarget() != null })
+    val last = CopyOnWriteArrayList<NpcUse>()
+    s.useNpc(101) { last += it }
+    s.stop()
+    waitFor(3_000) { last.isNotEmpty() }
+    Thread.sleep(500)
+    check("누르는 사이 내가 끊음 ($last)", last.toList() == listOf(NpcUse.NOT_READY))
+}
+
+/**
+ * 다른 버전의 서버(`harness npcvia <포트>`, 시험 서버 장면 `npc` 1.21.4 밖의 버전): 이름표가 보이는 주민이 이름과 자리대로 보이는지,
+ * 우클릭이 ViaVersion 을 거쳐 한 번씩 가는지. 그 버전의 청크를 이 시험 서버가 못 만들어서 고르기 없이 `useEntityAt` 으로 바로 보낸다.
+ */
+fun npcViaTest(port: String): Boolean {
+    val c = Checks("npcvia")
+    val l = Lines()
+    val s = moveSession(port, l)
+    s.start()
+    c.check("접속", waitFor(20_000) { l.has("READY") })
+    val conn = s.liveConnection ?: return c.done()
+    fun seen() = conn.world.npcs.near(10.5, 64.0, -3.5)
+    waitFor(3_000) { seen().isNotEmpty() }
+    c.check("주민의 이름과 자리 (${seen().map { "${it.id} ${it.name} ${it.x},${it.y},${it.z}" }})",
+        seen().singleOrNull()?.let { it.id == 900 && it.name == "상점 주인" && it.x == 10.5 && it.y == 64.0 && it.z == -5.5 } == true)
+    val m = l.got.size
+    c.check("우클릭 보냄", conn.useEntityAt(900, 0.1f, 1.5f, 0.3f, swing = true))
+    waitFor(3_000) { l.got.toList().drop(m).any { "SWING" in it } }
+    Thread.sleep(300)
+    val got = l.got.toList().drop(m).mapNotNull { Regex("\\b(AT|USE|RIGHT|HIT|SWING)\\b.*").find(it)?.value?.trim() }
+    // 26.1 부터는 우클릭이 하나, 그 전에는 자리를 누른 것과 그냥 누른 것이 한 벌
+    val want = if (got.any { it.startsWith("RIGHT") }) listOf("RIGHT 900 0.10 1.50 0.30 main_hand false") else listOf("AT 900 0.10 1.50 0.30", "USE 900")
+    c.check("서버가 받은 것: 그 주민을 한 번 ($got)", got.dropLast(1) == want && got.lastOrNull()?.startsWith("SWING") == true)
+    c.check("접속 유지", l.state == SessionState.ONLINE)
+    s.stop(); Thread.sleep(500)
+    return c.done()
 }

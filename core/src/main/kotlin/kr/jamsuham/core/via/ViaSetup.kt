@@ -1,5 +1,6 @@
 package kr.jamsuham.core.via
 
+import com.viaversion.viabackwards.ViaBackwardsConfig
 import com.viaversion.viabackwards.ViaBackwardsPlatformImpl
 import com.viaversion.viarewind.ViaRewindPlatformImpl
 import com.viaversion.viaversion.ViaManagerImpl
@@ -77,7 +78,7 @@ object ViaSetup {
             AppInjector(),
             ViaCommandHandler(false),
             AppPlatformLoader(),
-            Runnable { ViaBackwardsPlatformImpl() },
+            Runnable { AppViaBackwards() },
             Runnable { ViaRewindPlatformImpl() },
         )
         // 메뉴 아이템을 1.21.4 형식으로 읽으려면 1.21.4 아이템 데이터가 준비돼 있어야 한다
@@ -157,6 +158,16 @@ private class AppViaConfig(file: File, logger: Logger) : AbstractViaConfig(file,
      * 우리는 클라이언트라 지킬 것이 없고, 켜 두면 버리기·문 가방 옮기기의 클릭 뒤 서버의 답이 예전(5.12.2)과 달라진다 → 끈다
      */
     override fun ignore1_20_5To1_21_4ClickItems(): Boolean = false
+}
+
+/**
+ * ViaBackwards 는 1.21.4 에 없는 생물을 비슷한 것으로 바꾸면서 진짜 이름을 늘 보이는 이름표로 붙인다 (`always-show-original-mob-name`, 처음 값 켜짐).
+ * 우리는 이름표가 늘 보이는 온순한 생물을 NPC 로 보므로(`world/Npcs.kt`) 켜 두면 야생의 구리 골렘·앵무조개가 모두 NPC 로 보인다 → 끈다
+ */
+private class AppViaBackwards : ViaBackwardsPlatformImpl() {
+    override fun init(configFile: File) = init(object : ViaBackwardsConfig(configFile, logger) {
+        override fun alwaysShowOriginalMobName(): Boolean = false
+    })
 }
 
 private class AppInjector : NoopInjector() {

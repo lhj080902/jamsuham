@@ -1,6 +1,9 @@
 package kr.jamsuham.core.net
 
 import kr.jamsuham.core.tr
+import com.viaversion.viabackwards.protocol.v1_21_9to1_21_7.Protocol1_21_9To1_21_7
+import com.viaversion.viabackwards.protocol.v1_21_9to1_21_7.storage.MannequinData
+import com.viaversion.viaversion.api.data.entity.EntityTracker
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import com.viaversion.viaversion.platform.ViaChannelInitializer
 import com.viaversion.viaversion.platform.ViaCodecHandler
@@ -48,8 +51,12 @@ import kr.jamsuham.core.world.DoorUseResult
 import kr.jamsuham.core.world.Doors
 import kr.jamsuham.core.world.InputTape
 import kr.jamsuham.core.world.MoveState
+import kr.jamsuham.core.world.NpcAim
+import kr.jamsuham.core.world.NpcTargeting
+import kr.jamsuham.core.world.NpcUse
 import kr.jamsuham.core.world.TapeFrame
 import kr.jamsuham.core.world.World
+import kr.jamsuham.core.world.aimBefore
 import java.io.IOException
 import java.math.BigInteger
 import java.net.HttpURLConnection
@@ -271,6 +278,7 @@ class McConnection(
         if (!closed.compareAndSet(false, true)) return
         positionTask?.cancel(false)
         channel?.let { if (it.isOpen) it.close() }
+        endNpcJob(NpcUse.NOT_READY)
         events.onClosed(reason)
     }
 
@@ -601,12 +609,14 @@ class McConnection(
     }
 
     /**
-     * 속성 갱신 중 내 최대 체력(max_health, 1.21.4 속성 번호 18)만 읽는다.
+     * 속성 갱신 중 내 최대 체력(max_health, 1.21.4 속성 번호 18)과 손이 닿는 거리, NPC 의 크기(scale)만 읽는다.
      * 서버·플러그인이 최대 체력을 바꾼 경우(하트 5칸, 20칸 등)를 그대로 보여 주기 위해 기본값 + 수정치를 바닐라와 같은 순서로 계산한다.
      */
     private fun readAttributes(buf: ByteBuf) {
         try {
-            if (buf.readVarInt() != selfEntityId) return
+            val id = buf.readVarInt()
+            val mine = id == selfEntityId
+            if (!mine && !world.npcs.knows(id)) return
             repeat(buf.readVarInt().coerceIn(0, 256)) {
                 val attr = buf.readVarInt()
                 val base = buf.readDouble()
@@ -622,15 +632,18 @@ class McConnection(
                         2 -> mulTotal *= 1.0 + amount
                     }
                 }
-                if (attr == ATTR_MAX_HEALTH) {
-                    val withAdd = base + add
-                    val max = ((withAdd + withAdd * mulBase) * mulTotal).toFloat()
+                val withAdd = base + add
+                val value = (withAdd + withAdd * mulBase) * mulTotal
+                if (!mine) {
+                    if (attr == ATTR_SCALE) world.npcs.scale(id, value)
+                } else if (attr == ATTR_MAX_HEALTH) {
+                    val max = value.toFloat()
                     if (max > 0f && max.isFinite()) publishVitals(vitals.copy(maxHealth = max))
                 } else if (attr == ATTR_BLOCK_REACH) {
                     // 실제 게임처럼 0~64 로 묶고, 크리에이티브(5)·서버가 늘린 값이어도 서바이벌 리치(4.5)를 넘지 않는다
-                    val withAdd = base + add
-                    val value = (withAdd + withAdd * mulBase) * mulTotal
                     if (!value.isNaN()) reach = minOf(DoorTargeting.SURVIVAL_REACH, value.coerceIn(0.0, 64.0))
+                } else if (attr == ATTR_ENTITY_REACH) {
+                    if (!value.isNaN()) npcReach = minOf(NpcTargeting.REACH, value.coerceIn(0.0, 64.0))
                 }
             }
         } catch (_: Exception) {
@@ -638,41 +651,49 @@ class McConnection(
     }
 
     /**
-     * 내 엔티티 정보 중 흡수 체력(노란 하트, 플레이어 15번 칸 float)만 읽는다. 1.21.4 형식.
-     * 앞 칸을 건너뛰다 모르는 복잡한 형식(아이템·입자 등)을 만나면 그만 읽는다 (흡수 체력만 못 볼 뿐 접속엔 영향 없음).
+     * 엔티티 정보 중 내 흡수 체력(노란 하트, 플레이어 15번 칸 float)과 NPC 로 보이는 것의 이름표·크기·자세를 읽는다. 1.21.4 형식.
+     * 앞 칸을 건너뛰다 모르는 복잡한 형식(아이템·입자 등)을 만나면 그만 읽는다 (그 뒤의 것만 못 볼 뿐 접속엔 영향 없음).
      */
     private fun readEntityData(buf: ByteBuf) {
         try {
-            if (buf.readVarInt() != selfEntityId) return
+            val id = buf.readVarInt()
+            val mine = id == selfEntityId
+            if (!mine && !world.npcs.knows(id)) return
             while (buf.isReadable) {
                 val index = buf.readUnsignedByte().toInt()
                 if (index == 0xFF) return
-                val type = buf.readVarInt()
-                if (index == META_ABSORPTION && type == 3) {
-                    val absorption = buf.readFloat()
-                    publishVitals(vitals.copy(absorption = absorption.coerceAtLeast(0f)))
-                    continue
-                }
-                when (type) {
-                    0, 8 -> buf.skipBytes(1) // byte, boolean
+                val value: Any? = when (buf.readVarInt()) {
+                    0 -> buf.readByte().toInt()
+                    8 -> buf.readBoolean()
                     1, 12, 14, 15, 20, 21, 22, 27, 28 -> buf.readVarInt() // varint 류
                     2 -> buf.readVarLong()
-                    3 -> buf.skipBytes(4) // float
+                    3 -> buf.readFloat()
                     4 -> buf.readMcString()
-                    5 -> buf.readAnonymousTag()
-                    6 -> if (buf.readBoolean()) buf.readAnonymousTag()
-                    9, 29 -> buf.skipBytes(12) // 회전·벡터 (float 3개)
+                    5 -> ChatText.fromTag(buf.readAnonymousTag()).plain
+                    6 -> if (buf.readBoolean()) ChatText.fromTag(buf.readAnonymousTag()).plain else null
+                    9 -> buf.skipBytes(12) // 회전 (float 3개)
+                    29 -> buf.skipBytes(4).readFloat().also { buf.skipBytes(4) } // 벡터: 가운데(위로 옮김)만
                     10 -> buf.skipBytes(8) // 위치
-                    11 -> if (buf.readBoolean()) buf.skipBytes(8)
-                    13 -> if (buf.readBoolean()) buf.skipBytes(16)
+                    11 -> if (buf.readBoolean()) buf.skipBytes(8) else null
+                    13 -> if (buf.readBoolean()) buf.skipBytes(16) else null
                     16 -> buf.readAnonymousTag()
                     30 -> buf.skipBytes(16) // 쿼터니언
-                    18 -> if (buf.readVarInt() != 0) return // 효과 입자 목록: 빈 목록(효과가 끝남)만 건너뛸 수 있음
+                    18 -> if (buf.readVarInt() != 0) return else null // 효과 입자 목록: 빈 목록(효과가 끝남)만 건너뛸 수 있음
+                    19 -> repeat(3) { buf.readVarInt() } // 주민의 차림
                     else -> return
                 }
+                if (!mine) world.npcs.data(id, index, value)
+                else if (index == META_ABSORPTION && value is Float) publishVitals(vitals.copy(absorption = value.coerceAtLeast(0f)))
             }
         } catch (_: Exception) {
         }
+    }
+
+    /** ViaBackwards 가 사람 모양으로 바꿔 보낸 마네킹(1.21.9 부터의 NPC 전용 엔티티)인지 */
+    private fun isMannequin(id: Int): Boolean = try {
+        viaUser?.getEntityTracker<EntityTracker>(Protocol1_21_9To1_21_7::class.java)?.entity(id)?.has(MannequinData::class.java) == true
+    } catch (_: Exception) {
+        false
     }
 
     private fun applyDimension(type: Int?) {
@@ -705,7 +726,12 @@ class McConnection(
                 sneakTold = false // 프록시가 다른 서버로 옮긴 것일 수 있다 — 새 서버는 웅크림을 모르므로 다음 틱에 다시 알린다
                 // 새 서버(또는 새 캐릭터)는 리치 속성을 기본값부터 다시 보낸다. 누르던 문은 버린다 (든 칸은 새 서버가 알려 줌)
                 reach = DoorTargeting.SURVIVAL_REACH
+                npcReach = NpcTargeting.REACH
+                // 엔티티 번호는 서버마다 따로다 — 앞 서버의 사람·NPC 를 새 서버의 것으로 알면 안 된다
+                world.players.clear()
+                world.npcs.clear()
                 doorJob = null
+                endNpcJob(NpcUse.NOT_READY)
                 doorJobActive.set(false)
                 lookHold = 0
                 pendingUnstash.clear()
@@ -800,6 +826,7 @@ class McConnection(
                 if (menuId > 0) clearMenu()
                 body.stop()
                 cancelDoorJob()
+                endNpcJob(NpcUse.NO_NPC)
                 sneakTold = false // 리스폰하면 서버 쪽은 새 캐릭터다 — 웅크린 채라면 다시 알린다
                 needPlayerLoaded = true
                 respawnPending = false
@@ -813,6 +840,7 @@ class McConnection(
                 hasPosition = false
                 moveState = null
                 state = State.CONFIG
+                endNpcJob(NpcUse.NOT_READY)
                 dropTape()
                 // 이 패킷을 다 처리한 뒤에 답한다: 1.20.1 이하 서버가 LOGIN 을 또 보내면(프록시의 서버 이동) ViaVersion 이 이 패킷을 만들어 건네는데,
                 // 건네는 도중에 바로 답하면 ViaVersion 이 아직 답을 기다리지 않아서 그 뒤로 아무것도 오지 않는다
@@ -855,37 +883,74 @@ class McConnection(
                 val ex = buf.readDouble()
                 val ey = buf.readDouble()
                 val ez = buf.readDouble()
-                if (type == PLAYER_ENTITY_TYPE) world.players[id] = World.Entity(id, uuid, ex, ey, ez)
+                // 같은 번호가 다시 오면 새로 나타난 것이다 (변환기가 마네킹의 이름을 알게 되면 지웠다가 다시 만든다)
+                world.players.remove(id)
+                val npc = world.npcs.add(id, uuid, type, ex, ey, ez, isMannequin(id), players[uuid])
+                if (type == PLAYER_ENTITY_TYPE && !npc) world.players[id] = World.Entity(id, uuid, ex, ey, ez)
             }
             PlayIn.MOVE_ENTITY_POS, PlayIn.MOVE_ENTITY_POS_ROT -> {
-                val e = world.players[buf.readVarInt()]
+                val n = buf.readVarInt()
+                val dx = buf.readShort() / 4096.0
+                val dy = buf.readShort() / 4096.0
+                val dz = buf.readShort() / 4096.0
+                val e = world.players[n]
                 if (e != null) {
-                    e.x += buf.readShort() / 4096.0
-                    e.y += buf.readShort() / 4096.0
-                    e.z += buf.readShort() / 4096.0
+                    e.x += dx
+                    e.y += dy
+                    e.z += dz
+                } else {
+                    world.npcs.move(n, dx, dy, dz)
                 }
             }
             PlayIn.TELEPORT_ENTITY, PlayIn.ENTITY_POSITION_SYNC -> {
-                val e = world.players[buf.readVarInt()]
-                if (e != null) {
+                val n = buf.readVarInt()
+                val e = world.players[n]
+                val old = if (e != null) doubleArrayOf(e.x, e.y, e.z) else world.npcs.at(n)
+                if (old != null) {
                     val nx = buf.readDouble()
                     val ny = buf.readDouble()
                     val nz = buf.readDouble()
                     buf.skipBytes(24 + 8) // 속도, 방향
                     val rel = if (id == PlayIn.TELEPORT_ENTITY && buf.readableBytes() >= 5) buf.readInt() else 0
-                    e.x = if (rel and 1 != 0) e.x + nx else nx
-                    e.y = if (rel and 2 != 0) e.y + ny else ny
-                    e.z = if (rel and 4 != 0) e.z + nz else nz
+                    val ex = if (rel and 1 != 0) old[0] + nx else nx
+                    val ey = if (rel and 2 != 0) old[1] + ny else ny
+                    val ez = if (rel and 4 != 0) old[2] + nz else nz
+                    if (e != null) {
+                        e.x = ex
+                        e.y = ey
+                        e.z = ez
+                    } else {
+                        world.npcs.place(n, ex, ey, ez)
+                    }
                 }
             }
             PlayIn.REMOVE_ENTITIES -> {
                 val n = buf.readVarInt()
-                repeat(n) { world.players.remove(buf.readVarInt()) }
+                repeat(n) {
+                    val gone = buf.readVarInt()
+                    world.players.remove(gone)
+                    world.npcs.remove(gone)
+                }
+            }
+            PlayIn.SET_PASSENGERS -> {
+                // NPC 에 얹힌 이름 글자 (서버는 얹힌 것의 자리를 따로 알려 주지 않는다)
+                val vehicle = buf.readVarInt()
+                val n = buf.readVarInt()
+                if (n in 0..buf.readableBytes()) world.npcs.ride(vehicle, IntArray(n) { buf.readVarInt() })
             }
             UPDATE_TAGS -> refreshServerMenu() // 서버가 데이터팩을 다시 읽음 (/reload)
             PlayIn.OPEN_SCREEN -> {
-                menuId = buf.readVarInt()
-                menuType = buf.readVarInt()
+                val wid = buf.readVarInt()
+                val type = buf.readVarInt()
+                if (type == MENU_MERCHANT) {
+                    // 주민의 거래 창: 거래 목록은 다른 패킷으로 오고 보여 드릴 화면이 없다 → 사람이 닫은 것처럼 바로 닫는다
+                    if (menuId > 0) clearMenu()
+                    send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(wid) }
+                    events.onInfo(tr("거래 창은 아직 보여 드리지 못해 닫았습니다", "Trading windows can't be shown yet, so it was closed"))
+                    return
+                }
+                menuId = wid
+                menuType = type
                 menuTitle = ChatText.fromTag(buf.readAnonymousTag())
                 menuDialog = kr.jamsuham.core.via.ServerDialogs.isDialogWindow(viaUser, menuId)
                 menuSlots = emptyArray()
@@ -1038,7 +1103,10 @@ class McConnection(
                 p = p?.copy(order = order)
             }
             if (actions and 0x80 != 0) buf.readBoolean()
-            if (p != null && !full) players[id] = p
+            if (p != null && !full) {
+                players[id] = p
+                if (actions and 0x21 != 0) world.npcs.named(p)
+            }
         }
         schedulePlayersFlush()
     }
@@ -1309,6 +1377,15 @@ class McConnection(
     @Volatile var doorStashFailedAt = 0L
         private set
 
+    /**
+     * 고개를 [want] 쪽으로 — 실제 게임처럼 가까운 쪽으로 돈다: 180 도와 -180 도는 같은 쪽이고, 170 도에서 -170 도는 20 도만 돈다.
+     * 각도를 그대로 넣으면 한 틱에 한 바퀴 가까이 돈 것이 되어 사람 같지 않다 (이벤트 루프에서만)
+     */
+    private fun turnTo(want: Float) {
+        val d = (want.toDouble() - yaw) % 360
+        yaw = (yaw + if (d > 180) d - 360 else if (d < -180) d + 360 else d).toFloat()
+    }
+
     private fun eyeHeight() = if (body.sneaking) DoorTargeting.SNEAK_EYE else DoorTargeting.EYE
 
     /** 지금 손이 닿는 문 (화면이 0.1초마다 읽음, 아무 스레드에서나). 접속·위치·자료가 준비되지 않았으면 null */
@@ -1485,7 +1562,7 @@ class McConnection(
         if (job.phase != DOOR_LOOK) return
         val aim = if (menuId > 0) null else doorAimNow(job)
         if (aim == null) return endDoorJob(restore = true)
-        yaw = aim.yaw
+        turnTo(aim.yaw)
         pitch = aim.pitch
         lookHold = 2
         job.phase = DOOR_USE
@@ -1511,6 +1588,119 @@ class McConnection(
         }
         if (restore && job.stashed) job.stash?.let { unstash(Unstash(it, job.restoreTo)) }
         doorJobActive.set(false)
+    }
+
+    // ------------------------------------------------------------------ NPC 우클릭 (설계 docs/superpowers/specs/2027-01-01-npc-interaction-design.md)
+
+    /** NPC 를 누를 수 있는 거리: 3칸과 서버가 보낸 entity_interaction_range(속성 9) 중 작은 것. 로그인 패킷을 받을 때마다 3칸으로 돌아간다 */
+    @Volatile private var npcReach = NpcTargeting.REACH
+
+    /** 누르는 중인 NPC (이벤트 루프에서만). [looked] 고개를 돌려 두었고 다음 틱에 누를 차례, [tries] 고개를 돌린 횟수 */
+    private class NpcJob(val id: Int, val done: (NpcUse) -> Unit) {
+        var looked = false
+        var tries = 0
+    }
+
+    /** 누르기를 받아서 끝날 때까지는 문과 같은 [doorJobActive] 가 켜져 있다 — 둘을 한꺼번에 누르지 않는다 */
+    private var npcJob: NpcJob? = null
+
+    /** 지금 누를 것이 NPC 면 그 겨냥, 문이 먼저거나 아무것도 없으면 null (화면이 0.1초마다 읽음, 아무 스레드에서나) */
+    fun npcTarget(): NpcAim? {
+        if (state != State.PLAY || !hasPosition || !Collision.loaded) return null
+        val npc = NpcTargeting.find(world, x, y + eyeHeight(), z, npcReach, yaw, pitch) ?: return null
+        val door = doorTarget() ?: return npc
+        return npc.takeIf { aimBefore(npc, door, yaw) }
+    }
+
+    private fun npcAimNow(id: Int) = NpcTargeting.aim(world, id, x, y + eyeHeight(), z, npcReach, yaw, pitch)
+
+    /**
+     * [id] NPC 를 실제 게임처럼 주 손으로 우클릭한다: 고개를 그 NPC 로 → 다음 틱에, 그 고개로 곧게 보아 아직 닿으면 누른다.
+     * 그사이 움직여 빗나가면 다시 겨눈다(세 번까지). 손에 든 것은 그대로 둔다. 아무 스레드에서나 불러도 되고,
+     * 결과는 [done] 으로 꼭 한 번 온다 (아무 스레드에서나 — 누르면 무슨 일이 일어날지는 서버가 정하므로 SENT 는 "눌렀다"까지다)
+     */
+    fun useNpc(id: Int, done: (NpcUse) -> Unit) {
+        val ch = channel
+        if (ch == null || closed.get() || state != State.PLAY || !hasPosition || !Collision.loaded) return done(NpcUse.NOT_READY)
+        if (menuId > 0) return done(NpcUse.MENU_OPEN)
+        if (doorJobActive.get() || System.currentTimeMillis() < doorBusyUntil) return done(NpcUse.BUSY)
+        if (npcAimNow(id) == null) return done(NpcUse.NO_NPC)
+        if (!doorJobActive.compareAndSet(false, true)) return done(NpcUse.BUSY)
+        ch.eventLoop().execute {
+            // 받은 뒤 여기 오기 전에 다시 로그인했으면 그사이 다른 누르기가 또 받아졌을 수 있다 — 앞의 것도 답을 주고 끝낸다
+            endNpcJob(NpcUse.NOT_READY)
+            doorJobActive.set(true)
+            npcJob = NpcJob(id, done)
+            if (closed.get() || state != State.PLAY) endNpcJob(NpcUse.NOT_READY) else wakeTicks()
+        }
+    }
+
+    /**
+     * 낮은 단계 NPC 우클릭: 그 엔티티의 발에서 [dx]·[dy]·[dz] 떨어진 점을 바로 누른다. 고르기·리치·가림·고개 돌리기 없이 보내므로
+     * 화면에서 부르지 말 것 (`harness npcvia` 가 버전 변환을 볼 때만 씀). 아무 스레드에서나 불러도 된다
+     */
+    fun useEntityAt(entity: Int, dx: Float, dy: Float, dz: Float, swing: Boolean): Boolean {
+        val ch = channel ?: return false
+        if (state != State.PLAY) return false
+        ch.eventLoop().execute { if (state == State.PLAY) sendInteract(entity, dx, dy, dz, swing) }
+        return true
+    }
+
+    /** 엔티티 우클릭 한 벌(주 손): 어디를 눌렀는지 적은 것 + 그냥 누른 것. 왼손은 보내지 않는다 — 플러그인이 두 번 누른 것으로 보지 않게 (이벤트 루프에서만) */
+    private fun sendInteract(entity: Int, dx: Float, dy: Float, dz: Float, swing: Boolean) {
+        send(PlayOut.INTERACT) {
+            it.writeVarInt(entity)
+            it.writeVarInt(2) // 자리를 누름
+            it.writeFloat(dx); it.writeFloat(dy); it.writeFloat(dz)
+            it.writeVarInt(0) // 주 손
+            it.writeBoolean(body.sneaking)
+        }
+        send(PlayOut.INTERACT) {
+            it.writeVarInt(entity)
+            it.writeVarInt(0) // 우클릭
+            it.writeVarInt(0) // 주 손
+            it.writeBoolean(body.sneaking)
+        }
+        if (swing) send(PlayOut.SWING) { it.writeVarInt(0) }
+    }
+
+    /** 틱 앞쪽(이동 전): 앞 틱에 보낸 고개로 아직 닿으면 누른다 — 실제 게임처럼 그 틱의 이동 패킷보다 먼저 (이벤트 루프에서만) */
+    private fun npcBeforeMove() {
+        val job = npcJob ?: return
+        if (!job.looked) return
+        if (menuId > 0) return endNpcJob(NpcUse.MENU_OPEN)
+        val hit = NpcTargeting.along(world, job.id, x, y + eyeHeight(), z, npcReach, sentYaw, sentPitch)
+        when {
+            hit != null -> {
+                sendInteract(hit.entity, hit.dx.toFloat(), hit.dy.toFloat(), hit.dz.toFloat(), hit.swing)
+                doorBusyUntil = System.currentTimeMillis() + DOOR_COOLDOWN_MS
+                endNpcJob(NpcUse.SENT)
+            }
+            job.tries >= NPC_TRIES -> endNpcJob(NpcUse.MOVED)
+            else -> job.looked = false // 이 틱에 다시 겨눈다
+        }
+    }
+
+    /** 틱 뒤쪽(이동 뒤, 이동 패킷 앞): 고개를 NPC 로 — 이 틱의 이동 패킷에 실린다 (이벤트 루프에서만) */
+    private fun npcLook() {
+        val job = npcJob ?: return
+        if (job.looked) return
+        if (menuId > 0) return endNpcJob(NpcUse.MENU_OPEN)
+        val aim = npcAimNow(job.id) ?: return endNpcJob(NpcUse.NO_NPC)
+        turnTo(aim.yaw)
+        pitch = aim.pitch
+        lookHold = 2
+        job.looked = true
+        job.tries++
+    }
+
+    /** NPC 누르기를 끝내고 알린다. 눌렀으면 그 틱의 이동 패킷까지 고개를 그대로 둔다 (이벤트 루프에서만) */
+    private fun endNpcJob(result: NpcUse) {
+        val job = npcJob ?: return
+        npcJob = null
+        if (result != NpcUse.SENT) lookHold = 0
+        doorJobActive.set(false)
+        job.done(result)
     }
 
     /**
@@ -1575,8 +1765,9 @@ class McConnection(
         }
         sentYaw = yaw
         sentPitch = pitch
-        // 누르던 문은 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸·가방으로 옮긴 아이템은 되돌린다
+        // 누르던 문·NPC 는 그만둔다 (자리가 바뀌어 겨눈 방향이 맞지 않음). 바꿔 든 칸·가방으로 옮긴 아이템은 되돌린다
         cancelDoorJob()
+        endNpcJob(NpcUse.NO_NPC)
         if (needPlayerLoaded) {
             needPlayerLoaded = false
             send(PlayOut.PLAYER_LOADED)
@@ -1864,10 +2055,12 @@ class McConnection(
         val moving = dx != 0.0 || dz != 0.0
         if ((moving || wantsJump) && input and 0x0F == 0) walkedAt = tapeClock()
         applySneak(moving, wantsJump)
-        // 문 누르기: 우클릭은 실제 게임처럼 그 틱의 이동 패킷보다 먼저 나간다
+        // 문·NPC 누르기: 우클릭은 실제 게임처럼 그 틱의 이동 패킷보다 먼저 나간다
         doorBeforeMove()
+        npcBeforeMove()
         if (!body.advance(dx, dz, wantsJump, canWalk)) {
             doorLook()
+            npcLook()
             val now = System.currentTimeMillis()
             val turned = yaw != sentYaw || pitch != sentPitch
             val remind = now - lastIdleSendMs >= IDLE_TICK_MS - 10
@@ -1885,24 +2078,27 @@ class McConnection(
             }
             if (lookHold > 0) lookHold--
             // 가방을 쓰는 누르기가 이 틱에 끝났으면 한 틱 더 빠르게 — 그동안 눌러 둔 조이스틱으로 바로 걷기 시작하게
-            return doorJob != null || frozen || tape.run != null
+            return doorJob != null || npcJob != null || frozen || tape.run != null
         }
         lastIdleSendMs = System.currentTimeMillis()
-        // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X). 문을 누르는 동안은 문 쪽을 그대로 본다
-        if (moving && lookHold == 0) yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
+        // 바라보는 방향: 0 = 남(+Z), 90 = 서(-X), 180 = 북(-Z), 270 = 동(+X). 문·NPC 를 누르는 동안은 그쪽을 그대로 본다
+        if (moving && lookHold == 0) turnTo(Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat())
         doorLook()
+        npcLook()
         sendPosRot()
         if (lookHold > 0) lookHold--
         return true
     }
 
     /**
-     * 녹음의 다음 틱을 기다리는 틱: 몸은 그 자리에 두고(속도도 버리지 않는다) 문 누르기만 이어 간다.
+     * 녹음의 다음 틱을 기다리는 틱: 몸은 그 자리에 두고(속도도 버리지 않는다) 문·NPC 누르기만 이어 간다.
      * 여기서 미끄러지거나 떨어지면 화면이 계산한 길과 달라진다.
      */
     private fun tickWaiting(): Boolean {
         doorBeforeMove()
+        npcBeforeMove()
         doorLook()
+        npcLook()
         if (yaw != sentYaw || pitch != sentPitch) sendRot()
         if (lookHold > 0) lookHold--
         return true
@@ -2137,6 +2333,8 @@ class McConnection(
         private const val STASH_WAIT_TICKS = 20
         /** 우클릭 뒤 다음 누르기를 받지 않는 시간 (실제 게임의 우클릭 간격 4틱) */
         private const val DOOR_COOLDOWN_MS = 200L
+        /** 움직이는 NPC 를 겨눠 보는 횟수 */
+        private const val NPC_TRIES = 3
         /** 땅에 가만히 서 있을 때 깨어나는 간격 = 위치를 다시 보내는 간격 */
         const val IDLE_TICK_MS = 1000L
 
@@ -2278,10 +2476,16 @@ internal object ConfigIn {
 internal const val ATTR_MAX_HEALTH = 18
 /** 1.21.4 속성 번호: block_interaction_range (블록을 누를 수 있는 거리, 기본 4.5) */
 internal const val ATTR_BLOCK_REACH = 6
+/** 1.21.4 속성 번호: entity_interaction_range (엔티티를 누를 수 있는 거리, 기본 3) */
+internal const val ATTR_ENTITY_REACH = 9
+/** 1.21.4 속성 번호: scale (엔티티의 크기 배율) */
+internal const val ATTR_SCALE = 24
 /** 메뉴 창의 최대 칸 수 (큰 상자 54 + 내 인벤토리 36, 여유 포함) */
 internal const val MAX_MENU_SLOTS = 256
 /** 크래프터 메뉴(crafter_3x3) 종류 번호: 결과 칸이 내 인벤토리 뒤에 있어서 내 인벤토리가 9번 칸부터 시작한다 */
 internal const val MENU_CRAFTER = 7
+/** 주민·떠돌이 상인의 거래 창(merchant) 종류 번호 */
+internal const val MENU_MERCHANT = 19
 /** 접속자 목록에 담는 최대 인원 */
 internal const val MAX_TAB_PLAYERS = 2000
 
@@ -2320,6 +2524,7 @@ internal object PlayIn {
     const val MOVE_ENTITY_POS = 0x2F
     const val MOVE_ENTITY_POS_ROT = 0x30
     const val REMOVE_ENTITIES = 0x47
+    const val SET_PASSENGERS = 0x65
     const val SECTION_BLOCKS_UPDATE = 0x4E
     const val TELEPORT_ENTITY = 0x77
     const val CHUNK_BATCH_FINISHED = 0x0C
@@ -2371,6 +2576,7 @@ internal object PlayOut {
     const val MOVE_PLAYER_ROT = 0x1E
     const val SWING = 0x3A
     const val USE_ITEM_ON = 0x3C
+    const val INTERACT = 0x18
     const val PLAYER_COMMAND = 0x28
     const val PLAYER_INPUT = 0x29
     const val PLAYER_LOADED = 0x2A

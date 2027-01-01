@@ -451,3 +451,6 @@ object NpcTargeting {
         }
     }
 }
+
+/** NPC 누르기의 결과 ([McConnection.useNpc][kr.jamsuham.core.net.McConnection.useNpc]). MOVED = 세 번 겨눠도 그때마다 움직여서 누르지 않음 */
+enum class NpcUse { SENT, NOT_READY, MENU_OPEN, NO_NPC, BUSY, MOVED }
