@@ -269,10 +269,13 @@ fun dialogNoteTest(): Boolean {
 }
 
 /** JSON → NBT (시험용: 객체 = CompoundTag, 배열 = 같은 종류의 ListTag(빈 배열은 CompoundTag 목록), 정수 = IntTag, 참거짓 = ByteTag) */
-private fun nbtOf(e: com.google.gson.JsonElement): com.viaversion.nbt.tag.Tag = when {
+internal fun nbtOf(e: com.google.gson.JsonElement): com.viaversion.nbt.tag.Tag = when {
     e.isJsonObject -> com.viaversion.nbt.tag.CompoundTag().apply { for ((k, v) in e.asJsonObject.entrySet()) put(k, nbtOf(v)) }
     e.isJsonArray -> {
-        val items = e.asJsonArray.map { nbtOf(it) }
+        // 종류가 섞인 목록은 1.21.5+ 서버처럼 묶음이 아닌 것을 {"": 값} 으로 싼다
+        val items = e.asJsonArray.map { nbtOf(it) }.let { all ->
+            if (all.map { it.javaClass }.toSet().size <= 1) all else all.map { if (it is com.viaversion.nbt.tag.CompoundTag) it else com.viaversion.nbt.tag.CompoundTag().apply { put("", it) } }
+        }
         @Suppress("UNCHECKED_CAST")
         val list = com.viaversion.nbt.tag.ListTag((items.firstOrNull()?.javaClass ?: com.viaversion.nbt.tag.CompoundTag::class.java) as Class<com.viaversion.nbt.tag.Tag>)
         items.forEach { list.add(it) }
@@ -283,7 +286,7 @@ private fun nbtOf(e: com.google.gson.JsonElement): com.viaversion.nbt.tag.Tag = 
     else -> com.viaversion.nbt.tag.StringTag(e.asString)
 }
 
-private fun dialogOf(json: String): com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Dialog {
+internal fun dialogOf(json: String): com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Dialog {
     val tag = nbtOf(com.google.gson.JsonParser.parseString(json)) as com.viaversion.nbt.tag.CompoundTag
     kr.jamsuham.core.via.DialogClicks.fixLabels(tag)
     return com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Dialog(null, null, tag)
@@ -344,6 +347,9 @@ fun dialogClicksTest(file: String?): Boolean {
     val body = (d.widgets()[0] as com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.widget.TextWidget).label()
     c.check("그림 글자 본문은 읽을 수 있는 글만 (${body})", (body as? com.viaversion.nbt.tag.StringTag)?.value == "환영합니다! Tester X\n주간 인기도 +10 배아진유램 링크 쪽 추천")
     c.check("바꾼 본문은 해석기가 읽음", runCatching { fix(body) }.isSuccess)
+    val wrapped = dialogOf("""{"type":"minecraft:notice","title":"t","body":{"type":"minecraft:plain_message","contents":{"text":"","extra":[{"text":"\ue001첫 줄","font":"test:ui"},{"":"\n"},{"text":"둘째 줄"},{"":""}]}}}""")
+    kr.jamsuham.core.via.DialogClicks.prepare(wrapped)
+    c.check("섞인 목록의 글({\"\": \"\\n\"})도 읽음 — 줄이 붙지 않음 (${describeWidget(wrapped.widgets()[0])})", describeWidget(wrapped.widgets()[0]).contains("첫 줄\n둘째 줄"))
     c.check("보이는 글이 이름, 설명은 마우스를 올렸을 때의 글", ws[1] == "버튼:환영합니다! Tester[내정보 / 내 정보를 확인합니다.]{${d.widgets().let { (it[1] as com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Button).clickEvent() }}}")
     val info = (d.widgets()[1] as com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Button).clickEvent()
     c.check("누르면 서버로 같은 신호 (custom id·payload)", info?.getString("action") == "custom" && info.getString("id") == "test:menu" &&

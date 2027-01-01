@@ -41,8 +41,8 @@ object DialogClicks {
 
     class Piece(val text: String, val click: CompoundTag?, val hover: Tag?, val font: Boolean, val index: Int)
 
-    /** [tag] = 1.21.6 다이얼로그 버튼 모양, [lore] = 메뉴 아이템의 설명 줄 */
-    class Spec(val tag: CompoundTag, val lore: List<String>)
+    /** [tag] = 1.21.6 다이얼로그 버튼 모양, [lore] = 메뉴 아이템의 설명 줄, [named] = 글·설명에서 얻은 이름인지 (아니면 "버튼 3" 처럼 차례로 붙인 것) */
+    class Spec(val tag: CompoundTag, val lore: List<String>, val named: Boolean)
 
     /** [contents] = 바꾼 본문 글 (null 이면 남길 글이 없음), [buttons] = 버튼 */
     class Rewrite(val contents: Tag?, val buttons: List<Spec>)
@@ -114,22 +114,34 @@ object DialogClicks {
         val clicky = w.out.any { it.click != null }
         val glyphy = w.out.any { it.font || hasPua(it.text) }
         if (!clicky && !glyphy && !w.stop) return null
-        val groups = LinkedHashMap<String, MutableList<Piece>>()
-        for (p in w.out) {
-            val c = p.click ?: continue
-            groups.getOrPut(c.toString()) { ArrayList() } += p
-        }
-        val buttons = ArrayList<Spec>()
-        var n = 0
-        for (ps in groups.values) {
-            if (budget[0] <= 0) break
-            val b = button(ps, ++n) ?: continue
-            buttons += b
-            budget[0]--
-        }
+        val buttons = specs(w.out, budget).values.toList()
         // 그림 글자 본문(또는 너무 커서 다 못 읽은 본문)은 읽을 수 있는 글만, 아니면 모양은 그대로 두고 누르기만 뺀다
         val contents: Tag? = if (glyphy || w.stop) readable(w.out)?.let { StringTag(it) } else strip(label.copy(), 0)
         return Rewrite(contents, buttons)
+    }
+
+    /** 글의 누르는 글자를 나온 차례대로: 동작 태그의 글 → 버튼 (창을 그대로 그리는 쪽도 같은 묶음을 쓴다 — `WindowReader`) */
+    fun clicks(label: Tag, budget: IntArray): Map<String, Spec> {
+        val w = Walk()
+        walk(label, null, null, false, 0, w, emptyList())
+        return specs(w.out, budget)
+    }
+
+    private fun specs(out: List<Piece>, budget: IntArray): Map<String, Spec> {
+        val groups = LinkedHashMap<String, MutableList<Piece>>()
+        val keys = java.util.IdentityHashMap<CompoundTag, String>() // 한 태그를 여러 조각이 물려받는다
+        for (p in out) {
+            val c = p.click ?: continue
+            groups.getOrPut(keys.getOrPut(c) { c.toString() }) { ArrayList() } += p
+        }
+        val made = LinkedHashMap<String, Spec>()
+        var n = 0
+        for ((key, ps) in groups) {
+            if (budget[0] <= 0) break
+            made[key] = button(ps, ++n) ?: continue
+            budget[0]--
+        }
+        return made
     }
 
     /** 글 조각을 차례대로 (스타일은 부모에서 물려받음 — 목록 [a, b, c] 는 a 의 extra 에 b, c 를 붙인 것과 같다) */
@@ -149,6 +161,7 @@ object DialogClicks {
                 if (items.isNotEmpty()) walk(items[0], click, hover, font, depth + 1, w, items.subList(1, items.size) + after)
             }
             is CompoundTag -> {
+                unwrap(t)?.let { return walk(it, click, hover, font, depth + 1, w, after) }
                 val c = ((t["click_event"] ?: t["clickEvent"]) as? CompoundTag)?.takeIf { it["action"] is StringTag } ?: click
                 val h = t["hover_event"] ?: t["hoverEvent"] ?: hover
                 val f = font || (t["font"] as? StringTag)?.value.let { it != null && it != "minecraft:default" && it != "default" }
@@ -164,6 +177,9 @@ object DialogClicks {
             else -> {}
         }
     }
+
+    /** NBT 목록은 한 종류만 담는다 → 1.21.5+ 서버는 섞인 목록에서 묶음이 아닌 것(줄바꿈 글 등)을 `{"": 값}` 으로 싼다. 그 속의 것, 싼 것이 아니면 null */
+    fun unwrap(t: CompoundTag): Tag? = if (t.size() == 1) t[""] else null
 
     private fun add(text: String, click: CompoundTag?, hover: Tag?, font: Boolean, w: Walk) {
         if (text.isEmpty() && click == null) return
@@ -268,6 +284,7 @@ object DialogClicks {
         val name = hv.name?.let { nameOf(it) }
         val label: Tag
         val lore: List<String>
+        var named = true
         when {
             visible.codePointCount(0, visible.length) >= 2 || (visible.isNotEmpty() && hv.name == null && hv.lines.isEmpty()) -> {
                 label = StringTag(cut(visible, LABEL_MAX))
@@ -294,6 +311,7 @@ object DialogClicks {
             else -> {
                 label = StringTag(cut(fallback(action, click, n), LABEL_MAX))
                 lore = emptyList()
+                named = false
             }
         }
         val lines = lore.take(LORE_LINES).map { cut(it, LORE_MAX) }
@@ -303,7 +321,7 @@ object DialogClicks {
             if (tip.isNotEmpty()) put("tooltip", StringTag(tip))
             put("action", click.copy().apply { put("type", remove("action")) })
         }
-        return Spec(tag, lines)
+        return Spec(tag, lines, named)
     }
 
     /** 마우스를 올렸을 때: [name] = 아이템 이름 태그(아이템일 때), [lines] = 읽을 수 있는 줄 ("클릭 시, " 뺌) */
