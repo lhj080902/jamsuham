@@ -39,6 +39,8 @@ private const val STAND = 5
 private val HUMAN = UUID.fromString("0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f1")
 private val CITIZENS = UUID.fromString("0f1e2d3c-4b5a-2978-8695-a4b3c2d1e0f1")
 
+private fun millis(job: () -> Unit): Double { val t = System.nanoTime(); job(); return (System.nanoTime() - t) / 1e6 }
+
 private fun info(uuid: UUID, name: String, shown: String? = null) = PlayerInfo(uuid, name, shown?.let { ChatText.fromLegacy(it) }, 0, 0, null, 0)
 
 /** 내 자리 (8.5, 64, 8.5) 에서 보이는 NPC */
@@ -106,12 +108,18 @@ private fun npcMemory(c: Checks) {
     c.check("24자까지", nameOf { put(1, VILLAGER); data(1, 2, "가".repeat(40)) } == "가".repeat(24))
     c.check("잘린 이모지 반쪽이 안 남음", nameOf { put(1, VILLAGER); data(1, 2, "가".repeat(23) + "\uD83D\uDE00") } == "가".repeat(23))
     c.check("제어 문자·그림 글자를 뺌", nameOf { put(1, VILLAGER); data(1, 2, "\uE000상\u0007점\u200B") } == "상 점")
-    c.check("interaction 의 이름표는 게임에 안 보이므로 쓰지 않음", nameOf { put(1, INTERACTION); data(1, 2, "shop_1"); data(1, 3, true) } == "NPC")
+    c.check("interaction 의 이름표: 늘 보이게 한 것은 게임도 그림(Citizens 의 이름표 방식 하나)", nameOf { put(1, INTERACTION); data(1, 2, "잠수 상점"); data(1, 3, true) } == "잠수 상점")
+    c.check("숨긴 것은 플러그인이 적어 둔 번호라 쓰지 않음", nameOf { put(1, INTERACTION); data(1, 2, "shop_1") } == "NPC")
     c.check("목록 이름이 나중에 옴(FancyNpcs)", Npcs().run {
         put(1, PLAYER, info = info(HUMAN, "§a§b§c§d"))
         val before = seen().single().name
         named(info(HUMAN, "§a§b§c§d", "강화 상인"))
         before == "NPC" && seen().single().name == "강화 상인"
+    })
+    c.check("같은 UUID 로 새로 나타나고 옛것이 사라져도 목록 이름을 받음", Npcs().run {
+        put(1, PLAYER, info = info(HUMAN, "§a§b")); put(2, PLAYER, info = info(HUMAN, "§a§b")); remove(1)
+        named(info(HUMAN, "§a§b", "강화 상인"))
+        seen().single().name == "강화 상인"
     })
     c.check("남의 목록 이름은 상관없음", nameOf { put(1, PLAYER, uuid = CITIZENS, info = info(CITIZENS, "Shop")); named(info(HUMAN, "Steve", "스티브")) } == "Shop")
     c.check("이름표를 지우면 다시 계정 이름", nameOf { put(1, PLAYER, uuid = CITIZENS, info = info(CITIZENS, "Shop")); data(1, 2, "잠깐"); data(1, 2, null) } == "Shop")
@@ -119,6 +127,8 @@ private fun npcMemory(c: Checks) {
     // 4. 머리 위 글자
     c.check("바로 위의 글자(옆 0.6·위 3.4)", nameOf { put(1, VILLAGER); put(2, TEXT, x = 9.1, y = 67.4); data(2, 23, "도구 상점") } == "도구 상점")
     c.check("옆 0.8칸은 아님", nameOf { put(1, VILLAGER); put(2, TEXT, x = 9.3, y = 66.0); data(2, 23, "옆집") } == "NPC")
+    c.check("앞뒤로 0.8칸도, 비스듬히 0.85칸도 아님",
+        listOf(8.5 to 7.3, 9.1 to 7.1).all { (x, z) -> nameOf { put(1, VILLAGER); put(2, TEXT, x = x, y = 66.0, z = z); data(2, 23, "옆집") } == "NPC" })
     c.check("위 3.6칸은 아님", nameOf { put(1, VILLAGER); put(2, TEXT, y = 67.6); data(2, 23, "간판") } == "NPC")
     c.check("발 아래(0.6칸)는 아님", nameOf { put(1, VILLAGER); put(2, TEXT, y = 63.4); data(2, 23, "바닥") } == "NPC")
     c.check("발밑 0.3칸은 됨", nameOf { put(1, VILLAGER); put(2, TEXT, y = 63.7); data(2, 23, "도구 상점") } == "도구 상점")
@@ -137,6 +147,9 @@ private fun npcMemory(c: Checks) {
     c.check("얹힌 글자는 자리가 멀어도(서버가 자리를 안 알려 줌)", nameOf {
         put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(7, 2))
     } == "얹힌 이름")
+    c.check("남에게 얹힌 글자는 내 이름이 아님", npcs {
+        put(1, VILLAGER); put(3, VILLAGER, x = 12.5); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(3, intArrayOf(2))
+    }.seen().map { it.name } == listOf("NPC", "얹힌 이름"))
     c.check("얹힌 글자가 여럿이면 위로 더 옮겨 그린 것", nameOf {
         put(1, VILLAGER)
         put(2, TEXT); data(2, 23, "아랫줄"); data(2, 11, 0.2f)
@@ -146,9 +159,23 @@ private fun npcMemory(c: Checks) {
     c.check("탔던 것이 사라진 뒤 같은 번호가 다시 나타나도 얹힌 것이 아님", nameOf {
         put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(2)); remove(1); put(1, VILLAGER)
     } == "NPC")
+    c.check("다른 것에 누가 타고 내린 것은 상관없음", nameOf {
+        put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(2)); ride(77, intArrayOf(9)); ride(77, intArrayOf())
+    } == "얹힌 이름")
     c.check("내려오면 제자리의 글자로", nameOf {
         put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(2)); ride(1, intArrayOf())
     } == "NPC")
+    // 이름표 플러그인은 사람에게 글자를 얹는다. 서버는 얹힌 것의 자리를 안 알려 줘서, 그 사람이 떠나도 적어 둔 자리는 처음 그대로다
+    fun Npcs.steve() { put(50, PLAYER, x = 8.9, info = info(HUMAN, "Steve_1")) }
+    fun Npcs.nameTag() { put(2, TEXT, x = 8.9, y = 66.0); data(2, 23, "Steve_1") }
+    c.check("사람에게 얹힌 이름표는 그 자리에 선 NPC 의 이름이 아님", nameOf { put(1, VILLAGER); steve(); nameTag(); ride(50, intArrayOf(2), true) } == "NPC")
+    c.check("옆에 사람이 나타나도 떠 있는 글자는 그대로 이름", nameOf { put(1, VILLAGER); nameTag(); steve() } == "Steve_1")
+    c.check("그 사람이 나중에 나타나도", nameOf { put(1, VILLAGER); nameTag(); ride(50, intArrayOf(2)); steve() } == "NPC")
+    c.check("그 사람이 사라진 뒤에도", nameOf { put(1, VILLAGER); steve(); nameTag(); ride(50, intArrayOf(2), true); remove(50) } == "NPC")
+    c.check("사람에게서 내리면 제자리의 글자", nameOf { put(1, VILLAGER); steve(); nameTag(); ride(50, intArrayOf(2), true); ride(50, intArrayOf(), true) } == "Steve_1")
+    c.check("사람에게서 다른 것으로 옮겨 얹혀도 제자리의 글자", nameOf { put(1, VILLAGER); steve(); nameTag(); ride(50, intArrayOf(2), true); ride(77, intArrayOf(2)) } == "Steve_1")
+    c.check("사람이 아닌 것(안 보이는 슬라임 등)에 얹힌 글자는 제자리의 글자",
+        nameOf { put(1, VILLAGER); put(2, TEXT, y = 66.0); data(2, 23, "잠수 상점"); ride(77, intArrayOf(2)) } == "잠수 상점")
     c.check("글자가 사라지면 다시 NPC", nameOf { put(1, VILLAGER); put(2, TEXT, y = 66.0); data(2, 23, "잠수 상점"); remove(2) } == "NPC")
     fun stand(flags: Int, y: Double, shown: Boolean = true) = nameOf {
         put(1, VILLAGER); put(2, STAND, y = y); data(2, 2, "거치대 이름"); data(2, 3, shown); data(2, 15, flags)
@@ -245,6 +272,32 @@ private fun npcMemory(c: Checks) {
         repeat(20) { seen() }
         val ms = (System.nanoTime() - t) / 20 / 1e6
         c.check("가득 차도 한 번 보는 데 50ms 안 (%.1fms)".format(ms), ms < 50 && seen().size == 100)
+    }
+    // 8MB 짜리 패킷 하나로 네트워크 스레드(잠수 모두가 같이 씀)를 붙잡지 못하게
+    Npcs().run {
+        put(9000, VILLAGER)
+        for (i in 1..500) { put(i, TEXT, x = 40.0); put(500 + i, STAND, x = 40.0) }
+        data(1, 23, "얹힌 이름")
+        val riders = IntArray(8_000_000) { 1_000_000 + it }.also { it[it.size - 1] = 1 }
+        val ms = millis { ride(9000, riders) }
+        c.check("얹힌 것이 800만 개라고 해도 0.5초 안, 맨 끝의 글자도 알아봄 (%.0fms)".format(ms), ms < 500 && seen().single().name == "얹힌 이름")
+    }
+    Npcs().run {
+        for (i in 1..500) { put(i, PLAYER, uuid = UUID(0x2000L, i.toLong())); put(500 + i, INTERACTION); put(1000 + i, VILLAGER); put(1500 + i, FOX) }
+        val steve = info(HUMAN, "Steve")
+        val ms = millis { repeat(470_000) { named(steve) } }
+        c.check("접속자 목록의 이름이 47만 줄 바뀌어도 0.5초 안 (%.0fms)".format(ms), ms < 500 && knows(500))
+    }
+
+    // 10. 네트워크 스레드가 옮기는 도중에 화면이 물음
+    Npcs().run {
+        for (i in 1..300) put(i, VILLAGER, x = i.toDouble())
+        val moving = AtomicBoolean(true)
+        val mover = thread { val r = java.util.Random(1); while (moving.get()) place(1 + r.nextInt(300), r.nextDouble() * 300, 64.0, r.nextDouble() * 300) }
+        val broke = (1..500).mapNotNull { runCatching { seen() }.exceptionOrNull() }
+        moving.set(false)
+        mover.join()
+        c.check("300개가 쉬지 않고 움직이는 동안 500번 물어도 오류 없음 (${broke.size}번 ${broke.firstOrNull()})", broke.isEmpty())
     }
 }
 
@@ -421,6 +474,17 @@ private fun npcTargets(c: Checks) {
     repeat(20) { find() }
     val ms = (System.nanoTime() - t) / 20 / 1e6
     c.check("NPC 500개·사람 200명에 파묻혀도 한 번 고르는 데 20ms 안 (%.1fms)".format(ms), ms < 20)
+    // 악의적인 서버: 한 자리에 종류마다 500개씩 겹치고, 안 보이는 사람이 내 눈을 덮어 어디를 겨눠도 막힘. 이름도 없어 먼 글자를 모두 훑는다
+    scene {
+        for (i in 1..500) { put(i, PLAYER, uuid = CITIZENS); put(500 + i, INTERACTION); put(1000 + i, VILLAGER); put(1500 + i, FOX) }
+        for (i in 2001..2500) { put(i, TEXT, x = 40.0); data(i, 23, "먼 글자"); put(500 + i, STAND, x = 40.0); data(500 + i, 2, "먼 글자"); data(500 + i, 3, true) }
+    }
+    person(5000, 8.5, 8.5)
+    find()
+    val worst = millis { find() }
+    c.check("한 자리에 2,000개를 겹치고 내 눈을 가려도 한 번 고르는 데 50ms 안 (%.0fms)".format(worst), worst < 50 && find() == null)
+    w.players.clear()
+    c.check("가린 사람이 비키면 누를 수 있음", find() != null)
 }
 
 /** 찾아보기용 기록(`-Djamsuham.npcDump=<폴더>`): 둘레에 있는 것을 종류대로 적되, 진짜 사람의 닉네임은 남기지 않는다 */
@@ -611,6 +675,15 @@ private fun NpcScene.seeing() {
     run("meta 104 [[8,\"float\",2],[9,\"float\",3]]"); check("누르는 자리의 너비·높이", waitFor(2_000) { seen(104)?.parts?.first()?.let { abs(it.maxX - it.minX - 2) < 1e-6 && abs(it.maxY - it.minY - 3) < 1e-6 } == true })
     run("put interaction 107 2.5 64 2.5", "put text_display 108 14.5 64 14.5", "meta 108 [[23,\"component\",\"얹힌 글자\"]]", "ride 107 108")
     check("얹힌 글자가 이름 (${seen(107)?.name})", waitFor(2_000) { seen(107)?.name == "얹힌 글자" })
+    // 이름표 플러그인: 사람과 나에게 얹은 글자가 그 옆에 선 이름 없는 NPC 의 이름이 되면 안 된다
+    run("put interaction 109 12.5 64 2.5", "put person 151 12.9 64 2.5 Steve_2", "put text_display 110 12.9 66 2.5", "meta 110 [[23,\"component\",\"Steve_2\"]]")
+    check("얹히기 전에는 떠 있는 글자 (${seen(109)?.name})", waitFor(2_000) { seen(109)?.name == "Steve_2" })
+    run("ride 151 110")
+    check("사람에게 얹힌 이름표는 옆 NPC 의 이름이 아님", waitFor(2_000) { seen(109)?.name == "NPC" })
+    run("ride 151")
+    check("내리면 다시 떠 있는 글자", waitFor(2_000) { seen(109)?.name == "Steve_2" })
+    run("ride me 110")
+    check("나에게 얹힌 이름표도 아님", waitFor(2_000) { seen(109)?.name == "NPC" })
     run("gone 101", "gone 150"); check("사라짐", waitFor(2_000) { seen(101) == null && !person(150) })
 }
 
@@ -799,11 +872,20 @@ private fun NpcScene.crowded() {
     fresh("crowd 500")
     check("모두 기억함", waitFor(5_000) { conn.world.npcs.near(8.5, 64.0, 8.5, 1000).size == 500 })
     run("tp 8.5 64 4.5")
-    val asking = thread(isDaemon = true) { runCatching { while (true) { conn.npcTarget(); conn.world.npcs.near(conn.currentX, conn.currentY, conn.currentZ); Thread.sleep(50) } } }
+    val broke = CopyOnWriteArrayList<Throwable>()
+    val asking = thread(isDaemon = true) {
+        try {
+            while (true) { conn.npcTarget(); conn.world.npcs.near(conn.currentX, conn.currentY, conn.currentZ); Thread.sleep(50) }
+        } catch (_: InterruptedException) {
+        } catch (t: Throwable) {
+            broke += t
+        }
+    }
     repeat(3) { k -> conn.offerTape("c$k", 0, THERE_AND_BACK, end = true); Thread.sleep(2_300) }
     asking.interrupt()
     val (n, max) = stat()
     check("500명 옆에서도 걸음이 그대로 (이동 패킷 $n, 1초에 $max)", n >= 117 && max <= 21)
+    check("그동안 계속 물어도 오류 없음 $broke", broke.isEmpty())
     check("접속 유지", l.state == SessionState.ONLINE)
 }
 

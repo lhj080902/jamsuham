@@ -936,7 +936,7 @@ class McConnection(
                 // NPC 에 얹힌 이름 글자 (서버는 얹힌 것의 자리를 따로 알려 주지 않는다)
                 val vehicle = buf.readVarInt()
                 val n = buf.readVarInt()
-                if (n in 0..buf.readableBytes()) world.npcs.ride(vehicle, IntArray(n) { buf.readVarInt() })
+                if (n in 0..buf.readableBytes()) world.npcs.ride(vehicle, IntArray(n) { buf.readVarInt() }, vehicle == selfEntityId || world.players.containsKey(vehicle))
             }
             UPDATE_TAGS -> refreshServerMenu() // 서버가 데이터팩을 다시 읽음 (/reload)
             PlayIn.OPEN_SCREEN -> {
