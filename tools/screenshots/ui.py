@@ -5,6 +5,7 @@
   ui.py taplast <글자>  같은 글자가 여럿일 때 마지막 항목을 누른다 (창 제목과 버튼의 글자가 같을 때 버튼 쪽)
   ui.py tapnear <이름> <글자>  목록에서 <이름> 과 같은 줄에 있는 <글자> 를 누른다 (줄마다 같은 버튼이 있을 때)
   ui.py longtap <글자>  길게 누른다
+  ui.py twotap <글자>   빨리 두 번 누른다 (두 번 눌러도 한 번만 되는지 볼 때)
   ui.py moved <글자>    그 글자가 있는 줄의 그림이 몇 초 사이에 바뀌는지 본다 (흐르는 글씨 확인). 바뀌면 0, 그대로면 1
   ui.py texts           지금 화면에 보이는 글자 모두 출력 (문제 찾기용)
   ui.py bounds <글자>   그 글자가 있는 첫 항목의 네모 "x1 y1 x2 y2" 를 출력 (그 자리를 손가락으로 끌 때)
@@ -141,6 +142,8 @@ def main():
                 text, x, y = found[-1] if cmd == "taplast" else found[0]
                 if cmd == "longtap":
                     subprocess.run(["adb", "shell", "input", "swipe", str(x), str(y), str(x), str(y), "900"])
+                elif cmd == "twotap":
+                    subprocess.run(["adb", "shell", f"input tap {x} {y}; input tap {x} {y}"])
                 else:
                     subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
                 print(f"{cmd} '{text}' ({x},{y})")

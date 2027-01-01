@@ -314,10 +314,19 @@ tap "버그"
 tap "^있으면 좋겠는 것"; sleep 1
 adb shell input text "map%sstops%swhen%sI%swalk"; sleep 1
 shot "12i-feedback"
-tap "사진 붙이기"; sleep 4
-# 사진을 고르는 동안 앱이 꺼졌다 와도 쓰던 글은 그대로여야 한다
+# 빨리 두 번 눌러도 고르는 화면은 하나 (둘이 겹쳐 뜨면 세 장 넘게 붙는다)
+screens() { adb shell dumpsys activity activities | grep -c "Hist  *#"; }
+BEFORE=$(screens)
+$UI twotap "사진 붙이기" | tee -a "$LOG"; sleep 5
+PICKERS=$(($(screens) - BEFORE))
+if [ "$PICKERS" = 1 ]; then note "사진 고르는 화면 하나"; else note "실패: 사진 고르는 화면이 $PICKERS 개"; fi
+while [ "$PICKERS" -gt 1 ]; do adb shell input keyevent KEYCODE_BACK; sleep 2; PICKERS=$((PICKERS - 1)); done
+# 고르다가 다른 앱에 다녀오는 사이에 앱이 꺼져도 쓰던 글은 그대로여야 한다 (고르는 화면이 위에 떠 있는 동안에는 앱이 보이는 것이라 am kill 로 꺼지지 않는다)
+adb shell input keyevent KEYCODE_HOME; sleep 4
 adb shell am kill $PKG; sleep 2
-note "사진을 고르는 동안 앱을 끔: pid '$(adb shell pidof $PKG | tr -d '\r\n ')'"
+PID=$(adb shell pidof $PKG | tr -d '\r\n ')
+if [ -z "$PID" ]; then note "사진을 고르는 동안 앱이 꺼짐"; else note "실패: 앱이 꺼지지 않음 (pid $PID)"; fi
+adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 4
 pick_photo
 see "map stops when I walk"
 desc "붙인 사진"
@@ -332,6 +341,13 @@ see "버그 · 접수됨"
 web feedback "map stops" "사진 1장"
 unseen "붙이지 못했습니다"
 shot "12l-feedback-sent"
+tap "^버그 · 접수됨"
+find_tap "덧붙일 말"; sleep 1
+adb shell input text "second%snote"; sleep 1
+find_tap "덧붙이기"
+web feedback "map stops" "글 2개"
+see "덧붙일 말"
+shot "12l-feedback-added"
 TICKET=$($WEB feedback "map stops" | cut -d' ' -f1)
 list
 web reply "$TICKET" done "Fixed in 2.12.0"
