@@ -443,6 +443,8 @@ private fun LinkRig.deskScenario(c: Checks) {
         boss.inbox("working").row(b).getAsJsonArray("messages")[1].asJsonObject.let { it.get("byName").asString == "Staff" && it.get("text").asString == "확인하고 있습니다" } && mem.call("GET", "feedback").json.toString().let { it.contains("확인하고 있습니다") && !it.contains("Staff") })
     mem.call("POST", "feedback/$b/messages", jsonOf("text" to "언제 되나요"))
     c.check("처리중에 덧붙이면 볼 것에도, 마지막에 움직인 것이 위로", boss.inbox("wait").let { it.ids() == listOf(b, a) && it.json!!.get("waiting").asInt == 2 && it.row(b).get("waits").asBoolean } && boss.inbox("working").ids() == listOf(b))
+    mem.call("POST", "feedback/$a/messages", jsonOf("text" to "저도요"))
+    c.check("먼저 보낸 것도 나중에 움직이면 맨 위로", boss.inbox("wait").ids() == listOf(a, b))
     c.check("보낸 사람의 이용권이 함께 보임", boss.inbox("wait").row(a).getAsJsonObject("member").let { it.get("name").asString == "Mem" && it.get("daysLeft").asInt in 29..30 && !it.get("keeps").asBoolean })
     c.check("하나만 새로 받기", boss.call("GET", "admin/feedback/$a").let { it.item().get("id").asString == a && it.item().has("member") } && code(boss.call("GET", "admin/feedback/F99")) == "404 not_found")
     c.check("운영자만", listOf(mem.inbox("wait"), mem.decide(a, "new", "done"), mem.call("DELETE", "admin/feedback/$a/pics"), mem.call("GET", "admin/feedback/$a")).all { code(it) == "403 forbidden" } && code(boss.inbox("other")) == "400 bad_request" && code(boss.call("POST", "admin/feedback")) == "404 not_found")
@@ -452,7 +454,7 @@ private fun LinkRig.deskScenario(c: Checks) {
     val cleared = staff.call("DELETE", "admin/feedback/$a/pics")
     c.check("사진: 운영자는 남의 것도 보고 지울 수 있음", look == 200 to 404 && cleared.item().getAsJsonArray("pics").isEmpty && staff.exchange("GET", "feedback/$a/pics/1").statusCode() == 404 && mem.call("GET", "feedback").json!!.getAsJsonArray("items").all { it.asJsonObject.getAsJsonArray("pics").isEmpty })
     val news = desk.news("feedbackNews")
-    c.check("운영 화면의 소식: 새로 온 것과 덧붙인 것만 알림 줄", news.map { it.get("fresh").asBoolean } == listOf(true, true, false, true, false, false) && news[0].let { n -> n.get("waiting").asInt == 1 && n.getAsJsonObject("item").let { it.get("name").asString == "Mem" && it.get("kind").asString == "bug" } } &&
+    c.check("운영 화면의 소식: 새로 온 것과 덧붙인 것만 알림 줄", news.map { it.get("fresh").asBoolean } == listOf(true, true, false, true, true, false, false) && news[0].let { n -> n.get("waiting").asInt == 1 && n.getAsJsonObject("item").let { it.get("name").asString == "Mem" && it.get("kind").asString == "bug" } } &&
         news.last().get("waiting").asInt == 2 && seen.news("feedbackNews").isEmpty())
 
     val plain = mem.write("광고 1").id()
@@ -472,7 +474,7 @@ private fun LinkRig.deskScenario(c: Checks) {
     boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-1"))
     val back = boss.decide(spam, "rejected", "working")
     val between = rec("Mem").suspended
-    c.check("되돌려도 이용권은 그대로이고, 다시 기각하면 다시 막힘", code(back) == "200" && !between && code(boss.decide(spam, "working", "rejected", "역시 광고", "suspend")) == "200" && rec("Mem").suspended)
+    c.check("되돌려도 이용권은 그대로이고, 다시 기각하면 다시 막힘", code(back) == "200" && !between && code(boss.decide(spam, "working", "rejected", "역시 광고 ".repeat(99), "suspend")) == "200" && rec("Mem").let { it.suspended && it.suspendReason!!.length == 200 })
 
     boss.call("POST", "admin/members/${idOf("Mem")}/unsuspend", jsonOf("ref" to "feedback-free-2"))
     start(mem, "s1")
@@ -481,7 +483,9 @@ private fun LinkRig.deskScenario(c: Checks) {
         app.ledger.of(idOf("Mem"), 1).single().note == "문의 $last 기각: 장난" && !mem.call("GET", "me").json!!.getAsJsonObject("license").get("active").asBoolean)
     val listed = free.write("무료 회원의 글").id()
     c.check("무료 명단의 회원은 기간을 없앨 수 없음 (없애도 계속 쓴다)", boss.inbox("wait").row(listed).getAsJsonObject("member").get("keeps").asBoolean && code(boss.decide(listed, "new", "rejected", "까닭", "end")) == "409 keeps" && app.feedback.find(listed)!!.status == "new" &&
-        code(boss.decide(listed, "new", "rejected", "까닭", "suspend")) == "200" && rec("Free").suspended)
+        code(boss.decide(listed, "new", "rejected", "까닭", "suspend")) == "200" && rec("Free").suspended && boss.inbox("closed").row(listed).getAsJsonObject("member").get("keeps").asBoolean)
+    val junk = zed.write("사진 아닌 것을 계속").id()
+    c.check("사진은 10분에 서른 번까지 (거절한 것도 셈)", List(31) { errorIn(zed.exchange("POST", "feedback/$junk/pics", ByteArray(9)).body()) }.let { it.take(30).all { e -> e == "bad_picture" } && it.last() == "rate_limited" })
 
     val race = zed.write("둘이 함께").id()
     val both = listOf(boss, staff).mapIndexed { i, who -> java.util.concurrent.CompletableFuture.supplyAsync { code(who.decide(race, "new", "rejected", "까닭", "suspend", "feedback-race-$i")) } }.map { it.get() }.sorted()

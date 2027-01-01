@@ -387,14 +387,15 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
     c.check("웹 기기에는 켤 수 없음", limit.call("POST", "devices/$webDevice/ops", jsonOf("on" to true)).status == 404)
     c.check("허용 → role 소식, 기기 목록", limit.call("POST", "devices/$bossDevice/ops", jsonOf("on" to true)).status == 200 && waitFor(2000) { boss.last("role")?.get("ops")?.asBoolean == true } && gameDevice(limit).get("ops").asBoolean)
     val opsPaths = listOf("GET" to "admin/keys", "POST" to "admin/keys", "GET" to "admin/site", "PUT" to "admin/site", "GET" to "admin/staff", "POST" to "admin/staff",
-        "POST" to "admin/members/x/suspend", "POST" to "admin/members/x/unsuspend", "GET" to "admin/members/x/ledger", "GET" to "me")
+        "POST" to "admin/members/x/suspend", "POST" to "admin/members/x/unsuspend", "GET" to "admin/members/x/ledger", "GET" to "admin/feedback?status=wait", "GET" to "me")
     c.check("허용해도 정지·키·판매 설정·관리자·기록은 막힘", opsPaths.all { (m, p) -> errorOf(boss.call(m, p, if (m == "GET") null else JsonObject())) == "not_allowed" })
     val steveId = boss.call("GET", "admin/members?q=Steve").json!!.getAsJsonArray("members").single().asJsonObject.get("id").asString
     val extend = boss.call("POST", "admin/members/$steveId/extend", jsonOf("days" to 7, "ref" to "mtest-0001"))
     c.check("회원 찾기와 기간 늘리기", extend.status == 200 && extend.json!!.getAsJsonObject("allowance").has("until"))
     app.site.save(app.site.get().copy(plans = listOf(kr.jamsuham.cloud.PlanRec("p30", "30일", 30, 3000, 2)), bank = "시험은행"))
+    web.call("POST", "feedback", jsonOf("kind" to "bug", "text" to "게임에는 안 가는 것"))
     web.call("POST", "license/deposit", jsonOf("plan" to "p30", "depositor" to "스티브"))
-    c.check("새 입금 소식은 허용한 게임에만", waitFor(2000) { boss.last("deposit")?.get("pending")?.asInt == 1 } && g.count("deposit") == 0)
+    c.check("새 입금 소식은 허용한 게임에만, 건의·문의 소식은 게임에 안 감", waitFor(2000) { boss.last("deposit")?.get("pending")?.asInt == 1 } && g.count("deposit") == 0 && boss.count("feedbackNews") == 0)
     val dep = boss.call("GET", "admin/deposits?status=pending").json!!.getAsJsonArray("deposits").single().asJsonObject
     val paid = boss.call("POST", "admin/deposits/${dep.get("id").asString}/confirm", JsonObject())
     c.check("입금 확인", paid.status == 200 && dep.get("memberName").asString == "Steve" && waitFor(2000) { boss.last("deposit")?.get("pending")?.asInt == 0 } && waitFor(2000) { g.count("license") >= 2 })
