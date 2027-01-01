@@ -3,18 +3,26 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.15.0', d: '2027-01-02',
+    v: '3.16.0', d: '2027-01-02',
     add: [
-      ["잠수크래프트 앱: 잠수 중에 귓말이 오면 폰에 알림이 옵니다. 이 사이트에서 켠 클라우드 잠수도 됩니다 (앱 2.13.0 이상, 앱의 설정 → 알림에서 켜고 끕니다)", "Jamsucraft app: your phone alerts you when someone whispers to you while you are AFK, including cloud AFK started on this site (app 2.13.0 or later; turn it on or off in the app under Settings → Notifications)"],
-      ["잠수크래프트 앱: 클라우드 잠수 중에 죽었을 때도 폰에 알림이 옵니다", "Jamsucraft app: you also get a phone alert when you die during cloud AFK"],
+      ["서버가 띄우는 창(상점·메뉴)을 게임 화면 그대로 보고 누를 수 있습니다. 1.21.6 이상 서버의 새 방식 창이 그림으로 나옵니다", "Windows the server opens (shops, menus) now look just like in the game, and you can press them. This covers the new-style windows of servers on 1.21.6 or later"],
+      ["글을 쓰는 칸이 있는 창처럼 그림으로 그릴 수 없는 창은 전처럼 버튼 목록으로 나오고, 까닭을 한 줄로 알려 드립니다", "Windows that can't be drawn, such as ones with text fields, still open as a button list with a short reason"],
     ],
     better: [
-      ["[건의·문의]를 오른쪽 위로 옮기고 잘 보이는 단추로 바꿨습니다. 폰에서는 [문의]로 보입니다", "[Feedback] is now a proper button at the top right of the page. On a phone it reads [Help]"],
+      ["누르려는 순간 창이 바뀌어 다른 상품이 그 자리에 오면 누르지 않고 알려 드립니다", "If the window changes just as you press and another item takes that spot, nothing is pressed and you are told"],
     ],
     fix: [
-      ["서버에 따라 귓말이 여느 채팅과 똑같이 보이던 것을 고쳤습니다. 이제 \"○○에게서 받은 귓속말\"로 나옵니다", "On some servers whispers looked just like normal chat; they now read \"… whispers to you\""],
+      ["서버 창이 열린 채 다른 월드나 서버로 옮겨지면 그 뒤로 서버 창이 뜨지 않던 것을 고쳤습니다", "After moving to another world or server with a server window open, later windows no longer fail to appear"],
+      ["서버 창 위에 열린 상자나 거래 창을 닫으면 뒤에 있던 창의 단추가 눌리던 것을 고쳤습니다", "Closing a chest or trade that opened over a server window no longer presses a button in the window behind it"],
+      ["버튼 목록으로 나오는 창의 글에서 줄바꿈이 사라지던 것을 고쳤습니다", "Line breaks no longer disappear from the text of windows shown as a button list"],
     ],
     how: [
+      { t: ["서버 창을 게임 화면으로 쓰기", "Use server windows as in the game"], steps: [
+        ["서버가 창을 띄우면 위에 나오는 [열기]를 누릅니다. NPC나 ☰로 연 창은 바로 뜹니다", "When the server opens a window, press [Open] at the top. Windows opened from an NPC or ☰ pop up by themselves"],
+        ["게임에서처럼 그림 속의 단추를 누릅니다. 설명은 컴퓨터에서는 마우스를 올리면, 폰에서는 길게 누르면 나옵니다", "Press the buttons in the picture just like in the game. For details, hover with the mouse, or touch and hold on a phone"],
+        ["폰에서는 작은 단추를 누르면 그 자리가 먼저 커집니다. 커진 뒤 한 번 더 누릅니다. 두 손가락으로도 키울 수 있고, [전체 보기]를 누르면 돌아옵니다. 폰을 옆으로 돌리면 더 크게 보입니다", "On a phone, tapping a small button first zooms in on it; tap it again to press. You can also pinch to zoom, and [Show all] zooms back out. Turn the phone sideways for a larger view"],
+        ["전처럼 글자 버튼으로 보려면 [목록으로]를 누릅니다. 다음에도 그대로이고, [그림으로]를 누르면 다시 그림으로 나옵니다", "Prefer the old text buttons? Press [List]. It stays that way until you press [Picture]"],
+      ] },
       { t: ["폰으로 귓말 알림 받기", "Get whisper alerts on your phone"], steps: [
         ["폰의 잠수크래프트 앱을 2.13.0 이상으로 업데이트하고, 아직이면 이 사이트와 연결합니다 (아래 '폰 앱 연결하기')", "Update the Jamsucraft app on your phone to 2.13.0 or later and link it with this site if you haven't yet (see 'Link the phone app' below)"],
         ["앱의 설정 → 알림에서 [귓말 알림]이 켜져 있는지 보고 [시험 알림 보내기]를 눌러 봅니다", "In the app, check that [Whisper alerts] is on under Settings → Notifications and press [Send a test alert]"],
@@ -53,6 +61,19 @@ export const NOTES = [
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.15.0', d: '2027-01-02',
+    add: [
+      ["잠수크래프트 앱: 잠수 중에 귓말이 오면 폰에 알림이 옵니다. 이 사이트에서 켠 클라우드 잠수도 됩니다 (앱 2.13.0 이상, 앱의 설정 → 알림에서 켜고 끕니다)", "Jamsucraft app: your phone alerts you when someone whispers to you while you are AFK, including cloud AFK started on this site (app 2.13.0 or later; turn it on or off in the app under Settings → Notifications)"],
+      ["잠수크래프트 앱: 클라우드 잠수 중에 죽었을 때도 폰에 알림이 옵니다", "Jamsucraft app: you also get a phone alert when you die during cloud AFK"],
+    ],
+    better: [
+      ["[건의·문의]를 오른쪽 위로 옮기고 잘 보이는 단추로 바꿨습니다. 폰에서는 [문의]로 보입니다", "[Feedback] is now a proper button at the top right of the page. On a phone it reads [Help]"],
+    ],
+    fix: [
+      ["서버에 따라 귓말이 여느 채팅과 똑같이 보이던 것을 고쳤습니다. 이제 \"○○에게서 받은 귓속말\"로 나옵니다", "On some servers whispers looked just like normal chat; they now read \"… whispers to you\""],
     ],
   },
   {

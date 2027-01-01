@@ -46,7 +46,9 @@
   인벤토리 창 클릭은 `CLICK window=… slot=… button=… mode=…`, 창 닫기는 `CLOSE 창` 으로 돌려주고 숫자 키 바꾸기는 실제 서버처럼 적용해 바뀐 두 칸을 다시 보낸다.
   다른 버전은 이 서버가 청크를 못 만들어서 받은 우클릭·팔만 돌려줌 → `harness doorvia`, 1.8.8·1.12.2·1.21.8·26.1 확인),
   `npc`(`tools/test-server/npc.js`. 1.21.4: 평평한 땅에 엔티티를 세우고(`put 종류 번호 x y z [이름]` — 주민·`citizen`·`fancy`·진짜 사람 `person` 등) 움직이고(`walk`·`jump`·`hop`·`dodge`) 받은 우클릭을 `AT …`·`USE …` 로 돌려준다. 그 누르기가 서버가 아는 눈과 고개에서 곧게 본 바로 그 엔티티면 "ok"(핵 방지 플러그인이 보는 것).
-  누르는 도중에 일어날 일은 `onlook 명령`·누르면 할 일은 `onuse 명령`(메뉴·거래 창), 나머지 명령은 파일 머리말 → `harness npc`. 다른 버전은 주민 하나만 → `harness npcvia`)
+  누르는 도중에 일어날 일은 `onlook 명령`·누르면 할 일은 `onuse 명령`(메뉴·거래 창), 나머지 명령은 파일 머리말 → `harness npc`. 다른 버전은 주민 하나만 → `harness npcvia`),
+  `window`(`tools/test-server/window.js`. 1.21.8·26.1.2: 서버 창을 도스온라인처럼 그림 글자로 만들어 0.45초마다 다시 보냄 — 상점·메인 메뉴·진짜 단추·입력칸·닫을 수 없는 창 등, 채팅 명령은 파일 머리말. `PACK_URL=` 에 `pack/window.zip`. 받은 누르기를 `CLICK 무엇 새것|옛것 N` 으로 돌려줌 → `harness windowline`, 웹 `web-window-test.js`.
+  `file N` = 환경 변수 `WINDOW_DIR` 폴더의 N 번째 창을 그대로 한 번 — 실제 서버에서 받아 둔 창을 눈으로 볼 때. 그 폴더는 커밋하지 말 것)
 - core 는 JVM 에서 `AfkSession(...)` 을 직접 만들어 테스트 서버에 붙여 보는 식으로 검증해 왔다
 - 클라우드(Claude Code 웹) 환경은 dl.google.com 이 막혀 안드로이드 플러그인을 못 받는다 → 루트 빌드 대신 **`tools/corebuild/`**
   (core 만 include 한 별도 Gradle 설정)을 쓴다. app 코드는 Maven Central 의 `org.robolectric:android-all:16-robolectric-13921718`(API 36)
@@ -57,8 +59,9 @@
     chatsearch(서버 없이 52: 채팅 검색의 찾기 규칙·조각별 하이라이트 자리·개수 글자·찾은 줄과 고른 줄(새 줄·빠진 줄·다시 채우기·같은 내용의 다른 줄)·읽던 자리 계산·1만 줄 검색 시간),
     version(서버 없이 19: 버전 때문에 거절당하면 맞는 버전으로 다시), goback(서버 없이 127: 로비로 옮겨진 것 알아내기·다시 보내는 간격·그만두기), lobby(40, 장면 `lobby` 1.21.4: 잠수 여러 개를 함께 돌려 약 65초. 다른 버전은 `harness lobby <포트> <버전>` 17), steps(7, 장면 `course`: 접속 직후의 한두 걸음이 제자리로),
     npcs(서버 없이 180: NPC 알아보기·이름·고르기·가림·악의적인 서버), npc(88, 장면 `npc`), npcvia(5, 다른 버전), doors(서버 없이 67: 문 판별·고르기·리치·가림·빈손 규칙·가방 빈칸), door(141, 장면 `door` 1.21.4: 여닫기·철문·잠금·핫바 가득 → 가방 빈칸(막는 서버·답 없는 서버·메뉴·텔레포트·걷는 중·누르는 동안 멈춤)·핫바와 가방 가득·웅크림·메뉴·메뉴로 받은 아이템·리치 밖·벽 너머·줄인 리치·다시 로그인·걷는 중·연타·텔레포트 취소·없어진 문), doorvia(6, 다른 버전에 낮은 단계 우클릭),
-    dialog(43, 바닐라 26.4.1 + `tools/test-server/dialog-pack` — 다이얼로그가 메뉴 창으로·서버 메뉴)·서버 없이 dialognote(8: 다이얼로그를 못 열었을 때의 채팅 안내)·dialogclicks(26: 본문의 누르는 글을 버튼으로 — `<json>` 을 주면 그 창의 버튼),
-    서버 없이 playupdate(22: Play 업데이트 알림 판단)·patchnotes(26: 앱 패치노트의 글과 팝업 판단, 저장소 맨 위에서 실행)·errorreport(59: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(16: 악의적인 리소스팩 한도)·packfix(32: 숨긴 pack.mcmeta·공급자 차례·오버레이 한도)·glyphrun(59: 겹쳐 그리기·빈칸이 묶음을 나누지 않음·숨기는 칭호는 자리도 안 차지함·배경 띠는 그대로·악의적인 줄) …
+    dialog(43, 바닐라 26.4.1 + `tools/test-server/dialog-pack` — 다이얼로그가 메뉴 창으로·서버 메뉴)·서버 없이 dialognote(8: 다이얼로그를 못 열었을 때의 채팅 안내)·dialogclicks(27: 본문의 누르는 글을 버튼으로 — `<json>` 을 주면 그 창의 버튼),
+    window(서버 없이 130: 서버 창을 읽기·놓는 자리·누른 것 찾기 — `<파일>` 을 주면 웹의 규칙과 견줄 무작위 창 1만 개를 적음), windowline(50, 장면 `window` 1.21.8·26.1.2: 실제 접속에서 창 소식·누르기·닫기·진짜 상자·월드 이동),
+    서버 없이 playupdate(22: Play 업데이트 알림 판단)·patchnotes(26: 앱 패치노트의 글과 팝업 판단, 저장소 맨 위에서 실행)·errorreport(59: 오류 글 만들기·비밀 값 가리기·꺼진 기록 보관)·hardening(35: 누르는 채팅·스킨 주소·비밀번호 명령어·팩 주소 수·못 받는 팩 다시 받기)·packlimits(16: 악의적인 리소스팩 한도)·packfix(43: 숨긴 pack.mcmeta·공급자 차례·오버레이 한도)·glyphrun(59: 겹쳐 그리기·빈칸이 묶음을 나누지 않음·숨기는 칭호는 자리도 안 차지함·배경 띠는 그대로·악의적인 줄) …
     (테스트 서버를 먼저 띄움: `node tools/test-server/server.js 1.21.4 <포트> <시나리오>`, 팩은 `node tools/test-server/pack/serve.js <포트> <zip>`,
     시험 팩은 `cd tools/test-server/pack && python3 make.py`. `EN=1` 이면 영어 모드, 임시 폴더는 `HARNESS_TMP`)
 - 지원 버전 확인됨: 1.8.8, 1.12.2, 1.20.x, 1.21.4, 1.21.8, 26.1 (테스트 서버 기준), 26.3·26.4·26.4.1 (실제 바닐라 서버 — 아래 `vanilla`)

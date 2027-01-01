@@ -24,7 +24,7 @@
 ## 어기면 안 되는 것
 **엔진 (`core/`)**
 - `Body`·`World` 의 움직임·충돌 계산을 고치면 웹 `walk.js` 도 같은 식으로 (다르면 `cloud.yml` 이 릴리스하지 않는다). 실제 게임보다 더 잘 지나가게 만들지 말 것. 초당 20틱을 넘기지 않는다.
-- 같은 규칙이 두 곳에 있다 — **한쪽을 고치면 다른 쪽도**: `Pilot`·`Follow`·`CloudWalk` = 웹 `steer.js`·`follow.js`·`move.js`/`map.js` · `GlyphRuns` = `glyphrules.js` · `ChatAuthor` = `author.js` · `FeedbackDesk` = `feedback.js` · 앱 `MapPanel` = 웹 `move.js`·`map.js` 의 글과 모양.
+- 같은 규칙이 두 곳에 있다 — **한쪽을 고치면 다른 쪽도**: `Pilot`·`Follow`·`CloudWalk` = 웹 `steer.js`·`follow.js`·`move.js`/`map.js` · `GlyphRuns` = `glyphrules.js` · `ChatAuthor` = `author.js` · `FeedbackDesk` = `feedback.js` · `WindowLayout`·`WindowFont` = `windowrules.js` · 앱 `WindowView` = 웹 `window.js` · 앱 `MapPanel` = 웹 `move.js`·`map.js` 의 글과 모양.
 - `Npcs`: 표시가 없는 사람 모양은 진짜 사람이라 누르지 않고, 몬스터·탈것·액자는 지도에도 안 나온다 — 바꾸지 말 것. `NearShapes`: 블록 이름은 넣지 않고 화면에 그리지도 말 것(벽 속이 보인다).
 - 네트워크 스레드는 모든 잠수가 같이 쓴다: 소식 하나의 길이만큼 전부를 다시 훑는 곳을 만들지 말 것. 다른 스레드가 바꾸는 값은 정렬하기 전에 한 번 읽어 둘 것. 서버가 보낸 글은 길이·개수 한도를 두고 읽을 것.
 - 접속 직후의 한두 걸음은 입력 녹음으로 바꾸지 말 것, 비밀번호 명령어를 "사용자가 한 일"로 적지 말 것 (둘 다 로비에서 돌아가기 `AfkReturn` 이 틀린다).
