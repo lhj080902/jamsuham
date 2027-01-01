@@ -455,6 +455,7 @@ fun main(args: Array<String>) {
         "packfix" -> ok = packFixTest()
         "glyphrun" -> ok = glyphRunTest()
         "window" -> ok = windowTest()
+        "windowline" -> ok = windowLineTest(args[1])
         "shapes" -> ok = shapesTest()
         "physics" -> ok = physicsTest()
         "tape" -> ok = tapeTest()

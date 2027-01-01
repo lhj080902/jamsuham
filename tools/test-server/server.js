@@ -1,7 +1,7 @@
 // 테스트용 마인크래프트 서버 (node-minecraft-protocol)
 // node server.js <version> <port> [scenario]
 // scenario: full (기본) = 1번째 접속: "already connected" 킥 / 2번째: 소켓 강제 끊기 / 3번째: 밴 킥
-//           lobby = 접속은 그대로 두고 로비·잠수 자리를 오감 (lobby.js) / door = 문 우클릭 시험 (door.js) / npc = NPC 우클릭 시험 (npc.js) / course = 장애물·이동 패킷 세기 (course.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph·menu·menuclose·die — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
+//           lobby = 접속은 그대로 두고 로비·잠수 자리를 오감 (lobby.js) / door = 문 우클릭 시험 (door.js) / npc = NPC 우클릭 시험 (npc.js) / window = 서버 창 그림 시험 (window.js) / course = 장애물·이동 패킷 세기 (course.js) / showcase = 스토어 스크린샷용 장면 (showcase.js) / stay = 계속 유지(채팅 명령 flood·say·click2·glyph·menu·menuclose·die — 웹 시험) / dupe = 중복 로그인 킥 / authkick = 정품 인증 실패 킥 / vitals = 체력·사망 / click = 클릭 채팅 / pack = 그림 글자 채팅(PACK_URL, 채팅 명령은 stay 와 같음)
 const mc = require('minecraft-protocol')
 const nbt = require('prismarine-nbt')
 const crypto = require('crypto')
@@ -143,6 +143,11 @@ server.on('playerJoin', (client) => {
   if (scenario === 'npc') {
     // NPC 우클릭 시험 (npc.js): 1.21.4 = 시키는 대로 NPC·사람을 세우고 받은 것을 돌려줌, 다른 버전 = 주민 하나를 세우고 받은 우클릭·팔만 돌려줌
     require('./npc')({ mcData, text, sendChat, sendFlatChunks, sendLogin, sendWhisper, die, safe })(client)
+    return
+  }
+  if (scenario === 'window') {
+    // 서버 창(1.21.6+ 다이얼로그)을 그림으로 보여 주기 시험 (window.js)
+    require('./window')({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack, openPackMenu, safe, log })(client)
     return
   }
   if (scenario === 'course') {

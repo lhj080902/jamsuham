@@ -210,6 +210,13 @@ class AfkSession(
         return connection?.clickMenuSlot(slot) ?: false
     }
 
+    /** 서버 창의 그림에서 누르기 ([SessionListener.onWindow] 의 id·rev 와 누르는 번호). 결과는 [done] 으로 꼭 한 번 — [McConnection.pressWindow] */
+    fun pressWindow(id: Int, rev: Int, k: Int, done: (String) -> Unit) {
+        userActed(canMove = true)
+        val c = if (status.state == SessionState.ONLINE) connection else null
+        if (c == null) done("closed") else c.pressWindow(id, rev, k, done)
+    }
+
     /** 인벤토리 아이템 우클릭 사용 */
     fun useItem(slot: Int): Boolean {
         userActed(canMove = true)
@@ -495,6 +502,10 @@ class AfkSession(
             if (generation == gen) listener.onDialogAction(action, value)
         }
 
+        override fun onWindow(window: kr.jamsuham.core.window.ServerWindow?) {
+            if (generation == gen) listener.onWindow(window)
+        }
+
         override fun onServerMenu(available: Boolean) = submit {
             if (generation != gen) return@submit
             serverMenuNow = available
@@ -647,6 +658,7 @@ class AfkSession(
         placeTask?.cancel(false)
         connection = null
         listener.onPlayers(PlayerList.EMPTY)
+        listener.onWindow(null)
         listener.onMenu(null)
         listener.onInventory(Inventory.EMPTY)
         listener.onVitals(null)

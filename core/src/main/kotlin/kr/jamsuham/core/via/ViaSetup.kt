@@ -20,6 +20,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.provider.ConnectionOption
 import com.viaversion.viaversion.protocols.v26_3to26_4.provider.KeyExchangeProvider
 import io.netty.util.AttributeKey
 import kr.jamsuham.core.net.Pipe
+import kr.jamsuham.core.window.ServerWindow
 import java.io.File
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -41,10 +42,13 @@ object ViaSetup {
     /** 26.4+ 서버의 로그인을 맡을 쪽. 채널을 만들 때 넣어 둔다 (없으면 정품 서버 접속을 거절한다) */
     val LOGIN_HOOKS: AttributeKey<LoginHooks> = AttributeKey.valueOf("jamsuham-login-hooks")
 
-    /** 서버 창(다이얼로그)의 버튼이 주소 열기·복사를 하라고 할 때 알릴 곳. 채널을 만들 때 넣어 둔다 */
-    fun interface DialogHooks {
-        /** [action] = open_url | copy_to_clipboard */
+    /** 서버 창(다이얼로그)의 일을 알릴 곳. 채널을 만들 때 넣어 둔다 */
+    interface DialogHooks {
+        /** 버튼이 주소 열기·복사를 하라고 함. [action] = open_url | copy_to_clipboard */
         fun action(action: String, value: String)
+
+        /** 지금 띄운 창을 게임처럼 그릴 정보가 생기거나 바뀜. 버튼 목록이 그 창의 것이 아니게 되면(답 기다리기·글 쓰기) null */
+        fun window(window: ServerWindow?)
     }
     val DIALOG_HOOKS: AttributeKey<DialogHooks> = AttributeKey.valueOf("jamsuham-dialog-hooks")
 

@@ -41,6 +41,7 @@ import kr.jamsuham.core.text.DeathMessages
 import kr.jamsuham.core.text.ChatText
 import kr.jamsuham.core.via.ServerDialogs
 import kr.jamsuham.core.via.ViaSetup
+import kr.jamsuham.core.window.ServerWindow
 import kr.jamsuham.core.world.Body
 import kr.jamsuham.core.world.Collision
 import kr.jamsuham.core.world.DoorAim
@@ -89,6 +90,8 @@ interface ConnectionEvents {
     fun onServerMenu(available: Boolean) {}
     /** 서버 창(다이얼로그)의 버튼: 주소 열기(open_url)·복사(copy_to_clipboard) — [SessionListener.onDialogAction] */
     fun onDialogAction(action: String, value: String) {}
+    /** 지금 메뉴로 보여 주는 서버 창(다이얼로그)을 게임처럼 그릴 정보 — [SessionListener.onWindow] */
+    fun onWindow(window: ServerWindow?) {}
     /** 접속은 그대로인데 서버가 월드나 서버를 바꿔 [from] 에서 [to] 로 옮겼다 ([died] = 죽어서 되살아난 것). 같은 자리로 올 때도 있다 */
     fun onMoved(from: Place, to: Place, died: Boolean) {}
 }
@@ -168,6 +171,9 @@ class McConnection(
     private var menuSlots: Array<MenuItem?> = emptyArray()
     private var menuAutoClicked = false
     private var menuFlushPending = false
+    /** 마지막으로 알린 메뉴 — 서버가 똑같은 것을 다시 보내면(도스온라인의 창은 0.45초마다) 다시 알리지 않는다 */
+    private var menuTold: Menu? = null
+    private var window: ServerWindow? = null
 
     /** 내 인벤토리 (창 0번, 46칸) */
     private val invSlots = arrayOfNulls<MenuItem>(46)
@@ -205,7 +211,10 @@ class McConnection(
                     p.addLast(Pipe.TIMEOUT, ReadTimeoutHandler(READ_TIMEOUT_SEC.toLong(), TimeUnit.SECONDS))
                     p.addLast(Pipe.FRAME, FrameCodec())
                     ch.attr(ViaSetup.LOGIN_HOOKS).set(LoginHooks26(ch))
-                    ch.attr(ViaSetup.DIALOG_HOOKS).set(ViaSetup.DialogHooks { a, v -> events.onDialogAction(a, v) })
+                    ch.attr(ViaSetup.DIALOG_HOOKS).set(object : ViaSetup.DialogHooks {
+                        override fun action(action: String, value: String) = events.onDialogAction(action, value)
+                        override fun window(window: ServerWindow?) = showWindow(window)
+                    })
                     val user = ViaChannelInitializer.createUserConnection(ch, true)
                     viaUser = user
                     p.addLast(Pipe.VIA, SafeViaCodec(user, log) { events.onInfo(it) })
@@ -826,7 +835,7 @@ class McConnection(
                 applyDimension(dimType)
                 // 리스폰하면 새 캐릭터라 흡수 체력(노란 하트)은 0 에서 시작한다 (서버는 기본값 0 을 따로 보내지 않음)
                 if (vitalsKnown && vitals.absorption > 0f) publishVitals(vitals.copy(absorption = 0f))
-                if (menuId > 0) clearMenu()
+                dropMenu()
                 body.stop()
                 cancelDoorJob()
                 endNpcJob(NpcUse.NO_NPC)
@@ -845,6 +854,7 @@ class McConnection(
                 state = State.CONFIG
                 endNpcJob(NpcUse.NOT_READY)
                 dropTape()
+                dropMenu()
                 // 이 패킷을 다 처리한 뒤에 답한다: 1.20.1 이하 서버가 LOGIN 을 또 보내면(프록시의 서버 이동) ViaVersion 이 이 패킷을 만들어 건네는데,
                 // 건네는 도중에 바로 답하면 ViaVersion 이 아직 답을 기다리지 않아서 그 뒤로 아무것도 오지 않는다
                 channel?.eventLoop()?.execute { send(PlayOut.CONFIGURATION_ACKNOWLEDGED) }
@@ -947,7 +957,7 @@ class McConnection(
                 val type = buf.readVarInt()
                 if (type == MENU_MERCHANT) {
                     // 주민의 거래 창: 거래 목록은 다른 패킷으로 오고 보여 드릴 화면이 없다 → 사람이 닫은 것처럼 바로 닫는다
-                    if (menuId > 0) clearMenu()
+                    dropMenu()
                     send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(wid) }
                     events.onInfo(tr("거래 창은 아직 보여 드리지 못해 닫았습니다", "Trading windows can't be shown yet, so it was closed"))
                     return
@@ -955,7 +965,11 @@ class McConnection(
                 menuId = wid
                 menuType = type
                 menuTitle = ChatText.fromTag(buf.readAnonymousTag())
-                menuDialog = kr.jamsuham.core.via.ServerDialogs.isDialogWindow(viaUser, menuId)
+                menuDialog = ServerDialogs.isDialogWindow(viaUser, menuId)
+                if (!menuDialog) {
+                    ServerDialogs.drop(viaUser)
+                    showWindow(null)
+                }
                 menuSlots = emptyArray()
                 menuAutoClicked = false
                 events.onInfo(tr("서버 메뉴 열림: ${menuTitle.plain.ifBlank { "(제목 없음)" }}", "Server menu opened: ${menuTitle.plain.ifBlank { "(untitled)" }}"))
@@ -1194,7 +1208,22 @@ class McConnection(
         if (menuId > 0) lastMenuClosedMs = System.currentTimeMillis()
         menuId = -1
         menuSlots = emptyArray()
+        menuTold = null
+        showWindow(null)
         events.onMenu(null)
+    }
+
+    /** 서버가 닫으라고 하지 않았지만 화면이 바뀌어 메뉴·서버 창이 사라짐 */
+    private fun dropMenu() {
+        ServerDialogs.drop(viaUser)
+        if (menuId > 0) clearMenu()
+    }
+
+    /** 이벤트 루프에서: 서버 창의 그림 정보가 바뀜 */
+    private fun showWindow(w: ServerWindow?) {
+        if (w == null && window == null) return
+        window = w
+        events.onWindow(w)
     }
 
     private fun scheduleInventoryFlush() {
@@ -1214,7 +1243,10 @@ class McConnection(
         ch.eventLoop().schedule({
             menuFlushPending = false
             val menu = currentMenu() ?: return@schedule
-            events.onMenu(menu)
+            if (menu != menuTold) {
+                menuTold = menu
+                events.onMenu(menu)
+            }
             if (!menuAutoClicked) {
                 for (rule in autoClickRules) {
                     val target = rule.matches(menu) ?: continue
@@ -1265,6 +1297,26 @@ class McConnection(
             }
         }
         return true
+    }
+
+    /**
+     * 서버 창의 그림에서 누르기: [ServerWindow] 의 id·rev 와 누르는 번호. 결과는 [done] 으로 꼭 한 번, 아무 스레드에서나 온다 —
+     * "sent" | "changed"(그사이 창이 바뀌어 누르지 않음) | "closed". 아무 스레드에서나 불러도 된다
+     */
+    fun pressWindow(id: Int, rev: Int, k: Int, done: (String) -> Unit) {
+        val ch = channel
+        val user = viaUser
+        if (ch == null || user == null || closed.get() || state != State.PLAY) return done("closed")
+        ch.eventLoop().execute {
+            done(
+                try {
+                    if (closed.get() || state != State.PLAY || window == null) "closed" else ServerDialogs.press(user, id, rev, k)
+                } catch (t: Throwable) {
+                    log.w("서버 창의 단추를 누르지 못했습니다", t)
+                    "closed"
+                },
+            )
+        }
     }
 
     /** 메뉴 칸 왼쪽 클릭. 아무 스레드에서나 불러도 된다 */
@@ -1728,9 +1780,11 @@ class McConnection(
     fun closeMenu() {
         val ch = channel ?: return
         ch.eventLoop().execute {
-            if (menuId <= 0) return@execute
-            send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(menuId) }
+            val wid = menuId
+            if (wid <= 0) return@execute
+            // 먼저 비운다: 닫기를 보내는 그 자리에서 새 창이 열릴 수 있다 (ESC 로 닫을 수 없는 서버 창을 ViaBackwards 가 다시 연다)
             clearMenu()
+            send(PlayOut.CONTAINER_CLOSE) { it.writeVarInt(wid) }
         }
     }
 

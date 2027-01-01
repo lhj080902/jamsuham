@@ -27,6 +27,9 @@ import com.viaversion.viaversion.api.type.Types
 import com.viaversion.viaversion.protocols.v1_21_4to1_21_5.packet.ClientboundPackets1_21_5
 import com.viaversion.viaversion.protocols.v1_21_5to1_21_6.packet.ClientboundPackets1_21_6
 import kr.jamsuham.core.tr
+import kr.jamsuham.core.window.WindowDesk
+import kr.jamsuham.core.window.WindowReader
+import kr.jamsuham.core.window.WindowReading
 import java.lang.reflect.Field
 
 /**
@@ -40,18 +43,36 @@ import java.lang.reflect.Field
  *   쪽 넘기기 칸은 한국어로 몇째 쪽인지 보여 준다
  * - 버튼 아이템에 설명 줄 ([getButton])
  * - 답 기다리기 화면의 "뒤로" 가 1초 뒤에 눌리게 ([waitingItems])
+ * - 창을 게임처럼 그릴 정보를 버튼 목록과 함께 내보내고, 그 그림에서 누른 것을 누른다 (3.16.0 — [WindowReader]·[WindowDesk])
  */
 internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDialogViewProvider(protocol) {
 
     /** 답 기다리기 화면이 시작된 때 (창마다) */
     private val waitingSince = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ChestDialogStorage, Long>())
 
-    /** 지금 띄운 다이얼로그와 그 원래 제목 (보여 주는 쪽이 제목 태그를 제자리에서 바꾸므로 사본) */
-    private class Shown(val dialog: Dialog, val title: Tag?) : StorableObject
+    /** 지금 띄운 다이얼로그와 그 원래 제목 (보여 주는 쪽이 제목 태그를 제자리에서 바꾸므로 사본), 본문의 누르기를 빼기 전에 읽어 둔 것 */
+    private class Shown(val dialog: Dialog, val title: Tag?, val reading: WindowReading?) : StorableObject
+
+    /** 이 연결의 창 번호와 누르기 */
+    private class Desk : StorableObject {
+        val desk = WindowDesk()
+    }
+
+    private fun desk(connection: UserConnection) = (connection.get(Desk::class.java) ?: Desk().also { connection.put(it) }).desk
+    private fun hooks(connection: UserConnection) = connection.channel?.attr(ViaSetup.DIALOG_HOOKS)?.get()
+    private fun now() = System.nanoTime() / 1_000_000
+
+    /** 그리는 데 쓸 것을 읽는다. 읽다 잘못되어도 버튼 목록은 그대로 보여 준다 */
+    private fun read(dialog: Dialog): WindowReading? = try {
+        WindowReader.read(dialog)
+    } catch (_: RuntimeException) {
+        null
+    }
 
     override fun openDialog(connection: UserConnection, dialog: Dialog) {
+        val reading = read(dialog)
         DialogClicks.prepare(dialog)
-        connection.put(Shown(dialog, dialog.title()?.copy()))
+        connection.put(Shown(dialog, dialog.title()?.copy(), reading))
         super.openDialog(connection, dialog)
     }
 
@@ -63,6 +84,7 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
         if (st.phase() != ChestDialogStorage.Phase.DIALOG_VIEW) return false
         val shown = connection.get(Shown::class.java) ?: return false
         if (shown.dialog !== st.dialog() || shown.title != dialog.title()) return false
+        val reading = read(dialog)
         DialogClicks.prepare(dialog)
         merge(dialog)
         val before = st.dialog().widgets().size
@@ -71,10 +93,12 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
         } catch (_: Exception) {
             return false
         }
-        connection.put(Shown(dialog, dialog.title()?.copy()))
+        connection.put(Shown(dialog, dialog.title()?.copy(), reading))
         val count = dialog.widgets().size
         st.page = if (count == before) st.page.coerceIn(0, pages(count) - 1) else 0
         updateDialog(connection, dialog)
+        if (reading == null) hooks(connection)?.window(null)
+        else desk(connection).refresh(reading, now())?.let { hooks(connection)?.window(it) }
         return true
     }
 
@@ -88,6 +112,33 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
         open.write(Types.TRUSTED_TAG, handleTag(connection, storage.dialog().title()))
         open.send(Protocol1_21_6To1_21_5::class.java)
         updateDialog(connection, storage.dialog())
+        val shown = connection.get(Shown::class.java)
+        hooks(connection)?.window(if (shown?.reading != null && shown.dialog === storage.dialog()) desk(connection).open(shown.reading, now()) else null)
+    }
+
+    /** 그림에서 누른 것 (`ServerWindow` 의 id·rev 와 누르는 번호): "sent" | "changed"(창이 바뀌어 누르지 않음) | "closed" */
+    fun press(connection: UserConnection, id: Int, rev: Int, k: Int): String {
+        val st = connection.get(ChestDialogStorage::class.java)
+        if (st == null || st.phase() != ChestDialogStorage.Phase.DIALOG_VIEW) return "closed"
+        val found = desk(connection).find(id, rev, k, now())
+        val target = found.target ?: return found.result
+        val dialog = st.dialog()
+        when (val w = target.widget) {
+            is Dialog -> clickDialogButton(connection, w)
+            is Button -> clickButton(connection, dialog.afterAction(), w)
+            else -> target.spec?.let { clickButton(connection, dialog.afterAction(), DialogClicks.LoreButton(dialog, it.tag, it.lore)) }
+        }
+        pressed(connection, st)
+        return found.result
+    }
+
+    /**
+     * 누른 뒤: 창을 닫거나 다른 창을 열지 않았으면 다시 그린다 (게임 화면이 클릭한 대로 아이템을 옮겨 놓았을 수 있다).
+     * 답 기다리기로 바뀌었으면 ViaBackwards 가 다음 틱부터 그 화면을 그린다 (여기서 바로 그리면 단추 글이 아직 없어 변환이 실패한다)
+     */
+    private fun pressed(connection: UserConnection, st: ChestDialogStorage) {
+        if (connection.get(ChestDialogStorage::class.java) !== st) return
+        if (st.phase() == ChestDialogStorage.Phase.DIALOG_VIEW) updateDialog(connection, st.dialog()) else hooks(connection)?.window(null)
     }
 
     /** ViaBackwards `getItems` 와 같은 배치를 54칸에: 위 다섯 줄에 위젯(넘치면 쪽), 아래 줄 첫 칸 = 닫기 등, 예·아니오, 끝 칸 = 쪽 넘기기 */
@@ -178,11 +229,7 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
                 else -> widgets.getOrNull(st.page * LAST_ROW + slot)?.let { pressWidget(connection, st, it, mouse.toInt()) }
             }
         }
-        // 창을 닫거나 다른 창을 열지 않았으면 다시 그린다 (게임 화면이 클릭한 대로 아이템을 옮겨 놓았을 수 있다).
-        // 답 기다리기로 바뀌었으면 ViaBackwards 가 다음 틱부터 그 화면을 그린다 (여기서 바로 그리면 단추 글이 아직 없어 변환이 실패한다)
-        if (connection.get(ChestDialogStorage::class.java) === st && st.phase() == ChestDialogStorage.Phase.DIALOG_VIEW) {
-            updateDialog(connection, st.dialog())
-        }
+        pressed(connection, st)
         return true
     }
 
@@ -210,7 +257,7 @@ internal class AppDialogViewProvider(protocol: Protocol1_21_6To1_21_5) : ChestDi
             "copy_to_clipboard" -> ce.getString("value")?.takeIf { it.length <= 10_000 }
             else -> null
         }
-        val hooks = connection.channel?.attr(ViaSetup.DIALOG_HOOKS)?.get()
+        val hooks = hooks(connection)
         if (action == null || value == null || hooks == null) return super.clickButton(connection, afterAction, button)
         when (afterAction) {
             Dialog.AfterAction.CLOSE -> closeDialog(connection)

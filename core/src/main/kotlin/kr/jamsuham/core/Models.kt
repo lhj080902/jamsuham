@@ -225,6 +225,11 @@ interface SessionListener {
     fun onPlayers(list: PlayerList) {}
     /** 메뉴가 열리거나 바뀌면 메뉴, 닫히면 null */
     fun onMenu(menu: Menu?) {}
+    /**
+     * 지금 메뉴로 보여 주는 서버 창(1.21.6+ 다이얼로그)을 게임처럼 그릴 정보가 생기거나 바뀜 (같은 창의 [onMenu] 보다 먼저 올 수 있다).
+     * 메뉴가 그 창이 아니면(상자 메뉴·답 기다리기·닫힘) null. 누르기는 [AfkSession.pressWindow]
+     */
+    fun onWindow(window: kr.jamsuham.core.window.ServerWindow?) {}
     fun onInventory(inventory: Inventory) {}
     /** 체력·허기가 바뀔 때. 연결이 끊기면 null */
     fun onVitals(vitals: Vitals?) {}

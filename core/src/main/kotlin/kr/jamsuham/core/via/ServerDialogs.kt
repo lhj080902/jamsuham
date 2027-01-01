@@ -91,6 +91,19 @@ object ServerDialogs {
         }
     }
 
+    /** 서버 창의 그림에서 누르기 — [AppDialogViewProvider.press] */
+    fun press(user: UserConnection, id: Int, rev: Int, k: Int): String =
+        (Via.getManager().providers.get(DialogViewProvider::class.java) as? AppDialogViewProvider)?.press(user, id, rev, k) ?: "closed"
+
+    /**
+     * 창을 닫으라는 말 없이 화면이 바뀌었다 (월드·서버 이동, 진짜 상자가 열림) — 게임에서도 떠 있던 창은 그 화면으로 갈아치워진다.
+     * ViaBackwards 는 이것을 모른다: 남겨 두면 다음에 온 창을 [AppDialogViewProvider.refresh] 가 "떠 있는 창의 내용만 바뀜"으로 알고
+     * 열지 않고, 진짜 상자를 닫을 때 그 뒤의 창의 닫기 단추를 누른다
+     */
+    fun drop(user: UserConnection?) {
+        user?.remove(com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.storage.ChestDialogStorage::class.java)
+    }
+
     /** 이 창 번호가 지금 띄운 다이얼로그(상자 메뉴로 흉내 낸 것)인지 — 화면이 쪽 번호·자동 클릭 추가를 뺀다 */
     fun isDialogWindow(user: UserConnection?, windowId: Int): Boolean {
         val st = user?.get(com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.storage.ChestDialogStorage::class.java) ?: return false

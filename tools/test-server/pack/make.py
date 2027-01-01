@@ -72,3 +72,17 @@ with zipfile.ZipFile('space.zip','w',zipfile.ZIP_DEFLATED) as z:
         {"type":"bitmap","file":"minecraft:font/icons.png","ascent":7,"height":8,"chars":[""]}]}))
     z.writestr('assets/minecraft/textures/font/icons.png',icons)
 print('space ok')
+# window.zip: 서버 창 그림 (tools/test-server/window.js 의 장면). 뒤로 가는 빈칸 U+F801~F809(-1·-2·-4…-256)·앞으로 U+F821~F829, 배경 240x126, 상품 그림 셋, 거의 투명한 누르는 띠, 단추들
+def rect(w,h,c,edge=None): return png(w,h,lambda x,y:edge if edge and (x in (0,w-1) or y in (0,h-1)) else c)
+with zipfile.ZipFile('window.zip','w',zipfile.ZIP_DEFLATED) as z:
+    z.writestr('pack.mcmeta',json.dumps({"pack":{"pack_format":64,"description":"window"}}))
+    pics=[("bg",rect(240,126,(28,36,70,255),(90,120,200,255)),7,126,["\uE000"]),
+        ("icons",png(48,16,lambda x,y:[(220,40,40,255),(40,200,80,255),(70,110,255,255)][x//16]),6,16,["\uE001\uE002\uE003"]),
+        ("strip",rect(120,18,(255,255,255,1)),7,18,["\uE010"]),("buy",rect(60,18,(40,150,70,255),(160,255,180,255)),7,18,["\uE011"]),
+        ("cancel",rect(60,18,(90,90,90,255),(200,200,200,255)),7,18,["\uE012"]),("small",rect(12,9,(230,140,30,255)),7,9,["\uE013"]),
+        ("picked",rect(120,18,(255,255,255,70)),7,18,["\uE014"]),("tile",rect(64,36,(60,80,150,255),(150,180,255,255)),7,36,["\uE015"])]
+    space={chr(0xF801+i):-(1<<i) for i in range(9)}|{chr(0xF821+i):1<<i for i in range(9)}
+    z.writestr('assets/test/font/ui.json',json.dumps({"providers":[{"type":"space","advances":space}]+[{"type":"bitmap","file":"test:ui/%s.png"%n,"ascent":a,"height":h,"chars":c} for n,_,a,h,c in pics]+[{"type":"reference","id":"minecraft:default"}]}))
+    z.writestr('assets/test/font/hole.json',json.dumps({"providers":[{"type":"ttf","file":"test:x.ttf"}]}))
+    for n,data,_,_,_ in pics: z.writestr('assets/test/textures/ui/%s.png'%n,data)
+print(os.path.getsize('window.zip'))
