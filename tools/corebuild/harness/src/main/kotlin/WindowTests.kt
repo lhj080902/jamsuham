@@ -1,9 +1,17 @@
 import com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Button
 import com.viaversion.viabackwards.protocol.v1_21_6to1_21_5.data.Dialog
+import kr.jamsuham.core.pack.PackFonts
+import kr.jamsuham.core.text.ChatText
+import kr.jamsuham.core.window.Cell
+import kr.jamsuham.core.window.Placed
 import kr.jamsuham.core.window.ServerWindow
+import kr.jamsuham.core.window.WindowBody
 import kr.jamsuham.core.window.WindowDesk
 import kr.jamsuham.core.window.WindowFont
+import kr.jamsuham.core.window.WindowLayout
+import kr.jamsuham.core.window.WindowPiece
 import kr.jamsuham.core.window.WindowReader
+import kr.jamsuham.core.window.WindowStyle
 
 /** 서버 창을 게임처럼 그리기 (`harness window`): 글꼴 자료·창 읽기·누르기 판단·놓는 규칙 — 서버 없이. 설계 docs/superpowers/specs/2026-12-29-ingame-windows-design.md */
 fun windowTest(): Boolean {
@@ -11,6 +19,7 @@ fun windowTest(): Boolean {
     fontChecks(c)
     readChecks(c)
     deskChecks(c)
+    layoutChecks(c)
     return c.done()
 }
 
@@ -159,4 +168,122 @@ private fun deskChecks(c: Checks) {
     fun act(cmd: String) = WindowReader.read(dialogOf("""{"type":"minecraft:multi_action","title":"t","actions":[{"label":"가기","action":{"type":"minecraft:run_command","command":"$cmd"}}],"exit_action":{"label":"닫기"}}"""))
     val g1 = g.open(act("/a"), 0)
     c.check("진짜 단추도 같은 규칙", g.find(g1.id, 1, 0, 1).let { it.result == "sent" && it.target?.widget is Button } && g.refresh(act("/a"), 1) == null && g.refresh(act("/b"), 2)?.rev == 2 && g.find(g1.id, 1, 0, 3).result == "changed" && g.find(g1.id, 1, 1, 3).result == "sent")
+}
+
+// ---- 놓는 규칙 (WindowLayout)
+
+/** 시험용 팩: t:u = 그림 글자와 빈칸, t:p = 기본 글꼴로 이어짐, t:h = 다 못 읽음 */
+private val PACK = PackFonts.FontSet(
+    mapOf(
+        "t:u" to mapOf(
+            0xE000 to PackFonts.Glyph("a", 0, 0, 1, 1, 16, 12), // 16×32 그림에서 왼쪽 10줄만 칠해짐
+            0xE001 to PackFonts.Glyph("b", 0, 0, 1, 1, 9, 7), // 30×9, 꽉 참
+            0xE002 to PackFonts.Glyph("c", 0, 0, 1, 1, -130, 7), // 높이가 음수
+            0xE003 to PackFonts.Glyph("d", 0, 0, 1, 1, 9, 7), // 모두 투명
+            0xE004 to PackFonts.Glyph("none", 0, 0, 1, 1, 8, 7), // 아직 못 받은 그림
+            0xE005 to PackFonts.Glyph("e", 0, 0, 1, 1, 9, 7), // 1,500칸짜리
+        ),
+        "t:p" to mapOf(0xE000 to PackFonts.Glyph("a", 0, 0, 1, 1, 16, 12)),
+        "minecraft:default" to mapOf(0xE000 to PackFonts.Glyph("a", 0, 0, 1, 1, 16, 12)),
+    ),
+    emptyMap(),
+    spaces = mapOf("t:u" to mapOf(0xF801 to -1f, 0xF805 to -5f, 0xF850 to -50f, 0xF900 to 0.3f)),
+    plain = setOf("t:p"), holes = setOf("t:h"),
+)
+private val CELLS = mapOf("a" to Cell(16, 32, 10), "b" to Cell(30, 9, 30), "c" to Cell(8, 8, 8), "d" to Cell(12, 9, 0), "e" to Cell(1500, 9, 1500))
+private val U = WindowStyle(font = "t:u", shadow = 0)
+/** 본문 하나짜리 창. 줄마다 (글, 모양) 조각들 */
+private fun sheet(width: Int, vararg lines: List<Pair<String, WindowStyle>>) = sheets(listOf(width to lines.toList()))
+private fun sheets(bodies: List<Pair<Int, List<List<Pair<String, WindowStyle>>>>>): ServerWindow {
+    val styles = bodies.flatMap { it.second }.flatten().map { it.second }.distinct()
+    return ServerWindow(1, 1, ChatText.of("t"), bodies.map { (w, l) -> WindowBody(w, l.map { ps -> ps.map { WindowPiece(it.first, styles.indexOf(it.second)) } }) }, styles, emptyList(), emptyList(), 1, null, true)
+}
+private fun place(w: ServerWindow, fonts: PackFonts.FontSet = PACK) = WindowLayout.place(w, fonts) { CELLS[it.image] }
+private fun one(text: String, st: WindowStyle = WindowStyle(), width: Int = 200) = place(sheet(width, listOf(text to st)))
+private fun Placed.xs() = marks.map { it.x }
+/** 접힌 줄들의 글 (글자를 놓은 높이로 묶음) */
+private fun Placed.rows() = marks.groupBy { it.y }.toSortedMap().values.map { r -> r.joinToString("") { String(Character.toChars(it.cp)) } }
+
+private fun layoutChecks(c: Checks) {
+    val n = WindowStyle()
+    // ---- 한 줄: 가운데 맞춤
+    c.check("가운데: ABC 는 91·97·103, 위는 4", one("ABC").let { it.xs() == listOf(91f, 97f, 103f) && it.marks.all { m -> m.y == 4f } && it.width == 200 && it.height == 17 })
+    c.check("가운데: 폭이 홀수면 글자도 창도 내림", one("i").xs() == listOf(99f) && one("Al").xs() == listOf(96f, 102f) && one("i", width = 201).xs() == listOf(99f))
+    c.check("가운데: 소수 폭은 올린 뒤 나눔 (굵은 가 8.5 → 9 → 96)", one("가", n.copy(bold = true)).xs() == listOf(96f) && one("가가", n.copy(bold = true)).xs() == listOf(92f, 100.5f))
+    c.check("줄 높이 9, 글 높이 9×줄 + 8", place(sheet(200, listOf("A" to n), emptyList(), listOf("A" to n))).let { it.marks.map { m -> m.y } == listOf(4f, 22f) && it.height == 35 })
+    // ---- 그림 글자와 빈칸
+    val pic = one("\uE000A", U)
+    c.check("그림: 위 = 줄 위 + 7 − ascent, 크기 = 칸 × 높이/칸 높이, 이동 = 투명한 줄을 뺀 폭 + 1", pic.marks[0].let { it.y == -1f && it.w == 8f && it.h == 16f && it.glyph?.image == "a" } && pic.marks[1].x - pic.marks[0].x == 6f)
+    c.check("그 글꼴에 없는 글자는 네모 (6칸)", pic.marks[1].letter === WindowFont.MISSING && pic.xs() == listOf(94f, 100f))
+    c.check("뒤로 가는 빈칸", one("\uE000\uF805\uE000", U).xs().let { it[1] - it[0] == 1f })
+    c.check("빈칸도 굵으면 +1", one("\uE000\uF805\uE000", U.copy(bold = true)).xs().let { it[1] - it[0] == 7f - 4f })
+    c.check("소수 빈칸은 그대로 더함", one("\uE000\uF900\uE000", U).xs().let { Math.abs(it[1] - it[0] - 6.3f) < 1e-4 })
+    c.check("높이가 음수인 그림은 옮기기만 (0.5 − 130 → −129 + 1)", one("\uE001\uE002\uE001", U).let { it.marks.size == 2 && it.xs()[1] - it.xs()[0] == 31f - 128f })
+    c.check("모두 투명한 그림은 그리지 않고 1칸", one("\uE001\uE003\uE001", U).let { it.marks.size == 2 && it.xs()[1] - it.xs()[0] == 32f })
+    c.check("기본 글꼴로 이어지는 글꼴의 없는 글자는 기본 글꼴로, 그림은 그림으로", one("A\uE000", n.copy(font = "t:p")).let { it.marks[0].letter === WindowFont.letter('A'.code) && it.marks[1].glyph != null && it.why == null })
+    c.check("기본 글꼴의 그림 글자", one("A\uE000").marks[1].glyph?.image == "a")
+    c.check("한자는 기기 글꼴로 그릴 자리 8×8", one("漢").marks.single().let { it.letter!!.device && it.w == 8f && it.h == 8f && it.cp == '漢'.code })
+    val narrow = (0xA1..0x2FF).first { (WindowFont.letter(it)?.dx ?: 0f) > 0 }
+    c.check("폭 안에서 가운데 놓는 글자 (U+${"%04X".format(narrow)})", one(narrow.toChar().toString(), n.copy(press = 0)).let { it.marks[0].x - it.hits[0].x0 == WindowFont.letter(narrow)!!.dx })
+    // ---- 모양
+    val bold = one("A가", n.copy(bold = true)).marks
+    c.check("굵게: 그림 글자는 1칸, 한글은 반 칸 옆에 한 번 더", bold.all { it.bold } && bold[0].step == 1f && bold[1].step == 0.5f && bold[1].x - bold[0].x == 7f)
+    c.check("그림자: 글자 색의 1/4 (내림), 정한 색, 진하기 0 이면 없음", one("A").marks[0].let { it.color == 0xFFFFFF && it.shadow == 0xFF3F3F3F.toInt() } &&
+        one("A", n.copy(color = 0x0A141E)).marks[0].let { it.color == 0x0A141E && it.shadow == 0xFF020507.toInt() } && one("A", n.copy(shadow = 0x40FF0000)).marks[0].shadow == 0x40FF0000 && one("A", n.copy(shadow = 0x00FF0000)).marks[0].shadow == 0)
+    c.check("기울임: 줄의 위에서 얼마나 내려왔는지를 함께", one("\uE000", U.copy(italic = true)).marks[0].let { it.italic && it.y - it.top == -5f } && !one("A").marks[0].italic)
+    val under = place(sheet(200, listOf("A B" to n.copy(underline = true, color = 0xFF0000), "C" to n.copy(strike = true), "D" to n)))
+    c.check("밑줄·취소선: 모양이 시작하는 곳에서 1칸 왼쪽부터 그 모양 끝까지, 글자들 다음에", under.marks.filter { it.glyph == null && it.letter == null }.map { listOf(it.x, it.y, it.w, it.h) } == listOf(listOf(under.xs()[0] - 1, 12f, 17f, 1f), listOf(under.xs()[0] + 15, 7.5f, 7f, 1f)) &&
+        under.marks.drop(4).map { it.color } == listOf(0xFF0000, 0xFFFFFF) && under.marks.take(4).map { it.cp.toChar() } == listOf('A', 'B', 'C', 'D'))
+    // ---- 접기 (폭 W − 8)
+    c.check("접기: 마지막 띄어쓰기에서, 그 띄어쓰기는 버림", one("AAA BBB CCC", width = 47).rows() == listOf("AAA", "BBB", "CCC") && one("AAA BBB CCC", width = 48).rows() == listOf("AAABBB", "CCC"))
+    c.check("접기: 띄어쓰기가 없으면 글자 앞에서", one("ABCDE", width = 20).rows() == listOf("AB", "CD", "E"))
+    c.check("접기: 폭보다 넓은 글자는 그 줄에 혼자", one("\uE001\uE001", U, 20).let { it.marks.map { m -> m.y } == listOf(4f, 13f) })
+    c.check("접기: 끝에서 넘친 띄어쓰기는 버리고 끝, 뒤에 줄이 더 있으면 빈 줄이 남음", one("AA ", width = 20).height == 17 && place(sheet(20, listOf("AA " to n), listOf("B" to n))).let { it.height == 35 && it.marks.last().y == 22f })
+    c.check("접기: 폭이 0 인 글자만 있었으면 더 넣음", place(sheet(8, listOf("\u200cA" to n, "A" to n))).height == 26)
+    c.check("빈 줄은 그대로 한 줄", place(sheet(200, emptyList(), listOf("A" to n))).let { it.marks.single().y == 13f })
+    c.check("짝 없는 대리 글자는 U+FFFD", one("\uD800A").marks.map { it.cp } == listOf(0xFFFD, 'A'.code))
+    // ---- 본문 여럿
+    val two = place(sheets(listOf(100 to listOf(listOf("A" to n)), 200 to listOf(listOf("A" to n)))))
+    c.check("본문 여럿: 위에서 아래로 10칸 띄워 가운데", two.width == 200 && two.height == 17 + 10 + 17 && two.marks.map { it.x to it.y } == listOf(97f to 4f, 97f to 31f))
+    c.check("폭은 1~1024 안으로", one("A", width = 5000).width == 1024 && one("A", width = -3).width == 1)
+    // ---- 누르는 곳
+    val p0 = U.copy(press = 0); val p1 = U.copy(press = 1, hover = 2)
+    val over = place(sheet(200, listOf("\uE001" to p0, "\uF850" to U, "\uF801" to U, "\uE001" to p1, "\uF850" to U, "\uE001" to U.copy(hover = 4))))
+    val x0 = over.xs()
+    c.check("누르는 네모 = 이동 폭 × 높이 (${over.hits})", over.hits.map { listOf(it.x0, it.y0, it.x1, it.y1) } == listOf(listOf(x0[0], 4f, x0[0] + 31, 13f), listOf(x0[1], 4f, x0[1] + 31, 13f), listOf(x0[2], 4f, x0[2] + 31, 13f)))
+    c.check("겹친 곳은 나중 것, 설명만 있고 누를 수 없는 그림은 막지 않음", over.pressAt(x0[1] + 5, 5f)?.press == 1 && over.hoverAt(x0[1] + 5, 5f)?.hover == 4 && over.pressAt(x0[0] + 15, 5f)?.press == 0 && over.pressAt(x0[0] + 5, 5f)?.press == 1 && over.hoverAt(x0[0] + 5, 5f)?.hover == 2 && over.hoverAt(x0[0] + 15, 5f) == null)
+    c.check("네모의 왼쪽·위는 안, 오른쪽·아래는 밖", over.pressAt(x0[1], 4f)?.press == 1 && over.pressAt(x0[0] + 31, 5f) == null && over.pressAt(x0[0] + 15, 13f) == null && over.pressAt(x0[0] + 15, 3.9f) == null)
+    fun sizes(text: String, st: WindowStyle) = one(text, st).hits.map { it.x1 - it.x0 to it.y1 - it.y0 }
+    c.check("보통 글자는 이동 폭 × 8, 빈칸은 9", sizes("A 가", n.copy(press = 3, shadow = 0)) == listOf(6f to 8f, 4f to 9f, 8f to 8f))
+    c.check("그림자가 있으면 그만큼 더 아래까지 (빈칸은 그대로)", sizes("A 가", n.copy(press = 3)) == listOf(6f to 9f, 4f to 9f, 8f to 8.5f) && sizes("\uE001", p0.copy(shadow = null)) == listOf(31f to 10f))
+    c.check("그림 높이만큼, 높이가 음수이거나 뒤로 가는 것은 없음", one("\uE000\uE002\uF805", p0).hits.single().let { it.y0 == -1f && it.y1 == 15f })
+    val rows = place(sheet(200, listOf("\uE001" to p0), listOf("\uE001" to p0), listOf("A" to n), listOf("\uE001" to p0)))
+    val pair = place(sheet(200, listOf("\uE001" to p0, "\uE001" to p1)))
+    c.check("붙어 있어도 다른 단추는 따로", pair.target(pair.hits[0]).let { it.x1 - it.x0 == 31f })
+    c.check("한 단추 = 같은 누름이 붙어 있는 덩이", rows.target(rows.hits[1]).let { it.y0 == 4f && it.y1 == 22f && it.x1 - it.x0 == 31f } && rows.target(rows.hits[2]).let { it.y0 == 31f && it.y1 == 40f })
+    // ---- 보이는 범위
+    c.check("보이는 범위: 그린 것들 (투명한 줄과 이동 폭은 빼고)", one("\uE000", U).box.let { listOf(it.x0, it.y0, it.x1, it.y1) } == listOf(97f, -1f, 102f, 15f) && over.box.let { it.x1 == x0[0] + 30 })
+    c.check("아무것도 안 보이면 글 상자", one("").box.let { listOf(it.x0, it.y0, it.x1, it.y1) } == listOf(0f, 0f, 200f, 17f))
+    val far = place(sheet(200, listOf("\uE001" to p0), listOf("\uE001" to p1, "\uF850".repeat(25) to U, "\uE001" to p1)))
+    c.check("가운데에서 512칸 밖은 버림 (${far.marks.size}, ${far.box})", far.marks.size == 1 && far.hits.size == 1 && far.box.x1 - far.box.x0 == 30f)
+    c.check("보이는 범위도 가운데에서 512칸까지", one("\uE005", U).box.let { listOf(it.x0, it.x1) } == listOf(-412f, 612f))
+    // ---- 그릴 수 없는 것
+    c.check("모르는 글자: 다 못 읽은 글꼴, 바닐라의 다른 글꼴, 우리에게 없는 글자", listOf(one("A", n.copy(font = "t:h")), one("A", n.copy(font = "minecraft:uniform")), one("A", n.copy(font = "minecraft:alt")), one("\uD808\uDC00")).all { it.why == "glyph" && it.marks.isEmpty() && it.hits.isEmpty() })
+    c.check("한도에 걸린 팩은 표에 없는 글자를 모두 모름 (그림은 앎)", PackFonts.FontSet(PACK.fonts, emptyMap(), holes = setOf("*")).let { f -> place(sheet(200, listOf("A" to n)), f).why == "glyph" && place(sheet(200, listOf("\uE000" to n)), f).why == null })
+    val wait = place(sheet(200, listOf("\uE000\uE004\uE004A" to U)))
+    c.check("못 받은 그림이 있으면 그것들만 알리고 그리지 않음", wait.pending.map { it.image } == listOf("none") && wait.marks.isEmpty() && wait.hits.isEmpty() && wait.why == null)
+    c.check("팩에 없는 글꼴은 모두 네모, 리소스팩이 없는 서버도 그림", one("AB", n.copy(font = "x:y")).let { it.why == null && it.marks.all { m -> m.letter === WindowFont.MISSING } } && place(sheet(200, listOf("가A" to n)), PackFonts.FontSet(emptyMap(), emptyMap())).marks.size == 2)
+    c.check("접어서 1,024칸보다 길어지면 그리지 않음", one("A ".repeat(112), width = 12).let { it.why == null && it.height == 1016 } && one("A ".repeat(114), width = 12).why == "big")
+    // ---- 설명 상자
+    val styles = listOf(n, n.copy(bold = true))
+    val tip = WindowLayout.placeLines(listOf(listOf(WindowPiece("AB", 0)), listOf(WindowPiece("AA AA", 0), WindowPiece("가", 1))), styles, PACK, 30) { CELLS[it.image] }
+    c.check("설명 상자: 왼쪽에 맞추고 줄 간격 10, 첫 줄 다음은 12 (${tip.width}×${tip.height})", tip.marks.map { it.x to it.y } == listOf(0f to 0f, 6f to 0f, 0f to 12f, 6f to 12f, 0f to 22f, 6f to 22f, 12f to 22f) && tip.width == 21 && tip.height == 30)
+    c.check("설명에도 못 받은 그림이 있으면 알리기만", WindowLayout.placeLines(listOf(listOf(WindowPiece("A\uE004", 0))), listOf(U), PACK, 200) { CELLS[it.image] }.let { it.pending.size == 1 && it.marks.isEmpty() })
+    c.check("한 줄이면 높이 8", WindowLayout.placeLines(listOf(listOf(WindowPiece("A", 0))), styles, PACK, 200) { null }.let { it.width == 6 && it.height == 8 })
+    // ---- 오래 걸리지 않음
+    val t0 = System.nanoTime()
+    val huge = place(sheet(1024, *Array(110) { List(16) { k -> "가나다 라마바 \uE000" to n.copy(press = k, underline = k % 2 == 0) } }))
+    huge.target(huge.hits.last())
+    val ms = (System.nanoTime() - t0) / 1_000_000
+    c.check("글자 1만 6천 개도 1초 안 (${ms}ms, 그릴 것 ${huge.marks.size})", ms < 1_000)
 }
