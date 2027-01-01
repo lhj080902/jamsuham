@@ -58,6 +58,11 @@ jobs:
       - name: Tests (웹 그림 글자 규칙 — 겹쳐 그리기·빈칸 글자 (3.9.2))
         run: node tools/test-server/cloud/glyphs-test.mjs
 
+      - name: Tests (서버 창을 놓는 웹의 규칙이 엔진과 같은지 — 무작위 창 1만 개 (3.16.0))
+        run: |
+          tools/corebuild/harness/build/install/harness/bin/harness window window.json
+          node tools/test-server/cloud/window-test.mjs window.json
+
       - name: Package
         run: |
           cp cloud/build/distributions/jamsu-cloud.zip .

@@ -100,7 +100,7 @@ export function wire() {
   $('btn-edit').onclick = () => editServer(state.selected);
   $('btn-toggle').onclick = toggle;
   $('btn-phone-stop').onclick = stopPhone;
-  $('btn-menu').onclick = openMenu;
+  $('btn-menu').onclick = () => openMenu();
   $('btn-smenu').onclick = openServerMenu;
   $('btn-death').onclick = () => act(() => api('POST', `servers/${state.selected}/death/clear`, {}));
   $('btn-reload').onclick = () => location.reload();

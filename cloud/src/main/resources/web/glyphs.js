@@ -23,6 +23,7 @@ const RETRY_MS = 60_000; // 받지 못한 그림 파일을 다시 받아 보기�
 const LONG_BAR = 5; // 가로가 세로의 이 배보다 길고 꽉 찬 그림은 배경 띠 (앱 BACKGROUND_ASPECT)
 const DIAG_MAX = 64; // 상태 칸에 모아 두는 이름 수
 const PENDING = Symbol('pending'); // 그림 파일을 받는 중
+const BUSY_MS = 500, BUSY_TRIES = 20; // 한꺼번에 받는 것이 많아 거절된(429) 그림 파일을 다시 받기까지, 몇 번까지
 
 // ------------------------------------------------------------ 서버마다 겹친 표
 
@@ -63,7 +64,7 @@ export function setPacks(sid, packs) {
   const key = want.join(',');
   const cur = sets.get(sid);
   if (cur && cur.key === key && !cur.partial) return;
-  const entry = { key, want, set: cur ? cur.set : null, partial: false };
+  const entry = { key, want, set: cur ? cur.set : null, partial: false, done: false };
   sets.set(sid, entry);
   if (!ready.length) {
     entry.set = null;
@@ -74,6 +75,7 @@ export function setPacks(sid, packs) {
   Promise.all(ready.map((p) => table(p.id, p.gen || 0))).then((list) => {
     if (sets.get(sid) !== entry) return; // 그사이 새 소식이 왔다
     entry.partial = list.some((tb) => !tb);
+    entry.done = true;
     entry.set = list.some(Boolean) ? mergeTables(ready.map((p, i) => ({ id: p.id, gen: p.gen || 0, table: list[i] }))) : null;
     pruneTables();
     stamp++;
@@ -85,6 +87,13 @@ export function setPacks(sid, packs) {
 export function glyphSetOf(sid) {
   const e = sets.get(sid);
   return (e && e.set) || null;
+}
+
+/** 서버의 팩 표: 'none' 쓸 팩이 없음, 'wait' 받는 중, 'bad' 받지 못한 표가 있음, 'ready' (서버 창 — 빠진 표가 있는 채로 그리면 자리가 밀린다) */
+export function tableState(sid) {
+  const e = sets.get(sid);
+  if (!e || !e.want.length) return 'none';
+  return !e.done ? 'wait' : e.partial ? 'bad' : 'ready';
 }
 
 /** 겹친 표가 바뀐 횟수 (renderPlayers·renderInventory 의 "바뀐 것 없음" 열쇠에) */
@@ -139,6 +148,7 @@ function pump() {
 
 async function load(s) {
   let ok = false;
+  let again = 0;
   try {
     const img = new Image();
     img.src = s.url;
@@ -158,7 +168,16 @@ async function load(s) {
       broken.delete(s.name);
       ok = true;
     }
-  } catch (_) { /* 받지 못했거나 풀지 못한 그림 */ }
+  } catch (_) {
+    // 받지 못했거나 풀지 못한 그림. <img> 는 까닭을 알려 주지 않아서 한 번 물어본다: 붐벼서 거절됐거나 이제는 받아지면 곧 다시 (받아지는데 못 푸는 그림은 몇 번만)
+    again = await fetch(s.url, { credentials: 'same-origin' }).then((r) => (r.status === 429 ? 1 : r.ok ? BUSY_TRIES / 4 : 0), () => 0);
+  }
+  if (again && (s.tries = (s.tries || 0) + again) < BUSY_TRIES) {
+    s.state = 'queued';
+    setTimeout(() => { loadQueue.push(s); pump(); }, BUSY_MS);
+    return;
+  }
+  s.tries = 0;
   if (!ok) {
     s.state = 'broken';
     s.failedAt = Date.now();
@@ -189,6 +208,14 @@ const cells = new Map();
 const made = new Map();
 let madeTotal = 0;
 
+/** 칸이 그림의 어디인가 {x0, y0, cw, ch}. 너무 크거나 그림 밖이면 null */
+function cellRect(s, g) {
+  const cw = Math.floor(s.w / g.cols);
+  const ch = Math.floor(s.h / g.rows);
+  const x0 = g.col * cw, y0 = g.row * ch;
+  return cw > 0 && ch > 0 && cw * ch <= MAX_CELL_PIXELS && x0 + cw <= s.w && y0 + ch <= s.h ? { x0, y0, cw, ch } : null;
+}
+
 /** 글자의 칸 (칸마다 한 번 잰다). 그림 파일을 받는 중이면 PENDING, 받을 수 없으면 null */
 function cellInfo(g, wait) {
   const s = sheetOf(g);
@@ -197,21 +224,43 @@ function cellInfo(g, wait) {
   if (s.state !== 'ready') return pending(s, wait) ? PENDING : null;
   touchSheet(s);
   let info = null;
-  const cw = Math.floor(s.w / g.cols);
-  const ch = Math.floor(s.h / g.rows);
-  if (cw > 0 && ch > 0 && cw * ch <= MAX_CELL_PIXELS) {
-    const x0 = g.col * cw;
-    const y0 = g.row * ch;
-    if (x0 + cw <= s.w && y0 + ch <= s.h) {
-      const w = trimWidth(s.ctx.getImageData(x0, y0, cw, ch).data, cw, ch);
-      // 꽉 찬 그림인지는 긴 띠(가로 > 세로×5)에서만 쓴다
-      if (w > 0) info = { w, h: ch, x0, y0, solid: w > ch * LONG_BAR && isSolid(s.ctx.getImageData(x0, y0, w, ch).data, w, ch) };
-    }
+  const r = cellRect(s, g);
+  if (r) {
+    const w = trimWidth(s.ctx.getImageData(r.x0, r.y0, r.cw, r.ch).data, r.cw, r.ch);
+    // 꽉 찬 그림인지는 긴 띠(가로 > 세로×5)에서만 쓴다
+    if (w > 0) info = { w, h: r.ch, x0: r.x0, y0: r.y0, solid: w > r.ch * LONG_BAR && isSolid(s.ctx.getImageData(r.x0, r.y0, w, r.ch).data, w, r.ch) };
   }
   if (cells.size >= 8192) cells.clear();
   cells.set(ck, info);
   return info;
 }
+
+/** 서버 창이 잰 칸: 'pk:gen:img|열|행' → {key, w, h 칸의 크기, trim 오른쪽의 투명한 세로줄을 뺀 폭, x0, y0} */
+const measured = new Map();
+
+/** 그림 파일이 아직이면 받기를 부탁하고 'wait' — 오거나 실패하면 [wake]() 를 부른다. 받을 수 없으면 null, 있으면 [use](그림 파일) 의 답 */
+function withSheet(g, wake, use) {
+  const s = sheetOf(g);
+  if (s.state !== 'ready') return pending(s, () => s.waiters.add(wake)) ? 'wait' : null;
+  touchSheet(s);
+  return use(s);
+}
+
+/** 서버 창(window.js)이 쓰는 칸 (한 번 재면 그림 파일을 내려도 안다). 채팅과 달리 모두 투명한 칸도 알려 준다 — 자리는 차지한다. 답은 [withSheet] 와 같다 */
+export function windowCell(g, wake) {
+  const key = `${sheetOf(g).key}|${g.col}|${g.row}`;
+  return measured.get(key) || withSheet(g, wake, (s) => {
+    const r = cellRect(s, g);
+    if (!r) return null;
+    const c = { key, w: r.cw, h: r.ch, trim: trimWidth(s.ctx.getImageData(r.x0, r.y0, r.cw, r.ch).data, r.cw, r.ch), x0: r.x0, y0: r.y0 };
+    if (measured.size >= 8192) measured.clear();
+    measured.set(key, c);
+    return c;
+  });
+}
+
+/** 잰 칸 [c] 의 화소 (투명한 줄은 빼고). 답은 [withSheet] 와 같다 */
+export const windowPixels = (g, c, wake) => withSheet(g, wake, (s) => s.ctx.getImageData(c.x0, c.y0, c.trim, c.h).data);
 
 /**
  * 자른 칸에 글자 색을 곱한 화소 (칸·색·밝기마다 한 번). 그림 파일을 내려 두었으면 다시 받는다 → PENDING.
@@ -418,9 +467,9 @@ const args = new WeakMap();
 const redraw = new Set();
 let redrawFrame = 0;
 
-/** 그림 파일이 왔거나 실패했다: 그것을 기다리던 감싸개들만 (다음 그림에서 한 번에) 다시 그린다. 떨어져 나간 감싸개는 버린다 */
+/** 그림 파일이 왔거나 실패했다: 그것을 기다리던 감싸개들만 (다음 그림에서 한 번에) 다시 그린다. 떨어져 나간 감싸개는 버린다. 함수(서버 창)면 부른다 */
 function wake(s) {
-  for (const w of s.waiters) redraw.add(w);
+  for (const w of s.waiters) if (typeof w === 'function') w(); else redraw.add(w);
   s.waiters.clear();
   if (redraw.size && !redrawFrame) redrawFrame = requestAnimationFrame(redrawWaiting);
 }

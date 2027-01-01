@@ -5,7 +5,9 @@
 // 받은 것을 채팅으로: 누르기 "CLICK 무엇 새것|옛것 N"(새것 = 마지막으로 보낸 번호), 명령 "CMD /명령어", 상자 "CHEST 칸", 상자 닫기 "CLOSE 창"
 // 채팅 명령: main [ms]·shop [ms] (메인 메뉴·상점을 띄움, ms 0 = 한 번만), freeze·thaw (시계를 멈춤), drop 이름 (상품을 뺌), price 이름 값, stop (다시 보내기를 멈춤),
 //   clear (서버가 창을 닫음), chest (창이 열린 채 진짜 상자를 띄움), real (진짜 단추 넷), ask (예·아니요), input (입력칸), wait (답 기다리기), stuck (ESC 로 안 닫힘),
-//   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
+//   hole (표에 없는 글꼴 글자가 든 창), many (한도를 넘는 창), file N (환경 변수 WINDOW_DIR 폴더의 N 번째 창을 한 번 그대로 — 실제 서버에서 `-Djamsuham.viaDump` 로 받아 둔 것을 눈으로 볼 때. 그 폴더는 커밋하지 말 것), hop·move (창을 닫으라는 말 없이 다른 월드·다른 서버로 옮김)
+const fs = require('fs')
+const path = require('path')
 const nbt = require('prismarine-nbt')
 const widths = {}
 for (const [a, chars] of Object.entries(require('../../core/src/main/resources/jamsuham/windowfont.json').widths)) for (const ch of chars) widths[ch] = Number(a)
@@ -50,10 +52,10 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
   const say = (s) => sendChat(client, s)
   let gone = false
   client.on('end', () => { gone = true; clearInterval(timer) })
-  const show = (d) => {
+  const show = (d, raw) => {
     const buf = client.serializer.createPacketBuffer({ name: 'show_dialog', params: { dialog: { data: tag(d) } } })
     buf[buf[0] & 0x80 ? 2 : 1] = 0 // 라이브러리가 "번호가 아니라 내용" 이라는 0 을 쓰지 않고 건너뛴다 (그 자리에 쓰레기 값이 남는다)
-    client.writeRaw(buf)
+    client.writeRaw(raw ? Buffer.concat([buf.subarray(0, buf[0] & 0x80 ? 3 : 2), raw]) : buf)
   }
 
   let timer = null
@@ -164,6 +166,12 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
 
   client.on('chat_message', (d) => safe(() => {
     const [cmd, a, b] = String(d.message || '').split(' ')
+    if (cmd === 'file') {
+      shut()
+      const dir = process.env.WINDOW_DIR
+      const packet = Buffer.from(/^bytes=(.*)$/m.exec(fs.readFileSync(path.join(dir, fs.readdirSync(dir).sort()[a]), 'utf8'))[1], 'base64')
+      show({}, packet.subarray(packet[0] & 0x80 ? 3 : 2)) // 앞은 패킷 번호와 "번호가 아니라 내용"
+    }
     if (windows[cmd]) return open(cmd, a === undefined ? undefined : Number(a))
     if (cmd === 'freeze') frozen = clock()
     if (cmd === 'thaw') frozen = null

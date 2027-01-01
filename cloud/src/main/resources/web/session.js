@@ -20,6 +20,8 @@ import { onDeposit, onFeedbackNews, onRole, catchUp } from './admin.js';
 import { folds } from './fold.js';
 import { linked } from './link.js';
 import { onFeedback } from './feedback.js';
+import { readWindow } from './windowrules.js';
+import { windowHooks, planWindow, windowWhy, buildPicture, showPicture, pictureUp } from './window.js';
 
 let source = null;
 
@@ -65,6 +67,7 @@ export function startStream() {
   on('vitals', (d) => { const s = state.sessions.get(d.sid); if (s) { s.vitals = d.vitals; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('traffic', (d) => { const s = state.sessions.get(d.sid); if (s) { s.traffic = d.traffic; if (d.sid === state.selected && shown('status')) renderStatus(); } });
   on('menu', (d) => { const s = state.sessions.get(d.sid); if (s) { s.menu = d.menu; renderList(); if (d.sid === state.selected) renderMenuNotice(); } });
+  on('window', onWindow);
   // 서버 창(다이얼로그)의 주소 열기·복사 버튼 — 메뉴 창으로는 못 하니 보고 있는 화면이 묻고 한다 (새 탭은 확인 창의 [열기] 를 누를 때 열어서 팝업 차단에 안 걸림)
   on('dialogAction', (d) => {
     if (d.sid !== state.selected || typeof d.value !== 'string') return;
@@ -105,6 +108,7 @@ export function upsertSession(snap) {
   s.players = snap.players || { players: [], header: [], footer: [] };
   s.vitals = snap.vitals || null;
   s.menu = snap.menu || null;
+  s.window = readWindow(null, snap.window);
   s.death = snap.death || null;
   s.traffic = snap.traffic || s.traffic || null;
   s.pos = snap.pos || null;
@@ -126,7 +130,9 @@ glyphHooks.changed = () => {
   if (shown('players')) renderPlayers();
   if (shown('inv')) renderInventory();
   if (shown('status')) renderStatus();
+  refreshMenu();
 };
+windowHooks.changed = refreshMenu;
 
 export function onHello(d) {
   state.clockAhead = d.serverTime - Date.now();
@@ -481,7 +487,7 @@ export function renderMenuNotice() {
   $('s-menu').hidden = !m;
   if (m) $('s-menu-text').textContent = t('서버 메뉴: ', 'Server menu: ') + (plain(m.title) || t('(제목 없음)', '(untitled)'));
   // 열어 둔 메뉴 창이 지금 떠 있으면 내용도 맞춘다. 다른 창으로 바뀌었으면(자동 클릭 확인 창, 그 뒤에 연 설정 창 등) 건드리지 않는다
-  if (openMenu.sid === state.selected && menuMark && menuMark.isConnected) {
+  if (menuUp()) {
     if (m) openMenu();
     else {
       // 서버가 닫고 곧 다른 메뉴를 열 수 있다 (다이얼로그의 목록 → 고른 창): 그 메뉴는 창으로 바로
@@ -520,22 +526,87 @@ export function openServerMenu() {
  * 창을 바꾸는 dialog() 와 확인 창의 버튼은 메뉴 창의 onClose 를 부르지 않아서 openMenu.sid 가 남는다
  */
 let menuMark = null;
+/** 고른 서버의 메뉴 창이 지금 떠 있는가 */
+const menuUp = () => openMenu.sid === state.selected && !!menuMark && menuMark.isConnected;
 
-/** 서버가 띄운 메뉴 창(상자 화면)을 보여 주고 누를 수 있게 한다 */
-export function openMenu() {
+/** 서버 창의 소식 (3.16.0): 통째로 오거나 바뀐 줄만 온다 */
+function onWindow(d) {
+  const s = state.sessions.get(d.sid);
+  if (!s) return;
+  s.window = readWindow(s.window, d.window);
+  // 앞 모습이 달라 잇지 못했다 → 다시 붙어서 통째로 받는다 (10초에 한 번까지)
+  if (d.window && 'from' in d.window && !s.window && Date.now() - rejoinedAt > 10_000) { rejoinedAt = Date.now(); startStream(); return; }
+  // 창이 닫혔다는 소식은 메뉴가 닫혔다는 소식보다 먼저 온다 → 닫히는 사이에 버튼 목록이 번쩍하지 않게 잠깐 두고 본다
+  if (d.sid === state.selected) { if (s.window) refreshMenu(); else setTimeout(refreshMenu, 300); }
+}
+let rejoinedAt = 0;
+
+const LIST_KEY = 'jamsu_window'; // 'list' = 서버 창도 버튼 목록으로 보겠다고 고름 (이 브라우저에서)
+const listWanted = () => { try { return localStorage.getItem(LIST_KEY) === 'list'; } catch (_) { return false; } };
+function wantList(on) {
+  try { if (on) localStorage.setItem(LIST_KEY, 'list'); else localStorage.removeItem(LIST_KEY); } catch (_) { /* 저장소를 못 쓰는 브라우저 */ }
+  openMenu();
+}
+
+/** 메뉴 창을 무엇으로 보여 줄까: {plan 그림(또는 받는 중), why 그림 대신 목록인 까닭, key 이것이 같으면 틀을 다시 만들지 않는다} */
+function menuLook(sid, s) {
+  const w = s.window;
+  if (!w) return { key: 'list' };
+  if (!w.why && listWanted()) return { key: 'list wanted' };
+  const plan = planWindow(sid, s);
+  return plan.why ? { why: plan.why, key: 'list ' + plan.why } : { plan, key: 'picture ' + JSON.stringify([w.buttons, w.cols, w.exit, w.close]) };
+}
+
+/** 창 소식·그림이 왔다: 떠 있는 메뉴 창이 그림이면 이어서 그리고, 목록이면 보여 주는 방법이 바뀔 때만 다시 만든다 (누르던 단추가 사라지지 않게) */
+function refreshMenu() {
+  const s = state.sessions.get(state.selected);
+  if (!menuUp() || !s || !s.menu || document.hidden) return;
+  const look = menuLook(state.selected, s);
+  if (look.plan || look.key !== openMenu.key) openMenu(look);
+}
+
+function menuTitle(h, m) {
+  h.replaceChildren();
+  appendSpans(h, m.title);
+  if (!plain(m.title)) h.textContent = t('서버 메뉴', 'Server menu');
+}
+
+/** 서버가 띄운 메뉴 창(상자 화면)을 보여 주고 누를 수 있게 한다. 서버 창(다이얼로그)이면 게임 화면처럼 그리고, 그릴 수 없으면 버튼 목록으로 */
+export function openMenu(ready) {
   const sid = state.selected;
   const s = state.sessions.get(sid);
   if (!s || !s.menu) return;
   const m = s.menu;
-  const same = openMenu.sid === sid && !!menuMark && menuMark.isConnected; // 떠 있는 메뉴 창의 내용만 바뀜
+  const same = menuUp(); // 떠 있는 메뉴 창의 내용만 바뀜
+  const look = ready && ready.key ? ready : menuLook(sid, s);
+  if (same && look.plan && look.key === openMenu.key && pictureUp()) {
+    menuTitle(menuMark, m);
+    showPicture(look.plan, s.window);
+    return;
+  }
   openMenu.sid = sid;
+  openMenu.key = look.key;
+  const leave = [t('메뉴 닫기', 'Close menu'), 'ghost', () => {
+    act(() => api('POST', `servers/${sid}/menu/close`, {}));
+    if (!look.plan) closeDialog(); // 그림은 게임의 ESC 처럼: 서버가 닫거나 앞 창으로 바꿔 줄 때까지 그대로
+  }];
+  const hide = [t('창만 닫기', 'Hide'), 'plain', closeDialog];
+  const footer = (d, ...more) => {
+    const row = actions(d, ...more, leave, hide);
+    if (s.window && !s.window.close) row.children[more.length].disabled = true; // ESC 로 닫을 수 없는 창 — 닫아도 바로 다시 열린다
+  };
   dialog((d, close) => {
     dialog.onClose = () => { openMenu.sid = null; };
     const h = el('h2');
     menuMark = h;
-    appendSpans(h, m.title);
-    if (!plain(m.title)) h.textContent = t('서버 메뉴', 'Server menu');
+    menuTitle(h, m);
     d.append(h);
+    if (look.plan) {
+      d.append(...buildPicture(sid, s.window));
+      footer(d, [t('목록으로', 'List'), 'plain apart', () => wantList(true)]);
+      return;
+    }
+    if (look.why) d.append(el('p', 'muted win-why', windowWhy(look.why)));
     // 서버 창(1.21.6+ 다이얼로그를 메뉴로 흉내 낸 것): 칸 번호·자동 클릭 추가는 빼고, 창의 글(종이)은 버튼이 아니라 글로 맨 위에 넓게
     const grid = el('div', m.dialog ? 'items dlg' : 'items');
     const items = m.items.filter((i) => i.slot < m.slots);
@@ -578,10 +649,9 @@ export function openMenu() {
       grid.append(wrap);
     }
     d.append(grid);
-    actions(d,
-      [t('메뉴 닫기', 'Close menu'), 'ghost', () => { act(() => api('POST', `servers/${sid}/menu/close`, {})); closeDialog(); }],
-      [t('창만 닫기', 'Hide'), 'plain', closeDialog]);
+    footer(d, ...(look.key === 'list wanted' ? [[t('그림으로', 'Picture'), 'plain apart', () => wantList(false)]] : []));
   }, same);
+  if (look.plan) showPicture(look.plan, s.window);
 }
 openMenu.sid = null;
 

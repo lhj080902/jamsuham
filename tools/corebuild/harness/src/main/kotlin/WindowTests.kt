@@ -184,6 +184,7 @@ private val PACK = PackFonts.FontSet(
             0xE003 to PackFonts.Glyph("d", 0, 0, 1, 1, 9, 7), // 모두 투명
             0xE004 to PackFonts.Glyph("none", 0, 0, 1, 1, 8, 7), // 아직 못 받은 그림
             0xE005 to PackFonts.Glyph("e", 0, 0, 1, 1, 9, 7), // 1,500칸짜리
+            0xE006 to PackFonts.Glyph("c", 0, 0, 1, 1, 2000, 7), // 2,000×2,000칸
         ),
         "t:p" to mapOf(0xE000 to PackFonts.Glyph("a", 0, 0, 1, 1, 16, 12)),
         "minecraft:default" to mapOf(0xE000 to PackFonts.Glyph("a", 0, 0, 1, 1, 16, 12)),
@@ -276,12 +277,14 @@ private fun layoutChecks(c: Checks) {
     c.check("못 받은 그림이 있으면 그것들만 알리고 그리지 않음", wait.pending.map { it.image } == listOf("none") && wait.marks.isEmpty() && wait.hits.isEmpty() && wait.why == null)
     c.check("팩에 없는 글꼴은 모두 네모, 리소스팩이 없는 서버도 그림", one("AB", n.copy(font = "x:y")).let { it.why == null && it.marks.all { m -> m.letter === WindowFont.MISSING } } && place(sheet(200, listOf("가A" to n)), PackFonts.FontSet(emptyMap(), emptyMap())).marks.size == 2)
     c.check("접어서 1,024칸보다 길어지면 그리지 않음", one("A ".repeat(112), width = 12).let { it.why == null && it.height == 1016 } && one("A ".repeat(114), width = 12).why == "big")
+    c.check("아주 큰 그림을 겹겹이 쌓은 창은 그리지 않음", one("\uE006".repeat(10), U).let { it.why == null && it.marks.size == 10 } && one("\uE006".repeat(11), U).why == "big")
     // ---- 설명 상자
     val styles = listOf(n, n.copy(bold = true))
     val tip = WindowLayout.placeLines(listOf(listOf(WindowPiece("AB", 0)), listOf(WindowPiece("AA AA", 0), WindowPiece("가", 1))), styles, PACK, 30) { CELLS[it.image] }
     c.check("설명 상자: 왼쪽에 맞추고 줄 간격 10, 첫 줄 다음은 12 (${tip.width}×${tip.height})", tip.marks.map { it.x to it.y } == listOf(0f to 0f, 6f to 0f, 0f to 12f, 6f to 12f, 0f to 22f, 6f to 22f, 12f to 22f) && tip.width == 21 && tip.height == 30)
     c.check("설명에도 못 받은 그림이 있으면 알리기만", WindowLayout.placeLines(listOf(listOf(WindowPiece("A\uE004", 0))), listOf(U), PACK, 200) { CELLS[it.image] }.let { it.pending.size == 1 && it.marks.isEmpty() })
     c.check("한 줄이면 높이 8", WindowLayout.placeLines(listOf(listOf(WindowPiece("A", 0))), styles, PACK, 200) { null }.let { it.width == 6 && it.height == 8 })
+    c.check("설명의 글이 왼쪽으로만 가도 폭은 0 부터", WindowLayout.placeLines(listOf(listOf(WindowPiece("\uF850", 0))), listOf(U), PACK, 200) { null }.width == 0)
     // ---- 오래 걸리지 않음
     val t0 = System.nanoTime()
     val huge = place(sheet(1024, *Array(110) { List(16) { k -> "가나다 라마바 \uE000" to n.copy(press = k, underline = k % 2 == 0) } }))

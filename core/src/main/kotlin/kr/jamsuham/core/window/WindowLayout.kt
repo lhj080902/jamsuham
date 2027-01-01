@@ -64,6 +64,8 @@ object WindowLayout {
     private const val MAX_WIDTH = 1024
     /** 이것보다 길면 그리지 않고(목록으로), 가운데에서 이 반보다 먼 것은 버린다 */
     private const val MAX_SIZE = 1024
+    /** 그릴 넓이의 합 (칸). 큰 그림을 수없이 겹친 창에 화면이 멎지 않게 — 실제 창은 30만쯤 */
+    private const val MAX_AREA = 40.0 * 1024 * 1024
     /** 팩에 없어도 바닐라에 있는 글꼴. 우리는 그 모양을 모른다 */
     private val VANILLA = setOf("minecraft:uniform", "minecraft:alt", "minecraft:illageralt")
 
@@ -218,7 +220,7 @@ object WindowLayout {
             val folded = lines.flatMapIndexed { i, l -> p.fold(p.items(l), max.toFloat(), i < lines.size - 1) }
             if (p.pending.isNotEmpty()) return none(null, p.pending.keys.toList())
             folded.forEachIndexed { i, l -> p.put(l, 0, (i * 10 + if (i > 0) 2 else 0).toFloat()) }
-            finish(p, folded.maxOfOrNull { p.width(it) } ?: 0, if (folded.size == 1) 8 else folded.size * 10)
+            finish(p, folded.fold(0) { w, l -> maxOf(w, p.width(l)) }, if (folded.size == 1) 8 else folded.size * 10)
         } catch (_: Unknown) {
             none("glyph")
         }
@@ -229,6 +231,7 @@ object WindowLayout {
         val near = Box(width / 2f - half, height / 2f - half, width / 2f + half, height / 2f + half)
         fun far(x0: Float, y0: Float, x1: Float, y1: Float) = x1 <= near.x0 || x0 >= near.x1 || y1 <= near.y0 || y0 >= near.y1
         val marks = p.marks.filterNot { far(it.x, it.y, it.x + it.w, it.y + it.h) }
+        if (marks.sumOf { it.w.toDouble() * it.h } > MAX_AREA) return none("big")
         var box: Box? = null
         for (m in marks) {
             val x1 = m.x + m.seen
