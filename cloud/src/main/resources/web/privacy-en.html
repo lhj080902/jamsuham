@@ -29,6 +29,7 @@
 <li>If you link the Minecraft mod, what the mod sends: your Minecraft version and type of operating system when you link it, which of the servers in your server list you are playing on while the game is running, and the name and address of a server when you add it to your list from the game</li>
 <li>The Minecraft mod does not send the addresses of servers that are not in your list, chat, coordinates, the game access token or your computer's name.</li>
 <li>If you link the Jamsucraft app, what the app sends: your phone's device name (for example "App · Galaxy S24"), and which of the servers in your server list your phone is AFK on while it is AFK (only the current state, kept in memory and never written to a file). The app's server list, waypoints and block list that you share with the web are stored as membership data, just like what you add on the web. Which phones are in each cloud AFK is stored too, and is deleted when you delete that server or sign the phone out.</li>
+<li>If you turn on whisper or death alerts in the app: the ID that Google push (Firebase Cloud Messaging) gave the app on that phone, and which alerts are on. When a whisper reaches your cloud AFK or your character dies, the sender and text (or the cause of death) and the server name are sent through Google, encrypted so that only that phone can read them. Sent alerts are not stored separately. The ID is deleted as soon as you turn all alerts off, unlink the app or sign the phone out.</li>
 <li>Your IP address for rate limiting (kept in memory only, never written to a file)</li>
 <li>The depositor name and amount used to confirm a payment, and records of your usage period</li>
 <li>Feedback: the text and photos you send (photos are optional), the web version, browser name and type of device sent along with them, the replies exchanged with the operator, and the status. Location and device information inside photo files is removed before they are stored.</li>
@@ -54,6 +55,7 @@
 <li>Microsoft, Xbox and Mojang authentication servers: signing in and verifying Minecraft ownership</li>
 <li>The Minecraft server you choose: your nickname, chat, movement and other game data</li>
 <li>textures.minecraft.net: player face (skin) images</li>
+<li>Google (Firebase Cloud Messaging): the ID of a phone that has alerts on, and the encrypted alerts. Google cannot read what the alerts say.</li>
 <li>The operator's proxy (a service in front of the Service such as Cloudflare): web requests pass through it, and it can see your IP address.</li>
 </ul>
 
@@ -73,6 +75,7 @@
 <p>December 24, 2026: section 1 now says what the Minecraft mod sends and does not send and what the linked Jamsucraft app sends, and "taking over from the game or phone without asking" was added to the display settings. Section 2 now says that the server list is kept after your usage period ends while you are using a linked game or app. Sections 1 and 2 now describe the server logs and the records that remain after you leave, and section 5 says how to ask for deletion when you can't sign in.</p>
 <p>December 25, 2026: section 1 now says that which phones are in each cloud AFK is stored.</p>
 <p>January 2, 2027: section 1 now describes the text and photos received as feedback and who can see them, section 2 says how long they are kept, and section 5 says how to delete them.</p>
+<p>January 2, 2027: sections 1 and 3 now describe the phone ID used for the app's whisper and death alerts, and that the encrypted alerts pass through Google.</p>
 
 <section class="biz" data-biz-box hidden>
 <h2>Business information</h2>

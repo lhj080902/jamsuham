@@ -165,6 +165,9 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     c.check("구글에 낸 열쇠: 보낸 이·쓰임·한 시간", google.claims.last().let { it.get("iss").asString.startsWith("firebase-adminsdk@") && it.get("scope").asString == "https://www.googleapis.com/auth/firebase.messaging" &&
         it.get("aud").asString == "https://oauth2.googleapis.com/token" && it.get("exp").asLong - it.get("iat").asLong == 3600L })
 
+    fun page(name: String) = java.net.URL("$base/$name").readText()
+    c.check("방침과 탈퇴 안내에 적혀 있음", listOf("privacy-ko.html", "privacy-en.html").all { page(it).split("Firebase Cloud Messaging").size >= 3 } && "알림 번호" in page("delete-account.html"))
+
     // ------------------------------------------------------------ 폰의 등록
     val push = hello(a).getAsJsonObject("push")
     c.check("앱에 구글의 값(비밀 아님)과 내 등록(아직 없음)을 알림 ($push)", push.get("project").asString == "jamsu-test" && push.get("app").asString == "1:123456789012:android:bbbb" &&

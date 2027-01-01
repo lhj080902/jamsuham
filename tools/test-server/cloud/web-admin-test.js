@@ -1,7 +1,7 @@
 // 이용권 화면·운영 화면 시험 (Playwright).
 // 먼저 띄울 것: 클라우드 서버 — 빈 데이터 폴더에 cloud.properties =
 //   port=18788 / premiumMode=allowlist / allowPrivateTargets=true / admins=50776f19-f0ac-31b6-a819-3ca65b299bb5  (= 시험 로그인 닉네임 WebAdmin 의 UUID)
-// 실행 환경 변수 JAVA_OPTS=-Djamsu.devLogin=true 로 `jamsu-cloud <cloud.properties>`. 시험 MC 서버 하나: `node tools/test-server/server.js 1.21.4 <stay포트> stay`.
+// 실행 환경 변수 JAVA_OPTS="-Djamsu.devLogin=true -Djamsu.googleUrl=http://127.0.0.1:18786" (폰 알림 칸의 가짜 구글) 로 `jamsu-cloud <cloud.properties>`. 시험 MC 서버 하나: `node tools/test-server/server.js 1.21.4 <stay포트> stay`.
 // 브라우저: WebAdmin(주인, 창 둘), WebBuyer(이용권 없는 회원), 손님(로그인 안 함), WebPhone(폰 크기 회원), WebStaff(주인이 추가한 관리자), WebNone·WebStop(이용권 없음·정지), 폰 크기의 주인.
 // 실행: node web-admin-test.js <스크린샷 폴더> <stay포트>   → 끝줄 `RESULT web-admin n/n`
 const { chromium } = require('playwright');
@@ -808,6 +808,36 @@ const BASE = 'http://127.0.0.1:18788/';
   note('대신 탈퇴시키기: 관리자가 연 창, 관리자의 창, 주인의 창', noLeave, '· 보통 회원', offered, '· 처음/다른 글자/맞음', typed, '· 목록에서 빠짐', vanished);
   check('대신 탈퇴시키기: 보통 회원의 창에만, 닉네임을 그대로 적어야 눌림', offered && staffWin.includes('WebStaff') && noLeave.join() === 'false,false,false' && typed.join() === 'true,true,false');
   check('대신 탈퇴시키면 회원이 목록에서 빠지고 계정도 없음', vanished && !(await memberOf('WebStop')));
+
+  // ---- 판매 설정: 폰 알림의 구글 파일 (구글은 이 안의 가짜 서버 — 클라우드를 -Djamsu.googleUrl=http://127.0.0.1:18786 으로 띄운다)
+  const { publicKey, privateKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const google = require('http').createServer((q, r) => { q.resume(); q.on('end', () => { const t = q.url === '/token'; r.statusCode = t ? 200 : 404; r.end(JSON.stringify(t ? { access_token: 'at', expires_in: 3599 } : { error: { code: 404, status: 'NOT_FOUND' } })); }); });
+  await new Promise((ok) => google.listen(18786, '127.0.0.1', ok));
+  const appFile = (pkg) => ({ name: 'google-services.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ project_info: { project_id: 'jamsu-web', project_number: '1' },
+    client: [{ client_info: { mobilesdk_app_id: '1:1:android:a', android_client_info: { package_name: pkg } }, api_key: [{ current_key: 'AIza1' }] }] })) });
+  const keyFile = { name: 'jamsu-web-firebase-adminsdk.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ type: 'service_account', project_id: 'jamsu-web', private_key_id: 'k', private_key: privateKey, client_email: 'a@b.iam' })) };
+  await admin.click('.admin-tab[data-tab=site]');
+  await admin.waitForSelector('#push-keys');
+  const pushText = () => textOf(admin, '#push-keys');
+  const off = await pushText();
+  await admin.setInputFiles('#push-files', [keyFile]);
+  const half = await until(admin, () => document.getElementById('push-keys').textContent.includes('google-services.json 도'));
+  await admin.setInputFiles('#push-files', [appFile('com.example.other')]);
+  const wrong = await until(admin, () => document.getElementById('push-keys').textContent.includes('kr.jamsuham.app 앱이 없습니다'));
+  await admin.screenshot({ path: S + '/shots/admin-push-wrong.png' });
+  await admin.setInputFiles('#push-files', [appFile('kr.jamsuham.app'), keyFile]);
+  const ready = await until(admin, () => document.getElementById('push-keys').textContent.includes('켜져 있습니다 (구글 프로젝트 jamsu-web'));
+  await admin.locator('#push-keys').scrollIntoViewIfNeeded();
+  await admin.screenshot({ path: S + '/shots/admin-push-on.png' });
+  await admin.click('#push-off');
+  const askedOff = await admin.locator('#dialog').textContent();
+  await admin.locator('#dialog .actions .danger').click();
+  const offAgain = await until(admin, () => document.getElementById('push-keys').textContent.includes('꺼져 있습니다'));
+  note('폰 알림 칸', off.slice(0, 60), half, wrong, ready, askedOff.slice(0, 40), offAgain);
+  check('폰 알림: 처음에는 꺼져 있고, 한 파일만 넣으면 나머지를 달라고 함', off.includes('꺼져 있습니다') && half);
+  check('폰 알림: 틀린 파일이면 까닭, 맞는 두 파일이면 바로 켜짐', wrong && ready);
+  check('폰 알림: 빼는 것은 묻고 나서', askedOff.includes('폰 알림') && offAgain && (await papi(admin, 'GET', 'admin/push')).json.set === false);
+  google.close();
 
   // ---- 판매 설정 → 로그인 화면
   await guest.goto(BASE);

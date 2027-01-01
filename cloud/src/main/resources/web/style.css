@@ -634,6 +634,12 @@ label.in-way:has(input:disabled) { color: var(--muted); }
 .key-custom .field { max-width: 160px; }
 .key-custom label.check { margin: 0 0 10px; }
 /* 판매 설정의 [저장] 은 늘 아래에 보인다 (창의 단추 줄과 같은 방법) */
+/* 판매 설정 끝의 폰 알림 칸 (3.15.0) */
+#push-keys { margin-top: 28px; }
+#push-keys ol { margin: 6px 0; padding-left: 22px; line-height: 1.6; }
+#push-keys summary { cursor: pointer; }
+#push-keys .row { margin-top: 10px; }
+#push-keys .why { color: var(--err); white-space: pre-wrap; }
 .save-bar { position: sticky; bottom: -12px; z-index: 1; display: flex; justify-content: flex-end; margin: 12px -12px -12px; padding: 8px 12px 12px; background: var(--card); box-shadow: inset 2px 0 var(--stroke), inset -2px 0 var(--stroke), inset 0 -2px var(--stroke); }
 @media (max-width: 560px) {
   .sum { margin: 0 10px 8px; }

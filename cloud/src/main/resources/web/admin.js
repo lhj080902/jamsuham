@@ -7,6 +7,7 @@ import { renderLicensePane, won } from './license.js';
 import { tabMembers, tabStaff } from './members.js';
 import { KIND } from './feedback.js';
 import { tabFeedback } from './inbox.js';
+import { pushKeys } from './pushkeys.js';
 
 let tab = 'deposits';
 let filter = ''; // 회원 탭의 거르기 ('' = 전체, 나머지는 서버의 이름 그대로 — using·active·soon·suspended·none), 건의·문의 탭의 목록 (wait·working·closed)
@@ -430,5 +431,5 @@ async function tabSite(body) {
   const bar = el('div', 'save-bar');
   bar.append(save);
   body.append(el('h3', null, t('요금제', 'Plans')), plansBox, add, field(t('계좌 안내 (로그인한 회원에게만 보입니다)', 'Bank details (shown to signed-in members only)'), bank),
-    el('h3', null, t('사업자 정보', 'Business information')), bizBox, field(t('공지', 'Notice'), notice), bar);
+    el('h3', null, t('사업자 정보', 'Business information')), bizBox, field(t('공지', 'Notice'), notice), bar, pushKeys());
 }

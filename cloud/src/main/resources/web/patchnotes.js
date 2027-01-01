@@ -3,16 +3,20 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.14.0', d: '2027-01-02',
+    v: '3.15.0', d: '2027-01-02',
     add: [
-      ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
-      ["문 단추로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 단추가 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다. 키보드는 둘 다 F입니다", "The door button can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door. On a keyboard, both are F"],
-      ["NPC를 눌러서 열린 서버 메뉴는 창으로 바로 보입니다", "A server menu opened by clicking an NPC pops up right away"],
+      ["잠수크래프트 앱: 잠수 중에 귓말이 오면 폰에 알림이 옵니다. 이 사이트에서 켠 클라우드 잠수도 됩니다 (앱 2.13.0 이상, 앱의 설정 → 알림에서 켜고 끕니다)", "Jamsucraft app: your phone alerts you when someone whispers to you while you are AFK, including cloud AFK started on this site (app 2.13.0 or later; turn it on or off in the app under Settings → Notifications)"],
+      ["잠수크래프트 앱: 클라우드 잠수 중에 죽었을 때도 폰에 알림이 옵니다", "Jamsucraft app: you also get a phone alert when you die during cloud AFK"],
     ],
     fix: [
-      ["서버에 들어간 뒤 한두 걸음 걷고 나서 처음 자리에서 조금 어긋나던 것을 고쳤습니다", "After joining a server and taking a step or two, your character now ends up exactly where it started"],
+      ["서버에 따라 귓말이 여느 채팅과 똑같이 보이던 것을 고쳤습니다. 이제 \"○○에게서 받은 귓속말\"로 나옵니다", "On some servers whispers looked just like normal chat; they now read \"… whispers to you\""],
     ],
     how: [
+      { t: ["폰으로 귓말 알림 받기", "Get whisper alerts on your phone"], steps: [
+        ["폰의 잠수크래프트 앱을 2.13.0 이상으로 업데이트하고, 아직이면 이 사이트와 연결합니다 (아래 '폰 앱 연결하기')", "Update the Jamsucraft app on your phone to 2.13.0 or later and link it with this site if you haven't yet (see 'Link the phone app' below)"],
+        ["앱의 설정 → 알림에서 [귓말 알림]이 켜져 있는지 보고 [시험 알림 보내기]를 눌러 봅니다", "In the app, check that [Whisper alerts] is on under Settings → Notifications and press [Send a test alert]"],
+        ["앱을 닫아 두어도 알림이 옵니다. 클라우드 잠수에 들어가 있는 폰이 있으면 그 폰에만 옵니다", "Alerts arrive even with the app closed. If a phone has joined the cloud AFK, only that phone is alerted"],
+      ] },
       { t: ["NPC 누르기", "Click an NPC"], steps: [
         ["지도의 주황 네모가 NPC입니다. 그쪽으로 3칸 안까지 걸어갑니다", "The orange squares on the map are NPCs. Walk to within 3 blocks of one"],
         ["단추가 [NPC 누르기]로 바뀌고, 누를 NPC에는 테두리가 하나 더 생깁니다. 다른 것이 잡히면 원하는 쪽으로 살짝 움직여 방향을 바꿉니다", "The button turns into [Use NPC] and the NPC it will click gets an extra border. If it picks something else, move slightly towards the one you want to face it"],
@@ -46,6 +50,17 @@ export const NOTES = [
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.14.0', d: '2027-01-02',
+    add: [
+      ["지도에 NPC가 보입니다 — 주황 네모와 이름으로 나옵니다. 다른 플레이어처럼 내 발 높이에서 위아래 5칸 안에 있는 것만 보이고, 서버가 NPC를 만든 방식에 따라 안 보이는 것도 있을 수 있습니다", "NPCs now show on the map as orange squares with their names. Like other players, only those within 5 blocks above or below you are shown, and some may not appear depending on how the server made them"],
+      ["문 단추로 NPC도 누를 수 있습니다 — 3칸 안에서 NPC 쪽을 보고 있으면 단추가 [NPC 누르기]로, 문 쪽을 보고 있으면 [문 열기]로 바뀝니다. 키보드는 둘 다 F입니다", "The door button can now click NPCs too — within 3 blocks it turns into [Use NPC] when you face an NPC and [Open door] when you face a door. On a keyboard, both are F"],
+      ["NPC를 눌러서 열린 서버 메뉴는 창으로 바로 보입니다", "A server menu opened by clicking an NPC pops up right away"],
+    ],
+    fix: [
+      ["서버에 들어간 뒤 한두 걸음 걷고 나서 처음 자리에서 조금 어긋나던 것을 고쳤습니다", "After joining a server and taking a step or two, your character now ends up exactly where it started"],
     ],
   },
   {
