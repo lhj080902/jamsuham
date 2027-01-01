@@ -316,7 +316,7 @@ val ONLINE_TEST_UUID: UUID = UUID.fromString("6a0f1e2d-3c4b-4a59-8687-9a8b7c6d5e
  * 서버는 모장의 server.jar 를 평평한 땅·Tester op 로 띄운다 (CLAUDE.md 의 "실제 바닐라 서버 시험").
  * online: 가짜 인증 서버(`tools/test-server/fake-session.js`)를 보게 띄우고, 이 프로그램에는 JAVA_OPTS=-Djamsuham.sessionServer=… —
  * 세션 서버에 들어간 값이 26.4+ 는 base32hex 40자(authenticationDigest), 26.3 이하는 16진수(SHA-1)인지도 본다.
- * 확인: 들어감·버전·청크·채팅·문 열기(우클릭)·아이템 버리기(창 클릭)·걷기(서버가 되돌리지 않음)·끝까지 접속 유지
+ * 확인: 들어감·버전·청크·채팅·문 열기(우클릭)·아이템 버리기(창 클릭)·걷기(서버가 되돌리지 않음)·NPC([vanillaNpcs])·끝까지 접속 유지
  */
 fun vanillaTest(port: String, mode: String, expectVersion: String?): Boolean {
     val c = Checks("vanilla")
@@ -386,6 +386,7 @@ fun vanillaTest(port: String, mode: String, expectVersion: String?): Boolean {
     Thread.sleep(2500)
     val x2 = conn.currentX
     c.check("걷기: 서쪽으로 ${"%.2f".format(x0 - x1)}칸, 서버가 되돌리지 않음 (멈춘 뒤 ${"%.3f".format(x2 - x1)})", x0 - x1 > 1.5 && kotlin.math.abs(x2 - x1) < 0.01)
+    vanillaNpcs(c, s, conn, l.got)
     // VANILLA_STAY=초 면 가만히 그만큼 더 두고 본다 (가만히 있을 때의 1초 위치 알림·틱 끝으로 끊기지 않는지)
     System.getenv("VANILLA_STAY")?.toLongOrNull()?.let { sec ->
         Thread.sleep(sec * 1000)

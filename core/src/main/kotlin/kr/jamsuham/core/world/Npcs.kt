@@ -100,6 +100,9 @@ class Npc(val id: Int, val name: String, val x: Double, val y: Double, val z: Do
  * 쓰는 것은 연결의 이벤트 루프뿐이고, 지도·버튼·서버의 다른 스레드가 읽는다 (잠깐 덜 갱신된 값을 보는 정도는 괜찮다).
  */
 class Npcs {
+    /** 찾아보기용 기록 (켜 두지 않으면 null) */
+    val dump: NpcDump? = NpcDump.wanted()
+
     private class Body(val id: Int, val kind: EntityKinds.Kind, val uuid: UUID, @Volatile var x: Double, @Volatile var y: Double, @Volatile var z: Double) {
         /** 이름표. 게임처럼 [tagShown] 이면 멀리서도 늘 보인다 */
         @Volatile var tag: String? = null
@@ -161,12 +164,14 @@ class Npcs {
      */
     fun add(id: Int, uuid: UUID, type: Int, x: Double, y: Double, z: Double, mannequin: Boolean, info: PlayerInfo?): Boolean {
         remove(id)
-        val kind = EntityKinds.of(type) ?: return false
+        val kind = EntityKinds.of(type)
+        if (kind?.role == EntityKinds.Role.PLAYER && !mannequin && uuid.version() != 2 && info?.name?.contains('§') != true) return false
+        dump?.add(id, listOfNotNull("${kind?.name ?: "?"}($type) v${uuid.version()}", if (mannequin) "마네킹" else null, info?.let { "목록=" + NpcDump.line("${it.name} ${it.displayName?.plain}") }).joinToString(" "), x, y, z)
+        if (kind == null) return false
         if (kind.role == EntityKinds.Role.TEXT || kind.role == EntityKinds.Role.STAND) {
             if (texts.values.count { it.kind.role == kind.role } < MAX) texts[id] = Text(id, kind, x, y, z)
             return true
         }
-        if (kind.role == EntityKinds.Role.PLAYER && !mannequin && uuid.version() != 2 && info?.name?.contains('§') != true) return false
         // 종류마다 센다: 둘레에 닭이 수백 마리 있어도 NPC 가 밀려나지 않게
         if (bodies.values.count { it.role == kind.role } < MAX) {
             bodies[id] = Body(id, kind, uuid, x, y, z).also { if (info != null) it.listed = listedName(info) }
@@ -175,21 +180,23 @@ class Npcs {
     }
 
     fun remove(id: Int) {
+        dump?.remove(id)
         texts.remove(id)
         if (bodies.remove(id) != null) for (t in texts.values) if (t.rides == id) t.rides = null
     }
 
     fun clear() {
+        dump?.clear()
         bodies.clear()
         texts.clear()
     }
 
     /** 기억하는 엔티티인지 (아니면 정보·속성 패킷을 읽을 필요가 없다) */
-    fun knows(id: Int): Boolean = bodies.containsKey(id) || texts.containsKey(id)
+    fun knows(id: Int): Boolean = bodies.containsKey(id) || texts.containsKey(id) || dump?.at(id) != null
 
     /** 지금 자리 x, y, z. 모르는 번호면 null */
     fun at(id: Int): DoubleArray? =
-        bodies[id]?.let { doubleArrayOf(it.x, it.y, it.z) } ?: texts[id]?.let { doubleArrayOf(it.x, it.y, it.z) }
+        bodies[id]?.let { doubleArrayOf(it.x, it.y, it.z) } ?: texts[id]?.let { doubleArrayOf(it.x, it.y, it.z) } ?: dump?.at(id)
 
     fun move(id: Int, dx: Double, dy: Double, dz: Double) {
         val p = at(id) ?: return
@@ -200,10 +207,12 @@ class Npcs {
         if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
         bodies[id]?.let { it.x = x; it.y = y; it.z = z }
         texts[id]?.let { it.x = x; it.y = y; it.z = z }
+        dump?.place(id, x, y, z)
     }
 
     /** 엔티티 정보(0x5D) 한 칸. [value] = 글은 String?, 참·거짓은 Boolean, 작은 정수는 Int, 소수는 Float. 칸의 뜻은 1.21.4 */
     fun data(id: Int, index: Int, value: Any?) {
+        dump?.data(id, index, value)
         bodies[id]?.let { b ->
             when (index) {
                 // interaction 의 이름표는 게임이 그리지 않는다 (플러그인이 자기 번호를 적어 두는 자리)
@@ -240,6 +249,7 @@ class Npcs {
 
     /** [vehicle] 에 얹힌 것 전부 (빠진 것은 내린 것) */
     fun ride(vehicle: Int, riders: IntArray) {
+        dump?.ride(vehicle, riders)
         for (t in texts.values) if (t.id in riders) t.rides = vehicle else if (t.rides == vehicle) t.rides = null
     }
 

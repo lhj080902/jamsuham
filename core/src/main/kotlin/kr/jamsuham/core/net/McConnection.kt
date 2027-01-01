@@ -1850,6 +1850,7 @@ class McConnection(
                 // 움직임이 없던 틱이면 제자리 패킷으로 바꾼다(1.8 — 바닐라 클라이언트와 같음)
                 send(PlayOut.CLIENT_TICK_END)
                 moveState = MoveState(tape.run, tape.tick, tape.next, x, y, z, body.vx, body.vy, body.vz, body.onGround, body.sneaking, yaw)
+                world.npcs.dump?.write(tapeClock(), x, y, z, world.players.values)
             }
             if (state == State.PLAY) {
                 fastTick = active

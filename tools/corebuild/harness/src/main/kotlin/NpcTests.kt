@@ -1,3 +1,4 @@
+import kr.jamsuham.core.AfkSession
 import kr.jamsuham.core.Menu
 import kr.jamsuham.core.PlayerInfo
 import kr.jamsuham.core.SessionState
@@ -13,6 +14,7 @@ import kr.jamsuham.core.world.Npcs
 import kr.jamsuham.core.world.TapeFrame
 import kr.jamsuham.core.world.World
 import kr.jamsuham.core.world.aimBefore
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,6 +53,7 @@ fun npcsTest(): Boolean {
     val c = Checks("npcs")
     npcMemory(c)
     npcTargets(c)
+    npcRecords(c)
     return c.done()
 }
 
@@ -378,6 +381,101 @@ private fun npcTargets(c: Checks) {
     repeat(20) { find() }
     val ms = (System.nanoTime() - t) / 20 / 1e6
     c.check("NPC 500개·사람 200명에 파묻혀도 한 번 고르는 데 20ms 안 (%.1fms)".format(ms), ms < 20)
+}
+
+/** 찾아보기용 기록(`-Djamsuham.npcDump=<폴더>`): 둘레에 있는 것을 종류대로 적되, 진짜 사람의 닉네임은 남기지 않는다 */
+private fun npcRecords(c: Checks) {
+    c.check("기록: 켜지 않으면 없음", Npcs().dump == null)
+    val dir = File(TMP, "npcdump-${System.nanoTime()}")
+    System.setProperty("jamsuham.npcDump", dir.path)
+    val n = try { Npcs() } finally { System.clearProperty("jamsuham.npcDump") }
+    val dump = n.dump ?: return c.check("기록: 켜짐", false)
+    val people = ArrayList<World.Entity>()
+    fun person(id: Int, x: Double, z: Double) { n.put(id, PLAYER, x = x, z = z, info = info(HUMAN, "Steve", "§6[길드] Steve")); people += World.Entity(id, HUMAN, x, 64.0, z) }
+    fun files() = dir.listFiles().orEmpty().sortedBy { it.name }
+    fun write(at: Long) = dump.write(at, 8.5, 64.0, 8.5, people)
+
+    person(1, 9.5, 8.5)
+    n.put(2, TEXT, x = 9.5, y = 66.0, z = 8.5); n.data(2, 23, "Steve 길드장")     // 사람 머리 위에 따로 뜬 글자
+    n.put(3, TEXT, x = 0.0, y = 64.0, z = 0.0); n.data(3, 23, "Steve 얹힌 글자"); n.ride(1, intArrayOf(3))
+    n.put(4, PLAYER, x = 6.5, uuid = CITIZENS, info = info(CITIZENS, "잡화점"))
+    n.put(5, 143, x = 8.5, z = 11.5); n.data(5, 2, "수문장\n둘째 줄"); n.data(5, 3, true); n.data(5, 0, 32) // 좀비: NPC 로는 안 보는 것
+    n.put(6, VILLAGER, x = 18.5); n.data(6, 2, "먼 주민")
+    write(1_000)
+    val text = files().singleOrNull()?.readText() ?: ""
+    c.check("기록에 닉네임이 없음 — 이름도, 머리 위의 글자도, 얹힌 글자도 ($text)", "Steve" !in text && "길드" !in text && HUMAN.toString() !in text && text.lines().count { "(사람)" in it } == 1)
+    c.check("기록: NPC 로 보지 않는 것도 번호·엔티티 정보까지 한 줄에", text.lines().any { "(143)" in it && "#5" in it && "0=32" in it && "2=수문장 둘째 줄" in it && "3=true" in it && "+3.0" in it })
+    c.check("기록: 표시가 있는 사람 모양은 UUID 버전과 이름", text.lines().any { "player(147)" in it && "v2" in it && "잡화점" in it })
+    c.check("기록: 6칸 밖은 안 적음", "먼 주민" !in text)
+    write(7_000)
+    person(7, 9.5, 9.5); people[0].x = 9.0
+    write(13_000)
+    c.check("기록: 같으면 다시 안 적음 (사람이 오가는 것은 상관없음)", files().size == 1)
+    n.data(5, 2, "새 이름")
+    write(14_000)
+    c.check("기록: 5초에 한 번까지", files().size == 1)
+    write(18_000)
+    c.check("기록: 달라지면 새로 적음", files().size == 2 && "새 이름" in files()[1].readText())
+    n.remove(5); n.clear()
+    write(24_000)
+    c.check("기록: 사라진 것·월드가 바뀐 것은 잊음", files().size == 2)
+    dir.deleteRecursively()
+}
+
+/**
+ * 실제 바닐라 서버의 NPC (`harness vanilla` 의 한 부분): 마네킹·interaction·주민·이름표가 늘 보이는 여우만 보이는지,
+ * 누르면 서버가 받아들이는지, 시험 서버로는 확인할 수 없는 번호(거래 창·속성·칸)가 맞는지. 명령은 op 인 Tester 가 친다.
+ */
+fun vanillaNpcs(c: Checks, s: AfkSession, conn: McConnection, got: List<String>) {
+    fun near() = conn.world.npcs.near(conn.currentX, conn.currentY, conn.currentZ)
+    fun named(name: String) = near().firstOrNull { it.name == name }
+    fun names() = near().map { it.name }.sorted()
+    fun run(vararg cmds: String) = cmds.forEach { s.sendChat("/$it"); Thread.sleep(100) }
+    fun press(name: String): NpcUse? {
+        val r = java.util.concurrent.CompletableFuture<NpcUse>()
+        s.useNpc(named(name)?.id ?: return null) { r.complete(it) }
+        return try { r.get(3, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { null }.also { Thread.sleep(300) }
+    }
+    fun count(text: String) = got.count { text in it }
+
+    run("kill @e[type=!player]", "tp Tester 30.5 ~ 30.5 180 0")
+    c.check("NPC: 빈 자리로", waitFor(5_000) { abs(conn.currentX - 30.5) < 0.01 && abs(conn.currentZ - 30.5) < 0.01 && conn.canWalk && near().isEmpty() })
+    run(
+        "summon mannequin 30.5 ~ 28.5 {CustomName:\"마네킹 상인\",CustomNameVisible:1b}",
+        "summon interaction 32.5 ~ 30.5 {width:1f,height:2f,response:1b}",
+        "summon villager 30.5 ~ 32.5 {NoAI:1b,VillagerData:{profession:farmer,level:1,type:plains},Passengers:[{id:text_display,text:\"대장장이\"}]}",
+        "data merge entity @e[type=villager,limit=1] {Offers:{Recipes:[{buy:{id:dirt,count:1},sell:{id:stone,count:1},maxUses:99}]}}",
+        "summon fox 28.5 ~ 30.5 {NoAI:1b,CustomName:\"여우 상인\",CustomNameVisible:1b}",
+        "summon copper_golem 28.5 ~ 28.5 {NoAI:1b}",
+        "summon zombie 32.5 ~ 32.5 {NoAI:1b,CustomName:\"좀비\",CustomNameVisible:1b}",
+    )
+    val want = listOf("NPC", "대장장이", "마네킹 상인", "여우 상인")
+    waitFor(6_000) { names() == want }
+    c.check("NPC: 마네킹·interaction·주민(얹힌 글자가 이름)·이름표가 늘 보이는 여우만 (${names()})", names() == want)
+
+    run("attribute @e[type=mannequin,limit=1] scale base set 1.5")
+    c.check("NPC: 크기 속성", waitFor(3_000) { named("마네킹 상인")?.parts?.single()?.let { abs(it.maxY - it.minY - 2.7) < 0.01 && abs(it.maxX - it.minX - 0.9) < 0.01 } == true })
+    run("attribute Tester entity_interaction_range base set 1")
+    c.check("NPC: 서버가 리치를 1칸으로 줄이면 고르지 않음", waitFor(3_000) { conn.npcTarget() == null })
+    run("attribute Tester entity_interaction_range base set 3")
+    c.check("NPC: 리치를 되돌리면 바라보는 쪽(북쪽)의 마네킹", waitFor(3_000) { conn.npcTarget()?.npc?.name == "마네킹 상인" })
+
+    // 마지막으로 누른 사람이 말하게 한다
+    val who = "execute as @e[type=interaction] on target run say 눌렀음"
+    run(who)
+    c.check("NPC: interaction 을 누름", press("NPC") == NpcUse.SENT && count("눌렀음") == 0)
+    run(who)
+    c.check("NPC: 서버가 interaction 을 누른 사람으로 나를 적음", waitFor(3_000) { got.any { "눌렀음" in it && "Tester" in it } })
+
+    val closed = "거래 창은 아직"
+    c.check("NPC: 주민을 누르면 거래 창은 닫고 알림", press("대장장이") == NpcUse.SENT && waitFor(3_000) { count(closed) == 1 })
+    // 닫았다는 말이 서버에 안 갔으면 주민은 아직 거래 중이라 다음 누르기에 창을 안 연다
+    c.check("NPC: 서버도 닫힌 것으로 알아 다시 누르면 또 엶", press("대장장이") == NpcUse.SENT && waitFor(3_000) { count(closed) == 2 })
+
+    run("item replace entity Tester weapon.mainhand with name_tag[custom_name=\"새 이름\"]")
+    c.check("NPC: 이름표를 들고 마네킹을 누르면 그 이름으로 바뀜", press("마네킹 상인") == NpcUse.SENT && waitFor(3_000) { named("새 이름") != null && named("마네킹 상인") == null })
+    run("kill @e[type=!player]")
+    c.check("NPC: 모두 사라짐", waitFor(5_000) { near().isEmpty() })
 }
 
 /** 받은 줄 가운데 누르기와 상관있는 것의 차례 */
