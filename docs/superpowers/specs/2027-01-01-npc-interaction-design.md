@@ -1,6 +1,6 @@
 # NPC 누르기 · 지도에 NPC (클라우드 3.14.0 · 앱 2.12.0)
 
-상태: **만들고 시험함, 아직 안 냄** (2027-01-01 사용자 "dd 만들어" = 제안대로 버튼 하나(A)·NPC 먼저). 계획 `docs/superpowers/plans/2027-01-01-npc-interaction.md`, 만들면서 대신 정한 것과 미뤄 둔 것 `…-npc-interaction-decisions.md`. 9절 1번(도스온라인의 실제 종류)만 아직 모른다.
+상태: **릴리스함** (2027-01-02, 클라우드 3.14.0 = `cloud-28` · 앱 2.12.0 = 빌드 #102. 2027-01-01 사용자 "dd 만들어" = 제안대로 버튼 하나(A)·NPC 먼저). 계획 `docs/superpowers/plans/2027-01-01-npc-interaction.md`, 만들면서 대신 정한 것과 미뤄 둔 것 `…-npc-interaction-decisions.md`. 9절 1번(도스온라인의 실제 종류)은 2027-01-02 에 봄 — 누르는 몸은 `interaction`, 사용자가 웹에서 눌러 "npc 누르기 잘 작동해".
 
 ## User spec (exact quote)
 
