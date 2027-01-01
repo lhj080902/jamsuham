@@ -240,7 +240,7 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
         "GET" to "license", "POST" to "license/redeem", "POST" to "license/deposit", "DELETE" to "license/deposit",
         "POST" to "devices/${row.get("id").asString}/revoke", "POST" to "devices/${row.get("id").asString}/ops",
         "DELETE" to "servers/s1", "POST" to "servers/s1/chat", "GET" to "servers/s1/chatlogs", "POST" to "servers/s1/chatlogs", "POST" to "servers/s1/move",
-        "POST" to "servers/s1/map", "POST" to "servers/s1/door", "POST" to "servers/s1/menu/click", "POST" to "servers/s1/menu/open", "POST" to "servers/s1/inventory/drop",
+        "POST" to "servers/s1/map", "POST" to "servers/s1/door", "POST" to "servers/s1/npc", "POST" to "servers/s1/menu/click", "POST" to "servers/s1/menu/open", "POST" to "servers/s1/inventory/drop",
         "GET" to "servers/s1/waypoints", "POST" to "servers/s1/suggest", "POST" to "servers/s1/death/clear", "GET" to "pack/${"0".repeat(40)}/fonts",
         "GET" to "admin/summary", "GET" to "admin/deposits", "GET" to "admin/members", "POST" to "admin/members/x/extend", "GET" to "admin/keys", "GET" to "admin/site", "GET" to "admin/staff",
         "GET" to "feedback", "POST" to "feedback", "POST" to "feedback/F1/pics", "GET" to "feedback/F1/pics/1", "POST" to "feedback/F1/seen", "DELETE" to "feedback/F1", "GET" to "admin/feedback",

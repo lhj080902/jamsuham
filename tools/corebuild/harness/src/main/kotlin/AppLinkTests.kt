@@ -6,6 +6,7 @@ import kr.jamsuham.cloud.CloudApp
 import kr.jamsuham.cloud.Playing
 import kr.jamsuham.cloud.Rest
 import kr.jamsuham.cloud.jsonOf
+import kr.jamsuham.core.cloud.NpcRef
 import java.io.File
 import java.util.concurrent.CompletableFuture
 
@@ -64,6 +65,7 @@ fun appLinkTest(): Boolean {
     try {
         restUnit(c)
         with(rig) { linkScenario(c) }
+        with(rig) { npcScenario(c) }
         with(rig) { signOutScenario(c) }
         with(rig) { seatScenario(c) }
         with(rig) { gameScenario(c) }
@@ -105,7 +107,7 @@ private fun LinkRig.linkScenario(c: Checks) {
     c.check("app 토큰: 적어 두지 않은 경로 ${denied.size}개는 모두 403 not_allowed (주인의 앱이어도) $leaks", leaks.isEmpty())
     val allowed = listOf("GET" to "blocks", "POST" to "blocks", "POST" to "blocks/remove", "GET" to "servers/s1/waypoints", "GET" to "feedback", "POST" to "feedback",
         "POST" to "feedback/F1/pics", "POST" to "feedback/F1/messages", "POST" to "feedback/F1/seen", "DELETE" to "feedback/F1") +
-        listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
+        listOf("start", "leave", "stop", "chat", "suggest", "move", "map", "door", "npc", "waypoints", "waypoints/remove", "menu/click", "menu/open", "menu/close", "death/clear",
             "inventory/use", "inventory/drop", "inventory/lock").map { "POST" to "servers/s1/$it" }
     val blocked = allowed.filter { (m, p) -> phone.call(m, p, if (m == "GET") null else JsonObject()).status.let { it == 403 || it == 401 || it >= 500 } }
     c.check("쓰는 경로 ${allowed.size}개는 열려 있음 $blocked", blocked.isEmpty())
@@ -144,6 +146,25 @@ private fun LinkRig.linkScenario(c: Checks) {
     phone.seat("s1", "afk-0000001")
     c.check("앱에서 연결 끊기 → 표시와 소식이 끊김", holderOf(web, "s1") == "app" && phone.call("POST", "logout").status == 200 && waitFor(3000) { holderOf(web, "s1") == null && !phone.open && !full.open })
     c.check("이름 없이 연결하면 앱 · 휴대폰", token(web, jsonOf("client" to "app")).isNotEmpty() && devices(web).any { it.get("label").asString == "앱 · 휴대폰" })
+}
+
+/** 누를 NPC (3.14.0): 바뀌면 소식으로, 그 뒤에 붙은 화면은 처음 소식에서 안다 */
+private fun LinkRig.npcScenario(c: Checks) {
+    val (_, base, runner) = launch("npc")
+    val web = user(base, "Steve")
+    put(web, "s1", "play.example.org")
+    val phone = phone(web)
+    fun screen() = FakeDevice(base, phone.token).also { it.listen(all = true) }
+    fun FakeDevice.atFirst() = last("hello")!!.getAsJsonArray("sessions").single().asJsonObject.get("npc")
+    start(web, "s1")
+    val run = runner.runs.last().also { it.online() }
+    val early = screen()
+    val want = NpcRef(7, "상점 주인").json()
+    run.npc = NpcRef(7, "상점 주인")
+    val heard = waitFor(3000) { early.last("npc")?.let { it.get("sid").asString == "s1" && it.get("npc") == want } == true }
+    c.check("누를 NPC 소식 (번호와 이름), 나중에 붙은 화면은 처음 소식에서 앎", early.atFirst() == null && heard && screen().atFirst() == want)
+    web.call("POST", "servers/s1/stop")
+    c.check("끊으면 누를 것이 없음", waitFor(3000) { early.last("npc")?.get("npc")?.isJsonNull == true } && screen().atFirst() == null)
 }
 
 /** 잃어버린 폰을 웹에서 로그아웃시키면 그 폰에서 만든 코드로 이은 게임도 끊긴다 (3.11.2) */

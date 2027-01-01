@@ -10,6 +10,7 @@ import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
+import kr.jamsuham.core.cloud.npcId
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.tapePiece
 import kr.jamsuham.core.cloud.tapeSpot
@@ -812,6 +813,15 @@ class HttpApi(app: CloudApp) {
                 if (r.result == "NOT_FOUND") throw ApiError(404, "not_found", controlMessage("not_found"))
                 ok(ex, "result" to r.result, "check" to r.check, "iron" to r.iron)
             }
+            action == "npc" && method == "POST" -> {
+                limit("npc:$memberId", 60, 60)
+                val o = body(ex)
+                val npc = npcId(o) ?: throw ApiError(400, "bad_request", "NPC 번호가 올바르지 않습니다")
+                val after = if (o.has("run")) tapeSpot(o) ?: throw ApiError(400, "bad_request", "누른 차례가 올바르지 않습니다") else null
+                val r = sessions.npc(memberId, id, npc, after)
+                if (r == "NOT_FOUND") throw ApiError(404, "not_found", controlMessage("not_found"))
+                ok(ex, "result" to r)
+            }
             action == "inventory" && method == "POST" && (sub == "use" || sub == "drop" || sub == "lock") -> {
                 limit("inv:$memberId", 300, 60)
                 val o = body(ex)
@@ -1018,7 +1028,7 @@ private val PACK_IMAGE = Regex("^[0-9]{1,5}$")
 private val ROUTE_WORDS = setOf(
     "account", "accounts", "admin", "blocks", "callback", "chat", "chatlogs", "clear", "click", "close", "confirm", "death", "deposit", "deposits",
     "dev", "device", "devices", "door", "drop", "events", "extend", "info", "keys", "ledger", "license", "login", "logout", "map", "me", "members",
-    "waypoints", "pack", "fonts", "img",
+    "waypoints", "pack", "fonts", "img", "npc",
     "inventory", "lock", "menu", "move", "open", "poll", "presence", "redeem", "reject", "revoke", "servers", "set", "site", "start", "stop", "suggest",
     "remove", "settings", "staff", "summary", "suspend", "terms", "transfer", "unsuspend", "use",
     "link", "code", "claim", "ops", "leave", "feedback", "pics", "messages", "seen",

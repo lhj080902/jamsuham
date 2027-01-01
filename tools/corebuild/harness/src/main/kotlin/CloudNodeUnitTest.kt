@@ -1,5 +1,7 @@
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import kr.jamsuham.cloud.ChatLogs
 import kr.jamsuham.cloud.Config
 import kr.jamsuham.cloud.DataStore
@@ -50,6 +52,7 @@ import kr.jamsuham.core.cloud.MapPlayer
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.Motion
 import kr.jamsuham.core.cloud.Moved
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.TapeSpot
 import kr.jamsuham.core.cloud.Wire
@@ -63,7 +66,9 @@ import java.io.File
 import java.time.LocalDate
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 // 클라우드 멀티 노드: 프로세스를 띄우지 않고 본 서버(SessionManager)·접속용 서버(Worker)의 판단만 빠르게 확인한다.
 // 실행: harness nodeunit   (마인크래프트 서버·클라우드 서버 불필요, 약 30초)
@@ -117,6 +122,18 @@ class FakeRunner(override val id: String, override val capacity: Int = 100, over
             return true
         }
         override fun useItem(slot: Int): Boolean { uses += slot; return true }
+
+        // NPC (3.14.0): 누를 것과, 받은 누르기(번호·차례)에 정해 둔 답 ([npcSilent] 면 답하지 않음 — 이 소식을 모르는 예전 접속용 서버)
+        @Volatile var npc: NpcRef? = null
+        @Volatile var npcReply: String? = "SENT"
+        @Volatile var npcSilent = false
+        val npcPresses = CopyOnWriteArrayList<Pair<Int, TapeSpot?>>()
+        override fun npcAim(): NpcRef? = npc
+        override fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean {
+            npcPresses += id to after
+            if (!npcSilent) callback(npcReply)
+            return true
+        }
         override fun dropItem(slot: Int, all: Boolean): Boolean { drops += slot to all; return true }
         override fun traffic(): Traffic? = null
         @Volatile var pos: Wire.Pos? = null
@@ -517,10 +534,22 @@ fun nodeUnitTest(): Boolean {
         run.reply = DoorReply("SENT", "not_closed", false)
         c.check("문: 실행기 답을 그대로", r.sessions.door(a.id, "h1") == DoorReply("SENT", "not_closed", false))
         val doorsBefore = ofType("door").size
+        fun npcNews() = ofType("npc").map { it.get("sid").asString to it.get("npc") }
         run.aim = "open"
+        run.npc = NpcRef(7, "상점 주인")
         Thread.sleep(1300)
         val doors = ofType("door")
         c.check("손이 닿는 문이 바뀌면 door 소식 한 번", doors.size - doorsBefore == 1 && doors.last().get("door")?.asString == "open")
+
+        // NPC (3.14.0): 번호와 차례를 실행기에, 답은 그대로
+        run.npcReply = "MOVED"
+        val npcAnswers = listOf(r.sessions.npc(a.id, "h1", 7, TapeSpot("a-1", 9)), r.sessions.npc(a.id, "nope", 7))
+        run.npcReply = null
+        c.check("NPC 누르기: 번호와 차례를 실행기에 넘기고 답을 그대로, 답이 비면 NO_ANSWER, 없는 서버는 NOT_FOUND $npcAnswers",
+            npcAnswers == listOf("MOVED", "NOT_FOUND") && r.sessions.npc(a.id, "h1", -3) == "NO_ANSWER" && run.npcPresses.map { it.first } == listOf(7, -3) &&
+                run.npcPresses[0].second?.let { it.run == "a-1" && it.tick == 9 } == true && run.npcPresses[1].second == null)
+        run.npcSilent = true
+        val unheard = CompletableFuture.supplyAsync { r.sessions.npc(a.id, "h1", 7) }
 
         // 입력 녹음 (3.7.0): 조각은 실행기에 그대로, 움직임 소식은 보는 창마다
         fun piece(tape: String) = TapePiece(tape, 0, listOf(TapeFrame(100, 0, 2)), false)
@@ -552,6 +581,10 @@ fun nodeUnitTest(): Boolean {
         c.check("움직임 소식은 보는 창마다, 줄이 50개 밀린 창은 건너뜀", fast.size == 1 && fast[0].get("sid")?.asString == "h1" && fast[0].get("t")?.asLong == 5L &&
             fast[0].getAsJsonArray("o").size() == 1 && skipped && slow.queue.count { it.type == "motion" } == 1)
         r.sessions.detach(a.id, slow)
+        // 위에서 5초 넘게 지났다 — 그동안 그대로였다
+        val npcHeard = npcNews()
+        run.npc = null
+        c.check("누를 NPC 가 바뀔 때만 npc 소식, 없어지면 null", npcHeard == listOf("h1" to NpcRef(7, "상점 주인").json()) && waitFor(2000) { npcNews().size == 2 } && npcNews().last() == ("h1" to JsonNull.INSTANCE))
 
         // 지도 (3.4.0): 본 서버가 반경을 자르고 실행기의 답을 그대로, 답이 없으면 3초 뒤 NoAnswer
         run.mapAnswer = MapView("k1", 0.5, 64.0, 0.5, 0f, "overworld", emptyList(), null, null, null)
@@ -564,6 +597,7 @@ fun nodeUnitTest(): Boolean {
         val silentMap = r.sessions.map(a.id, "h1", 20, null)
         val mapTook = System.currentTimeMillis() - mapT0
         c.check("지도: 실행기가 답하지 않으면 3초 뒤 NoAnswer (${mapTook}ms)", silentMap == MapReply.NoAnswer && mapTook in 2800..4500)
+        c.check("NPC 누르기: 실행기가 답하지 않으면 6초 뒤 NO_ANSWER", unheard.get(7, TimeUnit.SECONDS) == "NO_ANSWER")
         run.mapSilent = false
         run.mapAnswer = null
         c.check("지도: 실행기가 null 이면 NoView, 없는 서버는 NotFound",
@@ -574,6 +608,8 @@ fun nodeUnitTest(): Boolean {
         val asksBefore = run.mapAsks.size
         c.check("지도: 접속 안 했으면 실행기에 묻지 않고 NoView", r.sessions.map(a.id, "h1", 20, null) == MapReply.NoView && run.mapAsks.size == asksBefore)
         val d2 = r.sessions.door(a.id, "h1")
+        val pressesBefore = run.npcPresses.size
+        c.check("NPC 누르기: 접속 중이 아니면 묻지 않고 NOT_ONLINE", r.sessions.npc(a.id, "h1", 7) == "NOT_ONLINE" && run.npcPresses.size == pressesBefore)
         val u2 = r.sessions.useItem(a.id, "h1", 9, dirt)
         val offline = r.sessions.steer(a.id, "h1", piece("a-2"))
         val motionsBefore = ofType("motion").size
@@ -868,6 +904,7 @@ fun nodeUnitTest(): Boolean {
         val got = CopyOnWriteArrayList<JsonObject>()
         var answerDoor = true
         var answerMap = true
+        var answerNpc = true
         var peer: LinkPeer? = null
         val linkGrid = MapGrid(0, 0, 3, 64, "overworld", ByteArray(36) { it.toByte() })
         LinkNet.dial("127.0.0.1", 18795, key, Hello("z3", 5, "test"), group, { p ->
@@ -878,6 +915,7 @@ fun nodeUnitTest(): Boolean {
                     if (msg.get("t")?.asString == "door" && answerDoor) p.send(JsonObject().apply {
                         addProperty("t", "doorR"); add("rid", msg.get("rid")); addProperty("result", "SENT"); addProperty("check", "not_opened"); addProperty("iron", true)
                     })
+                    if (msg.get("t")?.asString == "npc" && answerNpc) p.send(JsonObject().apply { addProperty("t", "npcR"); add("rid", msg.get("rid")); addProperty("r", "MOVED") })
                     if (msg.get("t")?.asString == "map" && answerMap) p.send(JsonObject().apply {
                         addProperty("t", "mapR"); add("rid", msg.get("rid"))
                         add("v", MapView("wk", 1.0, 64.0, 2.0, 45f, "overworld", listOf(MapPlayer(9, "u1", 3.0, 4.0)), 5, 6, linkGrid).json())
@@ -905,6 +943,25 @@ fun nodeUnitTest(): Boolean {
         c.check("link: 문은 rid 로 묻고 답을 그대로 돌려줌", doorAsked && answered && answer == DoorReply("SENT", "not_opened", true) && sent("door")?.get("rid") != null)
         ev("door", com.google.gson.JsonPrimitive("ironOpen"))
         c.check("link: 손이 닿는 문 소식을 기억함", waitFor(2000) { h.doorAim() == "ironOpen" })
+        var npcAnswer: String? = null
+        val npcAsked = h.useNpc(-5, TapeSpot("a-1", 7)) { npcAnswer = it }
+        waitFor(3000) { npcAnswer != null }
+        c.check("link: NPC 누르기는 번호와 차례를 rid 로 묻고 답을 그대로", npcAsked && npcAnswer == "MOVED" && sent("npc")?.get("rid") != null &&
+            sent("npc")?.getAsJsonObject("p") == JsonParser.parseString("""{"id":-5,"run":"a-1","tick":7}"""))
+        ev("npc", NpcRef(-5, "상점 주인").json())
+        val npcKnown = waitFor(2000) { h.npcAim() == NpcRef(-5, "상점 주인") }
+        ev("npc", JsonNull.INSTANCE)
+        val npcGone = waitFor(2000) { h.npcAim() == null }
+        ev("npc", NpcRef(6, "가").json())
+        waitFor(2000) { h.npcAim() != null }
+        ev("npc", JsonPrimitive("?"))
+        c.check("link: 누를 NPC 소식을 기억함, 모양이 이상하면 없는 것으로", npcKnown && npcGone && waitFor(2000) { h.npcAim() == null })
+        answerNpc = false
+        var npcLost = 0
+        h.useNpc(6, null) { if (it == null) npcLost++ }
+        answer = null
+        h.useDoor(null) { answer = it }
+        c.check("link: NPC 를 모르는 예전 접속용 서버는 답이 없고 문은 그대로", waitFor(3000) { answer?.result == "SENT" } && npcLost == 0)
         var mapGot: MapView? = null
         val mapAsked = h.mapView(20, "k0", null) { mapGot = it }
         val mapAnswered = waitFor(3000) { mapGot != null }
@@ -955,7 +1012,7 @@ fun nodeUnitTest(): Boolean {
         h.mapView(20, null, null) { if (it == null) mapLost = true }
         Thread.sleep(300)
         peer?.close()
-        c.check("link: 끊기면 기다리던 문·지도 요청은 바로 null", waitFor(5000) { lost && mapLost })
+        c.check("link: 끊기면 기다리던 문·지도·NPC 요청은 바로 null", waitFor(5000) { lost && mapLost && npcLost == 1 } && !h.useNpc(6, null) {})
         link.stop()
         group.shutdownGracefully()
         r.close()
@@ -1065,11 +1122,26 @@ fun nodeUnitTest(): Boolean {
             got.singleOrNull { it.get("k")?.asString == "motion" }?.let { it.get("run")?.asString == "r1" && it.getAsJsonObject("v") == sentMotion.json() } == true)
 
         got.clear()
+        run.npcReply = "NO_NPC"
+        ctlP("npc", obj("""{"id":-5,"run":"a-1","tick":7}"""), "rid" to 13)
+        ctlP("npc", obj("""{"id":6}"""), "rid" to 14)
+        ctlP("npc", obj("""{"run":"a-1","tick":7}"""), "rid" to 15)
+        fun npcR(rid: Long) = got.firstOrNull { it.get("t")?.asString == "npcR" && it.get("rid")?.asLong == rid }
+        val npcsBack = waitFor(3000) { listOf(13L, 14L, 15L).all { npcR(it) != null } }
+        c.check("접속용 서버: NPC 누르기를 번호·차례대로 실행기로, 같은 rid 로 답함 (번호가 없으면 누르지 않고 r 없이)", npcsBack && npcR(13)?.get("r")?.asString == "NO_NPC" && npcR(14)?.has("r") == true && npcR(15)?.has("r") == false &&
+            run.npcPresses.map { it.first to it.second?.tick } == listOf(-5 to 7, 6 to null))
+
+        got.clear()
         run.aim = "open"
+        run.npc = NpcRef(7, "상점 주인")
         val aimSent = waitFor(2000) { got.any { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" } }
         Thread.sleep(700)
         val aims = got.filter { it.get("t")?.asString == "ev" && it.get("k")?.asString == "door" }
         c.check("접속용 서버: 손이 닿는 문이 바뀌면 한 번만 알림", aimSent && aims.size == 1 && aims[0].get("v")?.asString == "open")
+        val npcEvs = { got.filter { it.get("t")?.asString == "ev" && it.get("k")?.asString == "npc" }.map { it.get("v") } }
+        val npcOnce = npcEvs()
+        run.npc = null
+        c.check("접속용 서버: 누를 NPC 가 바뀌면 한 번만 알림, 없어지면 비워서", npcOnce == listOf(NpcRef(7, "상점 주인").json()) && waitFor(2000) { npcEvs().size == 2 } && npcEvs()[1].let { it == null || it.isJsonNull })
 
         got.clear()
         repeat(100) { i -> run.events.onPlayers(PlayerList(emptyList(), ChatText.of("머리말 $i"), ChatText.of(""))) }

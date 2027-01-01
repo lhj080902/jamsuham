@@ -207,6 +207,10 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
         return Door(o.str("result") ?: "NO_ANSWER", o.str("check"), o.bool("iron") == true)
     }
 
+    /** NPC 를 누른다 ([npc] = 지도·소식에 적힌 번호, [after] 는 [door] 와 같음). 답은 엔진 NpcUse 의 이름(+ NOT_ONLINE·NO_ANSWER) */
+    fun npc(id: String, npc: Int, after: TapeSpot?): String =
+        post("servers/$id/npc", "id" to npc, "run" to after?.run, "tick" to after?.tick).str("result") ?: "NO_ANSWER"
+
     /** 서버 메뉴(☰) 열기 */
     fun openServerMenu(id: String) {
         request("POST", "servers/$id/menu/open")

@@ -9,6 +9,7 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.CloudException
 import kr.jamsuham.core.cloud.CloudStream
 import kr.jamsuham.core.cloud.ListSync
+import kr.jamsuham.core.cloud.MapNpc
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.PhoneIn
 import kr.jamsuham.core.cloud.PhoneSeat
@@ -268,14 +269,16 @@ private fun LinkRig.clientScenario(c: Checks) {
     c.check("없는 계정 → bad_account, 계정을 빼면 그대로 둠", code { app.putEntry(e, "00000000-0000-0000-0000-000000000000") } == "bad_account" && code { app.putEntry(e.copy(name = "고침")) } == null)
     app.start("s1")
     val run = runner.runs.last().also { it.online() }
-    run.mapAnswer = MapView("k7", 1.5, 64.0, -2.5, 90f, "minecraft:overworld", emptyList(), 3, 4, null, t = 5)
+    run.mapAnswer = MapView("k7", 1.5, 64.0, -2.5, 90f, "minecraft:overworld", emptyList(), 3, 4, null, t = 5, npcs = listOf(MapNpc(7, "상점 주인", 3.0, -1.5)), npc = 7)
     run.pos = Wire.Pos(1.5, 64.0, -2.5, "minecraft:overworld")
     val view = app.map("s1", 20, null, null)
-    c.check("지도", view?.key == "k7" && view.x == 1.5 && view.doorX == 3 && run.mapAsks.last().first == 20)
+    c.check("지도", view?.key == "k7" && view.x == 1.5 && view.doorX == 3 && view.npcs.single().let { it.id == 7 && it.name == "상점 주인" && it.z == -1.5 } && view.npc == 7 && run.mapAsks.last().first == 20)
     app.steer("s1", TapePiece("abc-1", 0, List(3) { TapeFrame(100, 0, 1) }, false))
     c.check("걷기", run.pieces.single().let { it.run == "abc-1" && it.frames.size == 3 && it.frames[0].east == 100 && it.frames[0].bits == 1 })
     val door = app.door("s1", TapeSpot("abc-1", 3))
     c.check("문 (누른 차례와 결과)", door.result == "SENT" && run.doorSpots.last()?.tick == 3)
+    run.npcReply = "MOVED"
+    c.check("NPC (번호·누른 차례와 결과)", app.npc("s1", -7, TapeSpot("abc-1", 4)) == "MOVED" && app.npc("s1", 7, null) == "MOVED" && run.npcPresses.map { it.first to it.second?.tick } == listOf(-7 to 4, 7 to null))
     c.check("아이템: 화면과 다르면 거절", listOf({ app.useItem("s1", 36, "minecraft:dirt") }, { app.dropItem("s1", 36, "minecraft:dirt", false) }, { app.lockItem("s1", 36, "minecraft:dirt", true) }).all { code(it) == "changed" })
     c.check("서버 메뉴가 없는 서버", code { app.openServerMenu("s1") } == "no_server_menu")
     val made = app.putWaypoint("s1", CloudClient.Spot(null, "집", "minecraft:overworld", 1, 64, -3, 0xFF8800))

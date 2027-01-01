@@ -21,6 +21,7 @@ import kr.jamsuham.core.SessionState
 import kr.jamsuham.core.Traffic
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.Motion
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.TapeSpot
 import kr.jamsuham.core.cloud.Wire
@@ -28,6 +29,7 @@ import kr.jamsuham.core.cloud.arr
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
+import kr.jamsuham.core.cloud.npcRef
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.strOrNull
@@ -115,6 +117,9 @@ private class RemoteRunner(
     // 문 우클릭: 답(doorR)을 기다리는 요청 (rid → 보낸 시각, 답할 곳)
     private val doors = ConcurrentHashMap<Long, Pair<Long, (DoorReply?) -> Unit>>()
 
+    // NPC 우클릭 (3.14.0): 답(npcR)을 기다리는 요청
+    private val npcs = ConcurrentHashMap<Long, Pair<Long, (String?) -> Unit>>()
+
     // 지도 (3.4.0): 답(mapR)을 기다리는 요청
     private val maps = ConcurrentHashMap<Long, Pair<Long, (MapView?) -> Unit>>()
     @Volatile private var gotBye = false
@@ -174,6 +179,10 @@ private class RemoteRunner(
                 val cb = doors.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(doorReply(msg))
             }
+            "npcR" -> {
+                val cb = npcs.remove(msg.long("rid") ?: return)?.second ?: return
+                cb(msg.str("r")?.take(32))
+            }
             "mapR" -> {
                 val cb = maps.remove(msg.long("rid") ?: return)?.second ?: return
                 cb(msg.obj("v")?.let { MapView.parse(it) })
@@ -190,6 +199,9 @@ private class RemoteRunner(
         val waiting = doors.values.toList()
         doors.clear()
         for (w in waiting) try { w.second(null) } catch (t: Throwable) { Log.w("문 요청 정리 오류", t) }
+        val waitingNpcs = npcs.values.toList()
+        npcs.clear()
+        for (w in waitingNpcs) try { w.second(null) } catch (t: Throwable) { Log.w("NPC 요청 정리 오류", t) }
         // 기다리던 지도 요청도 바로 끝낸다 (보여 줄 것 없음)
         val waitingMaps = maps.values.toList()
         maps.clear()
@@ -200,6 +212,7 @@ private class RemoteRunner(
     private inner class RemoteHandle(private val runId: String, private val events: SessionListener, val hooks: LaunchHooks) : RunHandle {
         @Volatile private var lastPos: Wire.Pos? = null
         @Volatile private var lastDoor: String? = null
+        @Volatile private var lastNpc: NpcRef? = null
         @Volatile private var lastTraffic: Traffic? = null
 
         /** 마지막으로 온 내 상태 (녹음을 재생하는 중인지) */
@@ -230,6 +243,7 @@ private class RemoteRunner(
                 "dialogAction" -> (v as? JsonObject)?.let { events.onDialogAction(it.str("action") ?: return, it.str("value") ?: return) }
                 "pos" -> lastPos = Wire.parsePos(v)
                 "door" -> lastDoor = v?.takeIf { it.isJsonPrimitive }?.asString?.take(16)
+                "npc" -> lastNpc = npcRef(v)
                 "motion" -> (v as? JsonObject)?.let { Motion.parse(it) }?.let { m ->
                     if (m.me != null) lastMe = m.me
                     hooks.motion(m)
@@ -277,6 +291,18 @@ private class RemoteRunner(
             doors[rid] = now to callback
             if (send("door", "rid" to rid, "p" to after?.let { jsonOf("run" to it.run, "tick" to it.tick) })) return true
             doors.remove(rid)
+            return false
+        }
+
+        override fun npcAim(): NpcRef? = lastNpc
+
+        override fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean {
+            val now = System.currentTimeMillis()
+            npcs.entries.removeIf { now - it.value.first > 10_000 }
+            val rid = rids.incrementAndGet()
+            npcs[rid] = now to callback
+            if (send("npc", "rid" to rid, "p" to jsonOf("id" to id, "run" to after?.run, "tick" to after?.tick))) return true
+            npcs.remove(rid)
             return false
         }
 

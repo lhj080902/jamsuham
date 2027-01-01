@@ -1,7 +1,10 @@
 import kr.jamsuham.core.cloud.MapGrid
+import kr.jamsuham.core.cloud.MapNpc
 import kr.jamsuham.core.cloud.MapPlayer
 import kr.jamsuham.core.cloud.MapView
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.json
+import kr.jamsuham.core.cloud.npcRef
 import kr.jamsuham.core.cloud.parseNear
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -101,6 +104,16 @@ fun mapGridTest(): Boolean {
         nearWith { o -> o.addProperty("cells", Base64.getEncoder().encodeToString(ByteArray(near.cells.size) { -1 })) } == null)
     val bare = MapView("k2", 0.0, 64.0, 0.0, 0f, "w", emptyList(), null, null, null).json()
     c.check("격자·문·내 상태·지형이 없으면 JSON 에도 없음", !bare.has("grid") && !bare.has("door") && !bare.has("me") && !bare.has("near") && MapView.parse(bare)?.let { it.grid == null && it.doorX == null } == true)
+
+    // NPC (3.14.0)
+    val nv = MapView("k3", 0.5, 64.0, 0.5, 0f, "w", emptyList(), null, null, null, npcs = listOf(MapNpc(-7, "상점 주인", 1.256, -2.0), MapNpc(9, "NPC", 3.0, 4.5)), npc = -7)
+    fun npcsOf(o: JsonObject) = MapView.parse(o)?.npcs?.map { listOf(it.id, it.name, it.x, it.z) }
+    c.check("JSON 왕복: NPC 의 번호·이름·자리와 지금 누를 것", npcsOf(nv.json()) == listOf(listOf(-7, "상점 주인", 1.26, -2.0), listOf(9, "NPC", 3.0, 4.5)) && MapView.parse(nv.json())?.npc == -7)
+    c.check("NPC 를 모르는 예전 서버의 답도 읽음, NPC 가 없으면 JSON 에도 없음", npcsOf(v.json()) == emptyList<List<Any>>() && MapView.parse(v.json())?.npc == null && !v.json().has("npcs") && !v.json().has("npc"))
+    fun many(n: Int, name: String) = nv.json().also { o -> o.add("npcs", JsonArray().also { a -> repeat(n) { i -> a.add(JsonObject().apply { addProperty("id", i); addProperty("n", name); addProperty("x", 0); addProperty("z", 0) }) } }) }
+    c.check("NPC 는 500개까지, 이름은 24자까지", npcsOf(many(500, "가".repeat(40)))?.let { it.size == 500 && it[0][1] == "가".repeat(24) } == true && npcsOf(many(501, "가")) == null)
+    c.check("누를 NPC 한 줄: 왕복, 없거나 모양이 틀리면 null", npcRef(NpcRef(-7, "상점 주인").json()) == NpcRef(-7, "상점 주인") && npcRef(null) == null && npcRef(JsonObject()) == null &&
+        npcRef(JsonObject().apply { addProperty("id", "7"); addProperty("n", "가") }) == null && npcRef(JsonObject().apply { addProperty("id", 7); addProperty("n", "가".repeat(40)) }) == NpcRef(7, "가".repeat(24)))
 
     fun withGrid(size: Int, bytes: Int): JsonObject = v.json().also {
         it.getAsJsonObject("grid").addProperty("size", size)

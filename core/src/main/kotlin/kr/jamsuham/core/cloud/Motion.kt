@@ -43,7 +43,7 @@ private val TAPE_RUN = Regex("[A-Za-z0-9-]{1,32}")
 private const val PIECE_TICKS = 60
 
 /** 범위 안의 정수만 (소수·글자·없음이면 null) */
-private fun JsonElement?.whole(range: IntRange): Int? {
+internal fun JsonElement?.whole(range: IntRange): Int? {
     val n = (this as? JsonPrimitive)?.takeIf { it.isNumber }?.asDouble ?: return null
     return if (n >= range.first && n <= range.last && n == floor(n)) n.toInt() else null
 }

@@ -7,9 +7,11 @@ import kr.jamsuham.core.JoinCredentials
 import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.Traffic
 import kr.jamsuham.core.cloud.CloudEntry
+import kr.jamsuham.core.cloud.MapNpc
 import kr.jamsuham.core.cloud.MapPlayer
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.Motion
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.TapeSpot
 import kr.jamsuham.core.cloud.Wire
@@ -110,6 +112,12 @@ interface RunHandle {
      * [after] 가 있으면 그 녹음을 그 틱까지 재생한 뒤에 문을 고르고 누른다 (화면이 먼저 걸으므로 — 이미 닫힌 녹음이면 바로)
      */
     fun useDoor(after: TapeSpot?, callback: (DoorReply?) -> Unit): Boolean
+
+    /** 지금 누를 NPC (손이 닿는 것이 없거나 문이 더 먼저면 null). 3.14.0 — 예전 접속용 서버는 아래 [useNpc] 까지 모르고 무시한다 (`LINK_VERSION` 4 그대로) */
+    fun npcAim(): NpcRef?
+
+    /** NPC 우클릭. [id] = 누를 NPC 의 번호, 답은 엔진 NpcUse 의 이름으로 한 번 (답을 못 받으면 null). [after] 와 false 는 [useDoor] 와 같다 */
+    fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean
 
     /** 창 0 의 칸 번호 (9~45). 핫바 칸이면 그 칸을 들고, 가방 칸이면 든 칸과 바꿔 쓴다 */
     fun useItem(slot: Int): Boolean
@@ -238,16 +246,21 @@ class LocalRunner(
         override fun doorAim(): String? = s.liveConnection?.doorTarget()?.let { doorAimKind(it.door.byHand, it.door.open) }
 
         override fun useDoor(after: TapeSpot?, callback: (DoorReply?) -> Unit): Boolean {
+            afterWalk(after, callback) { pressDoor(callback) }
+            return true
+        }
+
+        /** 화면의 녹음에서 [after] 까지 걸은 뒤에 [press] (차례가 없으면 바로). 그때 오류가 나면 답은 null */
+        private fun <T> afterWalk(after: TapeSpot?, callback: (T?) -> Unit, press: () -> Unit) {
             val c = s.liveConnection
-            if (after == null || c == null) pressDoor(callback) else c.afterTape(after.run, after.tick) {
+            if (after == null || c == null) press() else c.afterTape(after.run, after.tick) {
                 try {
-                    pressDoor(callback)
+                    press()
                 } catch (t: Throwable) {
-                    Log.w("문을 누르지 못했습니다", t)
+                    Log.w("누르지 못했습니다", t)
                     callback(null)
                 }
             }
-            return true
         }
 
         private fun pressDoor(callback: (DoorReply?) -> Unit) {
@@ -274,6 +287,13 @@ class LocalRunner(
                 }
                 callback(DoorReply(DoorUse.SENT.name, check, iron))
             }, 1500, TimeUnit.MILLISECONDS)
+        }
+
+        override fun npcAim(): NpcRef? = s.liveConnection?.npcTarget()?.npc?.let { NpcRef(it.id, it.name) }
+
+        override fun useNpc(id: Int, after: TapeSpot?, callback: (String?) -> Unit): Boolean {
+            afterWalk(after, callback) { s.useNpc(id) { callback(it.name) } }
+            return true
         }
 
         override fun useItem(slot: Int) = s.useItem(slot)
@@ -303,6 +323,8 @@ class LocalRunner(
             val name = c.worldName
             val (key, grid) = mapCache.get(c.world, name, floor(x).toInt(), floor(z).toInt(), floor(y).toInt(), radius, System.currentTimeMillis(), known)
             val door = c.doorTarget()
+            val npcs = c.world.npcs.near(x, y, z).map { MapNpc(it.id, it.name, it.x, it.z) }
+            val npc = c.npcTarget()?.npc?.id
             return synchronized(feed) {
                 val now = clock()
                 feed.watch(now)
@@ -311,7 +333,7 @@ class LocalRunner(
                 val near = near(c, me, now)
                 MapView(
                     key, x, y, z, c.currentYaw, name, playersNear(c), door?.x, door?.z, grid,
-                    now, me, near?.key, near?.takeIf { it.key != nearKnown },
+                    now, me, near?.key, near?.takeIf { it.key != nearKnown }, npcs, npc,
                 )
             }
         }

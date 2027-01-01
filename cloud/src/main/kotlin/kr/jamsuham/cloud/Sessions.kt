@@ -22,6 +22,7 @@ import kr.jamsuham.core.cloud.CloudEntry
 import kr.jamsuham.core.cloud.MapView
 import kr.jamsuham.core.cloud.Motion
 import kr.jamsuham.core.cloud.NEAR_KEY
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.TapePiece
 import kr.jamsuham.core.cloud.TapeSpot
 import kr.jamsuham.core.cloud.Wire
@@ -105,6 +106,8 @@ class SessionBox(@Volatile var entry: CloudEntry) {
     var inventoryDirty = false
     /** 마지막으로 알린 "손이 닿는 문" (door 소식) */
     var lastDoor: String? = null
+    /** 마지막으로 알린 "지금 누를 NPC" (npc 소식) */
+    var lastNpc: NpcRef? = null
     /** 지난 moveTick 때의 위치 (손을 뗀 뒤 몸이 멈췄는지 보려고) */
     var moveRaw: Wire.Pos? = null
     var death: DeathInfo? = null
@@ -526,6 +529,7 @@ class SessionManager(
             "locked" to lockedSlots(h.memberId, b),
             "waypoints" to waypointsJson(h.memberId, b.entry.id),
             "door" to doorAimOf(b),
+            "npc" to npcAimOf(b)?.json(),
             "death" to Wire.death(b.death),
             "packGlyphs" to b.packGlyphs,
             "packs" to packsJson(b),
@@ -1921,6 +1925,22 @@ class SessionManager(
         publish(h, "door", jsonOf("sid" to b.entry.id).also { it.add("door", aim?.let { a -> JsonPrimitive(a) } ?: JsonNull.INSTANCE) })
     }
 
+    /** 지금 누를 NPC ([doorAimOf] 와 같음) */
+    private fun npcAimOf(b: SessionBox): NpcRef? = if (b.status.state != SessionState.ONLINE) null else try {
+        b.run?.npcAim()
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** hub 잠금 안에서 부른다. 지금 누를 NPC 가 바뀌었으면 알린다 */
+    private fun publishNpc(h: MemberHub, b: SessionBox) {
+        if (h.subs.isEmpty()) return
+        val aim = npcAimOf(b)
+        if (aim == b.lastNpc) return
+        b.lastNpc = aim
+        publish(h, "npc", jsonOf("sid" to b.entry.id).also { it.add("npc", aim?.json() ?: JsonNull.INSTANCE) })
+    }
+
     /** 이 아이템의 버리기 잠금 열쇠 (종류 + 서버가 붙인 이름, 길면 해시) */
     private fun lockKeyOf(it: MenuItem): String = boundedLockKey(ItemNames.lockKey(it.itemId, it.name.plain))
 
@@ -2000,6 +2020,7 @@ class SessionManager(
                     }
                     publishPos(h, box)
                     publishDoor(h, box)
+                    publishNpc(h, box)
                     // 손을 뗀 뒤에도 몸이 미끄러지는(관성·공중) 동안은 0.25초마다 위치를 알린다. 위치가 그대로면(몸이 멈춤) 뺀다
                     val raw = position(box)
                     if (stopped && raw == box.moveRaw) moving.remove(box)
@@ -2093,6 +2114,20 @@ class SessionManager(
         if (!run.useDoor(after) { r -> out.set(r); latch.countDown() }) return DoorReply("NO_ANSWER")
         latch.await(6, TimeUnit.SECONDS)
         return out.get() ?: DoorReply("NO_ANSWER")
+    }
+
+    /** NPC 우클릭. [npc] = 누를 NPC 의 번호, 답은 엔진 NpcUse 의 이름(+ NOT_FOUND·NOT_ONLINE·NO_ANSWER). [after] 는 [door] 와 같다 (3.14.0) */
+    fun npc(memberId: String, id: String, npc: Int, after: TapeSpot? = null): String {
+        val h = hub(memberId)
+        val run = synchronized(h) {
+            val box = h.boxes[id] ?: return "NOT_FOUND"
+            if (box.status.state == SessionState.ONLINE) box.run else null
+        } ?: return "NOT_ONLINE"
+        val latch = CountDownLatch(1)
+        val out = AtomicReference<String?>(null)
+        if (!run.useNpc(npc, after) { r -> out.set(r); latch.countDown() }) return "NO_ANSWER"
+        latch.await(6, TimeUnit.SECONDS)
+        return out.get() ?: "NO_ANSWER"
     }
 
     /** 그 칸의 지금 아이템이 화면이 본 [item] 인지 (그린 뒤 바뀌었으면 null) */
@@ -2243,6 +2278,7 @@ class SessionManager(
                         }
                         publishPos(h, b)
                         publishDoor(h, b)
+                        publishNpc(h, b)
                         restartStopped(h, b)
                         if (ticks % 60 == 0L && b.status.state.isActive()) {
                             b.run?.traffic()?.let { t ->

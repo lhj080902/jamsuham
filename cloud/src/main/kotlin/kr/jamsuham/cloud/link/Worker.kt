@@ -2,6 +2,7 @@ package kr.jamsuham.cloud.link
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.util.concurrent.DefaultThreadFactory
@@ -26,11 +27,13 @@ import kr.jamsuham.core.SessionListener
 import kr.jamsuham.core.SessionStatus
 import kr.jamsuham.core.Vitals
 import kr.jamsuham.core.cloud.Motion
+import kr.jamsuham.core.cloud.NpcRef
 import kr.jamsuham.core.cloud.Wire
 import kr.jamsuham.core.cloud.bool
 import kr.jamsuham.core.cloud.float
 import kr.jamsuham.core.cloud.int
 import kr.jamsuham.core.cloud.long
+import kr.jamsuham.core.cloud.npcId
 import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.cloud.tapePiece
@@ -151,6 +154,9 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
     // 잠수마다 마지막으로 알린 "손이 닿는 문" (없으면 항목 없음)
     private val lastDoor = ConcurrentHashMap<String, String>()
 
+    // 마지막으로 알린 "지금 누를 NPC" 도 같은 모양
+    private val lastNpc = ConcurrentHashMap<String, NpcRef>()
+
     /**
      * 자주 바뀌는 상태(접속자·체력·인벤토리)는 올 때마다 보내지 않고, 실행마다 가장 최근 값만 모아 두었다가 주기적으로 보낸다
      * (접속자 목록은 서버에 따라 1초에도 몇 번씩 통째로 온다): 실행 번호 → 종류 → 보낼 내용
@@ -229,6 +235,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
         runs.clear()
         lastPos.clear()
         lastDoor.clear()
+        lastNpc.clear()
         snaps.clear()
         for (f in asks.values) f.completeExceptionally(IOException("본 서버 연결이 끊겼습니다"))
         asks.clear()
@@ -266,6 +273,7 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                 runs.remove(runId)
                 lastPos.remove(runId)
                 lastDoor.remove(runId)
+                lastNpc.remove(runId)
                 snaps.remove(runId)
                 h.shutdown()
             }
@@ -285,6 +293,13 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
                     p.send((r?.json() ?: JsonObject()).apply { addProperty("t", "doorR"); addProperty("rid", rid) })
                 }
                 if (!asked) p.send(jsonOf("t" to "doorR", "rid" to rid))
+            }
+            "npc" -> {
+                val rid = msg.long("rid") ?: return
+                val o = msg.obj("p") ?: return
+                val id = npcId(o)
+                val asked = id != null && h.useNpc(id, tapeSpot(o)) { r -> p.send(jsonOf("t" to "npcR", "rid" to rid, "r" to r)) }
+                if (!asked) p.send(jsonOf("t" to "npcR", "rid" to rid))
             }
             "suggest" -> {
                 val rid = msg.long("rid") ?: return
@@ -424,6 +439,9 @@ class Worker(private val cfg: WorkerConfig, private val psk: ByteArray, runner: 
             val door = try { h.doorAim() } catch (t: Throwable) { null }
             val before = if (door == null) lastDoor.remove(runId) else lastDoor.put(runId, door)
             if (before != door) p.send(jsonOf("t" to "ev", "run" to runId, "k" to "door", "v" to (door?.let { com.google.gson.JsonPrimitive(it) } ?: com.google.gson.JsonNull.INSTANCE)))
+            val npc = try { h.npcAim() } catch (t: Throwable) { null }
+            val npcBefore = if (npc == null) lastNpc.remove(runId) else lastNpc.put(runId, npc)
+            if (npcBefore != npc) p.send(jsonOf("t" to "ev", "run" to runId, "k" to "npc", "v" to (npc?.json() ?: JsonNull.INSTANCE)))
         }
     }
 

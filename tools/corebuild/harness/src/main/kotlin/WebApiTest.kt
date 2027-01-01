@@ -334,6 +334,7 @@ fun webApiTest(): Boolean {
         c.check("약관·방침 페이지 4개 200 text/html", pages.all { it.first == 200 && it.second.startsWith("text/html") && it.third.contains("data-biz") })
         leavePage(c, base)
         leaveForMember(c)
+        npcPress(c)
 
         // ---- 채팅 (3.3.0): 차단 목록·채팅 기록·보낸 채팅의 sensitive. 접속은 가짜 실행기로 (이 서버는 내장 실행기를 끈다)
         val (chatApp, chatBase) = launch("chat33", extra = { "localWorker=false\n" })
@@ -1869,6 +1870,48 @@ private fun leaveForMember(c: Checks) {
                 done == "200" && gone.call("GET", "me").status == 401 && waitFor(3000) { !phone.open } && phone.call("GET", "blocks").status == 401 && app.store.member(goneId) == null &&
                     app.store.account(offlineId("Gone")) == null && !File(TMP, "webapi-leave/leave/data/servers/$goneId.json").exists() && owner.call("GET", "me").status == 200,
             )
+        }
+    } finally {
+        rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
+    }
+}
+
+/** NPC 누르기 주소 (3.14.0): 번호와 누른 차례를 실행기에, 답은 엔진의 결과 이름 그대로 */
+private fun npcPress(c: Checks) {
+    val rig = LinkRig(File(TMP, "webapi-npc").also { it.deleteRecursively(); it.mkdirs() })
+    try {
+        with(rig) {
+            val (_, base, runner) = launch("npc")
+            val web = user(base, "Steve")
+            put(web, "s1", "play.example.org")
+            val phone = FakePhone(base, token(web, jsonOf("client" to "app")))
+            val game = game(web)
+            fun body(json: String) = JsonParser.parseString(json).asJsonObject
+            fun said(r: WebBrowser.Res) = if (r.status == 200) r.json?.get("result")?.asString else "${r.status} ${errorOf(r)}"
+            fun press(json: String, sid: String = "s1") = said(web.call("POST", "servers/$sid/npc", body(json)))
+            val off = press("""{"id":7}""")
+            start(web, "s1")
+            val run = runner.runs.last().also { it.online() }
+            run.npcReply = "MOVED"
+            val good = listOf(press("""{"id":7,"run":"w-1","tick":3}"""), press("""{"id":-12}"""), said(phone.call("POST", "servers/s1/npc", body("""{"id":8}"""))))
+            c.check(
+                "NPC 누르기: 접속 중이 아니면 NOT_ONLINE, 번호(음수도)와 누른 차례를 실행기에 넘기고 답을 그대로 — 웹·앱 $off $good",
+                off == "NOT_ONLINE" && good == listOf("MOVED", "MOVED", "MOVED") &&
+                    run.npcPresses.map { Triple(it.first, it.second?.run, it.second?.tick) } == listOf(Triple(7, "w-1", 3), Triple(-12, null, null), Triple(8, null, null)),
+            )
+            val bad = listOf("{}", """{"id":null}""", """{"id":"7"}""", """{"id":1.5}""", """{"id":3000000000}""", """{"id":true}""", """{"id":7,"run":"a b","tick":3}""", """{"id":7,"run":"w-1"}""")
+            val passed = bad.filter { press(it) != "400 bad_request" }
+            val nope = press("""{"id":7}""", "nope")
+            val fromGame = said(game.call("POST", "servers/s1/npc", body("""{"id":7}""")))
+            c.check(
+                "NPC 누르기: 번호·차례가 이상하면 400, 없는 서버는 404, 게임은 403 — 모두 누르지 않음 $passed $nope $fromGame",
+                passed.isEmpty() && nope == "404 not_found" && fromGame == "403 not_allowed" && run.npcPresses.size == 3,
+            )
+            val other = user(base, "Alex")
+            put(other, "s1", "play.example.org")
+            val often = (1..61).map { other.call("POST", "servers/s1/npc", body("""{"id":7}""")).status }
+            c.check("NPC 누르기: 1분에 60번까지, 회원마다 따로 (${often.groupingBy { it }.eachCount()})", often == List(60) { 200 } + 429 && press("""{"id":7}""") == "MOVED")
+            c.check("요청 기록의 경로: npc", routeForLog("/api/servers/srv-1/npc") == "/api/servers/{…}/npc")
         }
     } finally {
         rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }

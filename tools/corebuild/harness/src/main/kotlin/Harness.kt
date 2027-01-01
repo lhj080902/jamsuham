@@ -421,7 +421,7 @@ fun main(args: Array<String>) {
             ok = packs.isNotEmpty() && line != null && found != null && found.isNotEmpty() && found.all { it }
             s.stop(); Thread.sleep(500)
         }
-        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4), args.getOrNull(5), args.getOrNull(6))
+        "cloud" -> ok = cloudTest(args[1], args[2], args.getOrNull(3), args.getOrNull(4), args.getOrNull(5), args.getOrNull(6), args.getOrNull(7))
         "wire" -> ok = wireTest()
         "chatlimit" -> ok = chatLimitTest()
         "sched" -> ok = schedTest()
@@ -493,10 +493,11 @@ fun acceptTerms(c: kr.jamsuham.core.cloud.CloudClient) {
  * 클라우드 서버(cloud/) 시험: 앱이 쓰는 CloudClient 로 실제 서버에 붙어 본다.
  * 먼저 띄울 것: 시험 MC 서버 `node server.js 1.21.4 <mc포트> stay` (+ 중복 로그인 확인용 `<dupe포트> dupe`),
  * 클라우드 서버 (JAVA_OPTS=-Djamsu.devLogin=true, premiumMode=open, allowPrivateTargets=true, maxAccountsPerTarget=2)
- * 실행: harness cloud <클라우드 주소> <mc포트> [dupe포트] [walk포트] [door포트] [pack포트]   (walk포트 = `node server.js 1.21.4 <포트> walk`, 이동 시험 /
- * door포트 = `… door`, 조작 시험 / pack포트 = `PACK_URL=http://127.0.0.1:<팩포트>/pack.zip node server.js 1.21.4 <포트> pack` + `node pack/serve.js <팩포트> pack/pack.zip`, 칭호 그림 시험)
+ * 실행: harness cloud <클라우드 주소> <mc포트> [dupe포트] [walk포트] [door포트] [pack포트] [npc포트]   (walk포트 = `node server.js 1.21.4 <포트> walk`, 이동 시험 /
+ * door포트 = `… door`, 조작 시험 / pack포트 = `PACK_URL=http://127.0.0.1:<팩포트>/pack.zip node server.js 1.21.4 <포트> pack` + `node pack/serve.js <팩포트> pack/pack.zip`, 칭호 그림 시험 /
+ * npc포트 = `… npc`, NPC 누르기 시험)
  */
-fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null, doorPort: String? = null, packPort: String? = null): Boolean {
+fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String? = null, doorPort: String? = null, packPort: String? = null, npcPort: String? = null): Boolean {
     val W = kr.jamsuham.core.cloud.Wire
     val results = ArrayList<Pair<String, Boolean>>()
     fun check(name: String, pass: Boolean) { results += name to pass; println((if (pass) "  통과  " else "  실패  ") + name) }
@@ -686,6 +687,28 @@ fun cloudTest(base: String, mcPort: String, dupePort: String?, walkPort: String?
         check("사용 → 핫바 1 을 듦 (HELD 1)", waitFor(3000) { saw("HELD 1", n3) })
         app.stop("h4")
         waitFor(8000) { seen.states("h4").lastOrNull() == SessionState.STOPPED }
+    }
+
+    // NPC (3.14.0): npc 장면(tools/test-server/npc.js) — 누를 것 소식, 지도의 NPC, 누르기
+    if (npcPort != null) {
+        app.putEntry(kr.jamsuham.core.cloud.CloudEntry(id = "h6", name = "NPC 서버", address = "127.0.0.1:$npcPort", walkOnJoin = false))
+        app.start("h6")
+        fun aim() = seen.events.lastOrNull { it.first == "npc" && it.second.get("sid")?.asString == "h6" }?.second?.get("npc")?.let { kr.jamsuham.core.cloud.npcRef(it) }
+        fun saw(text: String, from: Int) = seen.lines("h6").drop(from).any { it.contains(text) }
+        check("NPC 서버 접속", waitFor(25000) { saw("READY", 0) })
+        app.chat("h6", "put villager 101 9.5 64 6.5 상점")
+        check("누를 NPC 소식 = 앞에 선 주민", waitFor(5000) { aim() == kr.jamsuham.core.cloud.NpcRef(101, "상점") })
+        val view = app.map("h6", 20, null, null)
+        check("지도에 NPC 의 이름·자리와 누를 것", view?.npcs?.map { listOf(it.id, it.name, it.x, it.z) } == listOf(listOf(101, "상점", 9.5, 6.5)) && view.npc == 101)
+        val n = seen.lines("h6").size
+        val pressed = app.npc("h6", 101, null)
+        check("NPC 누르기 → $pressed, 서버가 우클릭(AT·USE)을 받음", pressed == "SENT" && waitFor(3000) { saw("AT 101 ", n) && saw("USE 101 ", n) })
+        val n2 = seen.lines("h6").size
+        check("누른 차례가 이미 끝난 녹음이면 바로 누름", app.npc("h6", 101, kr.jamsuham.core.cloud.TapeSpot("gone-1", 3)) == "SENT" && waitFor(3000) { saw("USE 101 ", n2) })
+        app.chat("h6", "gone 101")
+        check("사라지면 누를 것 없음 → NO_NPC", waitFor(3000) { aim() == null } && app.npc("h6", 101, null) == "NO_NPC" && app.map("h6", 20, null, null)?.npcs?.isEmpty() == true)
+        app.stop("h6")
+        waitFor(8000) { seen.states("h6").lastOrNull() == SessionState.STOPPED }
     }
 
     // 칭호 그림 (3.5.0): pack 장면 — 본 서버가 리소스팩을 받아 그림 글자 표·그림을 내주는지 (시험 팩 = 기본 글꼴 U+E001·鱗, server:rank U+E100 + 참조)
