@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """adb shell dumpsys notification --noredact 를 받아, 지금 떠 있는 이 앱의 알림을 한 줄에 하나씩 찍는다.
 
-  … | python3 alerts.py [패키지]      채널|제목|글|작은 글|쌓인 글 수
+  … | python3 alerts.py [패키지]      채널|제목|글|작은 글|쌓인 글 수   (묶음의 머리는 묶음|채널|표)
 """
 import re
 import sys
@@ -20,4 +20,8 @@ for record in re.split(r"\n\s*NotificationRecord\(", shown)[1:]:
         return m.group(1).replace("\n", " ") if m else ""
 
     channel = re.search(r"channel=(\w+)", head)
+    flags = re.search(r"flags=([\w|]+)", head).group(1)  # 0x710 또는 AUTO_CANCEL|GROUP_SUMMARY
+    if "GROUP_SUMMARY" in flags or (flags.startswith("0x") and int(flags, 16) & 0x200):
+        print("|".join(["묶음", channel.group(1) if channel else "?", re.search(r" tag=(.*?) importance=", head).group(1)]))
+        continue
     print("|".join([channel.group(1) if channel else "?", field("title"), field("text"), field("subText"), field("messages")]))

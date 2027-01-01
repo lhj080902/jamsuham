@@ -769,7 +769,7 @@ object SessionHub {
     private fun alertWhisper(serverId: String, e: Entry, line: LogLine) {
         if (BlockList.blocks(line)) return
         val w = Whispers.read(line.text.plain, e.me) { name -> e.players.players.any { it.name.equals(name, ignoreCase = true) } } ?: return
-        if (BlockList.isBlocked(w.from)) return
+        if (w.isFrom(BlockList.list().map { it.name })) return
         WhisperNotifier.show(appContext, serverId, Store(appContext).server(serverId)?.displayName ?: tr("서버", "Server"), w, line.timeMs)
     }
 

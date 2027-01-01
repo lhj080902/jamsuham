@@ -316,11 +316,17 @@ class SettingsActivity : BaseActivity() {
         showPushState()
     }
 
-    /** 알림이 허락되지 않았으면 묻는다 (안드로이드 13+) */
-    private fun askNotifications() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
-        }
+    /** 알림이 허락되지 않았으면 묻는다 (안드로이드 13+). 물었으면 true */
+    private fun askNotifications(code: Int = 12): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return false
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), code)
+        return true
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        showPushState()
+        if (requestCode == ASK_THEN_TEST && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) testAlert()
     }
 
     private fun showPushState() {
@@ -332,7 +338,7 @@ class SettingsActivity : BaseActivity() {
 
     /** 클라우드 잠수의 알림까지 되는 폰이면 웹을 거쳐(구글 푸시로), 아니면 이 폰에서 바로 */
     private fun testAlert() {
-        askNotifications()
+        if (askNotifications(ASK_THEN_TEST)) return
         if (!Push.ready) return WhisperNotifier.test(this)
         CloudHub.ask({ it.pushTest() }) { failed ->
             toast(if (failed == null) tr("보냈습니다. 몇 초 안에 알림이 오면 됩니다", "Sent. The alert should arrive within a few seconds")
@@ -402,5 +408,6 @@ class SettingsActivity : BaseActivity() {
 
     companion object {
         private const val KEY_SCROLL = "scroll"
+        private const val ASK_THEN_TEST = 13
     }
 }

@@ -8,6 +8,7 @@
 ## 구조
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36.
   모든 안드로이드 버전에서 화면 끝까지 그리고 바·화면 구멍·키보드만큼 띄운다(`Ui.setupWindow` — `WindowCompat.enableEdgeToEdge`, v2.8.2. Play Console 의 "일부 사용자에게는 더 넓은 화면이 표시되지 않을 수 있습니다" 때문. 호출을 R8 이 합치지 않게 `proguard-rules.pro` 에서 둔다)
+  - 알림 (2.13.0, `cloud.md` 의 3.15.0): `WhisperNotifier`(귓말, 보낸 사람마다 하나)·`DeathNotifier`(사망)·`MenuNotifier`(메뉴) 모두 앱을 안 볼 때만. 클라우드 잠수의 귓말·사망은 `Push`(구글 푸시). 스위치는 설정 → 알림(`AppSettings.whisperAlerts`·`deathAlerts`)
   - `SessionHub` 서버별 세션 상태(메인 스레드 콜백), `AfkService` 포그라운드 서비스(알림, 화면 꺼져도 유지)
   - `MainActivity` 서버 목록(태블릿은 두 칸), `ChatPanel` 채팅/지도/인벤/접속자/상태 5페이지 + 사망 알림 줄 + 💾 채팅 기록 저장,
     🔍 채팅 검색(v2.7.0, 설계 `docs/superpowers/specs/2026-12-04-chat-search-design.md`): 채팅 목록 위의 검색 줄 [검색 칸][개수][▲ 더 예전][▼ 더 최근][✕], 화면에 남은 줄(`text.plain`)에서 대소문자 무시로 찾아 그 줄로 이동(목록 위 1/3),

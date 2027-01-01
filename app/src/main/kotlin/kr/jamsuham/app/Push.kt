@@ -36,6 +36,8 @@ object Push {
     /** 구글에 등록하는 중 / 웹에 알리는 중 (한 번에 하나만. 끝나면 [sync] 가 다시 본다) */
     private var registering = false
     private var telling = false
+    /** 이번 실행에서 구글에 등록을 물어봤는지 (실패하면 다음에 이어질 때 다시) */
+    private var asked = false
     /** 구글에 등록하지 못한 까닭 (구글 플레이 서비스가 없는 폰 등) */
     private var trouble: String? = null
     /** 설정 화면이 상태 글을 다시 그리게 */
@@ -73,6 +75,7 @@ object Push {
     /** 웹과 이어졌다 ([s] = 웹이 알려 준 값) */
     fun hello(s: PushServer?) {
         server = s
+        if (trouble != null) asked = false
         if (s != null && s.copy(mine = null) != saved()) {
             sp.edit().clear().putString("project", s.project).putString("sender", s.sender).putString("app", s.app).putString("key", s.key).apply()
         }
@@ -85,9 +88,13 @@ object Push {
         val id = fid
         val whisper = AppSettings.whisperAlerts
         val death = AppSettings.deathAlerts
-        when (PushDesk.next(s, id, whisper, death)) {
+        when (PushDesk.next(s, id, asked, whisper, death)) {
             PushDesk.Do.NOTHING -> {}
-            PushDesk.Do.REGISTER -> register(s!!)
+            PushDesk.Do.REGISTER -> {
+                register(s!!)
+                asked = true
+                if (id != null) return sync() // 아는 번호가 있으면 구글의 답을 기다리지 않고 웹과 맞춘다
+            }
             PushDesk.Do.UPLOAD -> {
                 val key = sp.getString("box", null) ?: PushBox.newKey().also { sp.edit().putString("box", it).apply() }
                 tell(s!!.copy(mine = PushServer.Mine(id!!, whisper, death))) { it.push(id, key, whisper, death) }
@@ -134,6 +141,13 @@ object Push {
         sync()
     }
 
+    /** 구글의 등록이 지워졌다. 우리가 지운 것([unlinked])이 아니면 다시 등록한다 */
+    fun unregistered(id: String) = main.post {
+        if (fid != id) return@post
+        sp.edit().remove("fid").apply()
+        sync()
+    }
+
     /** 웹과의 연결이 풀렸다: 늦게 오는 것을 풀 수 없게 열쇠를 지우고, 구글의 등록도 지운다 */
     fun unlinked() {
         server = null
@@ -157,6 +171,7 @@ object Push {
         !CloudHub.linked || (!AppSettings.whisperAlerts && !AppSettings.deathAlerts) -> null
         ready -> tr("클라우드 잠수의 알림도 이 폰으로 옵니다", "Alerts for cloud AFK come to this phone too")
         server == null && CloudHub.connected -> tr("클라우드 잠수의 알림은 웹에서 아직 준비되지 않았습니다. 이 폰으로 하는 잠수의 알림은 옵니다", "Alerts for cloud AFK aren't ready on the web yet. Alerts for AFK on this phone do work")
+        server != null && project != null && project != server?.project -> tr("웹의 구글 설정이 바뀌었습니다. 앱을 껐다가 다시 켜면 클라우드 잠수의 알림을 준비합니다", "The web's Google setup has changed. Close and reopen the app to set up alerts for cloud AFK")
         server == null -> tr("웹에 닿으면 클라우드 잠수의 알림을 준비합니다", "Alerts for cloud AFK are set up once the web is reached")
         trouble != null -> tr("구글 푸시에 등록하지 못해 클라우드 잠수의 알림은 오지 않습니다 ($trouble)", "Couldn't register with Google push, so alerts for cloud AFK won't arrive ($trouble)")
         else -> tr("클라우드 잠수의 알림을 준비하는 중입니다…", "Setting up alerts for cloud AFK…")
@@ -183,6 +198,10 @@ object Push {
 class PushService : FirebaseMessagingService() {
     override fun onRegistered(installationId: String) {
         Push.registered(installationId)
+    }
+
+    override fun onUnregistered(installationId: String) {
+        Push.unregistered(installationId)
     }
 
     override fun onMessageReceived(message: RemoteMessage) = Push.received(message.data)

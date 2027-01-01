@@ -3,6 +3,7 @@ package kr.jamsuham.core.cloud
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kr.jamsuham.core.DeathInfo
+import kr.jamsuham.core.text.Whispers
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
@@ -42,7 +43,7 @@ object PushBox {
 
     fun seal(note: PushNote, key: String): String {
         val o = jsonOf(
-            "k" to note.kind, "s" to note.sid?.take(64), "n" to note.server.take(60), "f" to note.from?.take(24), "t" to note.text?.take(301), "at" to note.atMs,
+            "k" to note.kind, "s" to note.sid?.take(64), "n" to note.server.take(60), "f" to note.from?.take(Whispers.MAX_FROM), "t" to note.text?.take(301), "at" to note.atMs,
             "d" to note.death?.let { d -> Wire.death(d.copy(killer = d.killer?.take(60), cause = d.cause?.take(60), weapon = d.weapon?.take(60), message = d.message?.take(120))) },
         )
         val iv = ByteArray(IV).also { random.nextBytes(it) }

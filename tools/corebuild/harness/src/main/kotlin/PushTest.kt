@@ -59,6 +59,8 @@ private fun sealing(c: Checks) {
     // FCM 은 data 를 모두 합쳐 4,096바이트까지 받는다. 이름과 글은 마인크래프트 서버가 정한다
     val huge = PushNote("death", "x".repeat(40), "가".repeat(5000), from = "가".repeat(5000), text = "가".repeat(5000), death = DeathInfo(5, "가".repeat(5000), "가".repeat(5000), "가".repeat(5000), "가".repeat(5000)), atMs = 5)
     val big = PushBox.seal(huge, key)
+    val longest = note.copy(from = "가".repeat(22) + "(SixteenLetters_1)")
+    c.check("긴 별명(닉네임)도 잘리지 않음", PushBox.open(PushBox.seal(longest, key), key)?.from == longest.from)
     c.check("가장 긴 것도 한도 안 (${big.length})", big.length < 3900 && PushBox.open(big, key)?.server?.startsWith("가가") == true)
 }
 
@@ -70,16 +72,19 @@ private fun desk(c: Checks) {
     c.check("서버의 값 읽기", fresh?.let { it.project == "p1" && it.sender == "12" && it.app == "1:12:android:a" && it.key == "AIza" && it.mine == null } == true && mine("f1", true, false)?.mine == PushServer.Mine("f1", true, false))
     c.check("없거나 모자란 값이면 아직 켜지 않은 서버", listOf("null", "{}", """{"project":"p1","app":"a","sender":"1"}""", """{"project":"","app":"a","sender":"1","key":"k"}""").all { server(it) == null })
     val table = listOf(
-        Triple("서버가 아직 켜지 않음 → 아무것도", PushDesk.next(null, "f1", true, true), PushDesk.Do.NOTHING),
-        Triple("처음 → 구글에 등록", PushDesk.next(fresh, null, true, true), PushDesk.Do.REGISTER),
-        Triple("번호가 있는데 서버가 모름 → 알림", PushDesk.next(fresh, "f1", true, false), PushDesk.Do.UPLOAD),
-        Triple("서버가 아는 것과 같음 → 아무것도", PushDesk.next(mine("f1", true, false), "f1", true, false), PushDesk.Do.NOTHING),
-        Triple("번호가 바뀜 → 알림", PushDesk.next(mine("f0", true, true), "f1", true, true), PushDesk.Do.UPLOAD),
-        Triple("귓말 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", false, true), PushDesk.Do.UPLOAD),
-        Triple("사망 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", true, false), PushDesk.Do.UPLOAD),
-        Triple("둘 다 끔 → 지움", PushDesk.next(mine("f1", true, true), "f1", false, false), PushDesk.Do.FORGET),
-        Triple("둘 다 끔, 서버도 모름 → 아무것도 (구글에 등록하지 않음)", PushDesk.next(fresh, null, false, false), PushDesk.Do.NOTHING),
-        Triple("서버는 아는데 이 폰이 번호를 잃음 → 다시 등록", PushDesk.next(mine("f1", true, true), null, true, true), PushDesk.Do.REGISTER),
+        Triple("서버가 아직 켜지 않음 → 아무것도", PushDesk.next(null, "f1", true, true, true), PushDesk.Do.NOTHING),
+        Triple("처음 → 구글에 등록", PushDesk.next(fresh, null, true, true, true), PushDesk.Do.REGISTER),
+        Triple("번호가 있는데 서버가 모름 → 알림", PushDesk.next(fresh, "f1", true, true, false), PushDesk.Do.UPLOAD),
+        Triple("서버가 아는 것과 같음 → 아무것도", PushDesk.next(mine("f1", true, false), "f1", true, true, false), PushDesk.Do.NOTHING),
+        Triple("번호가 바뀜 → 알림", PushDesk.next(mine("f0", true, true), "f1", true, true, true), PushDesk.Do.UPLOAD),
+        Triple("귓말 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", true, false, true), PushDesk.Do.UPLOAD),
+        Triple("사망 스위치만 바뀜 → 알림", PushDesk.next(mine("f1", true, true), "f1", true, true, false), PushDesk.Do.UPLOAD),
+        Triple("둘 다 끔 → 지움", PushDesk.next(mine("f1", true, true), "f1", true, false, false), PushDesk.Do.FORGET),
+        Triple("둘 다 끔, 서버도 모름 → 아무것도 (구글에 등록하지 않음)", PushDesk.next(fresh, null, true, false, false), PushDesk.Do.NOTHING),
+        Triple("앱을 켜고 처음 → 서버가 아는 것과 같아도 구글에 한 번 (구글이 등록을 지웠을 수 있다)", PushDesk.next(mine("f1", true, false), "f1", false, true, false), PushDesk.Do.REGISTER),
+        Triple("… 둘 다 꺼 두었으면 안 함", PushDesk.next(fresh, "f1", false, false, false), PushDesk.Do.NOTHING),
+        Triple("… 서버가 아직 켜지 않았으면 안 함", PushDesk.next(null, "f1", false, true, true), PushDesk.Do.NOTHING),
+        Triple("서버는 아는데 이 폰이 번호를 잃음 → 다시 등록", PushDesk.next(mine("f1", true, true), null, true, true, true), PushDesk.Do.REGISTER),
     )
     for ((name, got, want) in table) c.check(name + if (got == want) "" else " ($got)", got == want)
 }
@@ -231,7 +236,7 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     chat("Steve » 나 밥먹음"); chat("[나 -> Steve] 응"); chat("<Steve> 안녕"); run().events.onLine(LogLine(1, LogLine.Kind.SYSTEM, ChatText.of("[Steve -> 나] 안내 줄")))
     c.check("여느 채팅·내가 보낸 것·안내 줄은 아님", got(1, 400).isEmpty())
     web.call("POST", "blocks", jsonOf("name" to "Pest"))
-    chat("[Pest -> 나] 광고"); chat("<귓속말> Pest → 나: 광고") // 뒤의 것은 채팅에서 쓴 사람을 못 알아보는 모양 (ChatAuthor)
+    chat("[Pest -> 나] 광고"); chat("[●] [ 별명(Pest) -> me ] : 광고"); chat("<귓속말> Pest → 나: 광고"); chat("<귓속말> 별명(Pest) → 나: 광고") // 맨 뒤의 것은 채팅에서 쓴 사람을 못 알아보는 모양 (ChatAuthor)
     c.check("차단한 사람의 것도 아님", got(1, 400).isEmpty())
     chat("[Steve -> 나] 또")
     c.check("접근 열쇠는 한 번 받아 계속 씀", got(2).size == 2 && google.tokens == before)
@@ -281,6 +286,9 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     clear()
     repeat(60) { chat("[Steve -> 나] 도배 $it") }
     got(60, 1200).let { s -> c.check("이어서 60번 오면 폰마다 스무 번까지만 (${s.size})", s.size in 40..42 && s.count { it.fid == "fidL_0123456789" } in 20..21) }
+    clear()
+    run().events.onDeath(DeathInfo(8, "좀비", null, null, null))
+    c.check("귓말 도배 중에도 사망 알림은 감", got(2).let { s -> s.size == 2 && s.all { it.message.toString().isNotEmpty() } })
     c.check("남의 도배가 다른 회원의 알림을 막지 않음", runner.runs.first { it.req.uuid == offlineId("Diver") && it.stops == 0 }.let { r ->
         clear(); r.events.onLine(LogLine(1, LogLine.Kind.CHAT, ChatText.of("[Steve -> 나] 나는 조용히"))); got(1).isNotEmpty() })
     clear()
@@ -318,9 +326,9 @@ private fun LinkRig.pushScenario(c: Checks, google: FakeGoogle) {
     // ------------------------------------------------------------ 앱이 쓰는 통신 그대로
     val p4 = phone(third, "P4"); val cc = CloudClient(base, p4.token); val k4 = PushBox.newKey()
     fun told() = PushServer.parse(hello(p4).getAsJsonObject("push"))
-    c.check("앱의 통신: 등록 → 서버가 아는 값 → 시험 → 지움", PushDesk.next(told(), "fid4_0123456789", true, false) == PushDesk.Do.UPLOAD && cc.push("fid4_0123456789", k4, true, false).let { true } &&
-        PushDesk.next(told(), "fid4_0123456789", true, false) == PushDesk.Do.NOTHING && google.sent.clear().let { true } && cc.pushTest().let { true } && got(1).single().note(k4)?.kind == "test" &&
-        PushDesk.next(told(), "fid4_0123456789", false, false) == PushDesk.Do.FORGET && cc.pushOff().let { true } && told()?.mine == null)
+    c.check("앱의 통신: 등록 → 서버가 아는 값 → 시험 → 지움", PushDesk.next(told(), "fid4_0123456789", true, true, false) == PushDesk.Do.UPLOAD && cc.push("fid4_0123456789", k4, true, false).let { true } &&
+        PushDesk.next(told(), "fid4_0123456789", true, true, false) == PushDesk.Do.NOTHING && google.sent.clear().let { true } && cc.pushTest().let { true } && got(1).single().note(k4)?.kind == "test" &&
+        PushDesk.next(told(), "fid4_0123456789", true, false, false) == PushDesk.Do.FORGET && cc.pushOff().let { true } && told()?.mine == null)
     c.check("앱의 통신: 시험이 안 되면 까닭", try { cc.pushTest(); false } catch (e: CloudException) { e.code == "not_registered" })
 
     // ------------------------------------------------------------ 다시 켜도, 빼면

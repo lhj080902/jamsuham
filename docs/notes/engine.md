@@ -24,6 +24,7 @@
     메뉴가 열려 있는 동안 서버는 내 인벤토리 변화도 메뉴 창 번호로 보낸다(닫을 때 창 0 으로 다시 보내지 않음) → 그 창 아래쪽 36칸(크래프터는 9번 칸부터)에 들어온 **아이템만** 창 0 에도 적는다(`mirrorMenuSlot`, v2.6.0).
     빈칸은 옮기지 않는다 — 시험·체험 서버와 일부 메뉴 플러그인이 그 자리를 비워서 보내서, 믿으면 손에 든 블록을 빈손으로 알고 철문 앞에 놓는다. 메뉴로 빠져나간 아이템이 인벤 탭에 남아 보이는 것은 예전과 같다
   - `text/ChatText.kt` 채팅 JSON/NBT → 색 있는 글자 + 클릭 동작(clickEvent/click_event)·설명(hoverEvent), 글 속 http 주소 자동 링크 (리소스팩 전용 글꼴 글자는 숨김), `text/ItemNames.kt` 아이템 한국어 이름,
+    `text/Whispers.kt` 채팅 줄이 내게 온 귓말인지 (2.13.0 / 클라우드 3.15.0 — `cloud.md` 의 3.15.0). 바닐라 귓말은 `net/McConnection.kt` 의 `chatLine` 이 채팅 종류를 보고 게임과 같은 글로
     `text/DeathMessages.kt` 사망 메시지(death.* 번역 키) → 누구·원인·무기. 체력은 SET_HEALTH + 속성 0x7C(max_health=18) + 엔티티 정보 0x5D(흡수=15번)
   - `pack/PackFonts.kt` 서버 리소스팩의 그림 글자(비트맵 글꼴)만 읽음: zip 끝 목록 + 글꼴 json + png 만 HTTP Range 로 골라 받고(안 되면 전체, 상한),
     pack.mcmeta 오버레이(팩 형식 46 이상용 폴더)도 겹쳐 읽음, json 은 너그럽게(BOM·주석) 읽음. files/packfonts/<sha1>-v7/ 에 캐시(그림 글자 0개면 저장 안 함). 보호된 팩 대응: 목록 위치를 자바처럼 계산·엉터리 크기 무시·망가진 PNG 는 `repairPng`.

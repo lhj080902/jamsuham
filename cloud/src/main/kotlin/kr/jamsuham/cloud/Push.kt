@@ -50,7 +50,7 @@ class Push(private val file: File, private val vault: Vault, private val store: 
 
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
     private val worker = ScheduledThreadPoolExecutor(2) { r -> Thread(r, "jamsu-push").apply { isDaemon = true } }.apply { executeExistingDelayedTasksAfterShutdownPolicy = false }
-    /** 회원마다 다음 것을 보내도 되는 때 (이어서 [BURST]개, 그 뒤 [STEP_MS] 에 하나) */
+    /** 회원의 귓말·사망마다 다음 것을 보내도 되는 때 (이어서 [BURST]개, 그 뒤 [STEP_MS] 에 하나). 귓말 도배가 사망 알림을 막지 않게 따로 센다 */
     private val next = ConcurrentHashMap<String, Long>()
     @Volatile private var loggedAt = 0L
 
@@ -64,7 +64,7 @@ class Push(private val file: File, private val vault: Vault, private val store: 
         if (!file.exists()) null else JsonParser.parseString(vault.open(file.readText())).asJsonObject.let { parse(it.str("google").orEmpty(), it.str("service").orEmpty()) }
             .also { Log.i("[알림] 폰 알림 준비됨 (구글 프로젝트 ${it.project})") }
     } catch (e: Exception) {
-        Log.w("[알림] push.json 을 읽지 못해 폰 알림을 쓰지 않습니다. 운영 → 설정에서 두 파일을 다시 넣어 주세요", e)
+        Log.w("[알림] push.json 을 읽지 못해 폰 알림을 쓰지 않습니다. 운영 → 판매 설정에서 두 파일을 다시 넣어 주세요", e)
         null
     }
 
@@ -135,14 +135,14 @@ class Push(private val file: File, private val vault: Vault, private val store: 
     fun send(memberId: String, inside: Collection<String>, note: PushNote, wants: (PushRec) -> Boolean) {
         if (!on) return
         val to = store.tokensOf(memberId).filter { t -> t.push != null && (inside.isEmpty() || t.hash in inside) && wants(t.push) }
-        if (to.isEmpty() || !allow(memberId)) return
+        if (to.isEmpty() || !allow("${note.kind} $memberId")) return
         for (t in to) if (worker.queue.size < MAX_QUEUE) queue(t.hash, t.push!!, note, 0)
     }
 
-    private fun allow(memberId: String): Boolean {
+    private fun allow(what: String): Boolean {
         val now = clock()
         var ok = false
-        next.compute(memberId) { _, t ->
+        next.compute(what) { _, t ->
             val from = maxOf(t ?: 0L, now)
             ok = from + STEP_MS - now <= BURST * STEP_MS
             if (ok) from + STEP_MS else t

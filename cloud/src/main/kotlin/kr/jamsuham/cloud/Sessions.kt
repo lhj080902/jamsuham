@@ -1478,7 +1478,7 @@ class SessionManager(
     private fun pushWhisper(h: MemberHub, box: SessionBox, line: LogLine) {
         val p = push?.takeIf { it.on } ?: return
         val w = Whispers.read(line.text.plain, box.account?.let { store.account(it)?.name }) { name -> box.players.players.any { it.name.equals(name, ignoreCase = true) } } ?: return
-        if (h.blocked.any { it.trim().equals(w.from, ignoreCase = true) }) return // 줄만 보고는 쓴 사람을 못 알아본 모양
+        if (w.isFrom(h.blocked)) return // 줄만 보고는 쓴 사람을 못 알아본 모양
         p.send(h.memberId, phonesIn(h, box.entry.id), PushNote("whisper", box.entry.id, box.entry.name, w.from, w.text, atMs = line.timeMs)) { it.whisper }
     }
 

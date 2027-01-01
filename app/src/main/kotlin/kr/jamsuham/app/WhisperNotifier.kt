@@ -35,7 +35,7 @@ object WhisperNotifier {
     /** 설정의 [시험 알림 보내기] */
     fun test(context: Context) = post(
         manager(context), CHANNEL,
-        NotificationCompat.Builder(context, CHANNEL).setSmallIcon(icon(context)).setAutoCancel(true)
+        NotificationCompat.Builder(context, CHANNEL).setSmallIcon(icon(context)).setAutoCancel(true).setGroup("test")
             .setContentTitle(tr("시험 알림", "Test alert")).setContentText(tr("귓말이 오면 이렇게 알려 드립니다", "This is how whispers will alert you")),
     )
 
@@ -50,12 +50,12 @@ object WhisperNotifier {
         val nm = manager(context)
         val tag = prefix(serverId) + whisper.from
         // 떠 있는 알림에서 앞의 글을 꺼내 잇는다 (푸시는 앱이 꺼져 있을 때도 와서 기억해 둘 곳이 없다)
-        val before = nm.activeNotifications.firstOrNull { it.tag == tag }
+        val shown = nm.activeNotifications.firstOrNull { it.tag == tag }
             ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }?.messages.orEmpty().takeLast(KEEP - 1)
         val sender = Person.Builder().setName(whisper.from).build()
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName(tr("나", "Me")).build())
-        for (m in before) style.addMessage(m)
-        style.addMessage(whisper.text, atMs, sender)
+        // 푸시는 보낸 차례대로 온다는 보장이 없다
+        for (m in (shown + NotificationCompat.MessagingStyle.Message(whisper.text, atMs, sender)).sortedBy { it.timestamp }) style.addMessage(m)
         val request = 400_000 + (serverId.hashCode() and 0xffff) // 메뉴·사망 알림과 겹치지 않게
         val open = PendingIntent.getActivities(
             context, request,
@@ -65,15 +65,15 @@ object WhisperNotifier {
             ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        post(nm, tag, NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(icon(context))
+        // 서버마다 한 묶음. 안 묶으면 안드로이드가 앱의 알림을 모두 한 묶음으로 만들고, 그것을 누르면 이 채팅이 아니라 서버 목록이 열린다
+        fun base() = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(icon(context)).setSubText(serverName).setContentIntent(open).setAutoCancel(true).setGroup(prefix(serverId))
+        post(nm, tag, base()
             .setStyle(style)
-            .setSubText(serverName)
             .setWhen(atMs)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(before.lastOrNull()?.let { atMs - it.timestamp < QUIET_MS } == true))
+            .setOnlyAlertOnce(shown.lastOrNull()?.let { atMs - it.timestamp < QUIET_MS } == true))
+        post(nm, prefix(serverId), base().setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN))
     }
 
     /** 이 서버의 채팅을 보고 있다 → 그 서버의 귓말 알림을 지운다 */

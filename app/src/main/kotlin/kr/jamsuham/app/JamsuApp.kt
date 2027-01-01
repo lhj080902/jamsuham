@@ -137,6 +137,7 @@ object DeathNotifier {
             .setSmallIcon(icon)
             .setContentTitle(tr("$name · 사망했습니다", "$name · You died"))
             .setContentText(death.describe())
+            .setGroup("$CHANNEL:$serverId") // 안드로이드가 다른 알림과 한데 묶지 않게 (WhisperNotifier)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

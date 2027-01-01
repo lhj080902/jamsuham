@@ -388,7 +388,8 @@ deliver() { # 클라우드가 구글에 보낸 다음 것을 앱에 넘긴다
 list
 tap "⚙ 설정"; sleep 2
 find_see "시험 알림 보내기"
-see "구글 푸시에 등록하지 못해" 60
+adb shell dumpsys package com.google.android.gms | grep -m 1 versionName > "$OUT/gms.txt" 2>&1
+see "구글 푸시에 등록하지 못해" 150
 shot "12p-alerts-no-google"
 home
 adb shell am force-stop $PKG
@@ -426,6 +427,7 @@ deliver 60
 deliver
 alert "^whisper.Steve.again.블록 미니게임.2$"
 alert "^death.블록 미니게임 · 사망했습니다"
+no_alert "ranker_group" # 안드로이드가 한데 묶으면 눌렀을 때 서버 목록이 열린다
 adb shell cmd statusbar expand-notifications; sleep 2
 shot "12r-alerts"
 # 누르면 그 서버의 채팅이 열리고, 그 서버의 귓말 알림이 지워진다
@@ -433,6 +435,7 @@ tap "~again"
 see "블록 미니게임"
 see "받은 귓속말: again"
 no_alert "^whisper.Steve"
+no_alert "^묶음.whisper"
 shot "12s-alert-opened"
 # 끄면 오지 않는다 (서버가 아예 보내지 않는다)
 list
@@ -547,6 +550,6 @@ unseen "바다마을 야생"
 shot "21-webs"
 
 adb logcat -d -b crash > "$OUT/crash.txt" 2>&1
-adb logcat -d | grep -E "jamsuham|AndroidRuntime" | tail -n 300 > "$OUT/app.log" 2>&1
+adb logcat -d | grep -E "jamsuham|AndroidRuntime|Firebase|Messaging|GCM|FCM|Rpc" | tail -n 600 > "$OUT/app.log" 2>&1
 ls -la "$OUT"
 bash tools/screenshots/smoke-verdict.sh "$OUT"
