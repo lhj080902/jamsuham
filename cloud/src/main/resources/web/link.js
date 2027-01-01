@@ -67,7 +67,6 @@ export function modDialog() {
     d.append(el('h2', null, t('모드 받기', 'Get the mod')), el('div', 'set-label', t('마인크래프트 버전', 'Minecraft version')), row, get, steps);
     actions(d, [t('닫기', 'Close'), 'ghost', close], ...(signedIn ? [[t('연결 코드 만들기', 'Create a link code'), 'plain', codeDialog]] : []));
   });
-  $('dialog').scrollTop = 0; // 계정 창을 내린 자리에서 열리지 않게 (설정 창과 같음)
 }
 
 /** 코드 창의 제목 — 창이 닫히거나 다른 창이 그 자리에 열리면 문서에서 떨어진다 (session.js 의 menuMark 와 같은 방법) */

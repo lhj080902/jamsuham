@@ -115,6 +115,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await phone.keyboard.press('Escape');
     await closed(phone);
 
+    // ------------------------------------------------------------ 떠 있는 창에서 이어 열기 (3.13.0)
+    // 한 번에 이어서 바꾼다 — 사이에 화면이 그려지면 브라우저가 자리를 0 으로 되돌려서, 앞 창의 자리를 물려받는 것이 안 보인다
+    const places = await phone.evaluate(async () => {
+      const { state } = await import('/state.js');
+      const { openMenu } = await import('/session.js');
+      const { confirmBox, closeDialog } = await import('/ui.js');
+      const d = document.getElementById('dialog'), s = state.sessions.get('u1'), keep = s.menu;
+      const menu = (n) => {
+        s.menu = { title: [{ t: '가게' }], slots: 54, items: Array.from({ length: 54 }, (_, slot) => ({ slot, id: 'minecraft:stone', count: 1, name: [{ t: '물건 ' + n }] })) };
+        openMenu();
+      };
+      menu(1);
+      d.scrollTop = 200;
+      menu(2);
+      const menuAt = d.scrollTop, redrawn = d.textContent.includes('물건 2');
+      confirmBox('긴 글', '한 줄\n'.repeat(60), '확인', () => {});
+      const next = d.scrollTop, more = d.scrollHeight - d.clientHeight;
+      closeDialog();
+      s.menu = keep;
+      return { menuAt, redrawn, next, more };
+    });
+    note('떠 있는 창에서', places);
+    check('떠 있는 서버 메뉴가 저절로 바뀌면 보던 자리 그대로', places.menuAt === 200 && places.redrawn);
+    check('내려 둔 창에서 다른 창을 이어 열면 맨 위부터', places.next === 0 && places.more > 200);
+
     // ------------------------------------------------------------ 알림 자리
     await toast(phone, '채팅을 보내지 못했습니다. 접속이 끊겨 있습니다.');
     const [t1, send] = await rects(phone, '#toast', '#send');

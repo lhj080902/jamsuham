@@ -123,9 +123,7 @@ const THEMES = [['classic', '기본 (밤하늘)', 'Classic (night sky)'], ['pixe
  * 값이 바뀔 때마다(이 창·다른 기기·컴퓨터의 밝게/어둡게) 창 안을 다시 그린다 — 언어가 바뀌면 창 글도
  */
 export function settingsDialog() {
-  let box = null;
   dialog((d, close) => {
-    box = d;
     let mark = null;
     const draw = () => {
       if (mark && !mark.isConnected) { openDraw = null; return; } // 창이 닫혔거나 다른 창이 열렸다
@@ -222,7 +220,6 @@ export function settingsDialog() {
     openDraw = draw;
     draw();
   });
-  box.scrollTop = 0; // 창 칸은 창끼리 같이 쓴다 — 앞 창을 내린 자리에서 열리지 않게 (다시 그릴 때는 그 자리를 둔다)
 }
 
 // "기기 설정 따라" 면 컴퓨터의 밝게/어둡게가 바뀔 때 바로 따라간다
