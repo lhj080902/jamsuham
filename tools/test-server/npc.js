@@ -2,7 +2,7 @@
 //
 // 1.21.4: 평평한 땅(y 63 까지 돌), 처음 자리 (8.5, 64, 8.5) 에서 북쪽(yaw 180)을 본다. 처음에는 아무도 없다.
 //   받은 것을 채팅으로 돌려준다: 우클릭 "AT 번호 x y z 손 웅크림 n=마지막 회전 뒤에 또 받은 이동 패킷 수 본것"·"USE 번호 손 웅크림", 때리기 "HIT 번호",
-//     팔 "SWING 손", 회전이 바뀌면 "LOOK yaw pitch", 든 칸 "HELD 칸", 창 닫기 "CLOSE 창", 블록 우클릭 "PLACE", 아이템 사용 "ITEM"
+//     팔 "SWING 손", 회전이 바뀌면 "LOOK yaw pitch after=앞의 우클릭 뒤에 받은 이동 패킷 수", 든 칸 "HELD 칸", 창 닫기 "CLOSE 창", 블록 우클릭 "PLACE", 아이템 사용 "ITEM"
 //     '본것' = 서버가 아는 내 눈과 고개에서 곧게 본 것이 그 엔티티이고 3칸 안이며 누른 점도 거기면 "ok", 아니면 까닭
 //     (움직이는 것은 핵 방지 플러그인처럼 0.1초 전까지의 자리도 본다)
 //   채팅 명령 (답은 명령 이름의 대문자로 시작하는 한 줄. 번호는 100 부터 — 작은 번호는 접속한 사람 자신의 것이다):
@@ -54,6 +54,7 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
   let me = { x: 8.5, y: 64, z: 8.5, yaw: 180, pitch: 0 }
   let sneaking = false
   let moves = 0 // 마지막 회전 뒤에 또 받은 이동 패킷 수
+  let sinceUse = 0 // 마지막 우클릭 뒤에 받은 이동 패킷 수
   let times = []
   let confirming = false
   let teleports = 500
@@ -97,6 +98,7 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
     if (d.mouse === 2) return say(`AT ${d.target} ${f(d.x)} ${f(d.y)} ${f(d.z)} ${d.hand} ${d.sneaking} n=${moves} ${judge(d)}`)
     if (d.mouse === 1) return say(`HIT ${d.target}`)
     say(`USE ${d.target} ${d.hand} ${d.sneaking}`)
+    sinceUse = 0
     const todo = onUse
     onUse = null
     if (todo) run(todo)
@@ -115,9 +117,10 @@ module.exports = ({ mcData, text, sendChat, sendFlatChunks, sendLogin, safe }) =
     me = { ...me, ...Object.fromEntries(Object.entries(d).filter(([k, v]) => k in me && v !== undefined)) }
     if (confirming) { confirming = false; moves = 0; return } // 텔레포트를 확인한 것 (걸은 것이 아니다)
     times.push(performance.now())
+    sinceUse++
     if (!turned) { moves++; return }
     moves = 0
-    say(`LOOK ${me.yaw.toFixed(1)} ${me.pitch.toFixed(1)}`)
+    say(`LOOK ${me.yaw.toFixed(1)} ${me.pitch.toFixed(1)} after=${sinceUse}`)
     if (dodger) { dodger.side = -dodger.side; step(dodger.id, 0.8 * dodger.side, 0) }
     const todo = onLook
     onLook = null

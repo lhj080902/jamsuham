@@ -100,6 +100,8 @@ private fun npcMemory(c: Checks) {
             nameOf { put(1, PLAYER, mannequin = true, info = info(HUMAN, "§a§b", fake)) } == "NPC")
     c.check("Citizens 의 가짜 계정 이름 대신 머리 위 글자",
         nameOf { put(1, PLAYER, uuid = CITIZENS, info = info(CITIZENS, "CIT-0f1e2d3c4b5a")); put(2, TEXT, y = 66.0); data(2, 23, "잠수 상점") } == "잠수 상점")
+    c.check("진짜 목록 이름이 있으면 머리 위 글자보다 먼저",
+        nameOf { put(1, PLAYER, uuid = CITIZENS, info = info(CITIZENS, "Shop")); put(2, TEXT, y = 66.0); data(2, 23, "우클릭하세요") } == "Shop")
     c.check("여러 줄이면 글이 있는 첫 줄", nameOf { put(1, VILLAGER); data(1, 2, "\n  \n§e잠수  상점\n우클릭하세요") } == "잠수 상점")
     c.check("24자까지", nameOf { put(1, VILLAGER); data(1, 2, "가".repeat(40)) } == "가".repeat(24))
     c.check("잘린 이모지 반쪽이 안 남음", nameOf { put(1, VILLAGER); data(1, 2, "가".repeat(23) + "\uD83D\uDE00") } == "가".repeat(23))
@@ -119,6 +121,7 @@ private fun npcMemory(c: Checks) {
     c.check("옆 0.8칸은 아님", nameOf { put(1, VILLAGER); put(2, TEXT, x = 9.3, y = 66.0); data(2, 23, "옆집") } == "NPC")
     c.check("위 3.6칸은 아님", nameOf { put(1, VILLAGER); put(2, TEXT, y = 67.6); data(2, 23, "간판") } == "NPC")
     c.check("발 아래(0.6칸)는 아님", nameOf { put(1, VILLAGER); put(2, TEXT, y = 63.4); data(2, 23, "바닥") } == "NPC")
+    c.check("발밑 0.3칸은 됨", nameOf { put(1, VILLAGER); put(2, TEXT, y = 63.7); data(2, 23, "도구 상점") } == "도구 상점")
     c.check("여러 개면 맨 위의 것", nameOf {
         put(1, VILLAGER)
         put(2, TEXT, y = 66.2); data(2, 23, "우클릭하세요")
@@ -130,9 +133,19 @@ private fun npcMemory(c: Checks) {
         put(2, TEXT, y = 66.2); data(2, 23, "아랫줄")
         put(3, TEXT, y = 65.0); data(3, 23, "윗줄"); data(3, 11, 2.0f)
     } == "윗줄")
+    c.check("글자를 얼마나 옮겨 그리는지가 숫자가 아니면 그 값은 무시", nameOf { put(1, VILLAGER); put(2, TEXT, y = 66.0); data(2, 23, "잠수 상점"); data(2, 11, Float.NaN) } == "잠수 상점")
     c.check("얹힌 글자는 자리가 멀어도(서버가 자리를 안 알려 줌)", nameOf {
         put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(7, 2))
     } == "얹힌 이름")
+    c.check("얹힌 글자가 여럿이면 위로 더 옮겨 그린 것", nameOf {
+        put(1, VILLAGER)
+        put(2, TEXT); data(2, 23, "아랫줄"); data(2, 11, 0.2f)
+        put(3, TEXT); data(3, 23, "윗줄"); data(3, 11, 0.5f)
+        ride(1, intArrayOf(2, 3))
+    } == "윗줄")
+    c.check("탔던 것이 사라진 뒤 같은 번호가 다시 나타나도 얹힌 것이 아님", nameOf {
+        put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(2)); remove(1); put(1, VILLAGER)
+    } == "NPC")
     c.check("내려오면 제자리의 글자로", nameOf {
         put(1, VILLAGER); put(2, TEXT, x = 40.0, y = 90.0, z = 40.0); data(2, 23, "얹힌 이름"); ride(1, intArrayOf(2)); ride(1, intArrayOf())
     } == "NPC")
@@ -143,7 +156,7 @@ private fun npcMemory(c: Checks) {
     c.check("갑옷 거치대 이름표: 보통 크기는 발에서 2.475칸 위", stand(0, 65.0) == "거치대 이름" && stand(0, 65.1) == "NPC")
     c.check("갑옷 거치대 이름표: 작은 것은 1.4875칸 위", stand(1, 66.0) == "거치대 이름" && stand(1, 66.1) == "NPC")
     c.check("갑옷 거치대 이름표: marker 는 0.5칸 위", stand(16, 67.0) == "거치대 이름" && stand(16, 67.1) == "NPC")
-    c.check("이름표가 늘 보이지 않는 갑옷 거치대는 안 봄", stand(0, 64.0, shown = false) == "NPC")
+    c.check("이름표가 늘 보이지 않는 갑옷 거치대는 안 봄", stand(0, 64.0, shown = false) == "NPC" && nameOf { put(1, VILLAGER); put(2, STAND); data(2, 2, "숨은 이름") } == "NPC")
 
     // 5. 겹친 것
     npcs { put(9, PLAYER, mannequin = true, info = info(HUMAN, "§a§b", "잠수 상점")); put(4, INTERACTION, x = 8.8) }.seen().let {
@@ -151,7 +164,8 @@ private fun npcMemory(c: Checks) {
         c.check("번호는 작은 쪽, 이름은 있는 쪽", it.single().id == 4 && it.single().name == "잠수 상점" && it.single().parts.map { p -> p.id }.sorted() == listOf(4, 9))
     }
     c.check("0.6칸 떨어지면 둘", npcs { put(1, VILLAGER); put(2, VILLAGER, x = 9.1) }.seen().size == 2)
-    c.check("위층(4칸 위)은 따로", npcs { put(1, VILLAGER); put(2, VILLAGER, y = 68.0) }.seen().size == 2)
+    c.check("비스듬히 0.64칸(옆 0.45·앞 0.45)도 둘", npcs { put(1, VILLAGER); put(2, VILLAGER, x = 8.95, z = 6.95) }.seen().size == 2)
+    c.check("위아래 1.9칸은 하나, 2.1칸은 따로", npcs { put(1, VILLAGER); put(2, INTERACTION, y = 65.9) }.seen().size == 1 && npcs { put(1, VILLAGER); put(2, INTERACTION, y = 66.1) }.seen().size == 2)
     c.check("발밑에 깔아 둔 interaction(1칸 아래)은 함께", npcs { put(1, VILLAGER); put(2, INTERACTION, y = 63.0) }.seen().size == 1)
     c.check("이름표 없는 여우는 겹쳐도 안 셈", npcs { put(1, VILLAGER); put(2, FOX) }.seen().single().parts.size == 1)
 
@@ -182,6 +196,7 @@ private fun npcMemory(c: Checks) {
     c.check("지금 자리를 물음(상대 텔레포트용), 모르는 번호는 null",
         npcs { put(1, VILLAGER) }.run { at(1)?.toList() == listOf(8.5, 64.0, 6.5) && at(2) == null })
     c.check("글자도 옮김", nameOf { put(1, VILLAGER); put(2, TEXT, x = 20.0, y = 66.0); data(2, 23, "잠수 상점"); place(2, 8.5, 66.0, 6.5) } == "잠수 상점")
+    c.check("글자도 조금씩 옮김", nameOf { put(1, VILLAGER); put(2, TEXT, x = 10.5, y = 66.0); data(2, 23, "잠수 상점"); move(2, -1.0, 0.0, 0.0); move(2, -1.0, 0.0, 0.0) } == "잠수 상점")
     c.check("지우기", npcs { put(1, VILLAGER); remove(1) }.run { seen().isEmpty() && !knows(1) })
     c.check("비우기(다른 월드)", npcs { put(1, VILLAGER); put(2, TEXT); clear() }.run { seen().isEmpty() && !knows(1) && !knows(2) })
     c.check("같은 번호로 다시 오면 정보가 새로", nameOf { put(1, VILLAGER); data(1, 2, "옛 이름"); put(1, VILLAGER) } == "NPC")
@@ -209,6 +224,8 @@ private fun npcMemory(c: Checks) {
     Npcs().run {
         for (i in 1..501) put(i, TEXT)
         c.check("글자도 500개까지", knows(500) && !knows(501))
+        put(600, STAND)
+        c.check("글자가 가득이어도 갑옷 거치대는 받음", knows(600))
     }
     Npcs().run {
         // 한곳에 겹치지 않게 빽빽이: 사람·interaction·주민·여우 500개씩, 글자·거치대 500개씩
@@ -262,6 +279,9 @@ private fun npcTargets(c: Checks) {
     c.check("3.05칸은 안 닿음", find() == null)
     scene { put(1, VILLAGER, x = 8.5 + 2.35, z = 8.5 - 2.35) }
     c.check("비스듬히: 가운데는 멀어도 가까운 모서리가 닿으면 됨", find()?.let { it.distance <= 3.0 } == true)
+    scene { put(1, INTERACTION, x = 18.5, z = 1.3); data(1, 8, 14.4f); data(1, 9, 3f) }
+    c.check("아주 넓은 것: 가운데를 보면 겉면까지 3.45칸이라, 닿는 가까운 곳을 봄", find(yaw = -90f)?.let { it.distance <= 3.0 } == true)
+    c.check("리치는 3칸", NpcTargeting.REACH == 3.0)
     scene { put(1, VILLAGER, z = 8.5 - 2.8) }
     c.check("서버가 줄인 리치 2.0", find(reach = 2.0) == null && find() != null)
     scene { put(1, INTERACTION, z = 8.3); data(1, 8, 2f); data(1, 9, 3f) }
@@ -280,6 +300,12 @@ private fun npcTargets(c: Checks) {
     c.check("벽 밑 틈으로 발이 보이면 됨", find(z = 9.3)?.let { it.pitch > 20 && it.dy < 1 } == true)
     w.setBlock(8, 65, 7, 0)
     c.check("벽을 치우면 됨", find() != null)
+    scene { put(1, VILLAGER, x = 7.95, z = 6.0) }
+    w.setBlock(8, 64, 7, stone); w.setBlock(8, 65, 7, stone)
+    c.check("기둥 옆으로 어깨만 보이면 그 어깨를 봄", find(x = 8.05)?.let { it.dx < -0.2 } == true)
+    w.setBlock(7, 64, 7, stone); w.setBlock(7, 65, 7, stone)
+    c.check("기둥이 둘이면 안 보임", find(x = 8.05) == null)
+    for (bx in 7..8) for (by in 64..65) w.setBlock(bx, by, 7, 0)
     scene { put(1, VILLAGER, x = 8.5, z = -0.6) }
     c.check("청크를 안 받은 곳은 안 됨", NpcTargeting.find(w, 8.5, eye, 1.5, 3.0, 180f, 0f) == null)
     // 벽 속의 상자(벽에 붙인 단추 흉내): 겉면에 꼭 맞으면 누를 수 있다
@@ -296,6 +322,8 @@ private fun npcTargets(c: Checks) {
     find().let { c.check("옆으로 비켜서 틈이 보이면 그 틈으로", it != null && it.entity == 1) }
     person(50, 8.5, 5.5)
     c.check("뒤에 선 사람은 상관없음", find() != null)
+    person(50, 8.5, 6.0)
+    c.check("바로 뒤에 붙어 선(내 손도 닿는) 사람도 상관없음", find() != null)
     person(50, 8.6, 8.4)
     c.check("내 눈이 다른 사람 안이면 안 됨 (게임도 그 사람을 봄)", find() == null)
     scene { put(1, VILLAGER); put(2, FOX, z = 7.5) }
@@ -315,6 +343,13 @@ private fun npcTargets(c: Checks) {
     }
     c.check("묶음 가운데 어느 번호로 불러도 같은 NPC", aim(3)?.entity == 7 && aim(7)?.npc?.id == 3)
     c.check("모르는 번호는 없음", aim(99) == null)
+    scene { put(3, PLAYER, mannequin = true); put(7, INTERACTION); data(7, 8, 0.3f); data(7, 9, 2f) }
+    c.check("마네킹 속의 작은 interaction: 먼저 닿는 마네킹을 누름", find()?.let { it.entity == 3 && near(it.distance, 1.7) } == true)
+    scene { put(3, INTERACTION); data(3, 8, 0.8f); data(3, 9, 0.5f); put(7, INTERACTION, y = 65.5); data(7, 8, 0.8f); data(7, 9, 0.5f) }
+    for (by in 64..65) w.setBlock(8, by, 7, if (by == 64) stone else 0)
+    w.setBlock(8, 64, 8, stone)
+    c.check("아래 것이 가려도 겹쳐 세운 위의 것이 보이면 그것을 누름", aim(3)?.entity == 7)
+    for (bz in 7..8) w.setBlock(8, 64, bz, 0)
 
     // 6. 팔
     fun swings(type: Int, fill: Npcs.() -> Unit = {}) = run { scene { put(1, type, mannequin = type == PLAYER); fill() }; find()?.swing }
@@ -330,6 +365,11 @@ private fun npcTargets(c: Checks) {
     c.check("둘 다 뒤면 가까운 것", find()?.entity == 1)
     scene { put(1, VILLAGER, z = 6.9, x = 7.6); put(2, VILLAGER, z = 6.3, x = 9.4) }
     c.check("둘 다 앞이면 가까운 것", find()?.entity == 1)
+    scene {
+        put(99, VILLAGER, z = 7.7)
+        for (i in 0 until 121) (5.5 + (i % 11) * 0.6 to 5.5 + (i / 11) * 0.6).let { (x, z) -> if (kotlin.math.hypot(x - 8.5, z - 8.5) in 1.4..3.2) put(i + 1, VILLAGER, x = x, z = z) }
+    }
+    c.check("수십 명에 둘러싸여도 코앞의 것 (손이 닿는 ${w.npcs.near(8.5, 64.0, 8.5).size}명)", find()?.entity == 99 && w.npcs.near(8.5, 64.0, 8.5).size > 50)
     scene { put(1, VILLAGER, x = 7.5, z = 6.5); put(2, VILLAGER, x = 9.5, z = 6.5) }
     c.check("거리가 같으면 덜 도는 쪽", find(yaw = 160f)?.entity == 1 && find(yaw = -160f)?.entity == 2)
     // 앞쪽의 끝: 정면에서 좌우 60도
@@ -614,6 +654,9 @@ private fun NpcScene.refusing() {
     check("늘려도 3칸까지", conn.npcTarget() == null && press(101).says(NpcUse.NO_NPC))
     run("jump 101 8.5 64 5.9")
     check("돌려놓으면 다시 닿음", waitFor(2_000) { conn.npcTarget() != null })
+    run("reach 2", "relogin", "put villager 101 8.5 64 5.9 상점")
+    check("줄인 리치는 다시 로그인하면(프록시가 옮긴 새 서버) 3칸으로", waitFor(3_000) { conn.npcTarget() != null })
+    fresh("put villager 101 8.5 64 5.9 상점")
     run("block " + (6..10).flatMap { x -> (64..66).map { y -> "$x $y 7 1" } }.joinToString(";"))
     check("벽 너머 → 누르지 않음", waitFor(2_000) { conn.npcTarget() == null } && press(101).says(NpcUse.NO_NPC))
 }
@@ -721,7 +764,7 @@ private fun NpcScene.walking() {
         fresh("put villager 101 8.5 64 6.5 상점", "put villager 102 11 64 6.5 상점")
         conn.offerTape(tape, 0, THERE_AND_BACK, end = true)
         Thread.sleep(700)
-        val p = id?.let { press(it, 0) }
+        val p = id?.let { press(it) }
         waitFor(5_000) { conn.moveState?.run == null }
         Thread.sleep(600)
         return conn.currentX to p
@@ -729,6 +772,8 @@ private fun NpcScene.walking() {
     val (plain, _) = walk("t1", null)
     val (x, pressed) = walk("t2", 102)
     check("걷는 중에 누름 ($pressed)", pressed?.done == listOf(NpcUse.SENT) && pressed.has(" ok"))
+    val after = pressed?.got.orEmpty().dropWhile { "USE" !in it }.firstOrNull { "LOOK" in it }
+    check("누른 틱의 이동 패킷까지는 NPC 를 보고, 그다음에 걷는 쪽 ($after)", after?.contains("LOOK 270.0 0.0 after=2") == true)
     check("걸음은 그대로 ($plain, $x)", abs(plain - x) < 1e-9)
     val (_, max) = stat()
     check("어느 1초에든 이동 패킷 21개 이하 ($max)", max <= 21)

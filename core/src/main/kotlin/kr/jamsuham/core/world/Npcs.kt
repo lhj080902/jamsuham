@@ -240,7 +240,7 @@ class Npcs {
         }
     }
 
-    private fun size(value: Any?): Double? = (value as? Float)?.takeIf { it.isFinite() && it >= 0 }?.toDouble()?.coerceAtMost(64.0)
+    private fun size(value: Any?): Double? = (value as? Float)?.takeIf { it.isFinite() && it >= 0 }?.toDouble()
 
     /** 크기 속성 */
     fun scale(id: Int, value: Double) {
@@ -278,7 +278,7 @@ class Npcs {
             .map { npc(it.first) }
 
     /** 몸 전부 (이름이 없어 화면에 안 나오는 생물도 — 앞을 가리므로) */
-    internal fun boxes(): List<NpcBox> = bodies.values.filter { it.role != EntityKinds.Role.INTERACTION || it.shown }.map { it.box() }
+    internal fun boxes(): List<NpcBox> = bodies.values.map { it.box() }
 
     /** 보일 몸들을 번호 순서로 보며 [NEAR] 안에 겹친 것끼리 묶는다 */
     private fun groups(keep: (Body) -> Boolean): List<List<Body>> {
@@ -453,7 +453,7 @@ object NpcTargeting {
             if (hit == null) return null
             for (o in bodies) {
                 val t = o.hit(x, y, z, dx, dy, dz)
-                if (t >= 0 && t < at && npc.parts.none { it.id == o.id }) return null
+                if (t >= 0 && t < at) return null
             }
             val px = x + dx * at; val py = y + dy * at; val pz = z + dz * at
             if (!DoorTargeting.clear(world, x, y, z, px, py, pz)) return null

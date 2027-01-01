@@ -1622,10 +1622,7 @@ class McConnection(
     fun useNpc(id: Int, done: (NpcUse) -> Unit) {
         val ch = channel
         if (ch == null || closed.get() || state != State.PLAY || !hasPosition || !Collision.loaded) return done(NpcUse.NOT_READY)
-        if (menuId > 0) return done(NpcUse.MENU_OPEN)
-        if (doorJobActive.get() || System.currentTimeMillis() < doorBusyUntil) return done(NpcUse.BUSY)
-        if (npcAimNow(id) == null) return done(NpcUse.NO_NPC)
-        if (!doorJobActive.compareAndSet(false, true)) return done(NpcUse.BUSY)
+        if (doorJobActive.get() || System.currentTimeMillis() < doorBusyUntil || !doorJobActive.compareAndSet(false, true)) return done(NpcUse.BUSY)
         ch.eventLoop().execute {
             // 받은 뒤 여기 오기 전에 다시 로그인했으면 그사이 다른 누르기가 또 받아졌을 수 있다 — 앞의 것도 답을 주고 끝낸다
             endNpcJob(NpcUse.NOT_READY)
