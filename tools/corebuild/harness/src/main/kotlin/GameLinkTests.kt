@@ -483,10 +483,11 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
     waitFor(4500) { late2.runs.any { it.req.entry.id == "c" } }
     c.check("게임을 연결하지 않은 회원은 전처럼 바로, 연결한 회원은 기다림", both && late2.runs.map { it.req.entry.id } == listOf("c"))
     c.check("기다리는 사이 게임이 들어와 있다고 하면 이어 가지 않고 took", flag(wanted.playing("a"), "took") == true && waitFor(2000) { wanted.on("a") == false })
-    waitFor(9500 - (System.currentTimeMillis() - bootAt)) { late2.runs.any { it.req.entry.id == "e" } }
+    // 늦게 잇는 셋의 차례는 그때그때 다르다: 맨 끝이면 9초 + 자리 대기 줄을 보는 간격 1초
+    waitFor(11_000 - (System.currentTimeMillis() - bootAt)) { late2.runs.any { it.req.entry.id == "e" } }
     val resumed = System.currentTimeMillis() - bootAt
     c.check("비켜 줄 게임이 없으면 기다린 뒤 이어서 접속 (${resumed}ms)", late2.runs.any { it.req.entry.id == "e" } && resumed > 4_500)
-    Thread.sleep(maxOf(0, bootAt + 9500 - System.currentTimeMillis()))
+    Thread.sleep(maxOf(0, bootAt + 11_000 - System.currentTimeMillis()))
     c.check("시간이 지나도 켜지 않음 (게임이 들어온 것·끊은 것)", late2.runs.map { it.req.entry.id }.sorted() == listOf("c", "e"))
     wanted.hang()
 
