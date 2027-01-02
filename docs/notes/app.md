@@ -8,7 +8,7 @@
 ## 구조
 - `app/` — 안드로이드 UI (XML 없이 코드로 화면 구성, `Ui.kt` 도우미). minSdk 26, target/compile 36.
   모든 안드로이드 버전에서 화면 끝까지 그리고 바·화면 구멍·키보드만큼 띄운다(`Ui.setupWindow` — `WindowCompat.enableEdgeToEdge`, v2.8.2. Play Console 의 "일부 사용자에게는 더 넓은 화면이 표시되지 않을 수 있습니다" 때문. 호출을 R8 이 합치지 않게 `proguard-rules.pro` 에서 둔다)
-  - 알림 (2.13.0, `cloud.md` 의 3.15.0): `WhisperNotifier`(귓말, 보낸 사람마다 하나)·`DeathNotifier`(사망)·`MenuNotifier`(메뉴) 모두 앱을 안 볼 때만. 귓말은 묶음(setGroup)으로 모이고 그 안에서 사람마다 따로. 클라우드 잠수의 귓말·사망은 `Push`(구글 푸시 — 앱을 켤 때마다 등록을 다시 묻고, 구글이 1분 안에 답하지 않으면 설정 화면에 까닭을 적는다). 스위치는 설정 → 알림(`AppSettings.whisperAlerts`·`deathAlerts`)
+  - 알림 (2.13.0, `cloud.md` 의 3.15.0): `WhisperNotifier`(귓말, 보낸 사람마다 하나)·`DeathNotifier`(사망)·`MenuNotifier`(메뉴) 모두 앱을 안 볼 때만(`JamsuApp.inForeground` = onStart~onStop. 홈으로 나간 직후 onStop 이 오기 전의 것은 알리지 않는다 — 에뮬레이터에서 0.3~1.6초. `link.sh` 의 `home` 이 그때까지 기다린다). 귓말은 묶음(setGroup)으로 모이고 그 안에서 사람마다 따로. 클라우드 잠수의 귓말·사망은 `Push`(구글 푸시 — 앱을 켤 때마다 등록을 다시 묻고, 구글이 1분 안에 답하지 않으면 설정 화면에 까닭을 적는다). 스위치는 설정 → 알림(`AppSettings.whisperAlerts`·`deathAlerts`)
   - 서버 창 그림 (2.14.0. 까닭·주고받는 것은 `cloud.md` 의 3.16.0, **모양과 규칙은 웹 `window.js`·`windowrules.js` 와 같다 → 한쪽을 고치면 다른 쪽도**): `WindowPaint`(창 하나를 비트맵으로)·`WindowView`(놓기·손가락·누르기)·`WindowFrame`(꽉 찬 창과 단추 줄), 크기·키우기는 core `window/WindowZoom`, 무엇을 보고 눌렀나는 `window/WindowAim`.
     그리는 스레드 하나가 가장 새것만 그리고(0.45초마다 새 창이 온다), 그림과 누르는 자리는 **함께** 바뀐다. 손가락이 닿기 0.35초 전에 보이던 창에서 고른다(`aimed`) — 막 밀렸거나 떼는 사이에 바뀌어도 다른 상품이 안 눌리게.
     무엇으로 보여 줄지는 `ChatPanel.planMenu` 하나가 정한다(그림 / 버튼 목록과 그 까닭). 그림 글자는 `Glyphs.windowCell`(오른쪽 빈 열을 뺀 폭)·`windowTile`(색을 입힌 칸) — 앱이 뒤로 가면 다른 그림 글자와 함께 메모리에서 내린다.
