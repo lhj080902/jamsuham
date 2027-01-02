@@ -2428,7 +2428,7 @@ class SessionManager(
 
     /**
      * 서버 컴퓨터가 켜졌을 때: 잠수 중이던 서버들에 2초 간격으로 다시 접속한다 (한꺼번에 로그인하면 모장 요청 제한에 걸림).
-     * 아직 자리가 없으면(접속용 서버가 붙기 전 등) 자리를 기다리는 줄에 넣는다.
+     * 모두 자리를 기다리는 줄에 넣어 둔다 — 차례가 올 때까지 화면에는 '꺼짐' 이 아니라 남은 시간이 보인다 (3.16.1).
      * 게임을 연결한 회원의 잠수는 [GAME_BOOT_MS] 뒤부터 잇는다 (3.10.0): 그 사이 게임이 다시 붙어 그 서버에 들어가 있다고 알리면 잇지 않는다.
      */
     fun resumeAtBoot() {
@@ -2436,31 +2436,17 @@ class SessionManager(
         if (list.isEmpty()) return
         Log.i("이어서 접속할 잠수 ${list.size}개")
         val (later, first) = list.partition { (memberId, _) -> store.tokensOf(memberId).any { it.kind == "game" } }
+        val now = System.currentTimeMillis()
         var delay = 1000L
         for ((n, item) in (first + later).withIndex()) {
             val (memberId, id) = item
             if (n == first.size) delay = maxOf(delay, GAME_BOOT_MS)
-            ticker.schedule({
-                try {
-                    val member = store.member(memberId) ?: return@schedule
-                    val note = "클라우드 서버가 다시 켜져서 이어서 접속합니다"
-                    val h = hub(memberId)
-                    synchronized(h) {
-                        val box = h.boxes[id] ?: return@schedule
-                        // 이미 켰거나, 그사이 끊었거나, 게임이 들어와 비켜 준 것
-                        if (box.status.state.isActive() || !resuming(h, id)) return@schedule
-                        val block = startBlock(h, member, box, force = true)
-                        when {
-                            block == null -> if (!launch(h, box, note)) enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)
-                            block.noRoom -> enqueue(h, box, System.currentTimeMillis(), WAIT_ROOM_TEXT, note)
-                            // 이용 기간이 끝났거나 이제 들어갈 수 없는 서버면 까닭을 남기고 "잠수 중" 표시를 내린다
-                            else -> halt(h, box, refusal(block.result), LogLine.Kind.ERROR)
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.w("이어서 접속 실패", t)
-                }
-            }, delay, TimeUnit.MILLISECONDS)
+            val h = hub(memberId)
+            synchronized(h) {
+                // 웹을 먼저 열므로 그새 켰거나, 끊었거나, 게임이 들어와 비켜 준 것은 그대로 둔다
+                h.boxes[id]?.takeIf { !it.status.state.isActive() && resuming(h, id) }
+                    ?.let { enqueue(h, it, now + delay, "클라우드 서버가 다시 켜져서 잠시 뒤 이어서 접속합니다", "클라우드 서버가 다시 켜져서 이어서 접속합니다") }
+            }
             delay += 2000
         }
     }

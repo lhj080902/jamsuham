@@ -79,7 +79,7 @@ public final class Jamsu implements AutoCloseable {
     }
 
     /** 소식이 끊기면 이만큼씩 기다렸다가 다시 붙는다 (그 뒤로는 마지막 것) */
-    private static final long[] RETRY_MS = {1_000, 2_000, 5_000, 10_000, 30_000};
+    private static final long[] RETRY_MS = {1_000, 2_000, 5_000, 10_000};
     /** 약관에 동의하지 않았거나 켜 둔 게임이 너무 많을 때 */
     private static final long REFUSED_MS = 60_000;
 
@@ -244,6 +244,13 @@ public final class Jamsu implements AutoCloseable {
         stream++;
         if (hangUp != null) hangUp.run();
         hangUp = null;
+    }
+
+    /** 지금 소식을 버리고 새로 붙어 목록부터 다시 받는다 */
+    void reconnect() {
+        drop();
+        link = State.Link.CONNECTING;
+        connect();
     }
 
     private void connect() {

@@ -34,7 +34,7 @@ class LinkTest {
     @Test
     void reconnectsLaterEachTime() {
         World w = World.online(dir);
-        for (long ms : new long[] {1_000, 2_000, 5_000, 10_000, 30_000, 30_000, 30_000}) {
+        for (long ms : new long[] {1_000, 2_000, 5_000, 10_000, 10_000, 10_000}) {
             w.net.stream().drop();
             w.run();
             assertEquals(State.Link.CONNECTING, w.jamsu.state().link());

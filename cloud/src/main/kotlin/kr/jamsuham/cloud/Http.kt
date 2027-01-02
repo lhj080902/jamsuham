@@ -922,6 +922,8 @@ class HttpApi(app: CloudApp) {
             throw ApiError(429, "too_many", "연결된 게임·폰이 너무 많습니다. 쓰지 않는 것을 끄고 다시 해 주세요")
         }
         streams[sub] = ex
+        // 브라우저(EventSource)는 주석을 화면 코드에 알려 주지 않는다 → 말없이 죽은 연결을 화면이 알아채게 이름 있는 소식으로 보낸다 (3.16.1)
+        val ping = (if (w.token.kind == "web") "event: ping\ndata: {}\n\n" else ": ping\n\n").toByteArray()
         try {
             ex.sendResponseHeaders(200, 0)
             val out = ex.responseBody
@@ -932,7 +934,7 @@ class HttpApi(app: CloudApp) {
                 val e = sub.queue.poll(15, TimeUnit.SECONDS)
                 if (e == null) {
                     // 조용할 때도 연결이 살아 있는지 양쪽이 알 수 있게
-                    out.write(": ping\n\n".toByteArray())
+                    out.write(ping)
                     out.flush()
                     // 그 사이 로그아웃·기기 정리·회원 탈퇴했으면 끊는다
                     if (!store.tokenAlive(w.token.hash) || store.member(w.member.id) == null) break

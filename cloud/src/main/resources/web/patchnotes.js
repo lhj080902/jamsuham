@@ -3,18 +3,11 @@
 // how = 쓰는 법 [{ t: 제목, steps: 차례대로 할 일 }] (3.11.1)
 export const NOTES = [
   {
-    v: '3.16.0', d: '2027-01-02',
-    add: [
-      ["서버가 띄우는 창(상점·메뉴)을 게임 화면 그대로 보고 누를 수 있습니다. 1.21.6 이상 서버의 새 방식 창이 그림으로 나옵니다", "Windows the server opens (shops, menus) now look just like in the game, and you can press them. This covers the new-style windows of servers on 1.21.6 or later"],
-      ["글을 쓰는 칸이 있는 창처럼 그림으로 그릴 수 없는 창은 전처럼 버튼 목록으로 나오고, 까닭을 한 줄로 알려 드립니다", "Windows that can't be drawn, such as ones with text fields, still open as a button list with a short reason"],
-    ],
-    better: [
-      ["누르려는 순간 창이 바뀌어도 보고 누른 것이 눌립니다. 그것이 없어졌으면 누르지 않고 알려 드립니다", "If the window changes just as you press, what you saw is still what gets pressed. If it is gone, nothing is pressed and you are told"],
-    ],
+    v: '3.16.1', d: '2027-01-02',
     fix: [
-      ["서버 창이 열린 채 다른 월드나 서버로 옮겨지면 그 뒤로 서버 창이 뜨지 않던 것을 고쳤습니다", "After moving to another world or server with a server window open, later windows no longer fail to appear"],
-      ["서버 창 위에 열린 상자나 거래 창을 닫으면 뒤에 있던 창의 단추가 눌리던 것을 고쳤습니다", "Closing a chest or trade that opened over a server window no longer presses a button in the window behind it"],
-      ["버튼 목록으로 나오는 창의 글에서 줄바꿈이 사라지던 것을 고쳤습니다", "Line breaks no longer disappear from the text of windows shown as a button list"],
+      ["인터넷이 잠깐 끊겼다 돌아온 뒤 새로고침할 때까지 화면이 멈춰 있기도 하던 것을 고쳤습니다. 이제 저절로 다시 연결됩니다", "After a brief connection loss, the page no longer stays frozen until you reload. It now reconnects by itself"],
+      ["클라우드 서버를 업데이트한 뒤 이어서 접속하기를 기다리는 잠수가 '꺼짐'으로 보이던 것을 고쳤습니다. 몇 초 뒤에 이어서 접속하는지 나옵니다", "After the cloud server is updated, AFK waiting to resume no longer shows as Off. You can see how many seconds are left until it reconnects"],
+      ["마인크래프트 모드 1.0.2: 잠수 중인 서버에 게임으로 들어갔다 금방 나올 때 그사이 인터넷이 끊겼으면 잠수가 돌아오지 않기도 하던 것을 고쳤습니다. 계정 → '게임·앱 연결'의 [모드 받기]로 새 파일을 받아 바꿔 넣어 주세요", "Minecraft mod 1.0.2: AFK now also comes back if your internet dropped while you briefly joined the server with the game. Press [Get the mod] under Account → 'Link the game or app' and replace the file"],
     ],
     how: [
       { t: ["서버 창을 게임 화면으로 쓰기", "Use server windows as in the game"], steps: [
@@ -61,6 +54,21 @@ export const NOTES = [
         ["폰을 여러 대 연결했으면 폰마다 [들어가기]·[나가기]를 따로 누릅니다. 한 폰이 나가도 다른 폰이 들어와 있으면 잠수는 계속되고, 마지막 폰이 나가면 꺼집니다", "With several phones linked, press [Join] and [Leave] on each phone separately. AFK keeps going while another phone is in and turns off when the last phone leaves"],
         ["다른 곳에서 이미 잠수 중이면 끊고 시작할지 물어봅니다. 묻지 않게 하려면 ⚙ 설정에서 바꿉니다", "If AFK is already running somewhere else, you're asked before it is taken over. You can turn the question off in ⚙ Settings"],
       ] },
+    ],
+  },
+  {
+    v: '3.16.0', d: '2027-01-02',
+    add: [
+      ["서버가 띄우는 창(상점·메뉴)을 게임 화면 그대로 보고 누를 수 있습니다. 1.21.6 이상 서버의 새 방식 창이 그림으로 나옵니다", "Windows the server opens (shops, menus) now look just like in the game, and you can press them. This covers the new-style windows of servers on 1.21.6 or later"],
+      ["글을 쓰는 칸이 있는 창처럼 그림으로 그릴 수 없는 창은 전처럼 버튼 목록으로 나오고, 까닭을 한 줄로 알려 드립니다", "Windows that can't be drawn, such as ones with text fields, still open as a button list with a short reason"],
+    ],
+    better: [
+      ["누르려는 순간 창이 바뀌어도 보고 누른 것이 눌립니다. 그것이 없어졌으면 누르지 않고 알려 드립니다", "If the window changes just as you press, what you saw is still what gets pressed. If it is gone, nothing is pressed and you are told"],
+    ],
+    fix: [
+      ["서버 창이 열린 채 다른 월드나 서버로 옮겨지면 그 뒤로 서버 창이 뜨지 않던 것을 고쳤습니다", "After moving to another world or server with a server window open, later windows no longer fail to appear"],
+      ["서버 창 위에 열린 상자나 거래 창을 닫으면 뒤에 있던 창의 단추가 눌리던 것을 고쳤습니다", "Closing a chest or trade that opened over a server window no longer presses a button in the window behind it"],
+      ["버튼 목록으로 나오는 창의 글에서 줄바꿈이 사라지던 것을 고쳤습니다", "Line breaks no longer disappear from the text of windows shown as a button list"],
     ],
   },
   {

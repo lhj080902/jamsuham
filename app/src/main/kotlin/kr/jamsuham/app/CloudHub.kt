@@ -328,6 +328,8 @@ object CloudHub {
 
     /** 앱을 열었다: 클라우드의 상태·채팅을 다시 받기 시작한다 */
     fun onForeground() {
+        // 화면을 꺼 둔 사이 말없이 죽었을 수 있는 연결은 알아챌 때까지 기다리지 않고 새로 붙는다
+        if (conn?.stream?.stale == true) onBackground()
         foreground = true
         listen()
     }

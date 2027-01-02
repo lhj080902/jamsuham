@@ -46,6 +46,8 @@ final class Play {
         boolean sending;
         /** 보냈는데 답을 받지 못했다 — 켜졌을 수도 있다 */
         boolean unsure;
+        /** 켜지 않기로 하기 전에 새로 붙어 확인했다 */
+        boolean checked;
 
         Back(boolean always, long at, Trip.Cut cut) {
             this.always = always;
@@ -428,10 +430,16 @@ final class Play {
                 backs.remove(sid);
                 continue;
             }
+            boolean taken = e != null && (e.on() || jamsu.model.hold(e, ours(sid), "app", "game", "other") != null);
+            if (closing == null && jamsu.link == State.Link.ONLINE && !back.checked && !back.unsure && (back.cut != null || taken)) {
+                // 이때까지 꺼진 것을 못 봤거나 켜져 있는 것으로 보인다. 소식이 말없이 죽어 옛 모습일 수도 있다
+                back.checked = true;
+                jamsu.reconnect();
+            }
             if (back.cut != null) continue;
             // 목록이 지금 것이고, 우리 서버가 이 게임이 나온 것을 알고, 그 서버에 다시 들어가는 중이 아니어야 한다
             if (closing == null && (jamsu.link != State.Link.ONLINE || held.contains(sid) || e != null && looking(e))) continue;
-            if (e == null || e.on() || !back.always && !jamsu.restore || jamsu.model.hold(e, ours(sid), "app", "game", "other") != null) {
+            if (e == null || taken || !back.always && !jamsu.restore) {
                 backs.remove(sid);
                 if (e != null && e.on() && back.unsure) jamsu.notice(Notice.RESTORED, e.title());
                 continue;

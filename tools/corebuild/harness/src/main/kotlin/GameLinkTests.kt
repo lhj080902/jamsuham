@@ -206,6 +206,14 @@ fun gameLinkTest(): Boolean {
 private fun LinkRig.gameLinkScenario(c: Checks) {
     val (app, base, runner) = launch("main", "admins=${offlineId("Boss")}\n")
 
+    // 조용할 때의 신호 (3.16.1). 15초 동안 조용해야 오므로 먼저 열어 두고 맨 끝에서 본다
+    val still = user(base, "Still")
+    val stillApp = token(still, jsonOf("client" to "app", "device" to "Pixel"))
+    val stillGame = token(still)
+    val hushed = listOf(still.watch(), newsLines("$base/api/events", "Authorization", "Bearer $stillApp"),
+        newsLines("$base/api/events?only=control&run=${newRun()}", "Authorization", "Bearer $stillGame"))
+    val hushedAt = System.currentTimeMillis()
+
     // ---- 연결 코드
     val stranger = browser(base)
     c.check("로그인 안 함 → 코드를 못 만듦 (401)", stranger.call("POST", "link/code").status == 401)
@@ -452,9 +460,11 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
     g4.playing(null)
     g4.hang()
 
-    // 다시 켜기: 게임을 연결한 회원(One)은 늦게, 연결하지 않은 회원(Two)은 바로
+    // 다시 켜기: 게임을 연결한 회원(One·Three)은 늦게, 연결하지 않은 회원(Two)은 바로
     val room = FakeRunner("y").also { tight.scheduler.add(it) }
-    val both = listOf(start(w1, "a"), start(user(tightBase, "Two").also { put(it, "c", "three.example.org") }, "c")).all { it.status == 200 } && room.runs.size == 2
+    val w3 = user(tightBase, "Three").also { put(it, "d", "four.example.org"); put(it, "e", "five.example.org"); token(it) }
+    val both = listOf(start(w1, "a"), start(user(tightBase, "Two").also { put(it, "c", "three.example.org") }, "c"), start(w3, "d"), start(w3, "e"))
+        .all { it.status == 200 } && room.runs.size == 4
     room.runs.forEach { it.online() }
     tight.stop()
     val again2 = CloudApp(tight.config)
@@ -466,18 +476,40 @@ private fun LinkRig.gameLinkScenario(c: Checks) {
     val wanted = FakeGame(tightBase, g4.token)
     wanted.listen()
     c.check("다시 켠 뒤: 이어 가려는 잠수도 on", wanted.on("a") == true)
+    val soon = statusOf(w3, "d")
+    c.check("기다리는 동안 '꺼짐' 이 아니라 언제 이어서 접속하는지 보임 $soon", soon?.get("state")?.asString == "WAITING_RECONNECT" && soon.get("message").asString.contains("이어서 접속") &&
+        soon.get("nextAttemptAtMs").asLong in bootAt + 4_500..bootAt + 9_000)
+    c.check("기다리는 것을 끊으면", w3.call("POST", "servers/d/stop").status == 200 && waitFor(2000) { statusOf(w3, "d")?.get("state")?.asString == "STOPPED" })
     waitFor(4500) { late2.runs.any { it.req.entry.id == "c" } }
     c.check("게임을 연결하지 않은 회원은 전처럼 바로, 연결한 회원은 기다림", both && late2.runs.map { it.req.entry.id } == listOf("c"))
     c.check("기다리는 사이 게임이 들어와 있다고 하면 이어 가지 않고 took", flag(wanted.playing("a"), "took") == true && waitFor(2000) { wanted.on("a") == false })
+    waitFor(9500 - (System.currentTimeMillis() - bootAt)) { late2.runs.any { it.req.entry.id == "e" } }
+    val resumed = System.currentTimeMillis() - bootAt
+    c.check("비켜 줄 게임이 없으면 기다린 뒤 이어서 접속 (${resumed}ms)", late2.runs.any { it.req.entry.id == "e" } && resumed > 4_500)
     Thread.sleep(maxOf(0, bootAt + 9500 - System.currentTimeMillis()))
-    c.check("시간이 지나도 켜지 않음", late2.runs.none { it.req.entry.id == "a" })
+    c.check("시간이 지나도 켜지 않음 (게임이 들어온 것·끊은 것)", late2.runs.map { it.req.entry.id }.sorted() == listOf("c", "e"))
     wanted.hang()
+
+    Thread.sleep(maxOf(0, hushedAt + 16_500 - System.currentTimeMillis()))
+    c.check("조용하면 브라우저에는 화면이 알아보는 ping 소식, 앱·게임에는 전처럼 주석", hushed[0].windowed(2).any { it == listOf("event: ping", "data: {}") } && hushed[0].none { it.startsWith(":") } &&
+        hushed.drop(1).all { ": ping" in it && "event: ping" !in it })
+}
+
+/** 화면이 지금 처음 붙으면 보일 [sid] 서버의 상태 */
+private fun statusOf(br: WebBrowser, sid: String): JsonObject? {
+    val lines = br.watch()
+    waitFor(3000) { lines.any { it.startsWith("data: ") } }
+    val hello = JsonParser.parseString(lines.first { it.startsWith("data: ") }.substring(6)).asJsonObject
+    return hello.getAsJsonArray("sessions").map { it.asJsonObject }.firstOrNull { it.getAsJsonObject("entry").get("id").asString == sid }?.getAsJsonObject("status")
 }
 
 /** 웹 화면의 소식(전체)을 글자로 모은다 */
-internal fun WebBrowser.watch(): List<String> {
+internal fun WebBrowser.watch(): List<String> = newsLines("$base/api/events", "Cookie", cookieHeader())
+
+/** 소식 연결에서 오는 줄을 있는 그대로 모은다 */
+private fun newsLines(url: String, vararg header: String): List<String> {
     val out = CopyOnWriteArrayList<String>()
-    val r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("$base/api/events")).header("Cookie", cookieHeader()).build(), HttpResponse.BodyHandlers.ofInputStream())
+    val r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(url)).headers(*header).build(), HttpResponse.BodyHandlers.ofInputStream())
     thread(isDaemon = true) { try { r.body().bufferedReader().forEachLine { out += it } } catch (_: Exception) { } }
     return out
 }

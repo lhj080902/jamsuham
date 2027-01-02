@@ -254,7 +254,7 @@ class ApiTest {
         long closed = online().close();
         // hello 까지 받으면 처음부터 다시 세므로 거절만 한다
         site.on("GET /api/events", FakeSite.json(503, "{error:busy,message:'바쁩니다'}"));
-        long[] waits = {1_000, 2_000, 5_000, 10_000, 30_000};
+        long[] waits = {1_000, 2_000, 5_000, 10_000, 10_000};
         for (int i = 0; i < waits.length; i++) {
             long at = site.request("GET /api/events", i + 1).at();
             took(waits[i], closed, at);
@@ -270,7 +270,7 @@ class ApiTest {
         long last = FakeSite.now();
         live.raw(": ping\n\n");
         long next = site.request("GET /api/events", 1).at();
-        took(40_000 + 1_000, last, next);
+        took(30_000 + 1_000, last, next);
     }
 
     /** 붙기는 했는데 받아 준다는 말이 없다 */

@@ -339,11 +339,11 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
      * 실시간 이벤트를 받는다 (끊길 때까지 돌아오지 않는다). 처음에 hello(현재 상태 전체)가 오고,
      * [since] 뒤의 채팅 줄이 이어서 온 다음 ready, 그 뒤로 실시간 이벤트가 온다.
      * [control] = 이 번호로 가벼운 소식만 (켜고 끄는 데 필요한 것만, 채팅·위치 없이 — 폰 잠수가 비켜 달라는 말을 듣는다).
-     * 서버가 15초마다 보내는 신호가 45초 동안 없으면 끊긴 것으로 본다.
+     * 서버가 15초마다 보내는 신호를 두 번 거르면(30초) 끊긴 것으로 본다. [alive] 는 무엇이든 받을 때마다 묻는다.
      */
     @Throws(IOException::class, CloudException::class)
     fun stream(since: Long?, onOpen: () -> Unit, alive: () -> Boolean = { true }, control: String? = null, onEvent: (type: String, data: JsonObject, id: Long?) -> Unit) {
-        val conn = open("GET", "events" + (if (control != null) "?only=control&run=$control" else since?.let { "?since=$it" } ?: ""), 45_000)
+        val conn = open("GET", "events" + (if (control != null) "?only=control&run=$control" else since?.let { "?since=$it" } ?: ""), 30_000)
         conn.setRequestProperty("Accept", "text/event-stream")
         streamConn = conn
         try {
@@ -446,7 +446,7 @@ class CloudClient(baseUrl: String, @Volatile var token: String? = null, private 
 }
 
 /**
- * 실시간 연결을 계속 붙여 두는 일꾼. 끊기면 2 → 4 → 8 → 15 → 30초 간격으로 다시 붙고,
+ * 실시간 연결을 계속 붙여 두는 일꾼. 끊기면 2 → 4 → 8 → 10초 간격으로 다시 붙고,
  * 붙을 때마다 [since] 가 알려 주는 "마지막으로 받은 줄 순번" 뒤부터 이어 받는다. [control] 이 있으면 가벼운 소식만 ([CloudClient.stream]).
  */
 class CloudStream(
@@ -465,14 +465,19 @@ class CloudStream(
 
     @Volatile private var thread: Thread? = null
     @Volatile private var stopped = true
+    /** 마지막으로 무엇이든 받은 때 */
+    @Volatile private var heardAt = 0L
     private val wake = Object()
 
     val running: Boolean get() = !stopped
+    /** 15초마다 오는 신호가 끊겼다: 말없이 죽었을 수 있거나, 다시 붙기를 기다리는 중이다 */
+    val stale: Boolean get() = System.currentTimeMillis() - heardAt > 20_000
 
     @Synchronized
     fun start() {
         if (!stopped) return
         stopped = false
+        heardAt = System.currentTimeMillis()
         thread = Thread({ loop() }, "jamsuham-cloud-stream").apply { isDaemon = true; start() }
     }
 
@@ -498,7 +503,7 @@ class CloudStream(
                 client.stream(since(), {
                     opened = true
                     if (!stopped) listener.onConnection(true, null)
-                }, { !stopped }, control) { type, data, id ->
+                }, { heardAt = System.currentTimeMillis(); !stopped }, control) { type, data, id ->
                     if (!stopped) listener.onEvent(type, data, id)
                 }
             } catch (e: CloudException) {
@@ -518,7 +523,7 @@ class CloudStream(
             if (stopped) return
             listener.onConnection(false, error)
             failures = if (opened) 0 else failures + 1
-            val waitSec = longArrayOf(2, 4, 8, 15, 30)[failures.coerceIn(0, 4)]
+            val waitSec = longArrayOf(2, 4, 8, 10)[failures.coerceIn(0, 3)]
             synchronized(wake) {
                 if (!stopped) {
                     try {

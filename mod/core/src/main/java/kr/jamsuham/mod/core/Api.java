@@ -22,8 +22,8 @@ final class Api implements Net {
     private static final Duration CONNECT = Duration.ofSeconds(5);
     /** 소식 연결을 받아 주기를 기다리는 시간 */
     private static final long OPEN_MS = 10_000;
-    /** 우리 서버는 15초마다 무엇이든 보낸다. 이만큼 조용하면 말없이 죽은 연결이다 */
-    private static final long SILENCE_MS = 40_000;
+    /** 우리 서버는 15초마다 무엇이든 보낸다. 두 번을 거르면 말없이 죽은 연결이다 */
+    private static final long SILENCE_MS = 30_000;
     private static final Answer UNREACHABLE = new Answer(0, null);
 
     private final Worker worker;

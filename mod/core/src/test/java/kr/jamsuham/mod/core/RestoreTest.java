@@ -220,6 +220,79 @@ class RestoreTest {
         assertEquals(List.of(), w.notices);
     }
 
+    // ------------------------------------------------------------ 소식이 말없이 죽었을 때 (1.0.2)
+
+    /** 끊으라는 요청이 답을 못 받은 채 들어갔고, 꺼졌다는 소식도 오지 않았다: 아직 켜진 줄 알고 그만두지 않고, 새로 붙어 목록을 보고 정한다 */
+    @Test
+    void looksAgainBeforeGivingUp() {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join("sea.example.kr");
+        w.run();
+        w.net.take("POST servers/a/stop", "{take:true,run:RUN}").noAnswer();
+        w.run();
+        j.entered();
+        w.run();
+        w.net.take("POST presence", IN).ok("{ok:true,took:true,leave:false}");
+        leave(w, j, LeaveReason.BY_HAND);
+        w.pass(9_999);
+        assertEquals(1, w.net.streams.size());
+        w.pass(1);
+        w.net.nothing();
+        assertEquals(2, w.net.streams.size(), "새로 붙어 본다");
+        w.hello(sea(false));
+        w.net.take("POST servers/a/start", RESTORE).ok();
+        w.run();
+        assertEquals("RESTORED 바다마을", w.notices.get(w.notices.size() - 1));
+        w.pass(600_000);
+        assertEquals(2, w.net.streams.size());
+    }
+
+    /** 끊으라는 요청은 됐다는데 꺼졌다는 소식이 오지 않는다 */
+    @Test
+    void looksAgainWhenTheStopIsNotSeen() {
+        World w = World.online(dir, sea(true));
+        Joining j = w.join("sea.example.kr");
+        w.run();
+        w.net.take("POST servers/a/stop", "{take:true,run:RUN}").ok();
+        w.pass(8_000);
+        assertEquals(Joining.Step.GO, j.step());
+        j.entered();
+        w.run();
+        w.net.take("POST presence", IN).ok("{ok:true,took:true,leave:false}");
+        leave(w, j, LeaveReason.BY_HAND);
+        w.pass(10_000);
+        w.hello(sea(false));
+        w.net.take("POST servers/a/start", RESTORE);
+        assertEquals(2, w.net.streams.size());
+    }
+
+    /** 이 게임이 들어가 있다는 옛 소식만 남아 있다 */
+    @Test
+    void looksAgainWhenSomeoneSeemsToBeThere() {
+        World w = World.online(dir, sea(true));
+        leave(w, inside(w), LeaveReason.BY_HAND);
+        w.presence(hold("game", "게임 · 26.4.1 (Windows)", "a", "sea.example.kr", STEVE));
+        w.pass(10_000);
+        w.net.nothing();
+        w.hello(sea(false));
+        w.net.take("POST servers/a/start", RESTORE);
+        assertEquals(2, w.net.streams.size());
+    }
+
+    /** 새로 붙어 봐도 켜져 있으면 그대로 둔다. 다시 보는 것은 한 번뿐이다 */
+    @Test
+    void looksAgainOnlyOnce() {
+        World w = World.online(dir, sea(true));
+        leave(w, inside(w), LeaveReason.BY_HAND);
+        w.status("a", "CONNECTING", true);
+        w.pass(10_000);
+        w.hello(sea(true));
+        w.pass(600_000);
+        w.net.nothing();
+        assertEquals(2, w.net.streams.size());
+        assertEquals(List.of(), w.notices);
+    }
+
     // ------------------------------------------------------------ 그 10초 사이
 
     @Test
@@ -842,7 +915,9 @@ class RestoreTest {
         w.run();
         w.net.take("POST servers/a/stop", "{take:true,run:RUN}").ok();
         j.cancel();
-        w.pass(11_000);
+        w.pass(10_000);
+        w.hello(sea(true)); // 새로 붙어 봐도 아직 켜져 있다
+        w.pass(1_000);
         w.net.nothing();
         w.status("a", "STOPPED", false);
         w.net.take("POST servers/a/start", RESTORE);

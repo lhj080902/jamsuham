@@ -24,34 +24,52 @@ import { readWindow } from './windowrules.js';
 import { windowHooks, planWindow, windowWhy, buildPicture, showPicture, pictureUp } from './window.js';
 
 let source = null;
+let heardAt = 0; // 소식 연결에서 마지막으로 무엇이든 들은 때
 
 // ------------------------------------------------------------ 실시간 연결
 export function stopStream() {
   if (source) { source.close(); source = null; }
 }
 
+function lost() {
+  onLive(false);
+  $('conn').hidden = false;
+  $('conn').textContent = t('다시 연결 중…', 'Reconnecting…');
+}
+
+// 말없이 죽은 연결 (3.16.1): 공유기·터널이 끊겼거나 컴퓨터가 잠들었다 깨면 브라우저는 계속 붙어 있는 줄 안다. 서버는 조용해도 15초마다 ping 을 보내므로
+// 두 번을 거르면 새로 붙는다. 붙는 중이면 더 일찍 — 다시 붙을지 묻는 요청(me)이 답을 못 받고 있어도 여기서 풀린다
+function listen() {
+  if (!source || Date.now() - heardAt < (source.readyState === EventSource.OPEN ? 30_000 : 15_000)) return;
+  lost();
+  startStream();
+}
+setInterval(listen, 5000);
+document.addEventListener('visibilitychange', listen); // 가려 둔 탭을 다시 볼 때는 바로
+
 export function startStream() {
   stopStream();
   const es = new EventSource('/api/events');
   source = es;
+  heardAt = Date.now();
   const on = (type, fn) => es.addEventListener(type, (ev) => {
     if (source !== es) return;
+    heardAt = Date.now();
     let data;
     try { data = JSON.parse(ev.data); } catch (_) { return; } // 깨진 이벤트 하나 때문에 화면 전체가 멈추지 않게
     fn(data);
   });
-  es.onopen = () => { $('conn').hidden = true; onLive(true); };
+  es.onopen = () => { heardAt = Date.now(); $('conn').hidden = true; onLive(true); };
   es.onerror = () => {
     if (source !== es) return;
-    onLive(false);
-    $('conn').hidden = false;
-    $('conn').textContent = t('다시 연결 중…', 'Reconnecting…');
+    lost();
     // 브라우저가 알아서 다시 붙지만, 로그인이 풀려 영영 닫힌 경우는 직접 확인한다
     if (es.readyState === EventSource.CLOSED) {
       setTimeout(async () => {
         if (source !== es) return;
         try {
           const me = await api('GET', 'me');
+          if (source !== es) return; // 답이 늦어 벌써 새로 붙었다
           // 서버 업데이트로 약관이 바뀌면 동의할 때까지 실시간 연결은 403 — 되풀이하지 말고 새로 불러와(새 화면 코드도 받는다) 동의 창을 띄운다
           if (me.member && me.member.termsRequired) { location.reload(); return; }
           startStream();
@@ -59,6 +77,7 @@ export function startStream() {
       }, 1500);
     }
   };
+  on('ping', () => {});
   on('hello', onHello);
   on('license', (d) => onLicense(d));
   on('line', (d) => addLine(d));

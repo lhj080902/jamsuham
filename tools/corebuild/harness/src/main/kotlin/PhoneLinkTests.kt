@@ -25,9 +25,14 @@ import kr.jamsuham.core.cloud.obj
 import kr.jamsuham.core.cloud.str
 import kr.jamsuham.core.world.TapeFrame
 import java.io.File
+import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 // 폰 앱이 웹과 이어지는 부분 (앱 2.9.0)의 엔진 쪽: 목록 맞추기(ListSync), 폰 잠수의 자리(PhoneSeat·SeatDesk), 앱이 쓰는 요청(CloudClient).
 // 앞의 둘은 서버 없이, 나머지는 한 프로그램 안에서 띄운 클라우드 서버에 붙여 본다.   실행: harness phonelink
@@ -309,12 +314,64 @@ private fun LinkRig.clientScenario(c: Checks) {
     stream.stop()
 }
 
+/** 소식 연결만 받는 서버. 붙을 때마다 그때를 [at] 에 적고, 몇 번째인지와 함께 [answer] 에 맡긴다 */
+private class NewsStub(private val answer: (Int, Socket) -> Unit) {
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val at = CopyOnWriteArrayList<Long>()
+
+    init {
+        thread(isDaemon = true) {
+            try {
+                while (true) {
+                    val s = server.accept()
+                    at += System.currentTimeMillis()
+                    val n = at.size
+                    thread(isDaemon = true) { try { s.getInputStream().read(ByteArray(4096)); answer(n, s) } catch (_: IOException) { } }
+                }
+            } catch (_: IOException) { }
+        }
+    }
+
+    /** 앱이 쓰는 소식 연결을 붙인다 */
+    val stream = CloudStream(CloudClient("http://127.0.0.1:${server.localPort}"), { null }, object : CloudStream.Listener {
+        override fun onEvent(type: String, data: JsonObject, id: Long?) {}
+    }).also { it.start() }
+
+    fun gaps(): List<Long> = at.zipWithNext { a, b -> b - a }
+    fun close() { stream.stop(); server.close() }
+}
+
+private fun say(s: Socket, text: String) = s.getOutputStream().run { write(text.toByteArray()); flush() }
+private const val NEWS = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nretry: 3000\n\n"
+
+/** 소식이 끊기거나 조용해진 뒤 얼마 만에 다시 붙는지 (앱 2.14.1). 40초쯤 걸려 다른 것과 함께 돌리고, 돌려준 것을 부르면 기다렸다가 판정한다 */
+private fun relink(c: Checks): () -> Unit {
+    // 한 번 붙었다가 끊기고, 그 뒤로는 서버가 바쁘다고 한다
+    val busy = NewsStub { n, s -> say(s, if (n == 1) NEWS else "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); s.close() }
+    // 1.5초 뒤의 신호가 마지막이고 말없이 죽는다
+    val dead = NewsStub { _, s -> say(s, NEWS); Thread.sleep(1_500); say(s, ": ping\n\n") }
+    val from = System.currentTimeMillis()
+    val stale = ArrayList<Boolean>()
+    val watch = thread { for (ms in listOf(5_000, 24_000)) { Thread.sleep(maxOf(0, from + ms - System.currentTimeMillis())); stale += dead.stream.stale } }
+    return {
+        waitFor(40_000) { busy.gaps().size >= 5 && dead.gaps().isNotEmpty() }
+        val waits = busy.gaps()
+        c.check("끊기면 2·4·8·10·10초 뒤에 다시 붙음 $waits", waits.size >= 5 && waits.zip(listOf(2_000, 4_000, 8_000, 10_000, 10_000)).all { (ms, want) -> ms in want - 200L..want + 1_500L })
+        c.check("말없이 죽은 연결은 신호 두 번(30초)을 거르면 새로 붙음 ${dead.gaps()}", dead.gaps().firstOrNull()?.let { it in 33_000L..36_000L } == true)
+        watch.join()
+        c.check("앱을 다시 열 때 믿을 수 있는 연결인지: 방금 들었으면 그대로, 20초 넘게 조용하면 새로 $stale", stale == listOf(false, true))
+        busy.close()
+        dead.close()
+    }
+}
+
 fun phoneLinkTest(): Boolean {
     System.setProperty("jamsu.devLogin", "true")
     System.setProperty("jamsu.takeWaitMs", "1500")
     System.setProperty("jamsu.restStartMs", "3000")
     val c = Checks("phonelink")
     val rig = LinkRig(File(TMP, "phonelink").also { it.deleteRecursively(); it.mkdirs() })
+    val relinked = relink(c)
     try {
         listSync(c)
         seatRules(c)
@@ -322,6 +379,7 @@ fun phoneLinkTest(): Boolean {
         olderServer(c)
         with(rig) { clientScenario(c) }
         with(rig) { deskScenario(c) }
+        relinked()
     } finally {
         rig.apps.forEach { try { it.stop() } catch (_: Exception) { } }
     }

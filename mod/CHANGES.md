@@ -2,6 +2,20 @@
 
 `mod/version.properties` 의 버전과 같은 `## <버전>` 아래의 글이 그대로 릴리스 글이 된다 (`.github/workflows/jamsu-mod.yml`). 이용자가 읽는 글이다.
 
+## 1.0.2
+
+- 잠수 중인 서버에 들어갔다 금방 나올 때, 그사이 인터넷이 끊겼으면 잠수가 돌아오지 않기도 하던 것을 고쳤습니다. 폰으로 하던 잠수도 같습니다.
+- 인터넷이 끊겼다 돌아오면 더 빨리 다시 연결됩니다.
+
+파일만 바꿔 넣으면 됩니다. 다시 연결하지 않아도 됩니다.
+
+### English
+
+- AFK now also comes back if your internet dropped while you briefly joined a server you were AFK on. This covers AFK running on your phone too.
+- The mod reconnects sooner after your internet drops.
+
+Just replace the file. You don't need to link again.
+
 ## 1.0.1
 
 - 폰 앱이 하고 있는 잠수는 목록에 **"폰에서 잠수 중"** 으로 보입니다 (예전에는 클라우드 잠수와 같게 "잠수 중" 으로만 보였습니다). 거기서도 [끊기] 를 누를 수 있습니다.
