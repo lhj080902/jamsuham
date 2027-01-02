@@ -104,6 +104,15 @@ shot "09-bare"
 tap "둘째"
 clicked phone "bare:둘째"
 tap "숨기기"; sleep 1
+# 명령어로 연 창은 바로. 숨겨 둔 창은 귓말로는 도로 뜨지 않고, 창을 여는 명령어로는 (똑같은 창이라 소식이 오지 않아도) 뜬다
+say "/shop"
+win color $CANCEL $GREY
+tap "숨기기"; sleep 1
+say "/w%sSteve%shi"; sleep 3
+see "채팅 또는 /명령어"
+say "/shop"
+win color $CANCEL $GREY
+tap "숨기기"; sleep 1
 # 그릴 수 없는 창은 목록과 까닭
 say "input"
 see "글을 쓰거나 고르는 칸이 있는 창이라"

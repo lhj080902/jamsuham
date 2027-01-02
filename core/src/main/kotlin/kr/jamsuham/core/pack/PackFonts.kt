@@ -159,8 +159,8 @@ object PackFonts {
     // 8: 기본 글꼴로 이어지는 글꼴·다 읽지 못한 글꼴 (서버 창 그리기, 앱 2.14.0 / 클라우드 3.16.0)
     private const val CACHE_VERSION = 8
 
-    /** 부분 다운로드로 받는 양의 상한 (글꼴 json + png 합계) */
-    private const val MAX_RANGED_BYTES = 40L * 1024 * 1024
+    /** 부분 다운로드로 받는 양의 상한 (글꼴 json + png 합계). 아래의 그림·글꼴 설정 상한을 더한 것보다 크게 — 도스온라인이 31.5MB (2027-01-02) */
+    private const val MAX_RANGED_BYTES = 64L * 1024 * 1024
 
     /** 그림 파일 하나의 상한 (이상한 팩이 거대한 그림을 쓰는 경우) */
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024

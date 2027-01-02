@@ -413,7 +413,7 @@ class Packs(
         const val DAY_STARTS = 100
         const val MEMBER_ACTIVE = 4
         const val DEADLINE_MS = 120_000L
-        const val MAX_IMAGES = 4096
+        const val MAX_IMAGES = 16_384 // 도스온라인이 4,854장 (2027-01-02, 한 달 전에는 2,814장). 하나라도 빼면 그 팩의 서버 창은 모두 버튼 목록으로 나온다
         const val MAX_PACKS = 4000
         private const val MAX_REPORT = 8000
         private const val MEM_MAX = 1024

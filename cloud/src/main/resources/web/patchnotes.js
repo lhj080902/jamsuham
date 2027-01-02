@@ -18,7 +18,7 @@ export const NOTES = [
     ],
     how: [
       { t: ["서버 창을 게임 화면으로 쓰기", "Use server windows as in the game"], steps: [
-        ["서버가 창을 띄우면 위에 나오는 [열기]를 누릅니다. NPC나 ☰로 연 창은 바로 뜹니다", "When the server opens a window, press [Open] at the top. Windows opened from an NPC or ☰ pop up by themselves"],
+        ["채팅칸에 /메뉴 처럼 창을 여는 명령어를 치거나 NPC를 누르면 창이 바로 뜹니다. 서버가 스스로 띄운 창은 위에 나오는 [열기]를 누릅니다", "Type a command that opens a window, such as /menu, or press an NPC, and the window pops up right away. If the server opens one by itself, press [Open] at the top"],
         ["게임에서처럼 그림 속의 단추를 누릅니다. 설명은 컴퓨터에서는 마우스를 올리면, 폰에서는 길게 누르면 나옵니다", "Press the buttons in the picture just like in the game. For details, hover with the mouse, or touch and hold on a phone"],
         ["폰에서는 작은 단추를 누르면 그 자리가 먼저 커집니다. 커진 뒤 한 번 더 누릅니다. 두 손가락으로도 키울 수 있고, [전체 보기]를 누르면 돌아옵니다. 폰을 옆으로 돌리면 더 크게 보입니다", "On a phone, tapping a small button first zooms in on it; tap it again to press. You can also pinch to zoom, and [Show all] zooms back out. Turn the phone sideways for a larger view"],
         ["전처럼 글자 버튼으로 보려면 [목록으로]를 누릅니다. 다음에도 그대로이고, [그림으로]를 누르면 다시 그림으로 나옵니다", "Prefer the old text buttons? Press [List]. It stays that way until you press [Picture]"],

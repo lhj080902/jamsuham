@@ -458,6 +458,22 @@ private fun storeTests(
         st.state == "ready" && st.glyphs == 2 && files == listOf("0.png", "1.png") && cps == listOf(0xE001, 0xE002) && tableOf(ip, id)?.get("holes").toString() == """["*"]""" &&
             st.report?.contains("그림 파일이 너무 많아") == true
     }
+    attempt("그림 파일이 아주 많은 팩도 다 읽음 (도스온라인 2027-01-02: 4,854장 — 한 장이라도 빠지면 그 팩의 서버 창을 모두 그리지 못한다)") {
+        val n = 8_000
+        val many = store(fresh("many")) { System.currentTimeMillis() }
+        val png = realPng(8, 8)
+        val msv = server().apply {
+            body = craftZip(
+                listOf(CraftEntry("assets/minecraft/font/default.json", fontJson((0 until n).map { Provider("g$it.png", listOf(0xE000 + it % 6000 + if (it < 6000) 0 else 0x10000)) }))) +
+                    (0 until n).map { CraftEntry("assets/minecraft/textures/font/g$it.png", png) },
+            )
+        }
+        val st = fetch(many, "M", msv.url, "m", ms = 30_000).let { (f, d) -> d ?: f }
+        val id = Packs.id(msv.url, "m")
+        val files = File(many.root, "$id/img").list()?.size
+        println("    → ${st.state} ${st.note} 글자 ${st.glyphs} · 그림 파일 $files · 못 읽은 글꼴 ${tableOf(many, id)?.get("holes")}")
+        st.state == "ready" && st.glyphs == n && files == n && tableOf(many, id)?.get("holes").toString() == "[]" && st.report?.contains("너무 많아") != true
+    }
     attempt("http 는 확인한 주소로 바로 붙고 Host 는 원래 이름 (이름을 다시 묻지 않음)") {
         val hs = server().apply { body = tinyPack() }
         val port = URL(hs.url).port

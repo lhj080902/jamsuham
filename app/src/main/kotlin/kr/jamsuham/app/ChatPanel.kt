@@ -90,6 +90,9 @@ class ChatPanel(
     private var lastMenuWindow = -1
     /** 이때까지 새로 열린 메뉴는 자동 클릭 규칙이 있어도 바로 보여 준다 — [서버 메뉴] 버튼을 눌렀거나, 보고 있던 메뉴를 서버가 닫고 다시 열 때(다이얼로그의 목록 → 고른 창) */
     private var showNextMenuUntil = 0L
+    /** 그때 이미 열려 있던 메뉴 ([menuKey] — 화면에서만 닫아 둔 창) */
+    private var showNextWas: String? = null
+    private val showHidden = Runnable { showNextWas = null; popUp() }
     private val actionButton: Button
     private val serverMenuButton: Button
     private val playerPanel: PlayerPanel
@@ -609,7 +612,10 @@ class ChatPanel(
         if (serverId != this.serverId) return
         if (menu == null) {
             menuBanner.visibility = GONE
-            if (menuSoon || menuDialog?.isShowing == true) showNextMenuUntil = System.currentTimeMillis() + 1500
+            if (menuSoon || menuDialog?.isShowing == true) {
+                showNextMenuUntil = System.currentTimeMillis() + 1500
+                showNextWas = null
+            }
             endMenuDialog()
             lastMenuWindow = -1
             return
@@ -625,12 +631,13 @@ class ChatPanel(
             // 자동 클릭 규칙이 없으면 새 메뉴가 열릴 때 바로 보여 준다
             showNextMenuUntil = 0L
             showMenuDialog()
-        }
+        } else popUp()
         lastMenuWindow = menu.windowId
     }
 
     override fun onWindow(serverId: String, window: ServerWindow?) {
-        if (serverId != this.serverId || menuDialog == null) return
+        if (serverId != this.serverId) return
+        if (menuDialog == null) return popUp()
         // 창이 닫혔다는 소식은 메뉴가 닫혔다는 소식보다 먼저 온다 → 닫히는 사이에 버튼 목록이 번쩍하지 않게 잠깐 두고 본다
         if (window != null) refreshMenuDialog() else main.postDelayed({ refreshMenuDialog() }, 300)
     }
@@ -999,9 +1006,31 @@ class ChatPanel(
         if (serverMenuButton.visibility != menuVis) serverMenuButton.visibility = menuVis
     }
 
-    /** 메뉴를 열려고 눌렀다(☰·NPC): 5초 안에 열린 메뉴는 자동 클릭 규칙이 있어도 창으로. 누르지 못했으면 false 로 없던 일로 */
-    private fun expectMenu(on: Boolean) {
+    /**
+     * 메뉴를 열려고 했다(☰·NPC·명령어): 5초 안에 열린 메뉴는 자동 클릭 규칙이 있어도 창으로. 누르지 못했으면 false 로 없던 일로.
+     * 화면에서만 닫아 둔 창이 있으면 다른 것으로 바뀔 때 보여 준다. 같은 창을 다시 연 것이면 바뀐 것이 없어 소식이 오지 않는다 → [again] 이면 1초 뒤에는 그 창이라도 (웹 session.js 와 같음)
+     */
+    private fun expectMenu(on: Boolean, again: Boolean = true) {
         showNextMenuUntil = if (on) System.currentTimeMillis() + 5000 else 0L
+        showNextWas = if (on) menuKey() else null
+        main.removeCallbacks(showHidden)
+        if (again && showNextWas != null) main.postDelayed(showHidden, 1000)
+    }
+
+    /** 열려 있는 메뉴의 번호. 서버 창은 제목이 같으면 같은 상자에서 바뀌므로 창의 번호로 */
+    private fun menuKey(): String? = SessionHub.window(serverId)?.let { "window ${it.id}" } ?: SessionHub.menu(serverId)?.let { "chest ${it.windowId}" }
+
+    private fun popUp() {
+        if (!live || !isShown || menuDialog?.isShowing == true || SessionHub.menu(serverId) == null) return
+        if (System.currentTimeMillis() >= showNextMenuUntil || (showNextWas != null && showNextWas == menuKey())) return
+        showNextMenuUntil = 0L
+        showMenuDialog()
+    }
+
+    /** 명령어로 연 서버 창(/메뉴)은 바로 보여 준다. 말이 붙은 명령어(/w 친구 안녕)로는 화면에서만 닫아 둔 창을 도로 띄우지 않는다 */
+    private fun sendChat(text: String): Boolean {
+        if (text.startsWith("/")) expectMenu(true, ' ' !in text)
+        return SessionHub.sendChat(serverId, text)
     }
 
     private fun openServerMenu() {
@@ -1036,7 +1065,7 @@ class ChatPanel(
             Toast.makeText(activity, tr("서버에 접속한 뒤에 보낼 수 있습니다", "Connect to the server before sending"), Toast.LENGTH_SHORT).show()
             return
         }
-        if (SessionHub.sendChat(serverId, msg)) {
+        if (sendChat(msg)) {
             // 보낸 명령어만 채팅에 적는다 — 일반 채팅은 서버가 돌려준 줄로 보여서, 적으면 두 번 보인다.
             // 비밀번호가 든 명령어(/login …)는 가려서 적는다 (입력 기록에는 Store 가 넣지 않는다)
             store.addHistory(serverId, msg)
@@ -1177,7 +1206,7 @@ class ChatPanel(
                 }
                 // 바닐라처럼 바로 보낸다 ([수락]·[거절] 같은 버튼)
                 val shown = kr.jamsuham.core.text.CommandPrivacy.mask(cmd)
-                if (SessionHub.sendChat(serverId, cmd)) SessionHub.note(serverId, tr("눌러서 실행: $shown", "Ran by tap: $shown"))
+                if (sendChat(cmd)) SessionHub.note(serverId, tr("눌러서 실행: $shown", "Ran by tap: $shown"))
                 else Toast.makeText(activity, tr("보내지 못했습니다", "Could not send"), Toast.LENGTH_SHORT).show()
             }
             kr.jamsuham.core.text.ChatClick.Action.SUGGEST_COMMAND -> suggest(click.value)

@@ -7,6 +7,7 @@ import { wireLineMenu } from './linemenu.js';
 import { openChatLog } from './chatlog.js';
 import { drawSpans, glyphHooks } from './glyphs.js';
 import { isLight } from './settings.js';
+import { expectMenu } from './session.js';
 
 /** 브라우저에 남기는 줄 수 (서버가 다시 보내 주는 것은 1,500줄) */
 export const MAX_LINES = 10000;
@@ -299,6 +300,8 @@ export async function sendChat(text) {
   const s = state.sessions.get(sid);
   const v = (text || '').trim();
   if (!s || !v) return false;
+  // 명령어로 연 서버 창(/메뉴)은 바로 보여 준다. 창 소식이 답보다 먼저 올 수 있어서 보내기 전에. 말이 붙은 명령어(/w 친구 안녕)로는 화면에서만 닫아 둔 창을 도로 띄우지 않는다
+  if (v.startsWith('/')) expectMenu(sid, true, !v.includes(' '));
   const r = await act(() => api('POST', `servers/${sid}/chat`, { text: v }));
   if (!r) return false;
   // 비밀번호가 든 명령어(/login 등)는 입력 기록(↑)에 남기지 않는다 — 서버가 판단해 알려 준다 (화면의 '나: …' 줄은 서버가 가려서 보냄)

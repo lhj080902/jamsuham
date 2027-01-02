@@ -79,6 +79,8 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     await pg.click('#btn-menu', { timeout: 1500 }).catch(() => {}); // 앞 창이 막 닫힌 뒤면 저절로 떠서 이 단추를 덮는다
   };
   const button = (pg, text) => pg.locator('#dialog .actions button', { hasText: text });
+  /** 사람처럼 채팅칸에 쳐서 보낸다 */
+  const type = async (pg, text) => { await pg.fill('#input', text); await pg.press('#input', 'Enter'); };
   const calm = () => sleep(450); // 막 바뀐 창은 잠깐 눌리지 않는다
   /** 시계를 멈춘다: 그 뒤에 뜬 그림은 모두 '막 바뀐 것' 이다 */
   const freeze = (pg) => pg.evaluate(() => { const t = performance.now(); performance.now = () => t; });
@@ -134,7 +136,8 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     check('고른 상품이 밝아짐', await becomes(pc, SHOP.second, [91, 97, 121], 3000), await color(pc, SHOP.second));
     for (let i = 0; i < 2; i++) await press(pc, SHOP.plus);
     check('이어서 두 번 눌러도 두 번 다', await lines(pc, 'CLICK plus', 2));
-    await sleep(700); // 값이 바뀐 창이 다시 올 때까지 — 바뀌기 전의 [교환하기] 는 눌리지 않는다
+    await drawn(pc, (w) => JSON.stringify(w.body).includes('3개')); // 값이 바뀐 창이 다시 올 때까지 — 바뀌기 전의 [교환하기] 는 눌리지 않는다
+    await calm();
     await press(pc, SHOP.buy);
     check('교환하기', await lines(pc, 'CLICK buy'));
     // 누르는 순간 서버가 보내던 창과 엇갈리면 '옛것 1' 이 된다 (게임도 같음) — 그보다 오래된 것은 안 된다
@@ -163,6 +166,20 @@ const BG = [28, 36, 70], BLUE = [60, 80, 150], GREEN = [40, 150, 70], ORANGE = [
     // 닫기
     await pc.keyboard.press('Escape');
     check('Esc 는 화면만 닫음', await closed(pc) && await count(pc, 'CLICK back') === 0);
+    await type(pc, '/open main');
+    check('명령어로 연 다른 창은 바로 뜸', await picture(pc) && await becomes(pc, TILE.link, BLUE));
+    await pc.keyboard.press('Escape');
+    await closed(pc);
+    await type(pc, '/w 친구 안녕');
+    await lines(pc, 'CMD /w 친구 안녕');
+    await sleep(1700);
+    check('화면만 닫아 둔 창은 귓말을 보내도 튀어나오지 않음', await pc.isHidden('#shade') && await pc.isVisible('#btn-menu'));
+    for (const nth of ['', ' (한 번 더 — 창이 똑같아서 소식이 오지 않는다)']) {
+      await type(pc, '/shop');
+      check('창을 여는 명령어를 치면 뜸' + nth, await picture(pc) && await becomes(pc, SHOP.cancel, [90, 90, 90]));
+      await pc.keyboard.press('Escape');
+      await closed(pc);
+    }
     await pc.click('#btn-menu');
     await picture(pc);
     await button(pc, '메뉴 닫기').click();

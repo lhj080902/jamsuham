@@ -494,17 +494,29 @@ export function renderMenuNotice() {
       showNext = { sid: state.selected, until: Date.now() + 1500 };
       closeDialog();
     }
-  } else if (m && showNext.sid === state.selected && Date.now() < showNext.until) {
-    showNext.until = 0;
-    openMenu();
-  }
+  } else popUp();
 }
 
-/** 이때까지 새로 열린 메뉴는 알림 줄만이 아니라 메뉴 창으로 바로 보여 준다 */
+/** 이때까지 새로 열린 메뉴는 알림 줄만이 아니라 메뉴 창으로 바로 보여 준다. was = 그때 이미 열려 있던 것 (화면에서만 닫아 둔 창) */
 let showNext = { sid: null, until: 0 };
+/** 열려 있는 메뉴의 번호. 서버 창은 제목이 같으면 같은 상자(w)에서 바뀌므로 창의 번호로 */
+const menuKey = (s) => (s.window ? 'window ' + s.window.id : s.menu ? 'chest ' + s.menu.w : null);
 
-/** 메뉴를 열려고 눌렀다(☰·NPC): 5초 안에 열린 메뉴는 창으로. 누르지 못했으면 on = false 로 없던 일로 */
-export function expectMenu(sid, on) { showNext = { sid, until: on ? Date.now() + 5000 : 0 }; }
+/**
+ * 메뉴를 열려고 했다(☰·NPC·명령어): 5초 안에 열린 메뉴는 창으로. 누르지 못했으면 on = false 로 없던 일로.
+ * 화면에서만 닫아 둔 창이 있으면 다른 것으로 바뀔 때 보여 준다. 같은 창을 다시 연 것이면 바뀐 것이 없어 소식이 오지 않는다 → [again] 이면 1초 뒤에는 그 창이라도
+ */
+export function expectMenu(sid, on, again = true) {
+  const mine = showNext = { sid, until: on ? Date.now() + 5000 : 0, was: on ? menuKey(state.sessions.get(sid)) : null };
+  if (again && mine.was) setTimeout(() => { mine.was = null; popUp(); }, 1000);
+}
+
+function popUp() {
+  const s = state.sessions.get(state.selected);
+  if (!s || !s.menu || menuUp() || showNext.sid !== state.selected || Date.now() >= showNext.until || (showNext.was && showNext.was === menuKey(s))) return;
+  showNext.until = 0;
+  openMenu();
+}
 
 /** 서버 메뉴 (3.9.5) — 1.21.6+ 서버의 빠른 동작·일시 정지 화면 다이얼로그를 메뉴 창으로 연다 */
 export function openServerMenu() {
@@ -537,7 +549,7 @@ function onWindow(d) {
   // 앞 모습이 달라 잇지 못했다 → 다시 붙어서 통째로 받는다 (10초에 한 번까지)
   if (d.window && 'from' in d.window && !s.window && Date.now() - rejoinedAt > 10_000) { rejoinedAt = Date.now(); startStream(); return; }
   // 창이 닫혔다는 소식은 메뉴가 닫혔다는 소식보다 먼저 온다 → 닫히는 사이에 버튼 목록이 번쩍하지 않게 잠깐 두고 본다
-  if (d.sid === state.selected) { if (s.window) refreshMenu(); else setTimeout(refreshMenu, 300); }
+  if (d.sid === state.selected) { if (s.window) { refreshMenu(); popUp(); } else setTimeout(refreshMenu, 300); }
 }
 let rejoinedAt = 0;
 

@@ -152,6 +152,7 @@ module.exports = ({ mcData, sendChat, sendLogin, sendPosition, sendResourcePack,
   client.on('chat_command', (d) => safe(() => {
     const [cmd, what] = d.command.split(' ')
     if (cmd === 'open') open(what) // 명령어로 연 창 (채팅으로 연 것은 서버가 스스로 띄운 창으로 친다)
+    else if (cmd === 'shop') open('shop', 0) // 한 번만 보낸다
     else say('CMD /' + d.command)
   }))
   client.on('window_click', (d) => safe(() => say('CHEST ' + d.slot)))

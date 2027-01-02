@@ -49,18 +49,27 @@ fun packLimitsTest(): Boolean {
             set.glyphCount == 2 && set.glyph(null, 0xE000) != null && set.glyph(null, 0xE001) != null
         }
 
-        // 2·3. 목록에 "파일 밖 위치"를 적어 받은 양 계산을 음수로 만들기 → 40MB 상한이 풀리면 안 된다
+        // 도스온라인의 팩은 31.5MB 를 받는다 (2027-01-02, 한 달 전 29MB). 덜 받으면 그림이 빠지고, 빠진 글꼴의 서버 창은 버튼 목록이 된다
+        attempt("그림이 44MB 인 팩도 다 읽는다") {
+            val six = (0 until 6).map { Provider("pic$it.png", listOf(0xE000 + it)) }
+            val set = load(craftZip(listOf(CraftEntry("assets/minecraft/font/default.json", fontJson(six))) +
+                (0 until 6).map { CraftEntry("assets/minecraft/textures/font/pic$it.png", ByteArray((7.4 * mb).toInt())) }))
+            println("    받은 양 ${server.served.get() / mb}MB, 글자 ${set.glyphCount}개, 덜 읽은 글꼴 ${set.holes}")
+            set.glyphCount == 6 && set.holes.isEmpty()
+        }
+
+        // 2·3. 목록에 "파일 밖 위치"를 적어 받은 양 계산을 음수로 만들기 → 64MB 상한이 풀리면 안 된다
         var afterBypass: PackFonts.FontSet? = null
-        attempt("파일 밖 위치를 적어도 받는 양의 상한(40MB)이 지켜진다") {
-            val real = (0 until 7).map { Provider("real$it.png", listOf(0xE000 + it)) }
+        attempt("파일 밖 위치를 적어도 받는 양의 상한(64MB)이 지켜진다") {
+            val real = (0 until 11).map { Provider("real$it.png", listOf(0xE000 + it)) }
             val ghost = (0 until 30).map { Provider("ghost$it.png", listOf(0xE100 + it)) }
             val entries = ArrayList<CraftEntry>()
             entries += CraftEntry("assets/minecraft/font/default.json", fontJson(real + ghost))
-            for (i in 0 until 7) entries += CraftEntry("assets/minecraft/textures/font/real$i.png", ByteArray(7 * mb.toInt()))
+            for (i in 0 until 11) entries += CraftEntry("assets/minecraft/textures/font/real$i.png", ByteArray(7 * mb.toInt()))
             for (i in 0 until 30) entries += CraftEntry("assets/minecraft/textures/font/ghost$i.png", phantomOffset = 0xF0000000L, phantomSize = 1000)
             afterBypass = load(craftZip(entries))
             println("    서버가 보낸 양 ${server.served.get() / mb}MB, 글자 ${afterBypass?.glyphCount}개")
-            server.served.get() < 44 * mb
+            server.served.get() < 68 * mb
         }
         attempt("그때도 상한 안에서 받은 글자는 살아 있다") { (afterBypass?.glyphCount ?: 0) in 1..6 }
 
