@@ -282,7 +282,17 @@ alert() { # alert <정규식> [초]: 그런 알림이 뜰 때까지 (채널|제�
   note "실패: 알림이 없음 '$1' (떠 있는 것: $(alerts | tr '\n' ' '))"
 }
 no_alert() { if alerts | grep -qE -- "$1"; then note "실패: 없어야 하는 알림 '$1': $(alerts | tr '\n' ' ')"; else note "알림 없음 확인: $1"; fi; }
-home() { adb shell input keyevent KEYCODE_HOME; sleep 1; }
+home() { # 홈으로 나가 앱이 정말 뒤로 갈(onStop) 때까지. 그 전에 온 귓말은 앱이 보고 있는 줄 알고 알리지 않는다 (1초만 기다렸더니 첫 귓말의 알림이 안 뜬 적이 있다)
+  local from calls end=$((SECONDS + 30))
+  from=$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+  adb shell input keyevent KEYCODE_HOME
+  while [ $SECONDS -lt $end ]; do
+    calls=$(adb logcat -d -b events -T "$from" | tr -d '\r' | grep -E 'wm_on_(paused|stop)_called: .*jamsuham')
+    if grep -q wm_on_stop_called <<< "$calls"; then note "앱이 뒤로 감: $(awk '{printf "%s %s ", $2, $6}' <<< "$calls")"; return 0; fi
+    sleep 0.3
+  done
+  note "앱이 뒤로 갔다는 기록이 30초 안에 없음"
+}
 GOT=0
 deliver() { # 클라우드가 구글에 보낸 다음 것을 앱에 넘긴다
   local e
